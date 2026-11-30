@@ -8,4 +8,4 @@ share one fixed set of tables in the `agent_runtime` schema; each instance gets 
 pnpm add @chia1104/motoko-core @chia1104/motoko-store-postgres pg
 ```
 
-Read the [store-postgres docs](https://github.com/Chia1104/motoko/tree/main/apps/docs/content/docs/store-postgres) for usage and migrations.
+Read the [store-postgres docs](https://motoko.chia1104.dev/docs/store-postgres) for usage and migrations.

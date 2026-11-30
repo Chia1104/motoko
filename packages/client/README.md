@@ -10,4 +10,4 @@ session and the session list.
 pnpm add @chia1104/motoko-client
 ```
 
-Read the [client docs](https://github.com/Chia1104/motoko/tree/main/apps/docs/content/docs/client) for usage, the API and the transports.
+Read the [client docs](https://motoko.chia1104.dev/docs/client) for usage, the API and the transports.

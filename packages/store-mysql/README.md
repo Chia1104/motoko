@@ -8,4 +8,4 @@ connects to; each instance gets its own pi-durable `Storage`, and opening a new 
 pnpm add @chia1104/motoko-core @chia1104/motoko-store-mysql mysql2
 ```
 
-Read the [store-mysql docs](https://github.com/Chia1104/motoko/tree/main/apps/docs/content/docs/store-mysql) for usage, the pool it needs, the schema and migrations.
+Read the [store-mysql docs](https://motoko.chia1104.dev/docs/store-mysql) for usage, the pool it needs, the schema and migrations.

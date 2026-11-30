@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "source": {
+    "routes": [
+      {
+        "pattern": "motoko.chia1104.dev",
+        "custom_domain": true
+      }
+    ],
+    "assets": {
+      "html_handling": "drop-trailing-slash"
+    }
+  },
+  "resolved": {
+    "routes": [
+      {
+        "pattern": "motoko.chia1104.dev",
+        "custom_domain": true
+      }
+    ],
+    "assets": {
+      "html_handling": "drop-trailing-slash"
+    },
+    "account_id": "e122b389415d5086264cfa081ccdb0e8",
+    "name": "chia1104-motoko-docs"
+  },
+  "text": "{\n  \"routes\": [\n    {\n      \"pattern\": \"motoko.chia1104.dev\",\n      \"custom_domain\": true\n    }\n  ],\n  \"assets\": {\n    \"html_handling\": \"drop-trailing-slash\"\n  },\n  \"account_id\": \"e122b389415d5086264cfa081ccdb0e8\",\n  \"name\": \"chia1104-motoko-docs\"\n}\n"
+}

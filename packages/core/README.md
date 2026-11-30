@@ -14,4 +14,4 @@ pnpm add @chia1104/motoko-core \
   @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
 ```
 
-Read the [core docs](https://github.com/Chia1104/motoko/tree/main/apps/docs/content/docs/core) for usage and every behaviour the runtime keeps.
+Read the [core docs](https://motoko.chia1104.dev/docs/core) for usage and every behaviour the runtime keeps.

@@ -9,4 +9,4 @@ imports nothing but zod: no pi, no provider SDK, no Node, so a browser bundle ca
 pnpm add @chia1104/motoko-wire
 ```
 
-Read the [wire docs](https://github.com/Chia1104/motoko/tree/main/apps/docs/content/docs/wire) for the events, the view and the protocols.
+Read the [wire docs](https://motoko.chia1104.dev/docs/wire) for the events, the view and the protocols.

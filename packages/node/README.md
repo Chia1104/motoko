@@ -15,4 +15,4 @@ pnpm add @chia1104/motoko-core @chia1104/motoko-node \
   @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
 ```
 
-Read the [node docs](https://github.com/Chia1104/motoko/tree/main/apps/docs/content/docs/node) for usage, the HTTP protocol, forwarding and the SQLite host.
+Read the [node docs](https://motoko.chia1104.dev/docs/node) for usage, the HTTP protocol, forwarding and the SQLite host.

@@ -16,4 +16,4 @@ pnpm add @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.34.0 \
 pnpm add @chia1104/motoko-client
 ```
 
-Read the [cloudflare docs](https://github.com/Chia1104/motoko/tree/main/apps/docs/content/docs/cloudflare) for usage, the socket protocol, authorization and the wake.
+Read the [cloudflare docs](https://motoko.chia1104.dev/docs/cloudflare) for usage, the socket protocol, authorization and the wake.
