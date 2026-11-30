@@ -210,7 +210,9 @@ carries two other frames:
   closes after it. Close the EventSource on `ended`. Otherwise the browser reconnects, and the
   reconnect is answered 404.
 - `: heartbeat`, a comment line every `heartbeatMs` (default 15 000), so a proxy keeps a quiet stream
-  open. EventSource ignores comments.
+  open. EventSource ignores comments. `heartbeatMs` is from 1 to 2 147 483 647, the delays
+  `setInterval` keeps; `motokoHandler` throws a `TypeError` for another, which would send a
+  heartbeat about every millisecond.
 
 A stream that closes without `ended` means that the instance closed: the server shut down, or lost
 the instance's lease. EventSource reconnects with `Last-Event-ID`, and whatever serves the instance
@@ -317,7 +319,8 @@ with; `statusOf(code)` is the status the handler answers that with; and
 `sessionEventStream(instance, sessionId, options)` is a follow's answer, the `text/event-stream`
 `Response` above, with its heartbeat, its `ended` frame and its reader stopped once `signal` aborts.
 `from` is the cursor as the client sent it, `Last-Event-ID` or a query parameter. Before the stream
-starts, it rejects with core's `InvalidCursorError` for a cursor that is not the session's,
+starts, it rejects with a `TypeError` for a `heartbeatMs` the handler would refuse, such as `NaN` from
+an unset variable. It rejects with core's `InvalidCursorError` for a cursor that is not the session's,
 `SessionNotFoundError` for a session the instance does not hold, and what opening the instance
 rejects with, such as `LeaseHeldError`, each answered by its code:
 

@@ -91,7 +91,10 @@ export interface MotokoHandlerOptions<T extends MotokoTarget, C = void> {
   readonly calls?: CallOverrides<T>;
   /** Receives an error that is not the runtime's, such as one `resolve` throws. Its request is answered `internal`. */
   readonly onError?: (error: unknown) => void;
-  /** How often a follow sends a comment line, in ms, so proxies keep a quiet stream open. Default: 15 000. */
+  /**
+   * How often a follow sends a comment line, in ms, so proxies keep a quiet stream open: from 1 to 2 147 483 647, or
+   * `motokoHandler` throws a `TypeError`. Default: 15 000.
+   */
   readonly heartbeatMs?: number;
   /** The most bytes of a call's body the handler reads. A longer body is answered 413. Default: 1 MiB. */
   readonly maxBodyBytes?: number;
@@ -146,6 +149,16 @@ const EVENT_STREAM_HEADERS = {
 const encoder = new TextEncoder();
 const HEARTBEAT = ": heartbeat\n\n";
 const HEARTBEAT_MS = 15_000;
+const MAX_DELAY_MS = 2 ** 31 - 1;
+
+// `setInterval` takes a delay below 1 ms, above 2^31 - 1 ms, or NaN, as next to none, and the stream would then take a
+// heartbeat whenever it has room.
+function heartbeatOf(heartbeatMs = HEARTBEAT_MS): number {
+  if (!(heartbeatMs >= 1 && heartbeatMs <= MAX_DELAY_MS)) {
+    throw new TypeError("`heartbeatMs` must be a number of milliseconds from 1 to 2 147 483 647");
+  }
+  return heartbeatMs;
+}
 
 const errorWith =
   (onError: ((error: unknown) => void) | undefined) =>
@@ -165,7 +178,10 @@ export interface SessionEventStreamOptions {
   readonly from?: string | null | undefined;
   /** Stops the stream and the session's reader, such as the request's `signal`. */
   readonly signal?: AbortSignal;
-  /** How often a comment line goes out, in ms, so proxies keep a quiet stream open. Default: 15 000. */
+  /**
+   * How often a comment line goes out, in ms, so proxies keep a quiet stream open: from 1 to 2 147 483 647, or the
+   * stream rejects with a `TypeError`. Default: 15 000.
+   */
   readonly heartbeatMs?: number;
   /** Receives an error that is not the runtime's, which ends the follow with `internal`. */
   readonly onError?: (error: unknown) => void;
@@ -174,7 +190,8 @@ export interface SessionEventStreamOptions {
 /**
  * Session `sessionId`'s wire events after `from`, then each new one as it comes, as the `text/event-stream` response
  * that `GET .../events` answers, for a route of the app's own such as a controller's. Before the stream starts, it
- * rejects with core's `InvalidCursorError` for a cursor that is not one of the session's, `SessionNotFoundError` for a
+ * rejects with a `TypeError` for a `heartbeatMs` outside 1 to 2 147 483 647, core's `InvalidCursorError` for a cursor
+ * that is not one of the session's, `SessionNotFoundError` for a
  * session the instance does not hold, and what opening the instance rejects with, such as `LeaseHeldError`.
  * `callErrorOf` and `statusOf` answer each. A delegate's child session is followed as any session is.
  */
@@ -183,6 +200,7 @@ export async function sessionEventStream(
   sessionId: string,
   options: SessionEventStreamOptions = {},
 ): Promise<Response> {
+  const heartbeatMs = heartbeatOf(options.heartbeatMs);
   const from = cursorFor(sessionId, options.from);
   // These checks run before the stream starts, so a session that is gone, or an instance that cannot open here, is
   // answered with its status. EventSource reconnects after a stream ends, but not after a refusal. `settings()` finds
@@ -191,7 +209,7 @@ export async function sessionEventStream(
   const stop = new AbortController();
   const signal = options.signal === undefined ? stop.signal : AbortSignal.any([options.signal, stop.signal]);
   const frames = framesOf(instance, sessionId, from, signal, errorWith(options.onError));
-  return new Response(eventStream(frames, signal, stop, options.heartbeatMs ?? HEARTBEAT_MS), {
+  return new Response(eventStream(frames, signal, stop, heartbeatMs), {
     headers: EVENT_STREAM_HEADERS,
   });
 }
@@ -210,7 +228,7 @@ export function motokoHandler<T extends MotokoTarget, C = void>(
 ): MotokoHandler<C> {
   const basePath = options.basePath?.replace(/\/+$/, "") ?? "";
   if (basePath !== "" && !basePath.startsWith("/")) throw new TypeError("`basePath` starts with a `/`");
-  const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS;
+  const heartbeatMs = heartbeatOf(options.heartbeatMs);
   const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;
   const forward = options.cluster;
 
