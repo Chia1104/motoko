@@ -451,7 +451,7 @@ describe("the session list", () => {
     expect(client.sessionsState()).toEqual({ sessions: [session("1"), session("2")], loading: true, error: undefined });
   });
 
-  it("takes this client's own creates and deletes as they answer", async () => {
+  it("takes this client's own creates and deletes as they answer, oldest first in whatever order they answer", async () => {
     const transport = new FakeTransport();
     const client = motokoClient(transport);
     client.watchSessions(() => undefined);
@@ -476,6 +476,15 @@ describe("the session list", () => {
     transport.last("deleteSession").reject(new MotokoError("forbidden", "No"));
     await expect(refused).rejects.toMatchObject({ code: "forbidden" });
     expect(client.sessionsState().sessions).toEqual([session("2"), session("3")]);
+
+    const fourth = client.createSession();
+    const fourthCall = transport.last("createSession");
+    const fifth = client.createSession();
+    transport.last("createSession").resolve(session("5"));
+    await fifth;
+    fourthCall.resolve(session("4"));
+    await fourth;
+    expect(client.sessionsState().sessions).toEqual([session("2"), session("3"), session("4"), session("5")]);
   });
 
   it("shows a create or delete that answered while a listing sent before it was under way", async () => {
@@ -531,6 +540,22 @@ describe("the session list", () => {
       loading: false,
       error: undefined,
     });
+
+    const behind = client.listSessions();
+    const ahead = client.listSessions();
+    listings(transport)[5]!.resolve([session("3"), session("4"), session("5")]);
+    await ahead;
+    listings(transport)[4]!.resolve([session("3")]);
+    await behind;
+    expect(client.sessionsState().sessions).toEqual([session("3"), session("4"), session("5")]);
+
+    const failing = client.listSessions();
+    const answering = client.listSessions();
+    listings(transport)[7]!.resolve([session("3")]);
+    await answering;
+    listings(transport)[6]!.reject(new MotokoError("connection_closed", "Closed"));
+    await expect(failing).rejects.toMatchObject({ code: "connection_closed" });
+    expect(client.sessionsState()).toEqual({ sessions: [session("3")], loading: false, error: undefined });
   });
 
   it("keeps the sessions it knew when a listing fails, with its error until one answers", async () => {
