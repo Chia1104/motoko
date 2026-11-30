@@ -411,6 +411,33 @@ describe("httpTransport against the app's own routes", () => {
       "GET /api/chats/999/stream",
     ]);
   });
+
+  it("rejects a call with what its path throws, and refuses a path without a leading /, sending neither", async () => {
+    const sent: string[] = [];
+    const fetch: HttpTransportOptions["fetch"] = async (input) => {
+      sent.push(input);
+      return Response.json({ result: [] });
+    };
+    const thrown = new TypeError("A listing has no session id to put in its path");
+    const client = clientOf(
+      httpTransport({
+        baseUrl: "/api",
+        fetch,
+        paths: {
+          call: ({ method }) => {
+            if (method === "listSessions") throw thrown;
+            return `calls/${method}`;
+          },
+          events: (sessionId) => `chats/${sessionId}/stream`,
+        },
+      }),
+    );
+
+    await expect(client.listSessions()).rejects.toBe(thrown);
+    await expect(client.createSession()).rejects.toThrow(TypeError);
+    expect(() => client.follow("7", () => undefined)).toThrow(TypeError);
+    expect(sent).toEqual([]);
+  });
 });
 
 describe("httpTransport's event stream", () => {
