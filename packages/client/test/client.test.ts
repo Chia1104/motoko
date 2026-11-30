@@ -620,6 +620,18 @@ describe("the session list", () => {
     transport.last("renameSession").resolve(session("1"));
     await reset;
     expect(client.sessionsState().sessions?.[0]).toEqual(session("1"));
+
+    const listedFifth = client.createSession();
+    transport.last("createSession").resolve(session("5"));
+    await listedFifth;
+    const first = client.submit("5", { text: "First", requestId: "r-5a" });
+    const firstCall = transport.last("submit");
+    const second = client.submit("5", { text: "Second", requestId: "r-5b" });
+    transport.last("submit").resolve({ submissionId: "s-5b", title: "First" });
+    await second;
+    firstCall.resolve({ submissionId: "s-5a", title: "First" });
+    await first;
+    expect(client.sessionsState().sessions?.at(-1)?.title).toBe("First");
   });
 
   it("starts a session with its first message under one request ID, and lists it once it is made", async () => {
