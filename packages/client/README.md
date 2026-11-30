@@ -12,7 +12,9 @@ and the same app code, runs over either transport:
   [`@chia1104/motoko-node`](../node)'s `motokoHandler`.
 
 It imports nothing but `@chia1104/motoko-wire` (and React, for `/react`): no server, Agents SDK, pi
-or Node code. React `^19` is an optional peer, for the hook alone.
+or Node code. React `^19` is an optional peer, for the hook alone. It re-exports the view's types and
+the helpers a UI reads it with (wire's [view](../wire#the-view)), so a browser app imports from the
+client alone.
 
 ```bash
 pnpm add @chia1104/motoko-client
@@ -129,6 +131,7 @@ interface MotokoSessionState {
   error?: MotokoError;                              // why it ended
 }
 class MotokoError extends Error { code: MotokoErrorCode | "connection_closed" }
+isBusy(view) · canContinue(view) · delegateOf(item)  // wire's, with the view's types: AgentSessionView, SessionViewItem, ...
 
 // @chia1104/motoko-client/react
 useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & {

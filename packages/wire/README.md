@@ -154,7 +154,19 @@ waiting for a run, absent while none waits, and `compaction`, `{ status: "runnin
 compaction goes on or `{ status: "failed", error }` after one failed, absent otherwise, and
 `wrappingUp`, `true` from `wrapup:start` to `wrapup:end`, absent otherwise; `run:start` and
 `run:end` leave it as it is. A user message that steered its run has `steer: true`.
-Every event that names an item upserts it.
+Every event that names an item upserts it. An item stays where it was placed: a later event changes
+the newest items or appends, and only `stream:reset` clears the list, so an item's index is a stable
+key for the items that have no id of their own, such as notices.
+
+Two questions every UI asks of a view:
+
+- `isBusy(view)`: a run is going, waits for a decision, or wraps up (`wrappingUp`, while `status` is
+  already `idle`). An input submitted now waits, and `submit` with `whenBusy: "reject"` and
+  `continue` are refused. A compaction going on does not count.
+- `canContinue(view)`: the session is not busy and its newest item, past compaction notes, is a
+  notice, so `continue` would carry that run on. A notice with `code: "nothing_to_answer"` does not
+  count, since carrying on would end the same way. A run the user stopped (`reason: "aborted"`) does,
+  and whether to offer it then is the UI's choice.
 
 A tool call's `args` are those the model wrote (`tool:start`) until its `approval:request`, whose `args`
 replace them: the arguments the call runs with, which an app's hook may have rewritten before the gate.
