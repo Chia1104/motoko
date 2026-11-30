@@ -5,7 +5,8 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import * as z from "zod";
 
 import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
-import { motokoHandler, nodeListener, sqliteStore } from "@chia1104/motoko-node";
+import { nodeListener, sqliteStore } from "@chia1104/motoko-node";
+import { motokoHandler } from "@chia1104/motoko-node/http";
 
 const clock = defineTool({
   name: "clock",

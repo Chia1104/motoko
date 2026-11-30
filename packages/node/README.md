@@ -8,6 +8,16 @@ and opening an instance resumes whatever the previous process left unfinished: r
 calls run again, others are reported to the model as interrupted, and calls parked for approval stay
 decidable.
 
+| Entry                        | What                                                               | Runs on           |
+| ---------------------------- | ------------------------------------------------------------------ | ----------------- |
+| `@chia1104/motoko-node/http` | `motokoHandler`: calls and session events as a Fetch handler       | any Fetch runtime |
+| `@chia1104/motoko-node`      | `sqliteStore`, `nodeListener` for Node's `http`, and `nodeCluster` | Node ≥ 22.19      |
+
+The handler uses nothing of Node, so a server on another store, such as
+`@chia1104/motoko-store-postgres`, takes it alone, in Node, Bun or Deno, behind the app's own
+framework. The root loads `node:sqlite` only once a SQLite file opens, so a server that takes
+`nodeListener` or `nodeCluster` from it never loads SQLite.
+
 ## Usage
 
 ```ts
@@ -18,7 +28,8 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import * as z from "zod";
 
 import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
-import { motokoHandler, nodeListener, sqliteStore } from "@chia1104/motoko-node";
+import { nodeListener, sqliteStore } from "@chia1104/motoko-node";
+import { motokoHandler } from "@chia1104/motoko-node/http";
 
 const clock = defineTool({
   name: "clock",
@@ -87,20 +98,23 @@ process.on("SIGTERM", () => {
 ## API
 
 ```ts
+// @chia1104/motoko-node/http
 motokoHandler<T, C = void>(runtime, { resolve, authorize?, sessionOptions?, onError?, basePath?, heartbeatMs?, maxBodyBytes?, cluster? }): MotokoHandler<C>
 type MotokoHandler<C = void> = (request: Request, context: C) => Promise<Response>  // context: the app's, for resolve
-nodeListener(handler, { onError? }?): (req: IncomingMessage, res: ServerResponse) => void
+type MotokoCluster = (error: LeaseHeldError, request: Request, path: string, body: string | undefined) => Promise<Response | undefined>
+interface MotokoTarget { agent: AgentDefinition | string; name: string } // what resolve answers, with the app's own fields
+type HttpCall = Call | FollowCall                                         // what authorize decides on
+interface FollowCall { method: "follow"; params: { sessionId: string; from?: Cursor } }
 
-interface ClusterOptions {                                // experimental: see "Forwarding"
+// @chia1104/motoko-node
+nodeListener(handler, { onError? }?): (req: IncomingMessage, res: ServerResponse) => void
+nodeCluster(options: ClusterOptions): MotokoCluster       // experimental: see "Forwarding"
+interface ClusterOptions {
   self: string;                                           // this node's internal base URL, and its lease holder
   peers: readonly string[] | ((holder: string) => boolean); // the holders it may forward to
   connectTimeoutMs?: number;                              // default 2 000
 }
 FORWARDED_BY = "motoko-forwarded-by"                      // the header a forward sets
-
-interface MotokoTarget { agent: AgentDefinition | string; name: string } // what resolve answers, with the app's own fields
-type HttpCall = Call | FollowCall                                         // what authorize decides on
-interface FollowCall { method: "follow"; params: { sessionId: string; from?: Cursor } }
 
 sqliteStore({ directory } | { path }, lease?): AgentStore // sqliteStorage with unfinished and erase
 sqliteStorage({ directory } | { path }): StorageFactory
@@ -125,10 +139,12 @@ table `prefix`). Any other pi-durable storage is a `StorageFactory` as it is: fo
 
 ## Calls and session events over HTTP
 
-`motokoHandler(runtime, options)` serves the [call protocol](../wire#the-call-protocol) as a Fetch
-handler, `(request: Request) => Promise<Response>`. It mounts in any framework that speaks `Request`
-and `Response`, such as Hono or a Next.js route handler, and in Node's `http` through `nodeListener`.
-Its two routes are under `basePath`:
+`motokoHandler(runtime, options)`, of `@chia1104/motoko-node/http`, serves the
+[call protocol](../wire#the-call-protocol) as a Fetch handler,
+`(request: Request, context) => Promise<Response>`. It uses nothing of Node, so it mounts in any
+runtime and framework that speaks `Request` and `Response`, such as Hono on Node, Bun or Deno, or a
+Next.js route handler, and in Node's `http` through `nodeListener`. Its two routes are under
+`basePath`:
 
 | Route                                       | Request                                                 | Answer                                 |
 | ------------------------------------------- | ------------------------------------------------------- | -------------------------------------- |
@@ -281,8 +297,15 @@ const peers = process.env.MOTOKO_PEERS!.split(",");
 
 const store = createPostgresStore(pool, { holder: self, ttlMs: 5_000 }); // or createMysqlStore(pool, { ... })
 const runtime = createAgentRuntime({ agents, host: processHost(store), models, ports });
-const handler = motokoHandler(runtime, { basePath: "/motoko", resolve, authorize, cluster: { self, peers } });
+const cluster = nodeCluster({ self, peers });
+const handler = motokoHandler(runtime, { basePath: "/motoko", resolve, authorize, cluster });
 ```
+
+The handler makes no connection itself: it hands each request whose instance a peer holds to its
+`cluster`, a `MotokoCluster`, which answers the home's response, or `undefined` for 503
+`lease_held`. `nodeCluster(options)` is that function on Node's `http` and `https`, and it validates
+its options, throwing a `TypeError` for a `self` that is not an http(s) URL or a `connectTimeoutMs`
+that is not positive:
 
 - `self` is the base URL of this node's routes, `basePath` included, at an address its peers can
   reach. The store's `holder` must be the same string. `createPostgresStore` and `createMysqlStore`

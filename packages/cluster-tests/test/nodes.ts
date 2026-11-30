@@ -18,8 +18,10 @@ import {
   scopeKey,
 } from "@chia1104/motoko-core";
 import type { AgentRuntime, DeferredContext, DeliverReply, StorageScope, ToolContext } from "@chia1104/motoko-core";
-import { motokoHandler, nodeListener } from "@chia1104/motoko-node";
-import type { ClusterOptions, MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node";
+import { nodeCluster, nodeListener } from "@chia1104/motoko-node";
+import type { ClusterOptions } from "@chia1104/motoko-node";
+import { motokoHandler } from "@chia1104/motoko-node/http";
+import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node/http";
 import { createPostgresStore, migrate } from "@chia1104/motoko-store-postgres";
 import type { PostgresStore, PostgresStoreOptions } from "@chia1104/motoko-store-postgres";
 import {
@@ -290,11 +292,11 @@ export function cluster(database: Database) {
       resolve: options.resolve ?? resolveUser,
       ...(options.authorize !== undefined && { authorize: options.authorize }),
       onError: (error) => reported.push(error),
-      cluster: {
+      cluster: nodeCluster({
         self: url,
         peers: options.peers ?? ((holder) => nodes.some((node) => node.url === holder)),
         ...(options.connectTimeoutMs !== undefined && { connectTimeoutMs: options.connectTimeoutMs }),
-      },
+      }),
     });
 
     let closing: Promise<void> | undefined;

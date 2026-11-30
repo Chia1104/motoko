@@ -13,9 +13,6 @@ import { LeaseHeldError } from "@chia1104/motoko-core/store";
 import { callSchemas, cursorSchema, decodeCursor, sessionIdSchema } from "@chia1104/motoko-wire";
 import type { Call, CallError, CallErrorCode, CallMethod, Cursor } from "@chia1104/motoko-wire";
 
-import { forwarder } from "./forward.ts";
-import type { ClusterOptions } from "./forward.ts";
-
 /** The instance a request is for, as `resolve` answers it. Any other field the app puts on it reaches `authorize`. */
 export interface MotokoTarget {
   readonly agent: AgentDefinition | string;
@@ -30,6 +27,20 @@ export interface FollowCall {
 
 /** What a request asks of its instance, as `authorize` decides on it. It is one of the protocol's calls or a follow. */
 export type HttpCall = Call | FollowCall;
+
+/**
+ * Experimental. This node's place in a cluster of nodes on one shared-database store, such as `nodeCluster` of
+ * `@chia1104/motoko-node` makes. When a peer holds the lease, the instance's open fails with `error`, and this sends the
+ * request to that peer, the instance's home. `path` is the request's path below the base, with its query, and `body` is
+ * the call's body as the handler read it. It resolves the home's answer, or `undefined` when the request is not
+ * forwarded or the home cannot be reached. The handler then answers 503 `lease_held`.
+ */
+export type MotokoCluster = (
+  error: LeaseHeldError,
+  request: Request,
+  path: string,
+  body: string | undefined,
+) => Promise<Response | undefined>;
 
 /**
  * Motoko's routes as a Fetch handler. `context` is what the app's own middleware already knows of the request, such as
@@ -61,10 +72,11 @@ export interface MotokoHandlerOptions<T extends MotokoTarget, C = void> {
   /** The most bytes of a call's body the handler reads. A longer body is answered 413. Default: 1 MiB. */
   readonly maxBodyBytes?: number;
   /**
-   * Experimental. This node's place in a cluster of nodes on one shared-database store. When a peer holds the lease
-   * of a request's instance, this node forwards the request to that peer, the instance's home.
+   * Experimental. This node's place in a cluster of nodes on one shared-database store, such as
+   * `nodeCluster({ self, peers })`. When a peer holds the lease of a request's instance, this node forwards the request
+   * to that peer, the instance's home.
    */
-  readonly cluster?: ClusterOptions;
+  readonly cluster?: MotokoCluster;
 }
 
 const STATUS = {
@@ -104,7 +116,7 @@ const HEARTBEAT = ": heartbeat\n\n";
 
 /**
  * Motoko's routes under `basePath` as a Fetch handler, for any framework that uses `Request` and `Response`, or for
- * Node's `http` through `nodeListener`:
+ * Node's `http` through `nodeListener` of `@chia1104/motoko-node`:
  *
  * - `POST {basePath}/call`, a JSON `{ method, params }` of `callSchemas`, answered `{ result }` or `{ error }`;
  * - `GET {basePath}/sessions/:sessionId/events`, answered with the session's wire events as server-sent events, after
@@ -118,7 +130,7 @@ export function motokoHandler<T extends MotokoTarget, C = void>(
   if (basePath !== "" && !basePath.startsWith("/")) throw new TypeError("`basePath` starts with a `/`");
   const heartbeatMs = options.heartbeatMs ?? 15_000;
   const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;
-  const forward = options.cluster === undefined ? undefined : forwarder(options.cluster);
+  const forward = options.cluster;
 
   const errorOf = (error: unknown): CallError => {
     const known = callErrorOf(error);

@@ -2,7 +2,7 @@ import { request as httpRequest } from "node:http";
 import type { IncomingMessage, OutgoingHttpHeaders } from "node:http";
 import { request as httpsRequest } from "node:https";
 
-import type { LeaseHeldError } from "@chia1104/motoko-core/store";
+import type { MotokoCluster } from "./http.ts";
 
 /**
  * Experimental. The options of one node in a cluster whose nodes share one database store. The home of each instance,
@@ -27,13 +27,6 @@ export interface ClusterOptions {
 /** The header a forward sets to the node that sent it. A request that carries it is never forwarded again. */
 export const FORWARDED_BY = "motoko-forwarded-by";
 
-export type Forward = (
-  error: LeaseHeldError,
-  request: Request,
-  path: string,
-  body: string | undefined,
-) => Promise<Response | undefined>;
-
 const HOP_BY_HOP = new Set([
   "connection",
   "keep-alive",
@@ -54,14 +47,18 @@ const isHttp = (url: URL | null): url is URL => url?.protocol === "http:" || url
 
 type Sent = { readonly reached: true; readonly response: Response } | { readonly reached: false };
 
-export function forwarder(options: ClusterOptions): Forward {
+/**
+ * Experimental. `motokoHandler`'s `cluster` for this node, with `options`, which it validates. It forwards a request
+ * over Node's `http` or `https` to the instance's home when the store's lease names a peer as its holder.
+ */
+export function nodeCluster(options: ClusterOptions): MotokoCluster {
   const { self, peers } = options;
-  if (!isHttp(URL.parse(self))) throw new TypeError("`cluster.self` is an http(s) URL");
+  if (!isHttp(URL.parse(self))) throw new TypeError("`nodeCluster`'s `self` is an http(s) URL");
   const isPeer = typeof peers === "function" ? peers : (holder: string) => peers.includes(holder);
   const isStaleLeaseOfThisNode = (holder: string) => holder === self;
   const connectTimeoutMs = options.connectTimeoutMs ?? 2_000;
   if (!(Number.isFinite(connectTimeoutMs) && connectTimeoutMs > 0)) {
-    throw new TypeError("`cluster.connectTimeoutMs` must be a positive number of milliseconds");
+    throw new TypeError("`nodeCluster`'s `connectTimeoutMs` must be a positive number of milliseconds");
   }
 
   return async (error, request, path, body) => {

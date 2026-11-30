@@ -8,8 +8,8 @@ and the same app code, runs over either transport:
 - `webSocketTransport(socket)`: a WebSocket to a Durable Object that serves Motoko's socket protocol,
   [`@chia1104/motoko-cloudflare`](../cloudflare)'s `MotokoCapability`, over the Agents SDK's
   `AgentClient`, the socket `useAgent` returns, or any WebSocket.
-- `httpTransport({ baseUrl })`: HTTP and server-sent events to a Node server that mounts
-  [`@chia1104/motoko-node`](../node)'s `motokoHandler`.
+- `httpTransport({ baseUrl })`: HTTP and server-sent events to a server that mounts `motokoHandler`
+  of [`@chia1104/motoko-node/http`](../node), on Node, Bun, Deno or any other Fetch runtime.
 
 It imports nothing but `@chia1104/motoko-wire` (and React, for `/react`): no server, Agents SDK, pi
 or Node code. React `^19` is an optional peer, for the hook alone. It re-exports the view's types and

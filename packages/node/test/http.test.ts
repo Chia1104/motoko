@@ -14,8 +14,9 @@ import type { AgentRuntime } from "@chia1104/motoko-core";
 import { encodeCursor, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
-import { motokoHandler, nodeListener, sqliteStorage } from "../src/index.ts";
-import type { HttpCall, MotokoHandlerOptions, MotokoTarget } from "../src/index.ts";
+import { motokoHandler } from "../src/http.ts";
+import type { HttpCall, MotokoHandlerOptions, MotokoTarget } from "../src/http.ts";
+import { nodeCluster, nodeListener, sqliteStorage } from "../src/index.ts";
 
 import { eventually, follow, has } from "./helpers.ts";
 
@@ -268,11 +269,10 @@ describe("calls", () => {
   });
 
   it("refuses a cluster whose self is not an http(s) URL, or whose connect timeout is not positive", () => {
-    const runtime = runtimeOf();
-    expect(() => handlerOf(runtime, { cluster: { self: "worker-7:4242", peers: [] } })).toThrow(TypeError);
-    expect(() =>
-      handlerOf(runtime, { cluster: { self: "http://10.0.0.7:3000/motoko", peers: [], connectTimeoutMs: 0 } }),
-    ).toThrow(TypeError);
+    expect(() => nodeCluster({ self: "worker-7:4242", peers: [] })).toThrow(TypeError);
+    expect(() => nodeCluster({ self: "http://10.0.0.7:3000/motoko", peers: [], connectTimeoutMs: 0 })).toThrow(
+      TypeError,
+    );
   });
 
   it("answers an error that is not the runtime's as internal, with no detail, and reports it", async () => {

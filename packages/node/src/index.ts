@@ -3,7 +3,6 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import type { Storage } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { NodeSqliteStorageOptions } from "@earendil-works/pi-durable/storage/sqlite/node";
 
 import { assertScope, processLeases } from "@chia1104/motoko-core";
@@ -12,10 +11,8 @@ import type { AgentStore, Lease, StorageScope } from "@chia1104/motoko-core";
 import { eraseSqliteConversations } from "./erase.ts";
 
 export { eraseSqliteConversations } from "./erase.ts";
-export { FORWARDED_BY } from "./forward.ts";
+export { FORWARDED_BY, nodeCluster } from "./forward.ts";
 export type { ClusterOptions } from "./forward.ts";
-export { motokoHandler } from "./http.ts";
-export type { FollowCall, HttpCall, MotokoHandler, MotokoHandlerOptions, MotokoTarget } from "./http.ts";
 export { nodeListener } from "./listener.ts";
 export type { FetchHandler, NodeListenerOptions } from "./listener.ts";
 
@@ -165,6 +162,8 @@ export function sqliteStorage(options: SqliteStorageOptions): StorageFactory {
         if (error.code !== "EEXIST") throw error;
       });
     }
+    // Imported here, so an app that takes only the listener or the cluster from this package never loads `node:sqlite`.
+    const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
     return openNodeSqliteStorage(file, options.sqlite);
   };
 }

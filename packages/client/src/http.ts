@@ -23,7 +23,7 @@ const reconnectDelay = (retries: number) =>
   Math.min(LAST_RETRY_MS, FIRST_RETRY_MS * 2 ** retries) * (0.5 + Math.random() / 2);
 
 /**
- * Motoko's call protocol over HTTP, as `@chia1104/motoko-node`'s `motokoHandler` serves it. Each call is a `POST
+ * Motoko's call protocol over HTTP, as `@chia1104/motoko-node/http`'s `motokoHandler` serves it. Each call is a `POST
  * {baseUrl}/call`. Each follow is a `GET {baseUrl}/sessions/:id/events` whose server-sent events are read through
  * `fetch`, so a follow can send `headers` as a call does. A follow whose stream ends reconnects after a backoff, with
  * `Last-Event-ID` set to the client's cursor. So does a follow the server cannot serve now, answered with a 408, a 429

@@ -11,8 +11,9 @@ import * as z from "zod";
 
 import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
 import type { AgentRuntime, AgentSession } from "@chia1104/motoko-core";
-import { motokoHandler, nodeListener, sqliteStorage } from "@chia1104/motoko-node";
-import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node";
+import { nodeListener, sqliteStorage } from "@chia1104/motoko-node";
+import { motokoHandler } from "@chia1104/motoko-node/http";
+import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node/http";
 import { encodeCursor, foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
 
