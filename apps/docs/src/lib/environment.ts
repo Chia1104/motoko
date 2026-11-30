@@ -1,21 +1,33 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+/** Whether a media query matches, following its changes; `onServer` until the page hydrates. */
+export function useMediaQuery(query: string, onServer: boolean): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const list = window.matchMedia(query);
+      list.addEventListener("change", onChange);
 
-function subscribeReducedMotion(onChange: () => void) {
-  const query = window.matchMedia(REDUCED_MOTION_QUERY);
-  query.addEventListener("change", onChange);
-
-  return () => query.removeEventListener("change", onChange);
+      return () => list.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(query).matches,
+    () => onServer,
+  );
 }
 
 /** Whether the reader asked for less motion; loops then hold their last frame. */
 export function useReducedMotion(): boolean {
-  return useSyncExternalStore(
-    subscribeReducedMotion,
-    () => window.matchMedia(REDUCED_MOTION_QUERY).matches,
-    () => false,
-  );
+  return useMediaQuery("(prefers-reduced-motion: reduce)", false);
+}
+
+/**
+ * Whether the glyph fields hold still: under reduced motion, and on a device whose primary input cannot hover (a phone,
+ * a tablet), where a shader costs the most and there is no pointer for its trail to follow. The hobby mode of the
+ * Chia1104 design system holds its stage still there too.
+ */
+export function useReducedEffects(): boolean {
+  const canHover = useMediaQuery("(hover: hover)", true);
+
+  return useReducedMotion() || !canHover;
 }
 
 // The theme switches by a class on the root element, which swaps the custom properties.

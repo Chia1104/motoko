@@ -9,8 +9,6 @@ import { GlyphPortrait } from "./glyph-portrait.tsx";
 
 /** The pictures the field draws from; a size of the portrait's own detail, which the glyphs resolve. */
 const PICTURE_SIZE = 256;
-/** Glyph cell at a 1080p canvas: small, so the portrait keeps its detail in dense glyphs. */
-const CELL_SIZE = 12;
 
 /** The portrait's pictures as blob URLs, or `null` until they are ready. */
 function usePortraitImages(): PortraitImages | null {
@@ -62,7 +60,6 @@ export function PortraitField({ className }: { className?: string }) {
           picture={picture}
           color={glyph}
           lit={iris}
-          cellSize={CELL_SIZE}
           solid
           onStatusChange={setStatus}
           className={`absolute inset-0 transition-opacity duration-500 ease-[steps(4,jump-end)] motion-reduce:transition-none ${

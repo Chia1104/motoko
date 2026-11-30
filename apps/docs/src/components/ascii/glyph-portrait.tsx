@@ -1,34 +1,52 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useThemeColor } from "../../lib/environment.ts";
-import { BLANK_GLYPH, glyphPaletteOf, inkGlyphAtlas } from "../../lib/glyphs.ts";
+import { BLANK_GLYPH, GLYPH_CELL, GLYPH_FONT, glyphPaletteOf, inkGlyphAtlas } from "../../lib/glyphs.ts";
 import { portraitCells } from "../../lib/portrait.ts";
 import type { PortraitCell } from "../../lib/portrait.ts";
 
-export interface GlyphPortraitProps {
-  /** Cells along each side. */
-  columns?: number;
-  className?: string;
+const MAX_PIXEL_RATIO = 2;
+
+/** Cells along the portrait's side for a box this wide, on the grid every ASCII surface shares. */
+function columnsFor(width: number): number {
+  return Math.max(8, Math.round(width / GLYPH_CELL));
 }
 
 /**
- * The portrait in glyphs, still: drawn by its darks on a 2D canvas, so it shows where WebGPU does not. Its red (the
- * eyes) takes the atlas's lit row. The palette is read off a probe styled with the theme's tokens at paint time, so a
- * theme change repaints it.
+ * The portrait in glyphs, still: drawn by its darks on a 2D canvas, on the shared glyph grid and in the pixel face, so
+ * it shows where WebGPU does not. Its red (the eyes) takes the atlas's lit row. The palette is read off a probe styled
+ * with the theme's tokens at paint time, so a theme change repaints it.
  */
-export function GlyphPortrait({ columns = 64, className }: GlyphPortraitProps) {
+export function GlyphPortrait({ className }: { className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const probeRef = useRef<HTMLSpanElement>(null);
+  const [columns, setColumns] = useState(0);
   const [cells, setCells] = useState<PortraitCell[] | null>(null);
   // Read only to repaint when the theme changes.
   const background = useThemeColor("--color-fd-background");
 
   useEffect(() => {
+    const canvas = canvasRef.current;
+
+    if (!canvas) return;
+
+    const observer = new ResizeObserver(() => setColumns(columnsFor(canvas.getBoundingClientRect().width)));
+    observer.observe(canvas);
+
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (columns === 0) return;
+
     let current = true;
 
-    void portraitCells(columns).then((next) => {
-      if (current) setCells(next);
-    });
+    // The atlas is inked in the pixel face, so the cells wait for it as well as for the picture.
+    void Promise.all([portraitCells(columns), document.fonts.load(`16px "${GLYPH_FONT}"`).catch(() => [])]).then(
+      ([next]) => {
+        if (current) setCells(next);
+      },
+    );
 
     return () => {
       current = false;
@@ -40,10 +58,9 @@ export function GlyphPortrait({ columns = 64, className }: GlyphPortraitProps) {
     const probe = probeRef.current;
     const context = canvas?.getContext("2d");
 
-    if (!canvas || !probe || !context || !cells) return;
+    if (!canvas || !probe || !context || !cells || cells.length !== columns * columns) return;
 
-    const box = canvas.getBoundingClientRect();
-    const cell = Math.max(1, Math.round((box.width / columns) * Math.min(window.devicePixelRatio || 1, 2)));
+    const cell = Math.round(GLYPH_CELL * Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
     const atlas = document.createElement("canvas");
 
     inkGlyphAtlas(atlas, cell, glyphPaletteOf(getComputedStyle(probe)));
@@ -70,7 +87,7 @@ export function GlyphPortrait({ columns = 64, className }: GlyphPortraitProps) {
     <div aria-hidden="true" className={className}>
       <span
         ref={probeRef}
-        className="bg-fd-background text-glyph outline-iris pointer-events-none absolute size-0 font-mono"
+        className="bg-fd-background text-glyph outline-iris font-pixel pointer-events-none absolute size-0"
       />
       <canvas ref={canvasRef} className="animate-fade-in block aspect-square w-full motion-reduce:animate-none" />
     </div>

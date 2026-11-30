@@ -27,7 +27,7 @@ export function SiteFooter() {
           </a>
         </nav>
       </div>
-      <GlyphTide className="h-24" />
+      <GlyphTide />
     </footer>
   );
 }

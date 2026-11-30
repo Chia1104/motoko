@@ -5,6 +5,15 @@
  */
 export const GLYPH_RAMP = "80o();:~-.";
 
+/**
+ * Every ASCII surface's glyph cell, in CSS pixels, so the portrait, the stage behind the page and the tide at its foot
+ * stand on one grid, set in the one pixel face (`GLYPH_FONT`).
+ */
+export const GLYPH_CELL = 5;
+
+/** The site's pixel face, which every ASCII surface draws its glyphs in. */
+export const GLYPH_FONT = "Geist Pixel Variable";
+
 /** A cell of paper with no glyph in it. */
 export const BLANK_GLYPH = GLYPH_RAMP.length;
 

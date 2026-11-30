@@ -45,16 +45,21 @@ and each heading ends with the English heading's id (`## 標題 [#english-id]`).
   the iris in their depths. It steps at 8 frames a second on a 2D canvas, only while on screen, and holds one frame
   under reduced motion.
 - ASCII surfaces draw with one ramp, `80o();:~-.`, and the picture rules in `src/lib/glyphs.ts`, ported from
-  `@chia/shaders`: a picture is drawn by its darks (darkness rank, density = darkness^1.5, blank under 0.06).
+  `@chia/shaders`: a picture is drawn by its darks (darkness rank, density = darkness^1.5, blank under 0.06). They
+  share one grid, `GLYPH_CELL` CSS pixels a cell, and one face, Geist Pixel (`GLYPH_FONT`): a shader field turns the
+  cell into the library's `cellSize` from its box's height, and the 2D surfaces ink their atlases in the face.
 - The site's icon is an ASCII sphere lit from the upper left (`src/lib/sphere.ts`): the hair's blue on its lit side and
   the iris on its shadow, the dense half of the ramp. The header draws it inline (`SphereIcon`) and `/icon.svg`, the
   favicon, is prerendered from the same glyphs; the favicon carries the two tokens itself, held to the stylesheet's by
   a test.
-- The home page has two glyph fields from `AsciiField` (`createShader` from `shaders/js`), loaded once the page is
-  idle; each redraws only while the reader is active and holds still under reduced motion. `GlyphStage`, as the hobby
+- The home page has two glyph fields from `AsciiField` (`createShader` from `shaders/js`). `GlyphStage`, as the hobby
   mode's stage, is fixed behind the whole page in the stage's lighter glyph tone, and the sheet and the footer stand on
   paper over it, so it shows down both sides and above; the pointer's trail is lit in the iris. `PortraitField` draws
   the portrait in solid glyphs (an alpha mask, the darkest cells blank) on a dense grid, with only its eyes in the iris;
   where WebGPU is missing the still `GlyphPortrait`, drawn on a 2D canvas, stays in its place.
-- The fields' glyphs are set in Geist Pixel. `Ascii` fetches its default face from Google Fonts, so every field names
-  the self-hosted one.
+- A shader redraws the whole canvas every frame, so the fields run only when they show something new. They load once
+  the page is idle, share one GPU device asked of the low-power adapter, run only while the reader is active and while
+  they are on screen, and hold still under reduced motion and on a device that cannot hover. A picture's field stops
+  drawing the noise under it once the picture covers it. The stage mounts only from 72rem, where its sides show past
+  the 64rem column. The tide steps on a timer at its own 8 frames a second.
+- `Ascii` fetches its default face from Google Fonts, so every field names the self-hosted one.

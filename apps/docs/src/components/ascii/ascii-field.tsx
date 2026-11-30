@@ -1,6 +1,6 @@
 import { Suspense, lazy, useState } from "react";
 
-import { useIdle, useReducedMotion } from "../../lib/environment.ts";
+import { useIdle, useReducedEffects } from "../../lib/environment.ts";
 import type { PortraitImages } from "../../lib/portrait.ts";
 
 /** A static import would put the whole shader runtime in the first scripts of the page. */
@@ -21,8 +21,6 @@ export interface AsciiFieldProps {
   color: string;
   /** `#rrggbb` the glyphs under the pointer, and the picture's own red, are lit in. */
   lit: string;
-  /** Glyph cell in pixels at a 1080p canvas. */
-  cellSize?: number;
   /** Inks every glyph in full and leaves the darkest cells blank, for a picture; otherwise each is as bright as its cell. */
   solid?: boolean;
   /** Most canvas pixels drawn per CSS pixel. */
@@ -35,21 +33,20 @@ export interface AsciiFieldProps {
 /**
  * A field of glyphs, as the hobby mode's stage: noise that drifts, `picture` drawn through the same characters with its
  * own red in the lit colour, and the pointer's trail lit among them. It redraws only while the reader is active, renders
- * nothing until the page is idle, and nothing at all where WebGPU is missing. Under reduced motion it holds still: no
- * drift, no trail, no fades.
+ * nothing until the page is idle, and nothing at all where WebGPU is missing. Under reduced motion, and on a device
+ * that cannot hover, it holds still: no drift, no trail, no fades.
  */
 export function AsciiField({
   picture = null,
   color,
   lit,
-  cellSize = 10,
   solid = false,
   maxDensity = 1.5,
   onStatusChange,
   className,
 }: AsciiFieldProps) {
   const idle = useIdle();
-  const reduceMotion = useReducedMotion();
+  const reduceEffects = useReducedEffects();
   const [status, setStatus] = useState<AsciiFieldStatus>(AsciiFieldStatus.Pending);
   const report = (next: AsciiFieldStatus) => {
     setStatus(next);
@@ -64,10 +61,9 @@ export function AsciiField({
             picture={picture}
             color={color}
             lit={lit}
-            cellSize={cellSize}
             solid={solid}
             maxDensity={maxDensity}
-            animating={!reduceMotion}
+            animating={!reduceEffects}
             onReady={() => report(AsciiFieldStatus.Ready)}
             onUnavailable={() => report(AsciiFieldStatus.Unavailable)}
           />

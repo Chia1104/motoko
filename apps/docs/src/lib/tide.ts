@@ -1,40 +1,52 @@
-import { BLANK_GLYPH, GLYPH_RAMP, glyphOfDensity, unit } from "./glyphs.ts";
+import { BLANK_GLYPH, GLYPH_CELL, GLYPH_RAMP, glyphOfDensity, unit } from "./glyphs.ts";
+
+/** A glyph cell's side, in CSS pixels: the grid every ASCII surface shares. */
+export const TIDE_CELL = GLYPH_CELL;
+
+/** The tide's height, in CSS pixels. */
+const TIDE_HEIGHT = 100;
 
 /** Rows of glyphs the tide stands in. */
-export const TIDE_ROWS = 8;
-
-/** A glyph cell's side, in CSS pixels. */
-export const TIDE_CELL = 12;
+export const TIDE_ROWS = Math.round(TIDE_HEIGHT / TIDE_CELL);
 
 /** Frames a second: the tide steps from one frame to the next, as a pixel screen would, rather than gliding. */
 export const TIDE_FPS = 8;
 
-/** The water's surface at a column and a tick, in rows from the top: three swells of different lengths and speeds. */
+/**
+ * The water's surface at a column and a tick, in CSS pixels from the top: three swells of different lengths and speeds,
+ * measured in pixels so the cell can change without changing the sea.
+ */
 function surfaceAt(column: number, tick: number): number {
+  const x = column * TIDE_CELL;
   const seconds = tick / TIDE_FPS;
 
   return (
-    TIDE_ROWS * 0.4 +
-    1.1 * Math.sin(column * 0.23 + seconds * 0.9) +
-    0.8 * Math.sin(column * 0.09 - seconds * 0.55) +
-    0.4 * Math.sin(column * 0.57 + seconds * 1.7)
+    TIDE_HEIGHT * 0.4 +
+    13 * Math.sin(x * 0.019 + seconds * 0.9) +
+    10 * Math.sin(x * 0.0075 - seconds * 0.55) +
+    5 * Math.sin(x * 0.0475 + seconds * 1.7)
   );
 }
 
 /**
- * The glyph in a cell of the tide at a tick, or `BLANK_GLYPH` in the air above it. Below the surface the ink deepens
- * with depth to the ramp's densest glyphs, its dense half the shadow; just above it, now and then, spray takes the
- * lightest glyph. Every scatter is a stable hash of the cell and the tick, so a frame drawn twice is the same.
+ * The glyphs down one column of the tide at a tick, top to bottom, `BLANK_GLYPH` in the air above it. Below the surface
+ * the ink deepens with depth to the ramp's densest glyphs, its dense half the shadow; just above it, now and then,
+ * spray takes the lightest glyph. Every scatter is a stable hash of the cell and the tick, so a frame drawn twice is
+ * the same.
  */
-export function tideGlyph(column: number, row: number, tick: number): number {
+export function tideColumn(column: number, tick: number): number[] {
   const surface = surfaceAt(column, tick);
-  const depth = row + 0.5 - surface;
+  const depthOfWater = Math.max(TIDE_CELL, TIDE_HEIGHT - surface);
 
-  if (depth < 0) return depth > -1 && unit(column, tick) < 0.12 ? GLYPH_RAMP.length - 1 : BLANK_GLYPH;
+  return Array.from({ length: TIDE_ROWS }, (_, row) => {
+    const depth = (row + 0.5) * TIDE_CELL - surface;
 
-  // The texture under the surface shimmers four times slower than the frames.
-  const shimmer = (unit(column * TIDE_ROWS + row, tick >> 2) - 0.5) * 0.14;
-  const density = 0.08 + depth / Math.max(1, TIDE_ROWS - surface) + shimmer;
+    if (depth < 0) return depth > -TIDE_CELL && unit(column, tick) < 0.12 ? GLYPH_RAMP.length - 1 : BLANK_GLYPH;
 
-  return glyphOfDensity(Math.min(1, Math.max(0, density)));
+    // The texture under the surface shimmers four times slower than the frames.
+    const shimmer = (unit(column * TIDE_ROWS + row, tick >> 2) - 0.5) * 0.14;
+    const density = 0.08 + depth / depthOfWater + shimmer;
+
+    return glyphOfDensity(Math.min(1, Math.max(0, density)));
+  });
 }

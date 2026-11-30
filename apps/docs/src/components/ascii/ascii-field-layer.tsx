@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useRef } from "react";
-import { createShader } from "shaders/js";
+import { createShader, createSharedDevice } from "shaders/js";
 import type { PresetConfig, ShaderInstance } from "shaders/js";
 
-import { GLYPH_RAMP } from "../../lib/glyphs.ts";
+import { GLYPH_CELL, GLYPH_FONT, GLYPH_RAMP } from "../../lib/glyphs.ts";
 import type { PortraitImages } from "../../lib/portrait.ts";
 
 export interface AsciiFieldLayerProps {
@@ -12,8 +12,6 @@ export interface AsciiFieldLayerProps {
   color: string;
   /** `#rrggbb` the picture's own red and the glyphs under the pointer are lit in. */
   lit: string;
-  /** Glyph cell in pixels at a 1080p canvas; the library scales it with the canvas. */
-  cellSize: number;
   /**
    * Inks every glyph in full, whatever its cell's brightness, and leaves the darkest cells blank: for a picture, which
    * the field's own shading, each glyph as bright as its cell, would fade.
@@ -29,6 +27,7 @@ export interface AsciiFieldLayerProps {
 const Layer = {
   /** Everything the glyphs are picked from; hidden, because only its glyphs are used. */
   Glyphs: "glyphs",
+  Noise: "noise",
   Image: "image",
   /** The picture's own red, picked into glyphs of its own on the same grid. */
   Red: "red",
@@ -36,15 +35,25 @@ const Layer = {
   /** The pointer's trail, picked into glyphs of its own. */
   Lit: "lit",
   Trail: "trail",
+  /** The three glyph grids, which keep one cell size. */
+  Glyph: "glyph",
+  RedGlyph: "red-glyph",
+  LitGlyph: "lit-glyph",
   Ink: "ink",
   RedInk: "red-ink",
   LitInk: "lit-ink",
 } as const;
 
-/** The site's pixel face, self-hosted; the library would fetch its default face from Google Fonts. */
-const FIELD_FONT = "Geist Pixel Variable";
 /** Below 1, the glyphs lean to the sparse end of the ramp. */
 const GAMMA = 0.8;
+/** The height the library measures a glyph cell against: a cell is `cellSize` pixels of a canvas this tall. */
+const REFERENCE_HEIGHT = 1080;
+
+/**
+ * The library's cell size for a box this tall, so a glyph cell is `GLYPH_CELL` CSS pixels whatever the box: the library
+ * scales its cell with the canvas, and the canvas with the box.
+ */
+const cellSizeFor = (boxHeight: number) => (GLYPH_CELL * REFERENCE_HEIGHT) / Math.max(1, boxHeight);
 
 const IMAGE_FADE_MS = 450;
 /** The field stops redrawing this long after the reader last moved, scrolled or typed. */
@@ -58,13 +67,27 @@ const WAKE_EVENTS = ["pointermove", "scroll", "keydown", "touchstart"] as const;
 
 const easeOutCubic = (progress: number) => 1 - (1 - progress) ** 3;
 
+let gpu: ReturnType<typeof createSharedDevice> | undefined;
+
 /**
- * Glyphs picked from what is under them in the group. The library draws the darkest cells with the last character, so
- * a ramp ending on a space leaves them blank, as the design system's pictures do.
+ * One GPU device for every field on the page, asked of the low-power adapter: the fields are decoration, not worth
+ * waking a machine's discrete GPU for. `null` where WebGPU is missing, and the library then picks for itself.
  */
-const glyphsOf = (cellSize: number, characters: string) => ({
+function sharedGpu() {
+  gpu ??= createSharedDevice({ powerPreference: "low-power" }).catch(() => null);
+
+  return gpu;
+}
+
+/**
+ * Glyphs picked from what is under them in the group, in the site's self-hosted pixel face: the library would fetch its
+ * default face from Google Fonts. It draws the darkest cells with the last character, so a ramp ending on a space
+ * leaves them blank, as the design system's pictures do.
+ */
+const glyphsOf = (id: string, cellSize: number, characters: string) => ({
   type: "Ascii",
-  props: { characters, cellSize, gamma: GAMMA, fontFamily: FIELD_FONT },
+  id,
+  props: { characters, cellSize, gamma: GAMMA, fontFamily: GLYPH_FONT },
 });
 
 const pictureOf = (id: string) => ({
@@ -93,7 +116,7 @@ const presetOf = ({
   cellSize,
   solid,
   animating,
-}: Pick<AsciiFieldLayerProps, "cellSize" | "solid" | "animating">): PresetConfig => ({
+}: Pick<AsciiFieldLayerProps, "solid" | "animating"> & { cellSize: number }): PresetConfig => ({
   components: [
     {
       type: "Group",
@@ -102,10 +125,11 @@ const presetOf = ({
       children: [
         {
           type: "FractalNoise",
+          id: Layer.Noise,
           props: { colorA: "#000000", colorB: "#ffffff", octaves: 3, contrast: 0.6, speed: animating ? 0.12 : 0 },
         },
         pictureOf(Layer.Image),
-        glyphsOf(cellSize, solid ? `${GLYPH_RAMP} ` : GLYPH_RAMP),
+        glyphsOf(Layer.Glyph, cellSize, solid ? `${GLYPH_RAMP} ` : GLYPH_RAMP),
       ],
     },
     inkOf(Layer.Ink, Layer.Glyphs, solid ? "alpha" : "luminance"),
@@ -113,7 +137,7 @@ const presetOf = ({
       type: "Group",
       id: Layer.Red,
       props: { visible: false },
-      children: [pictureOf(Layer.RedImage), glyphsOf(cellSize, GLYPH_RAMP)],
+      children: [pictureOf(Layer.RedImage), glyphsOf(Layer.RedGlyph, cellSize, GLYPH_RAMP)],
     },
     inkOf(Layer.RedInk, Layer.Red, "luminance"),
     {
@@ -126,7 +150,7 @@ const presetOf = ({
           id: Layer.Trail,
           props: { colorA: "#ffffff", colorB: "#9a9a9a", radius: 0.6, length: 0.7, visible: animating },
         },
-        glyphsOf(cellSize, GLYPH_RAMP),
+        glyphsOf(Layer.LitGlyph, cellSize, GLYPH_RAMP),
       ],
     },
     inkOf(Layer.LitInk, Layer.Lit, "luminance"),
@@ -138,7 +162,6 @@ export default function AsciiFieldLayer({
   picture,
   color,
   lit,
-  cellSize,
   solid,
   maxDensity,
   animating,
@@ -150,6 +173,8 @@ export default function AsciiFieldLayer({
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   /** Opacity of the picture's layers, kept across fades so one can start where the last stopped. */
   const opacity = useRef(0);
+  /** Whether any of the field is on screen; off it, the field neither runs nor wakes. */
+  const onScreen = useRef(true);
   const reportReady = useEffectEvent(onReady);
   const reportUnavailable = useEffectEvent(onUnavailable);
 
@@ -157,7 +182,7 @@ export default function AsciiFieldLayer({
   const wake = useEffectEvent(() => {
     const instance = shader.current;
 
-    if (!instance || !animating) return;
+    if (!instance || !animating || !onScreen.current) return;
 
     instance.resume();
     clearTimeout(idleTimer.current);
@@ -181,6 +206,10 @@ export default function AsciiFieldLayer({
     shader.current.resize(box.clientWidth * scale, box.clientHeight * scale);
     element.style.width = "100%";
     element.style.height = "100%";
+
+    const cellSize = cellSizeFor(box.clientHeight);
+
+    for (const glyphs of [Layer.Glyph, Layer.RedGlyph, Layer.LitGlyph]) shader.current.update(glyphs, { cellSize });
   });
 
   const inks = useEffectEvent(() => {
@@ -189,9 +218,11 @@ export default function AsciiFieldLayer({
     shader.current?.update(Layer.LitInk, { color: lit });
   });
 
+  /** The picture at `value` opacity; once it is opaque, the noise under it is hidden and no longer drawn. */
   const show = (instance: ShaderInstance, value: number) => {
     instance.update(Layer.Image, { opacity: value, visible: value > 0 });
     instance.update(Layer.RedImage, { opacity: value, visible: value > 0 });
+    instance.update(Layer.Noise, { visible: value < 1 });
   };
 
   /** Brings a shader that was just built up to the props it missed while it compiled. */
@@ -216,18 +247,27 @@ export default function AsciiFieldLayer({
 
     let disposed = false;
     const observer = new ResizeObserver(() => fit());
+    const sight = new IntersectionObserver(([entry]) => {
+      onScreen.current = entry?.isIntersecting ?? false;
+
+      if (onScreen.current) {
+        wake();
+      } else {
+        clearTimeout(idleTimer.current);
+        shader.current?.pause();
+      }
+    });
 
     // The library draws its glyph atlas once, so the face it draws with is loaded first.
-    void document.fonts
-      .load(`64px "${FIELD_FONT}"`)
-      .catch(() => [])
-      .then(() =>
+    void Promise.all([document.fonts.load(`64px "${GLYPH_FONT}"`).catch(() => []), sharedGpu()])
+      .then(([, device]) =>
         disposed
           ? null
-          : createShader(element, presetOf({ cellSize, solid, animating }), {
-              // Sizing and pausing are done here, at a lower density and on the reader's activity.
+          : createShader(element, presetOf({ cellSize: cellSizeFor(box.clientHeight), solid, animating }), {
+              // Sizing and pausing are done here, at a lower density, on the reader's activity and the field's sight.
               observeElement: false,
               disableTelemetry: true,
+              gpu: device ?? undefined,
               onReady: () => reportReady(),
               onError: () => reportUnavailable(),
             }),
@@ -250,6 +290,7 @@ export default function AsciiFieldLayer({
         shader.current = instance;
         fit();
         observer.observe(box);
+        sight.observe(box);
         restore();
         wake();
       });
@@ -257,12 +298,13 @@ export default function AsciiFieldLayer({
     return () => {
       disposed = true;
       observer.disconnect();
+      sight.disconnect();
       clearTimeout(idleTimer.current);
       shader.current?.destroy();
       shader.current = null;
     };
     // The preset is the shader's structure: a change to any of these is a different shader.
-  }, [cellSize, solid, animating]);
+  }, [solid, animating]);
 
   useEffect(() => {
     for (const event of WAKE_EVENTS) window.addEventListener(event, wake, { passive: true });

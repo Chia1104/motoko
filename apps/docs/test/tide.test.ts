@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { BLANK_GLYPH, GLYPH_RAMP, isShadowGlyph } from "../src/lib/glyphs.ts";
-import { TIDE_ROWS, tideGlyph } from "../src/lib/tide.ts";
+import { TIDE_ROWS, tideColumn } from "../src/lib/tide.ts";
+
+const tideGlyph = (column: number, row: number, tick: number) => tideColumn(column, tick)[row] ?? BLANK_GLYPH;
 
 const COLUMNS = 120;
 const TICKS = [0, 1, 7, 40, 333];

@@ -1,15 +1,23 @@
 import { useEffect, useRef } from "react";
 
 import { useReducedMotion, useThemeColor } from "../../lib/environment.ts";
-import { BLANK_GLYPH, GLYPH_TILES, glyphPaletteOf, inkGlyphAtlas, isShadowGlyph } from "../../lib/glyphs.ts";
-import { TIDE_CELL, TIDE_FPS, TIDE_ROWS, tideGlyph } from "../../lib/tide.ts";
+import {
+  BLANK_GLYPH,
+  GLYPH_FONT,
+  GLYPH_TILES,
+  glyphPaletteOf,
+  inkGlyphAtlas,
+  isShadowGlyph,
+} from "../../lib/glyphs.ts";
+import { TIDE_CELL, TIDE_FPS, TIDE_ROWS, tideColumn } from "../../lib/tide.ts";
 
 const MAX_PIXEL_RATIO = 2;
 /** Forces the next frame to repaint a cell whatever it holds. */
 const STALE = -1;
 
 /**
- * A tide of glyphs along the foot of the page: swells of the hair's blue whose depths darken to the iris. It steps at
+ * A tide of glyphs along the foot of the page, on the grid and in the face of every ASCII surface: swells of the hair's
+ * blue whose depths darken to the iris. It steps at
  * `TIDE_FPS`, only while it is on screen, and holds one still frame under reduced motion. Each frame copies only the
  * cells that changed from a glyph atlas inked in the theme's colours.
  */
@@ -29,12 +37,12 @@ export function GlyphTide({ className }: { className?: string }) {
     if (!canvas || !probe || !box || !context) return;
 
     const atlas = document.createElement("canvas");
+    let disposed = false;
     let columns = 0;
     let cellPixels = 0;
     let drawn = new Int16Array(0);
     let tick = 0;
-    let last = 0;
-    let frame = 0;
+    let timer: ReturnType<typeof setInterval> | undefined;
     let visible = false;
 
     const layout = () => {
@@ -49,10 +57,12 @@ export function GlyphTide({ className }: { className?: string }) {
     };
 
     const paint = () => {
-      for (let row = 0; row < TIDE_ROWS; row++) {
-        for (let column = 0; column < columns; column++) {
+      for (let column = 0; column < columns; column++) {
+        const glyphs = tideColumn(column, tick);
+
+        for (let row = 0; row < TIDE_ROWS; row++) {
           const index = row * columns + column;
-          const glyph = tideGlyph(column, row, tick);
+          const glyph = glyphs[row] ?? BLANK_GLYPH;
           const tile = isShadowGlyph(glyph) ? GLYPH_TILES + glyph : glyph;
 
           if (tile === drawn[index]) continue;
@@ -81,20 +91,19 @@ export function GlyphTide({ className }: { className?: string }) {
       }
     };
 
-    const step = (now: number) => {
-      if (now - last >= 1000 / TIDE_FPS) {
-        last = now;
-        tick++;
-        paint();
-      }
+    const step = () => {
+      // A hidden tab still runs its timers, if slowly; there is no one to draw for.
+      if (document.hidden) return;
 
-      frame = requestAnimationFrame(step);
+      tick++;
+      paint();
     };
 
+    // A timer at the tide's own rate, rather than a frame callback that wakes at the screen's 60 or 120 a second only
+    // to find most of those frames are not yet due.
     const run = () => {
-      cancelAnimationFrame(frame);
-
-      if (visible && !reduceMotion) frame = requestAnimationFrame(step);
+      clearInterval(timer);
+      timer = visible && !reduceMotion ? setInterval(step, 1000 / TIDE_FPS) : undefined;
     };
 
     const resize = new ResizeObserver(() => {
@@ -110,9 +119,20 @@ export function GlyphTide({ className }: { className?: string }) {
     paint();
     resize.observe(box);
     sight.observe(box);
+    // The atlas is inked in the pixel face, which may still be loading; it is inked again once it has.
+    void document.fonts
+      .load(`16px "${GLYPH_FONT}"`)
+      .catch(() => [])
+      .then(() => {
+        if (disposed) return;
+
+        layout();
+        paint();
+      });
 
     return () => {
-      cancelAnimationFrame(frame);
+      disposed = true;
+      clearInterval(timer);
       resize.disconnect();
       sight.disconnect();
     };
@@ -123,7 +143,7 @@ export function GlyphTide({ className }: { className?: string }) {
       {/* Paints nothing; its computed colours are what the glyphs are drawn with. */}
       <span
         ref={probeRef}
-        className="bg-fd-background text-glyph outline-iris pointer-events-none absolute size-0 font-mono"
+        className="bg-fd-background text-glyph outline-iris font-pixel pointer-events-none absolute size-0"
       />
       <canvas ref={canvasRef} className="block" />
     </div>
