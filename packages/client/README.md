@@ -261,8 +261,8 @@ interface FollowListener {
 
 `call` resolves with the result as the server answered it, which the client parses, or rejects with a
 `MotokoError`, or with what the app's own code it runs throws before sending, such as `httpTransport`'s
-`paths`; once `signal` aborts (the client closed), it rejects with `connection_closed` and is not sent
-if it was not yet. `follow` asks `from()` for the client's cursor each time it connects, so a
+`headers` and `paths`; once `signal` aborts (the client closed), it rejects with `connection_closed`
+and is not sent if it was not yet. `follow` asks `from()` for the client's cursor each time it connects, so a
 reconnect resumes after the last event the client folded, not the last one the transport saw. `follow`
 may throw only before it has told the listener anything: the client's `follow` then throws that error,
 and the session's next follower starts it afresh. Once it has told the listener something, a follow it
@@ -292,7 +292,8 @@ own refusal in `resolve`, a proxy's error page) rejects with `forbidden` for a 4
 
 A follow is a `GET {baseUrl}/sessions/:sessionId/events`, its server-sent events read through
 `fetch`'s streaming body rather than `EventSource`, so it sends `headers` (an `Authorization` header,
-say) as a call does. The transport reads the stream as the SSE spec does: lines that end in CRLF, LF
+say) as a call does. A `headers` function is the app's code: what it throws rejects a call as it is,
+before anything is sent, and a follow tries again after the backoff below. The transport reads the stream as the SSE spec does: lines that end in CRLF, LF
 or CR, comments, `data` over several lines, and an `ended` event that ends the follow. It leaves `id`
 and `retry` alone: the cursor is in each event's data, and the client keeps its own.
 
@@ -336,7 +337,8 @@ with listings that answer around the client's own creates and deletes, and `clos
 renders each hook once with `react-dom/server`. `test/http.test.ts` runs `httpTransport` against a real
 `motokoHandler` on Node's `http`, on a runtime with pi-ai's faux provider, offline: a run's events in
 order, a stream the server cuts mid-run resumed from the client's cursor with exactly the events a
-reader that stayed connected got, the headers reaching `resolve`, refusals ending the follow
+reader that stayed connected got, the headers reaching `resolve` and a throw of their function
+rejecting the call unsent, refusals ending the follow
 untried again, and the app's own routes, served with `sessionEventStream`, reached through `paths`, a
 path function's throw and a path without a leading `/` sending nothing. Its
 last tests feed the SSE reader a stream one byte at a time.

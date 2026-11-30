@@ -9,7 +9,10 @@ export interface HttpTransportOptions {
   readonly baseUrl: string;
   /** Defaults to the global `fetch`. */
   readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
-  /** Sent with every request, such as `Authorization`; a function is asked again for each, so a token can change. */
+  /**
+   * Sent with every request, such as `Authorization`; a function is asked again for each, so a token can change. What
+   * it throws rejects a call before anything is sent, and a follow tries again after a backoff.
+   */
   readonly headers?: HttpHeaders | (() => HttpHeaders | Promise<HttpHeaders>);
   /**
    * Where each request goes below `baseUrl`, for routes of the app's own. `call` gives each call's path from the call,
@@ -54,14 +57,12 @@ export function httpTransport(options: HttpTransportOptions): MotokoTransport {
   };
 
   async function call<M extends CallMethod>(method: M, params: CallParams<M>, signal: AbortSignal) {
-    // Before the `try`, so a throw of the app's `paths.call` rejects the call as it is, not as `connection_closed`:
-    // nothing was sent.
     // SAFETY: `params` are `method`'s, and TypeScript cannot pair them across a generic `M`.
     const path = pathOf("call", options.paths?.call?.({ method, params } as SentCall) ?? "/call");
+    const headers = await headersOf({ "content-type": "application/json" });
     let response: Response;
     let text: string;
     try {
-      const headers = await headersOf({ "content-type": "application/json" });
       response = await send(`${base}${path}`, {
         method: "POST",
         headers,
