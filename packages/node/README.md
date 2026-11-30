@@ -85,7 +85,8 @@ process.on("SIGTERM", () => {
 ## API
 
 ```ts
-motokoHandler(runtime, { resolve, authorize?, sessionOptions?, onError?, basePath?, heartbeatMs?, maxBodyBytes?, cluster? }): (request: Request) => Promise<Response>
+motokoHandler<T, C = void>(runtime, { resolve, authorize?, sessionOptions?, onError?, basePath?, heartbeatMs?, maxBodyBytes?, cluster? }): MotokoHandler<C>
+type MotokoHandler<C = void> = (request: Request, context: C) => Promise<Response>  // context: the app's, for resolve
 nodeListener(handler, { onError? }?): (req: IncomingMessage, res: ServerResponse) => void
 
 interface ClusterOptions {                                // experimental: see "Forwarding"
@@ -226,16 +227,33 @@ once idle (`closeIdleAfterMs`).
 
 Two of the app's functions decide, as on the Cloudflare socket:
 
-- `resolve(request)` authenticates. It answers the instance the request is for, `{ agent, name }`,
+- `resolve(request, context)` authenticates. It answers the instance the request is for, `{ agent, name }`,
   or a `Response` to refuse, such as a 401, which is sent as it is before anything runs. Its answer
   may carry more of the app's fields, such as the signed-in user, and `authorize` and `sessionOptions`
-  get all of it as `target`.
+  get all of it as `target`. `context` is whatever the app called the handler with.
 - `authorize(request, call, target)` decides each request that `resolve` let through: every call,
   and every follow. `call` is an `HttpCall`, one of wire's `Call`s or a follow,
   `{ method: "follow", params: { sessionId, from? } }`, which `method` tells apart. Any answer but
   `true` is 403 `forbidden`, and nothing runs. Without `authorize`, the handler allows every call.
   To make a caller read-only, refuse each call whose `callSchemas[call.method].writes` is true. A
   follow writes nothing.
+
+An app whose own middleware already signed the caller in hands that to the handler as its second
+argument, so `resolve` reads it instead of the request again. The handler's type follows `resolve`'s:
+
+```ts
+const handler = motokoHandler(runtime, {
+  basePath: "/motoko",
+  resolve: (_request, { user }: { readonly user: User }) => ({ agent: assistant, name: user.id, user }),
+});
+
+// Hono, behind the app's sign-in middleware:
+app.all("/motoko/*", requireUser, (c) => handler(c.req.raw, { user: c.get("user") }));
+```
+
+Without a second argument, `context` is `undefined` and the handler takes the request alone, as
+`nodeListener` calls it. A forwarded request reaches the home as a request: the home's route builds
+its own context from it, as for any other request, and its `resolve` runs again.
 
 What a session runs with is the server's to choose as well: a `createSession` call carries only its
 request ID. `sessionOptions(target)` answers the options of each session `createSession` makes, as

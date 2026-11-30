@@ -31,14 +31,20 @@ export interface FollowCall {
 /** What a request asks of its instance, as `authorize` decides on it. It is one of the protocol's calls or a follow. */
 export type HttpCall = Call | FollowCall;
 
-export interface MotokoHandlerOptions<T extends MotokoTarget> {
+/**
+ * Motoko's routes as a Fetch handler. `context` is what the app's own middleware already knows of the request, such as
+ * the signed-in user, handed to `resolve` as it is.
+ */
+export type MotokoHandler<C = void> = (request: Request, context: C) => Promise<Response>;
+
+export interface MotokoHandlerOptions<T extends MotokoTarget, C = void> {
   /** The path the routes are under, such as `/motoko`. Default: the root. */
   readonly basePath?: string;
   /**
-   * The instance `request` is for. The app authenticates here. A `Response` it returns, such as a 401, is sent as is,
-   * and nothing runs.
+   * The instance `request` is for, from the request and the `context` the app called the handler with. The app
+   * authenticates here. A `Response` it returns, such as a 401, is sent as is, and nothing runs.
    */
-  readonly resolve: (request: Request) => T | Response | Promise<T | Response>;
+  readonly resolve: (request: Request, context: C) => T | Response | Promise<T | Response>;
   /** Decides whether `request` may make `call`. A call it refuses is answered `forbidden` and runs nothing. */
   readonly authorize?: (request: Request, call: HttpCall, target: T) => boolean | Promise<boolean>;
   /**
@@ -104,10 +110,10 @@ const HEARTBEAT = ": heartbeat\n\n";
  * - `GET {basePath}/sessions/:sessionId/events`, answered with the session's wire events as server-sent events, after
  *   the cursor in `Last-Event-ID` or, without one, the `from` query parameter.
  */
-export function motokoHandler<T extends MotokoTarget>(
+export function motokoHandler<T extends MotokoTarget, C = void>(
   runtime: AgentRuntime,
-  options: MotokoHandlerOptions<T>,
-): (request: Request) => Promise<Response> {
+  options: MotokoHandlerOptions<T, C>,
+): MotokoHandler<C> {
   const basePath = options.basePath?.replace(/\/+$/, "") ?? "";
   if (basePath !== "" && !basePath.startsWith("/")) throw new TypeError("`basePath` starts with a `/`");
   const heartbeatMs = options.heartbeatMs ?? 15_000;
@@ -171,7 +177,7 @@ export function motokoHandler<T extends MotokoTarget>(
     });
   }
 
-  return async (request) => {
+  return async (request, context) => {
     try {
       const url = new URL(request.url);
       const route = routeOf(url.pathname, basePath);
@@ -180,7 +186,7 @@ export function motokoHandler<T extends MotokoTarget>(
       if (request.method !== method) {
         return failure({ code: "invalid_request", message: `This route takes ${method}` }, 405, { allow: method });
       }
-      const target = await options.resolve(request);
+      const target = await options.resolve(request, context);
       if (target instanceof Response) return target;
       return route.kind === "call" ? await answer(request, target) : await follow(request, url, target, route.segment);
     } catch (error) {

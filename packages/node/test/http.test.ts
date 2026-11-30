@@ -320,6 +320,26 @@ describe("calls", () => {
 });
 
 describe("what the app decides", () => {
+  const createRequest = () =>
+    new Request("http://app.test/motoko/call", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ method: "createSession", params: {} }),
+    });
+
+  it("hands resolve the context the app called the handler with", async () => {
+    const runtime = runtimeOf();
+    const handler = motokoHandler(runtime, {
+      basePath: "/motoko",
+      resolve: (_request, { user }: { readonly user: string }) => ({ agent, name: user }),
+    });
+
+    const response = await handler(createRequest(), { user: "bob" });
+    const { id } = ((await response.json()) as { result: { id: string } }).result;
+    expect(await runtime.get(agent, "bob").listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await runtime.get(agent, "a").listSessions()).toEqual([]);
+  });
+
   it("runs a session createSession makes with what sessionOptions says for its target", async () => {
     const runtime = runtimeOf();
     const asked: MotokoTarget[] = [];

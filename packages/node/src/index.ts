@@ -15,7 +15,7 @@ export { eraseSqliteConversations } from "./erase.ts";
 export { FORWARDED_BY } from "./forward.ts";
 export type { ClusterOptions } from "./forward.ts";
 export { motokoHandler } from "./http.ts";
-export type { FollowCall, HttpCall, MotokoHandlerOptions, MotokoTarget } from "./http.ts";
+export type { FollowCall, HttpCall, MotokoHandler, MotokoHandlerOptions, MotokoTarget } from "./http.ts";
 export { nodeListener } from "./listener.ts";
 export type { FetchHandler, NodeListenerOptions } from "./listener.ts";
 
