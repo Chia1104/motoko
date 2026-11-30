@@ -1,10 +1,12 @@
 # @chia1104/motoko-node
 
-The Motoko host for a long-lived process: an Electron backend or a Node server (Node 22.19 or
-later, for `node:sqlite`). pi-durable's own timers wake sleeping work, and opening an instance
-resumes whatever the previous process left unfinished: replay-safe tool calls run again, others are
-reported to the model as interrupted, and calls parked for approval stay decidable. A server also
-answers a browser: calls over HTTP, and each session's events as server-sent events.
+Motoko in a long-lived process: an Electron backend or a Node server (Node 22.19 or later, for
+`node:sqlite`). It keeps each instance in a SQLite file of its own, and answers a browser: calls
+over HTTP, and each session's events as server-sent events. `processHost` of
+`@chia1104/motoko-core` makes the SQLite store a host: pi-durable's own timers wake sleeping work,
+and opening an instance resumes whatever the previous process left unfinished: replay-safe tool
+calls run again, others are reported to the model as interrupted, and calls parked for approval stay
+decidable.
 
 ## Usage
 
@@ -15,8 +17,8 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
-import { motokoHandler, nodeHost, nodeListener, sqliteStore } from "@chia1104/motoko-node";
+import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
+import { motokoHandler, nodeListener, sqliteStore } from "@chia1104/motoko-node";
 
 const clock = defineTool({
   name: "clock",
@@ -42,7 +44,7 @@ models.setProvider(openaiProvider()); // reads OPENAI_API_KEY
 const runtime = createAgentRuntime({
   agents: [assistant],
   // One SQLite file per instance: ./data/assistant/<user>.sqlite
-  host: nodeHost(sqliteStore({ directory: "./data" })),
+  host: processHost(sqliteStore({ directory: "./data" })),
   models,
   ports: {},
   closeIdleAfterMs: 5 * 60_000,
@@ -100,34 +102,20 @@ interface MotokoTarget { agent: AgentDefinition | string; name: string } // what
 type HttpCall = Call | FollowCall                                         // what authorize decides on
 interface FollowCall { method: "follow"; params: { sessionId: string; from?: Cursor } }
 
-nodeHost(store: NodeStore): AgentHost                     // wake: { kind: "process" }
 sqliteStore({ directory } | { path }, lease?): AgentStore // sqliteStorage with unfinished and erase
 sqliteStorage({ directory } | { path }): StorageFactory
 sqliteScopes(directory): AsyncIterable<StorageScope>     // every scope with a file under directory
 eraseSqliteConversations(file, conversations, { prefix? })
-processLeases: LeaseProvider                   // the default, shared by every nodeHost of the process
 scopeFile(directory, scope) · scopeFileSegment(value)
-
-type NodeStore<L extends Lease = Lease> = {              // an AgentStore, or a storage alone
-  lease: (scope: StorageScope) => Promise<L>;            // optional when L is Lease, default: processLeases
-  storage: (scope: StorageScope, lease: L) => Promise<Storage>;
-  unfinished?: () => AsyncIterable<StorageScope>;
-  erase?: (scope: StorageScope, lease: L, conversations) => Promise<void>;
-}
 type StorageFactory = (scope: StorageScope, lease: Lease) => Promise<Storage>;
 type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
 ```
 
-`nodeHost(store)` adds the process's wake-ups to a store: one from `sqliteStore`, one from a database
-package such as `@chia1104/motoko-store-postgres`, or the app's own. The store's storage and `erase`
-get only the lease that its own `lease` returns. A store with no `lease` gets `processLeases`, so its
-storage must take any lease. `sqliteStorage({ directory })` does. A storage that fences its commits
-with its own lease, such as Postgres's, does not, so `nodeHost({ storage: store.storage })` of a
-Postgres store does not type-check.
-
-`sqliteStore` is the complete store on SQLite files: `sqliteStorage` under `lease` (default
+`sqliteStore` is the complete store on SQLite files: `sqliteStorage` under `lease` (default core's
 `processLeases`), `erase` from `eraseSqliteConversations`, and, with `directory`, `unfinished` from
-`sqliteScopes`.
+`sqliteScopes`. `processHost(sqliteStore(options))` is its host. `sqliteStorage({ directory })` takes
+any lease, so `processHost({ storage: sqliteStorage(options) })` is a host too, one that neither
+recovers nor erases.
 
 `sqliteStorage` and `sqliteStore` also take `sqlite`, passed to pi-durable's `openNodeSqliteStorage` (for example a
 table `prefix`). Any other pi-durable storage is a `StorageFactory` as it is: for tests and demos,
@@ -292,7 +280,7 @@ const self = process.env.MOTOKO_SELF!;
 const peers = process.env.MOTOKO_PEERS!.split(",");
 
 const store = createPostgresStore(pool, { holder: self, ttlMs: 5_000 }); // or createMysqlStore(pool, { ... })
-const runtime = createAgentRuntime({ agents, host: nodeHost(store), models, ports });
+const runtime = createAgentRuntime({ agents, host: processHost(store), models, ports });
 const handler = motokoHandler(runtime, { basePath: "/motoko", resolve, authorize, cluster: { self, peers } });
 ```
 
@@ -443,10 +431,10 @@ without distinct table prefixes and a shared connection, which this package does
 
 ## The lease
 
-The default lease is in-process: one writer per scope across every `nodeHost` in the process, so two
-runtimes in one process never both write a scope. It is `@chia1104/motoko-core`'s `inProcessLeases()`, made once
-for the process; a host that needs a lease table of its own passes `lease: inProcessLeases()`. It
-cannot see other processes: pi-durable has no cross-process locking, and SQLite's file locks do not
+`sqliteStore`'s default lease is core's `processLeases`: one writer per scope across every
+`processHost` in the process, so two runtimes in one process never both write a scope. It is core's
+`inProcessLeases()`, made once for the process; a store that needs a lease table of its own passes
+`lease: inProcessLeases()`. It cannot see other processes: pi-durable has no cross-process locking, and SQLite's file locks do not
 make two Harnesses on one file safe. A deployment where two processes may open the same storage
 passes its own `lease` (a lock file, a database advisory lock) whose `signal` aborts when the lock
 is lost; the runtime then closes the instance at once.

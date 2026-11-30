@@ -11,11 +11,11 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { createAgentRuntime, defineAgent } from "@chia1104/motoko-core";
+import { createAgentRuntime, defineAgent, processHost } from "@chia1104/motoko-core";
 import type { AgentRuntime, AgentSession } from "@chia1104/motoko-core";
 import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
 
-import { nodeHost, sqliteStorage } from "../src/index.ts";
+import { sqliteStorage } from "../src/index.ts";
 
 const agent = defineAgent({ kind: "coder", instructions: "You code.", tools: [] });
 const shell = defineExtension({ name: "shell", tools: [createBashTool()] });
@@ -61,7 +61,7 @@ describe("an instance's execution environment", () => {
     await mkdir(alice);
     runtime = createAgentRuntime({
       agents: [agent],
-      host: nodeHost({ storage: sqliteStorage({ directory }) }),
+      host: processHost({ storage: sqliteStorage({ directory }) }),
       models,
       ports: {},
       defaultModel: model,

@@ -3,10 +3,10 @@ import { registerStorageConformance } from "@earendil-works/pi-durable/testing";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
+import { processHost } from "@chia1104/motoko-core";
 import { registerStoreConformance } from "@chia1104/motoko-core/store/testing";
 import type { StoreConformanceTarget } from "@chia1104/motoko-core/store/testing";
 import { registerHostConformance } from "@chia1104/motoko-core/testing";
-import { nodeHost } from "@chia1104/motoko-node";
 
 import { createMysqlStore } from "../src/index.ts";
 import type { MysqlLease, MysqlStorage } from "../src/index.ts";
@@ -100,7 +100,9 @@ describe.skipIf(MYSQL_URL === undefined)("conformance on MySQL", () => {
     }
   });
 
-  registerHostConformance({ describe, expect, it }, "nodeHost(store)", async (use) => use(nodeHost(backend.store)));
+  registerHostConformance({ describe, expect, it }, "processHost(store)", async (use) =>
+    use(processHost(backend.store)),
+  );
 
   registerStoreConformance({ describe, expect, it }, "MysqlStore", async (use) => use(storeTarget(backend)));
 });

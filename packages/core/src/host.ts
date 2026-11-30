@@ -133,3 +133,42 @@ export function inProcessLeases(): (scope: StorageScope) => Promise<Lease> {
     };
   };
 }
+
+/**
+ * The leases every `processHost` of this process shares by default, so two runtimes in one process never both write a
+ * scope, whatever storage each was given. They are in-process leases, so they do not cover other processes.
+ */
+export const processLeases: (scope: StorageScope) => Promise<Lease> = inProcessLeases();
+
+/**
+ * A store as `processHost` takes it. It is an `AgentStore`, or a storage alone that takes any lease and gets
+ * `processLeases`. `L` is the store's own lease, and only that lease reaches its storage and `erase`. A storage that
+ * takes a narrower lease than `Lease` comes with the `lease` that makes it.
+ */
+export type ProcessStore<L extends Lease = Lease> = {
+  readonly storage: (scope: StorageScope, lease: NoInfer<L>) => Promise<Storage>;
+  /** The scopes that may have unfinished work, for `runtime.recover()`. See `AgentStore.unfinished`. */
+  readonly unfinished?: () => AsyncIterable<StorageScope>;
+  /** Erases deleted sessions from a scope's storage. See `AgentStore.erase`. */
+  readonly erase?: (scope: StorageScope, lease: NoInfer<L>, conversations: readonly ConversationId[]) => Promise<void>;
+} & (Lease extends L
+  ? {
+      /** Default: `processLeases`, which every host of this process shares. */
+      readonly lease?: (scope: StorageScope) => Promise<L>;
+    }
+  : { readonly lease: (scope: StorageScope) => Promise<L> });
+
+/**
+ * The host of a long-lived process, such as a Node, Bun or Deno server or an Electron backend, on `store`. It calls each
+ * of the store's members as a method of `store`. pi-durable's own timers wake sleeping work, and the runtime carries on
+ * unfinished work when it opens an instance.
+ */
+export function processHost<L extends Lease>(store: ProcessStore<L>): AgentHost {
+  return {
+    wake: { kind: "process" },
+    lease: store.lease?.bind(store) ?? processLeases,
+    storage: store.storage.bind(store),
+    ...(store.unfinished !== undefined && { unfinished: store.unfinished.bind(store) }),
+    ...(store.erase !== undefined && { erase: store.erase.bind(store) }),
+  };
+}

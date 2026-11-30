@@ -7,12 +7,12 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
+import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
 import type { AgentRuntime, AgentSession, ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
 
-import { nodeHost, scopeFile, sqliteStorage } from "../src/index.ts";
+import { scopeFile, sqliteStorage } from "../src/index.ts";
 
 interface Ports {
   readonly log: string[];
@@ -82,7 +82,7 @@ afterEach(async () => {
 function openRuntime() {
   const runtime = createAgentRuntime({
     agents: [agent],
-    host: nodeHost({ storage: sqliteStorage({ directory }) }),
+    host: processHost({ storage: sqliteStorage({ directory }) }),
     models,
     ports,
     defaultModel: model,

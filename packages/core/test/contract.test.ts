@@ -1,8 +1,16 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import { MemoryStorage } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { assertScope, createAgentRuntime, defineAgent } from "../src/index.ts";
-import type { AgentHost, AgentRuntime, InstanceReport } from "../src/index.ts";
+import {
+  assertScope,
+  createAgentRuntime,
+  defineAgent,
+  inProcessLeases,
+  LeaseHeldError,
+  processHost,
+} from "../src/index.ts";
+import type { AgentHost, AgentRuntime, InstanceReport, Lease, ProcessStore, StorageScope } from "../src/index.ts";
 
 import { fauxModels, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
 
@@ -42,6 +50,54 @@ describe("assertScope", () => {
     const { models } = fauxModels();
     runtime = createAgentRuntime({ agents: [agent], host: memoryHost(), models, ports: {} });
     expect(() => runtime!.get(agent, "\uD800")).toThrow(/well-formed/);
+  });
+});
+
+describe("processHost", () => {
+  const memoryStorage = async () => new MemoryStorage();
+
+  interface TokenLease extends Lease {
+    readonly token: number;
+  }
+
+  it("wakes by the process, and shares one lease table among every host of the process by default", async () => {
+    const first = processHost({ storage: memoryStorage });
+    const second = processHost({ storage: memoryStorage });
+    expect(first.wake).toEqual({ kind: "process" });
+    const scope = { kind: "chat", name: "shared" };
+    const held = await first.lease(scope);
+    await expect(second.lease(scope)).rejects.toBeInstanceOf(LeaseHeldError);
+    await held.release();
+    await (await second.lease(scope)).release();
+  });
+
+  it("is the store's own at its storage, so a storage that takes a narrower lease comes with its lease", async () => {
+    const leases = inProcessLeases();
+    let made = 0;
+    const lease = async (scope: StorageScope): Promise<TokenLease> => ({ ...(await leases(scope)), token: ++made });
+    const tokens: (number | undefined)[] = [];
+    const tokenStorage = async (_scope: StorageScope, held: TokenLease) => {
+      tokens.push(held.token);
+      return new MemoryStorage();
+    };
+
+    const alone: ProcessStore = { storage: memoryStorage };
+    const leased: ProcessStore<TokenLease> = { lease, storage: (at, held) => tokenStorage(at, held) };
+    // @ts-expect-error Without its `lease`, the storage gets `processLeases`' lease, which has no `token`.
+    const split: ProcessStore<TokenLease> = { storage: tokenStorage };
+    const scope = { kind: "chat", name: "token" };
+    for (const host of [
+      processHost({ storage: memoryStorage }),
+      processHost(alone),
+      processHost({ lease, storage: (at, held) => tokenStorage(at, held) }),
+      processHost(leased),
+      processHost(split),
+    ]) {
+      const held = await host.lease(scope);
+      await host.storage(scope, held);
+      await held.release();
+    }
+    expect(tokens).toEqual([1, 2, undefined]);
   });
 });
 

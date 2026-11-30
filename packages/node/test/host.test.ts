@@ -13,17 +13,13 @@ import {
   inProcessLeases,
   InstanceClosedError,
   LeaseHeldError,
+  processHost,
 } from "@chia1104/motoko-core";
-import type { AgentRuntime, Lease, StorageScope } from "@chia1104/motoko-core";
+import type { AgentRuntime, Lease } from "@chia1104/motoko-core";
 
-import { nodeHost, scopeFile, scopeFileSegment, sqliteStorage } from "../src/index.ts";
-import type { NodeStore } from "../src/index.ts";
+import { scopeFile, scopeFileSegment, sqliteStorage } from "../src/index.ts";
 
 const memoryStorage = async () => new MemoryStorage();
-
-interface TokenLease extends Lease {
-  readonly token: number;
-}
 
 const agent = defineAgent({ kind: "chat", instructions: "Chat.", tools: [] });
 const faux = fauxProvider();
@@ -41,7 +37,7 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function runtimeOn(host: ReturnType<typeof nodeHost>) {
+function runtimeOn(host: ReturnType<typeof processHost>) {
   const runtime = createAgentRuntime({ agents: [agent], host, models, ports: {}, defaultModel });
   runtimes.push(runtime);
   return runtime;
@@ -49,8 +45,8 @@ function runtimeOn(host: ReturnType<typeof nodeHost>) {
 
 describe("the lease", () => {
   it("refuses a second writer for the same scope, and admits it once released", async () => {
-    const first = runtimeOn(nodeHost({ storage: sqliteStorage({ directory }) }));
-    const second = runtimeOn(nodeHost({ storage: sqliteStorage({ directory }) }));
+    const first = runtimeOn(processHost({ storage: sqliteStorage({ directory }) }));
+    const second = runtimeOn(processHost({ storage: sqliteStorage({ directory }) }));
     await first.get(agent, "x").open();
 
     await expect(second.get(agent, "x").open()).rejects.toBeInstanceOf(LeaseHeldError);
@@ -66,7 +62,7 @@ describe("the lease", () => {
     let controller = new AbortController();
     const leases = inProcessLeases();
     const runtime = runtimeOn(
-      nodeHost({
+      processHost({
         storage: memoryStorage,
         async lease(scope): Promise<Lease> {
           const held = await leases(scope);
@@ -91,35 +87,6 @@ describe("the lease", () => {
     expect(reopened).not.toBe(instance);
     await reopened.open();
   });
-
-  it("is the store's own at its storage, so a storage that takes a narrower lease comes with its lease", async () => {
-    const leases = inProcessLeases();
-    let made = 0;
-    const lease = async (scope: StorageScope): Promise<TokenLease> => ({ ...(await leases(scope)), token: ++made });
-    const tokens: (number | undefined)[] = [];
-    const tokenStorage = async (_scope: StorageScope, held: TokenLease) => {
-      tokens.push(held.token);
-      return new MemoryStorage();
-    };
-
-    const alone: NodeStore = { storage: memoryStorage };
-    const leased: NodeStore<TokenLease> = { lease, storage: (at, held) => tokenStorage(at, held) };
-    // @ts-expect-error Without its `lease`, the storage gets `processLeases`' lease, which has no `token`.
-    const split: NodeStore<TokenLease> = { storage: tokenStorage };
-    const scope = { kind: "chat", name: "token" };
-    for (const host of [
-      nodeHost({ storage: memoryStorage }),
-      nodeHost(alone),
-      nodeHost({ lease, storage: (at, held) => tokenStorage(at, held) }),
-      nodeHost(leased),
-      nodeHost(split),
-    ]) {
-      const held = await host.lease(scope);
-      await host.storage(scope, held);
-      await held.release();
-    }
-    expect(tokens).toEqual([1, 2, undefined]);
-  });
 });
 
 describe("storage", () => {
@@ -135,7 +102,7 @@ describe("storage", () => {
   });
 
   it("keeps nothing in memory storage once the instance closes", async () => {
-    const host = nodeHost({ storage: memoryStorage, lease: inProcessLeases() });
+    const host = processHost({ storage: memoryStorage, lease: inProcessLeases() });
     const first = runtimeOn(host);
     await first.get(agent, "m").createSession();
     await first.close();
@@ -149,7 +116,7 @@ describe("idle instances on SQLite", () => {
     const leases = inProcessLeases();
     const idleRuntime = createAgentRuntime({
       agents: [agent],
-      host: nodeHost({ storage: sqliteStorage({ directory }), lease: leases }),
+      host: processHost({ storage: sqliteStorage({ directory }), lease: leases }),
       models,
       ports: {},
       defaultModel,
@@ -168,7 +135,7 @@ describe("idle instances on SQLite", () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
 
-    const other = runtimeOn(nodeHost({ storage: sqliteStorage({ directory }), lease: leases }));
+    const other = runtimeOn(processHost({ storage: sqliteStorage({ directory }), lease: leases }));
     expect(await other.get(agent, "idle").listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
     await other.get(agent, "idle").close();
 

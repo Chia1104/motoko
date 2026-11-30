@@ -47,7 +47,7 @@ export interface StoreDialect<S extends Storage> extends LeaseStatements {
 
 /**
  * Many independent pi-durable storages in one database, one per scope. It is the runtime's store, which a host adds its
- * wake-ups to. In a long-lived process, `nodeHost(store)` is that host.
+ * wake-ups to. In a long-lived process, `processHost(store)` is that host.
  */
 export interface SharedStore<S extends Storage = Storage> extends AgentStore {
   /**
@@ -62,7 +62,7 @@ export interface SharedStore<S extends Storage = Storage> extends AgentStore {
    * whatever it believes. `lease` must come from this store's `lease()` for this scope.
    *
    * It is a method, so the store is still an `AgentStore`, because a runtime hands it back the lease this store's
-   * `lease()` made. A function type that may pass it any lease, such as a storage that `nodeHost` gives its default
+   * `lease()` made. A function type that may pass it any lease, such as a storage that `processHost` gives its default
    * lease, does not accept it. So the pair cannot be split where TypeScript checks it, and JavaScript that splits it
    * gets a `TypeError` at the first open.
    */

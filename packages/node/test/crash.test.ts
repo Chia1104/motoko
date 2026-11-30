@@ -8,12 +8,12 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { createAgentRuntime } from "@chia1104/motoko-core";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-core";
 import type { AgentRuntime, AgentSession } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
 
-import { nodeHost, sqliteStorage } from "../src/index.ts";
+import { sqliteStorage } from "../src/index.ts";
 
 import { crashAgent, indexEnd, indexStarted } from "./fixtures/crash-agent.ts";
 import type { CrashPorts } from "./fixtures/crash-agent.ts";
@@ -76,7 +76,7 @@ afterEach(async () => {
 function reopen() {
   runtime = createAgentRuntime({
     agents: [crashAgent],
-    host: nodeHost({ storage: sqliteStorage({ directory }) }),
+    host: processHost({ storage: sqliteStorage({ directory }) }),
     models,
     ports,
     defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },

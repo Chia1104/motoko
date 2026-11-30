@@ -45,7 +45,6 @@
     "mysql2": "^3"
   },
   "devDependencies": {
-    "@chia1104/motoko-node": "workspace:*",
     "@chia1104/motoko-wire": "workspace:*",
     "@earendil-works/chord": "catalog:pi",
     "@earendil-works/pi-ai": "catalog:pi",

@@ -2,14 +2,15 @@
 
 The Motoko runtime on pi-durable: agent definitions, the host contract, and `createAgentRuntime`, which runs
 named agent instances. It uses no Node built-ins, so it can run in a Node process, Electron or a
-Durable Object; the long-lived Node host is `@chia1104/motoko-node`.
+Durable Object. `processHost(store)` is the host of a long-lived process on any store, such as
+`@chia1104/motoko-node`'s SQLite files or `@chia1104/motoko-store-postgres`'s database.
 
 pi is a peer dependency: install `@earendil-works/pi-durable`, `pi-ai`, `chord` and `pi-schema` at
 `~1.6.0` beside the runtime, and import models, providers and storages from them.
 
 ## Usage
 
-The host here is written out to show the contract; `@chia1104/motoko-node` ships one with SQLite.
+The host here is written out to show the contract; `processHost(store)` makes the same from a store.
 
 ```ts
 // pi is the app's own dependency: its models, providers and storages come from it directly.
@@ -149,6 +150,15 @@ type HostWake =
 assertScope(scope): void    // the one definition of a valid scope, for every host and storage
 scopeKey(scope): string     // a stable string for maps and lease tables
 inProcessLeases(): (scope) => Promise<Lease>  // a lease table of its own, held in this process's memory
+
+processHost(store: ProcessStore): AgentHost    // a long-lived process's host, wake: { kind: "process" }
+processLeases: (scope) => Promise<Lease>       // the default, shared by every processHost of the process
+type ProcessStore<L extends Lease = Lease> = {  // an AgentStore, or a storage alone
+  lease: (scope: StorageScope) => Promise<L>;   // optional when L is Lease, default: processLeases
+  storage: (scope: StorageScope, lease: L) => Promise<Storage>;
+  unfinished?: () => AsyncIterable<StorageScope>;
+  erase?: (scope: StorageScope, lease: L, conversations) => Promise<void>;
+}
 ```
 
 `assertScope` accepts a scope whose `kind` and `name` are strings of 1 to 1024 characters (Unicode
@@ -158,9 +168,17 @@ storage that keys anything by scope calls it too.
 
 A database supplies the store: its lease and its storage, always as one pair, because a storage may
 fence its commits with the lease its own `lease()` made. The environment adds the wake-ups that make
-the store a host, such as `nodeHost(store)` of `@chia1104/motoko-node` in a long-lived process. The
-store's methods may take a narrower lease than `Lease`, since the runtime hands `storage` and `erase`
-the lease that the same store's `lease()` returned.
+the store a host, such as `processHost(store)` in a long-lived process. The store's methods may take
+a narrower lease than `Lease`, since the runtime hands `storage` and `erase` the lease that the same
+store's `lease()` returned.
+
+`processHost(store)` is the host of a Node, Bun or Deno server or an Electron backend:
+pi-durable's own timers wake sleeping work. Its store is `sqliteStore` of `@chia1104/motoko-node`,
+one of a database package such as `@chia1104/motoko-store-postgres`, or the app's own. The store's
+storage and `erase` get only the lease that its own `lease` returns. A store with no `lease` gets
+`processLeases`, so its storage must take any lease, as `sqliteStorage({ directory })` does. A
+storage that fences its commits with its own lease, such as Postgres's, does not, so
+`processHost({ storage: store.storage })` of a Postgres store does not type-check.
 
 pi-durable keeps durability in the storage, so this is all a host supplies. Opening an instance
 takes the lease, opens the storage, opens one Harness, attaches to the sessions that have unfinished
@@ -184,8 +202,8 @@ conversation that still has unfinished work or that another conversation forks f
 asks again at the instance's next close.
 
 `inProcessLeases()` admits one writer per scope among the hosts given the same function, and sees
-no other process. It is the lease of a host that runs in one process, such as `@chia1104/motoko-node`'s
-default.
+no other process. `processLeases` is one, made once for the process: the lease of every
+`processHost` whose store brings none.
 
 ### Checking a host
 
@@ -398,7 +416,7 @@ import * as z from "zod";
 import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { AgentHost, ToolContext } from "@chia1104/motoko-core";
 
-// A host whose storage outlives an instance: @chia1104/motoko-node's, or Postgres's.
+// A host whose storage outlives an instance, such as processHost of a SQLite or Postgres store.
 declare const host: AgentHost;
 
 // ─── The app's own tables (a database in a real server) ───────────────────────
@@ -1187,7 +1205,7 @@ script, which has none by default.
 ## What Motoko owns, and what is pi's
 
 Motoko exports what it adds: `defineTool` (zod parameters, ports, tiers), `defineDelegate`,
-`defineDeferredTool`, `defineAgent`, the host contract with `assertScope`, `scopeKey`, `inProcessLeases` and
+`defineDeferredTool`, `defineAgent`, the host contract with `assertScope`, `scopeKey`, `inProcessLeases`, `processHost` and
 the `@chia1104/motoko-core/testing` suite, `createAgentRuntime`, the session, approval, reply and recovery
 API, `runInputs` and `locateInputs` for the app's hooks, the error classes (which hide pi's own, such as `ConversationBusy`), the wire events, and
 `eraseConversations` of `@chia1104/motoko-core/sqlite`. Everything else is pi's and comes from

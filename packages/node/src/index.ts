@@ -2,12 +2,12 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import type { ConversationId, Storage } from "@earendil-works/pi-durable";
+import type { Storage } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { NodeSqliteStorageOptions } from "@earendil-works/pi-durable/storage/sqlite/node";
 
-import { assertScope, inProcessLeases } from "@chia1104/motoko-core";
-import type { AgentHost, AgentStore, Lease, StorageScope } from "@chia1104/motoko-core";
+import { assertScope, processLeases } from "@chia1104/motoko-core";
+import type { AgentStore, Lease, StorageScope } from "@chia1104/motoko-core";
 
 import { eraseSqliteConversations } from "./erase.ts";
 
@@ -24,46 +24,6 @@ export type StorageFactory = (scope: StorageScope, lease: Lease) => Promise<Stor
 
 /** Acquires one scope's single-writer lease. Rejects with `LeaseHeldError` while the lease is held. */
 export type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
-
-/**
- * A store as `nodeHost` takes it. It is an `AgentStore`, or a storage alone that takes any lease and gets
- * `processLeases`. `L` is the store's own lease, and only that lease reaches its storage and `erase`. A storage that
- * takes a narrower lease than `Lease` comes with the `lease` that makes it.
- */
-export type NodeStore<L extends Lease = Lease> = {
-  readonly storage: (scope: StorageScope, lease: NoInfer<L>) => Promise<Storage>;
-  /** The scopes that may have unfinished work, for `runtime.recover()`. See `AgentStore.unfinished`. */
-  readonly unfinished?: () => AsyncIterable<StorageScope>;
-  /** Erases deleted sessions from a scope's storage. See `AgentStore.erase`. */
-  readonly erase?: (scope: StorageScope, lease: NoInfer<L>, conversations: readonly ConversationId[]) => Promise<void>;
-} & (Lease extends L
-  ? {
-      /** Default: `processLeases`, shared by every host of this process. */
-      readonly lease?: (scope: StorageScope) => Promise<L>;
-    }
-  : { readonly lease: (scope: StorageScope) => Promise<L> });
-
-/**
- * The leases every `nodeHost` of this process shares by default, so two runtimes in one process never
- * both write a scope, whatever storage each was given. They are `@chia1104/motoko-core`'s in-process leases,
- * so they do not cover other processes.
- */
-export const processLeases: LeaseProvider = inProcessLeases();
-
-/**
- * The host of a long-lived process, such as an Electron backend or a Node server, on `store`. It calls each of the
- * store's members as a method of `store`. pi-durable's own timers wake sleeping work, and the runtime carries on
- * unfinished work when it opens an instance.
- */
-export function nodeHost<L extends Lease>(store: NodeStore<L>): AgentHost {
-  return {
-    wake: { kind: "process" },
-    lease: store.lease?.bind(store) ?? processLeases,
-    storage: store.storage.bind(store),
-    ...(store.unfinished !== undefined && { unfinished: store.unfinished.bind(store) }),
-    ...(store.erase !== undefined && { erase: store.erase.bind(store) }),
-  };
-}
 
 export type SqliteStorageOptions = (
   | {
@@ -212,8 +172,8 @@ export function sqliteStorage(options: SqliteStorageOptions): StorageFactory {
 /**
  * The complete store on SQLite files. Its storage is `sqliteStorage(options)` under `options.lease`, which defaults to
  * `processLeases`. It erases deleted sessions from their files with `eraseSqliteConversations`. With `directory`, it
- * gives `runtime.recover()` every scope it keeps a file for, through `sqliteScopes`. `nodeHost(sqliteStore(options))`
- * is its host.
+ * gives `runtime.recover()` every scope it keeps a file for, through `sqliteScopes`. `processHost(sqliteStore(options))`,
+ * with `processHost` from `@chia1104/motoko-core`, is its host.
  */
 export function sqliteStore(options: SqliteStorageOptions & { readonly lease?: LeaseProvider }): AgentStore {
   const fileFor = fileOf(options);

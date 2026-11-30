@@ -1,8 +1,8 @@
 # @chia1104/motoko-node
 
-The host for a long-lived Node or Electron process (Node ≥ 22.19, for `node:sqlite`): `nodeHost`, `sqliteStore` with
-a SQLite file per scope and an in-process lease, and `motokoHandler`, which serves calls over HTTP and session events
-over SSE.
+Motoko in a long-lived Node or Electron process (Node ≥ 22.19, for `node:sqlite`): `sqliteStore` with a SQLite file
+per scope, and `motokoHandler`, which serves calls over HTTP and session events over SSE. Core's `processHost` makes a
+store the host.
 
 - Forwarding (`src/forward.ts`) is experimental. An instance has one home, the node holding its lease, and the lease
   row's `holder` is that node's internal URL. A node refused the lease forwards the request there in one hop, with the

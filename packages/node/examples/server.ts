@@ -4,8 +4,8 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
-import { motokoHandler, nodeHost, nodeListener, sqliteStore } from "@chia1104/motoko-node";
+import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
+import { motokoHandler, nodeListener, sqliteStore } from "@chia1104/motoko-node";
 
 const clock = defineTool({
   name: "clock",
@@ -31,7 +31,7 @@ models.setProvider(openaiProvider()); // reads OPENAI_API_KEY
 const runtime = createAgentRuntime({
   agents: [assistant],
   // One SQLite file per instance: ./data/assistant/<user>.sqlite
-  host: nodeHost(sqliteStore({ directory: "./data" })),
+  host: processHost(sqliteStore({ directory: "./data" })),
   models,
   ports: {},
   closeIdleAfterMs: 5 * 60_000,

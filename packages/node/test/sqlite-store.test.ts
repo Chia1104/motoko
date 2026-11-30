@@ -9,10 +9,10 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
+import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
 import type { AgentRuntime, InstanceReport, StorageScope } from "@chia1104/motoko-core";
 
-import { eraseSqliteConversations, nodeHost, scopeFile, sqliteScopes, sqliteStore } from "../src/index.ts";
+import { eraseSqliteConversations, scopeFile, sqliteScopes, sqliteStore } from "../src/index.ts";
 
 import { eventually } from "./helpers.ts";
 
@@ -51,7 +51,7 @@ function runtimeOn(reports: InstanceReport[] = []) {
   models.setProvider(faux.provider);
   const runtime = createAgentRuntime({
     agents: [agent],
-    host: nodeHost(sqliteStore({ directory })),
+    host: processHost(sqliteStore({ directory })),
     models,
     ports: {},
     defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },

@@ -5,8 +5,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import mysql from "mysql2/promise";
 
-import { createAgentRuntime, defineAgent, LeaseHeldError } from "@chia1104/motoko-core";
-import { nodeHost } from "@chia1104/motoko-node";
+import { createAgentRuntime, defineAgent, LeaseHeldError, processHost } from "@chia1104/motoko-core";
 import { createMysqlStore, migrate } from "@chia1104/motoko-store-mysql";
 
 const assistant = defineAgent({
@@ -31,7 +30,7 @@ await migrate(pool);
 
 const runtime = createAgentRuntime({
   agents: [assistant],
-  host: nodeHost(createMysqlStore(pool, { ttlMs: 30_000 })),
+  host: processHost(createMysqlStore(pool, { ttlMs: 30_000 })),
   models,
   ports: {},
   closeIdleAfterMs: 5 * 60_000,

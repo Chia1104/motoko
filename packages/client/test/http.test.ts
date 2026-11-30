@@ -9,9 +9,9 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
+import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
 import type { AgentRuntime, AgentSession } from "@chia1104/motoko-core";
-import { motokoHandler, nodeHost, nodeListener, sqliteStorage } from "@chia1104/motoko-node";
+import { motokoHandler, nodeListener, sqliteStorage } from "@chia1104/motoko-node";
 import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node";
 import { encodeCursor, foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
@@ -59,7 +59,7 @@ afterEach(async () => {
 function runtimeOf(): AgentRuntime {
   const runtime = createAgentRuntime({
     agents: [agent],
-    host: nodeHost({ storage: sqliteStorage({ directory }) }),
+    host: processHost({ storage: sqliteStorage({ directory }) }),
     models,
     ports: {},
     defaultModel,

@@ -9,9 +9,16 @@ import pg from "pg";
 import * as z from "zod";
 
 import { httpTransport, motokoClient, MotokoError } from "@chia1104/motoko-client";
-import { createAgentRuntime, defineAgent, defineDeferredTool, defineTool, scopeKey } from "@chia1104/motoko-core";
+import {
+  createAgentRuntime,
+  defineAgent,
+  defineDeferredTool,
+  defineTool,
+  processHost,
+  scopeKey,
+} from "@chia1104/motoko-core";
 import type { AgentRuntime, DeferredContext, DeliverReply, StorageScope, ToolContext } from "@chia1104/motoko-core";
-import { motokoHandler, nodeHost, nodeListener } from "@chia1104/motoko-node";
+import { motokoHandler, nodeListener } from "@chia1104/motoko-node";
 import type { ClusterOptions, MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node";
 import { createPostgresStore, migrate } from "@chia1104/motoko-store-postgres";
 import type { PostgresStore, PostgresStoreOptions } from "@chia1104/motoko-store-postgres";
@@ -264,7 +271,7 @@ export function cluster(database: Database) {
     });
     const runtime = createAgentRuntime({
       agents: [agent],
-      host: nodeHost({
+      host: processHost({
         lease: (scope) => store.lease(scope),
         storage: (scope, lease) => {
           opened.push(scopeKey(scope));

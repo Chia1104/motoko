@@ -1,10 +1,10 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 
-import { createAgentRuntime } from "@chia1104/motoko-core";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-core";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { nodeHost, sqliteStorage } from "../../src/index.ts";
+import { sqliteStorage } from "../../src/index.ts";
 
 import { crashAgent, indexStarted } from "./crash-agent.ts";
 
@@ -24,7 +24,7 @@ faux.setResponses([
 
 const runtime = createAgentRuntime({
   agents: [crashAgent],
-  host: nodeHost({ storage: sqliteStorage({ directory }) }),
+  host: processHost({ storage: sqliteStorage({ directory }) }),
   models,
   ports: { log: [] },
   defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },

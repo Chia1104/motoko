@@ -4,7 +4,7 @@ import type { EntryId, Storage } from "@earendil-works/pi-durable";
 import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { nodeHost, processLeases } from "@chia1104/motoko-node";
+import { processHost, processLeases } from "@chia1104/motoko-core";
 
 import { createMysqlStore, LeaseHeldError, LeaseLostError } from "../src/index.ts";
 import type { MysqlLease, MysqlStore } from "../src/index.ts";
@@ -87,13 +87,13 @@ describe.skipIf(MYSQL_URL === undefined)("lease on MySQL", () => {
     await expect(backend.store.storage({ kind: "agent", name: "other" }, lease)).rejects.toThrow(
       "The lease is for scope",
     );
-    expect(nodeHost(backend.store).wake).toEqual({ kind: "process" });
-    expect(nodeHost({ storage: async () => new MemoryStorage() }).wake).toEqual({ kind: "process" });
+    expect(processHost(backend.store).wake).toEqual({ kind: "process" });
+    expect(processHost({ storage: async () => new MemoryStorage() }).wake).toEqual({ kind: "process" });
     const splits = [
       // @ts-expect-error The default lease is not the store's.
-      nodeHost({ storage: backend.store.storage }),
+      processHost({ storage: backend.store.storage }),
       // @ts-expect-error Nor is `processLeases`.
-      nodeHost({ lease: processLeases, storage: backend.store.storage }),
+      processHost({ lease: processLeases, storage: backend.store.storage }),
     ];
     for (const split of splits) {
       const foreign = await split.lease(scope);

@@ -41,7 +41,7 @@ pi-durable is the only execution engine.
 
 | Package                                                      | What                                                                             | Runs in                         |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------- |
-| [`@chia1104/motoko-core`](packages/core)                     | Agent definitions, the host contract and `createAgentRuntime`                    | anywhere without Node built-ins |
+| [`@chia1104/motoko-core`](packages/core)                     | Agent definitions, the host contract, `processHost` and `createAgentRuntime`     | anywhere without Node built-ins |
 | [`@chia1104/motoko-node`](packages/node)                     | A host for Node or Electron: SQLite per scope, a process lease, HTTP and SSE     | Node ≥ 22.19                    |
 | [`@chia1104/motoko-store-postgres`](packages/store-postgres) | A Postgres store (storage and lease) on Drizzle, with migrations                 | Node ≥ 22.19                    |
 | [`@chia1104/motoko-store-mysql`](packages/store-mysql)       | A MySQL 8.0.24+ store (storage and lease) on Drizzle, with migrations            | Node ≥ 22.19                    |

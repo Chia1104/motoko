@@ -3,9 +3,8 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
+import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
 import type { AgentRuntime, StorageScope } from "@chia1104/motoko-core";
-import { nodeHost } from "@chia1104/motoko-node";
 
 import { backendFactories, uniqueName, until } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
@@ -56,7 +55,7 @@ for (const factory of backendFactories) {
       models.setProvider(faux.provider);
       const runtime: AgentRuntime = createAgentRuntime({
         agents: [agent],
-        host: nodeHost(backend.store),
+        host: processHost(backend.store),
         models,
         ports: {},
         defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },

@@ -9,12 +9,12 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool, inProcessLeases } from "@chia1104/motoko-core";
+import { createAgentRuntime, defineAgent, defineTool, inProcessLeases, processHost } from "@chia1104/motoko-core";
 import type { AgentRuntime } from "@chia1104/motoko-core";
 import { encodeCursor, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
-import { motokoHandler, nodeHost, nodeListener, sqliteStorage } from "../src/index.ts";
+import { motokoHandler, nodeListener, sqliteStorage } from "../src/index.ts";
 import type { HttpCall, MotokoHandlerOptions, MotokoTarget } from "../src/index.ts";
 
 import { eventually, follow, has } from "./helpers.ts";
@@ -57,7 +57,7 @@ afterEach(async () => {
 function runtimeOf(options: { closeIdleAfterMs?: number; leases?: ReturnType<typeof inProcessLeases> } = {}) {
   const runtime = createAgentRuntime({
     agents: [agent],
-    host: nodeHost({
+    host: processHost({
       storage: sqliteStorage({ directory }),
       ...(options.leases !== undefined && { lease: options.leases }),
     }),
@@ -278,7 +278,7 @@ describe("calls", () => {
   it("answers an error that is not the runtime's as internal, with no detail, and reports it", async () => {
     const runtime = createAgentRuntime({
       agents: [agent],
-      host: nodeHost({ storage: sqliteStorage({ directory }) }),
+      host: processHost({ storage: sqliteStorage({ directory }) }),
       models,
       ports: {},
     });
