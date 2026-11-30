@@ -9,7 +9,8 @@ and the same app code, runs over either transport:
   [`@chia1104/motoko-cloudflare`](../cloudflare)'s `MotokoCapability`, over the Agents SDK's
   `AgentClient`, the socket `useAgent` returns, or any WebSocket.
 - `httpTransport({ baseUrl })`: HTTP and server-sent events to a server that mounts `motokoHandler`
-  of [`@chia1104/motoko-node/http`](../node), on Node, Bun, Deno or any other Fetch runtime.
+  of [`@chia1104/motoko-node/http`](../node), on Node, Bun, Deno or any other Fetch runtime, or to the
+  app's own routes (`paths`).
 
 It imports nothing but `@chia1104/motoko-wire` (and React, for `/react`): no server, Agents SDK, pi
 or Node code. React `^19` is an optional peer, for the hook alone. It re-exports the view's types and
@@ -99,7 +100,7 @@ export function Session({ client, sessionId }: { readonly client: MotokoClient; 
 ```ts
 motokoClient(transport: MotokoTransport): MotokoClient  // one per transport, shared by every caller
 webSocketTransport(socket: MotokoSocket): MotokoTransport  // one per socket
-httpTransport({ baseUrl, fetch?, headers? }): MotokoTransport
+httpTransport({ baseUrl, fetch?, headers?, paths? }): MotokoTransport
 interface MotokoSocket {                                 // AgentClient, useAgent's socket, or a WebSocket
   readyState: number; send(data: string): void;
   addEventListener(type: "open" | "close" | "message", listener: (event: Event) => void): void;
@@ -109,6 +110,10 @@ interface HttpTransportOptions {
   baseUrl: string;                                       // motokoHandler's basePath: "/motoko", or a full URL
   fetch?: (input: string, init: RequestInit) => Promise<Response>;  // default: the global fetch
   headers?: HttpHeaders | (() => HttpHeaders | Promise<HttpHeaders>);  // a function is asked for each request
+  paths?: {                                              // below baseUrl, for the app's own routes
+    call?(call: { method, params }): string;             // default: "/call"
+    events?(sessionId: string): string;                  // default: "/sessions/:sessionId/events"
+  };
 }
 
 client.follow(sessionId, listener: (state: MotokoSessionState) => void): () => void  // returns the unfollow
@@ -298,6 +303,25 @@ Any other answer before the stream starts is the server's answer to the follow: 
 honour (400 `invalid_cursor`), a caller it does not let (401, 403), a session that is gone (404). The
 follow ends with that error and is not tried again.
 
+An app that serves Motoko from routes of its own, its controllers rather than `motokoHandler`, says
+where each request goes with `paths`, below `baseUrl`: a call's path from the call, so one carries
+what its params say, and a session's events' path. Each starts with `/`, with what it takes from the
+call encoded. The requests and the answers stay the handler's: a call's JSON `{ method, params }`
+answered `{ result }` or `{ error }` with its status, and a follow's event stream, which node's
+`sessionEventStream` and `statusOf` give the app's routes (see node's
+[The app's own routes](../node#the-apps-own-routes)):
+
+```ts
+const transport = httpTransport({
+  baseUrl: "/api",
+  paths: {
+    call: ({ method, params }) =>
+      method === "submit" ? `/chats/${encodeURIComponent(params.sessionId)}/messages` : `/calls/${method}`,
+    events: (sessionId) => `/chats/${encodeURIComponent(sessionId)}/events`,
+  },
+});
+```
+
 ## Testing
 
 `test/client.test.ts` tests the client against a fake transport: the fold, the status across a drop,
@@ -307,7 +331,8 @@ with listings that answer around the client's own creates and deletes, and `clos
 renders each hook once with `react-dom/server`. `test/http.test.ts` runs `httpTransport` against a real
 `motokoHandler` on Node's `http`, on a runtime with pi-ai's faux provider, offline: a run's events in
 order, a stream the server cuts mid-run resumed from the client's cursor with exactly the events a
-reader that stayed connected got, the headers reaching `resolve`, and refusals ending the follow
-untried again. Its last tests feed the SSE reader a stream one byte at a time.
+reader that stayed connected got, the headers reaching `resolve`, refusals ending the follow
+untried again, and the app's own routes, served with `sessionEventStream`, reached through `paths`. Its
+last tests feed the SSE reader a stream one byte at a time.
 [`@chia1104/motoko-cloudflare`](../cloudflare)'s workerd tests run `webSocketTransport` against a real
 Durable Object.
