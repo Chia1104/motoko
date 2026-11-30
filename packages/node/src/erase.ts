@@ -25,7 +25,6 @@ export async function eraseSqliteConversations(
   } catch {
     return;
   }
-  // Imported here, for the same reason as in `sqliteStorage`.
   const { openNodeSqliteDatabase } = await import("@earendil-works/pi-durable/storage/sqlite/node");
   const database = await openNodeSqliteDatabase(file);
   try {

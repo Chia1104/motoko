@@ -191,9 +191,9 @@ export interface SessionEventStreamOptions {
  * Session `sessionId`'s wire events after `from`, then each new one as it comes, as the `text/event-stream` response
  * that `GET .../events` answers, for a route of the app's own such as a controller's. Before the stream starts, it
  * rejects with a `TypeError` for a `heartbeatMs` outside 1 to 2 147 483 647, core's `InvalidCursorError` for a cursor
- * that is not one of the session's, `SessionNotFoundError` for a
- * session the instance does not hold, and what opening the instance rejects with, such as `LeaseHeldError`.
- * `callErrorOf` and `statusOf` answer each. A delegate's child session is followed as any session is.
+ * that is not one of the session's, `SessionNotFoundError` for a session the instance does not hold, and what opening
+ * the instance rejects with, such as `LeaseHeldError`. `callErrorOf` and `statusOf` answer each. A delegate's child
+ * session is followed as any session is.
  */
 export async function sessionEventStream(
   instance: AgentInstance,
@@ -202,10 +202,7 @@ export async function sessionEventStream(
 ): Promise<Response> {
   const heartbeatMs = heartbeatOf(options.heartbeatMs);
   const from = cursorFor(sessionId, options.from);
-  // These checks run before the stream starts, so a session that is gone, or an instance that cannot open here, is
-  // answered with its status. EventSource reconnects after a stream ends, but not after a refusal. `settings()` finds
-  // a delegate's child session too, which `listSessions` leaves out.
-  await instance.session(sessionId).settings();
+  await assertFollowable(instance, sessionId);
   const stop = new AbortController();
   const signal = options.signal === undefined ? stop.signal : AbortSignal.any([options.signal, stop.signal]);
   const frames = framesOf(instance, sessionId, from, signal, errorWith(options.onError));
@@ -384,6 +381,10 @@ async function textOf(request: Request, maxBytes: number): Promise<string | unde
     if (size > maxBytes) return tooLong();
     text += decoder.decode(value, { stream: true });
   }
+}
+
+async function assertFollowable(instance: AgentInstance, sessionId: string): Promise<void> {
+  await instance.session(sessionId).settings();
 }
 
 function sessionIdOf(segment: string): string | undefined {

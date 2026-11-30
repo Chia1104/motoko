@@ -422,8 +422,7 @@ describe("motokoClient", () => {
 });
 
 describe("the session list", () => {
-  /** Lets every call the test settled answer its caller. */
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const answersArrive = () => new Promise((resolve) => setTimeout(resolve, 0));
   const session = (id: string, createdAt = Number(id)) => ({ id, createdAt, updatedAt: createdAt });
   const listings = (transport: FakeTransport) => transport.calls.filter(({ method }) => method === "listSessions");
 
@@ -436,7 +435,7 @@ describe("the session list", () => {
     expect(listings(transport)).toHaveLength(1);
     expect(client.sessionsState()).toEqual({ loading: true });
     transport.last("listSessions").resolve([session("1"), session("2")]);
-    await settle();
+    await answersArrive();
     const second = client.watchSessions(() => undefined);
     expect(listings(transport)).toHaveLength(1);
     const listed = client.sessionsState();
@@ -456,7 +455,7 @@ describe("the session list", () => {
     const client = motokoClient(transport);
     client.watchSessions(() => undefined);
     transport.last("listSessions").resolve([session("1"), session("2")]);
-    await settle();
+    await answersArrive();
 
     const created = client.createSession();
     transport.last("createSession").resolve(session("3"));
@@ -501,7 +500,7 @@ describe("the session list", () => {
     await deleted;
     expect(client.sessionsState().sessions).toBeUndefined();
     first.resolve([session("1"), session("2")]);
-    await settle();
+    await answersArrive();
     expect(client.sessionsState().sessions).toEqual([session("2"), session("3")]);
 
     const next = client.listSessions();
@@ -563,7 +562,7 @@ describe("the session list", () => {
     const client = motokoClient(transport);
     client.watchSessions(() => undefined);
     transport.last("listSessions").resolve([session("1")]);
-    await settle();
+    await answersArrive();
 
     const failed = client.listSessions();
     transport.last("listSessions").reject(new MotokoError("forbidden", "Signed out"));
@@ -586,7 +585,7 @@ describe("the session list", () => {
     const client = motokoClient(transport);
     client.watchSessions(() => undefined);
     transport.last("listSessions").resolve([session("1"), { ...session("2"), title: "Named" }, session("3")]);
-    await settle();
+    await answersArrive();
 
     const renamed = client.renameSession("1", "  Trip ");
     expect(transport.last("renameSession").params).toEqual({ sessionId: "1", title: "  Trip " });
@@ -639,12 +638,12 @@ describe("the session list", () => {
     const client = motokoClient(transport);
     client.watchSessions(() => undefined);
     transport.last("listSessions").resolve([]);
-    await settle();
+    await answersArrive();
 
     const started = client.startSession({ text: "Hi", requestId: "r-1" });
     expect(transport.last("createSession").params).toEqual({ requestId: "r-1" });
     transport.last("createSession").resolve(session("5"));
-    await settle();
+    await answersArrive();
     expect(client.sessionsState().sessions).toEqual([session("5")]);
     expect(transport.last("submit").params).toEqual({ sessionId: "5", text: "Hi", requestId: "r-1" });
     transport.last("submit").resolve({ submissionId: "s-1", title: "Hi" });
@@ -656,7 +655,7 @@ describe("the session list", () => {
     expect(requestId).toEqual(expect.any(String));
     expect(requestId).not.toBe("r-1");
     transport.last("createSession").resolve(session("6"));
-    await settle();
+    await answersArrive();
     expect(transport.last("submit").params).toEqual({ sessionId: "6", text: "Again", requestId });
   });
 });

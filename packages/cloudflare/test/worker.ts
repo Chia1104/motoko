@@ -269,7 +269,6 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
     return readonlyUpgrade(request);
   }
 
-  /** The turn limit and tools a session runs with. */
   async runsWith(sessionId: string): Promise<{ readonly maxTurns?: number; readonly tools: readonly string[] }> {
     const { maxTurns, tools } = await (await this.motoko.instance()).session(sessionId).settings();
     return { ...(maxTurns !== undefined && { maxTurns }), tools };

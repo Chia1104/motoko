@@ -165,15 +165,12 @@ export function sqliteStorage(options: SqliteStorageOptions): StorageFactory {
     }
     const { prefix, ...connection } = options.sqlite ?? {};
     if (prefix !== undefined) validateSqliteSchemaPrefix(prefix);
-    // Imported here, so an app that takes only the listener or the cluster from this package never loads `node:sqlite`.
     const [{ openNodeSqliteDatabase }, { SqliteStorage }] = await Promise.all([
       import("@earendil-works/pi-durable/storage/sqlite/node"),
       import("@earendil-works/pi-durable/storage/sqlite"),
     ]);
     const database = await openNodeSqliteDatabase(file, connection);
     try {
-      // What pi-durable deletes while the file is open, such as the revisions a deleted session's record was in, is
-      // overwritten rather than left in free pages.
       await database.exec("PRAGMA secure_delete = ON");
     } catch (error) {
       await database.close().catch(() => undefined);
