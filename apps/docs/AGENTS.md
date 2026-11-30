@@ -25,8 +25,6 @@ Chia1104 design system's ruled sheet and hobby mode's ASCII glyphs, in the palet
 - Every deploy checks the new version through the domain itself (`/__void/ready`), from CI's cloud network. The
   `chia1104.dev` zone challenges datacenter networks on its other hosts, so this host stays exempt from that rule, or
   every deploy from CI is refused and rolled back.
-- The site sends nothing about its visitors: its one web font, Geist Pixel, is self-hosted through Fontsource, and its
-  shader runs with telemetry off.
 
 ## Locales
 
