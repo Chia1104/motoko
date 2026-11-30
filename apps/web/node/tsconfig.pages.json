@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    // The pages, and the chat UI they render, as a browser sees them: the DOM's globals and none of Node's.
+    "lib": ["es2023", "es2024.string", "dom", "dom.iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "types": ["vite-plus/client"]
+  },
+  "include": ["pages/**/*.tsx", "src/props.ts"]
+}

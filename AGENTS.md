@@ -2,7 +2,7 @@
 
 An AI-agent runtime on pi-durable, published as the `@chia1104/motoko-*` packages in `packages/`. Before changing a
 package, read its `AGENTS.md`. Each package's README is its spec, and tests cite its sections: a change in behaviour
-updates the README in the same change.
+updates the README in the same change. `apps/web` is a demo app on the packages, with an `AGENTS.md` of its own.
 
 ## Commands
 

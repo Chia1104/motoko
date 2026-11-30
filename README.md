@@ -57,6 +57,12 @@ pnpm add @chia1104/motoko-core @chia1104/motoko-node \
   @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
 ```
 
+## Demo
+
+[`apps/web`](apps/web) is one chat served two ways with [Void](https://void.cloud/guide/): on Cloudflare, with a
+Durable Object per visitor and Workers AI, and on a Node server, on Postgres, with each user's replies on their own
+ChatGPT plan through Sign in with ChatGPT.
+
 ## License
 
 [MIT](LICENSE)

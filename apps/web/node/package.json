@@ -1,0 +1,46 @@
+{
+  "name": "@chia1104/motoko-web-node",
+  "private": true,
+  "description": "The demo chat on a self-hosted Node server: Void pages and routes, Motoko on Postgres, and each user's own ChatGPT plan through Sign in with ChatGPT.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "^24.22.0 || >=26.12.0"
+  },
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "start": "node dist/ssr/index.js",
+    "db:up": "docker compose up -d --wait",
+    "db:migrate": "node --conditions=@chia1104/motoko-source scripts/migrate.ts"
+  },
+  "dependencies": {
+    "@chia1104/motoko-client": "workspace:*",
+    "@chia1104/motoko-core": "workspace:*",
+    "@chia1104/motoko-node": "workspace:*",
+    "@chia1104/motoko-store-postgres": "workspace:*",
+    "@chia1104/motoko-web-shared": "workspace:*",
+    "@earendil-works/chord": "catalog:pi",
+    "@earendil-works/pi-ai": "catalog:pi",
+    "@earendil-works/pi-durable": "catalog:pi",
+    "@earendil-works/pi-schema": "catalog:pi",
+    "@hono/node-server": "catalog:web",
+    "@void/react": "catalog:web",
+    "hono": "catalog:web",
+    "jose": "catalog:web",
+    "pg": "catalog:",
+    "react": "catalog:react",
+    "react-dom": "catalog:react",
+    "void": "catalog:web",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "@types/react": "catalog:react",
+    "@types/react-dom": "catalog:react",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

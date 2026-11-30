@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "source": {
+    "name": "motoko-web"
+  },
+  "resolved": {
+    "name": "motoko-web",
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "ASSISTANT",
+          "class_name": "AssistantDurableObject"
+        }
+      ]
+    },
+    "migrations": [
+      {
+        "tag": "void-durable-assistant-v1",
+        "new_sqlite_classes": [
+          "AssistantDurableObject"
+        ]
+      }
+    ]
+  },
+  "text": "{\n  \"name\": \"motoko-web\",\n  \"durable_objects\": {\n    \"bindings\": [\n      {\n        \"name\": \"ASSISTANT\",\n        \"class_name\": \"AssistantDurableObject\"\n      }\n    ]\n  },\n  \"migrations\": [\n    {\n      \"tag\": \"void-durable-assistant-v1\",\n      \"new_sqlite_classes\": [\n        \"AssistantDurableObject\"\n      ]\n    }\n  ]\n}\n"
+}

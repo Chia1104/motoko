@@ -10,6 +10,12 @@ coverage
 .vitest
 *.local
 
+# Void's generated types and Cloudflare config, and the local Workers runtime's state. void.lock.json is committed.
+.void
+.void-wrangler.jsonc
+.cloudflare
+.wrangler
+
 # dotenv environment variable files
 .env
 .env.*

@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    // Pages run in a browser, routes and the object in the Workers runtime, all bundled by Vite.
+    "lib": ["es2023", "es2024.string", "dom", "dom.iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "types": ["void/env", "vite-plus/client"]
+  },
+  "include": ["pages", "routes", "durable-objects", "src", ".void", "*.ts"]
+}

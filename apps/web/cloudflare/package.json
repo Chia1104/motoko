@@ -1,0 +1,40 @@
+{
+  "name": "@chia1104/motoko-web-cloudflare",
+  "private": true,
+  "description": "The demo chat on Cloudflare: Void pages and routes, one Agents SDK Durable Object per visitor, Workers AI.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "^24.22.0 || >=26.12.0"
+  },
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "deploy": "void deploy"
+  },
+  "dependencies": {
+    "@chia1104/motoko-client": "workspace:*",
+    "@chia1104/motoko-cloudflare": "workspace:*",
+    "@chia1104/motoko-core": "workspace:*",
+    "@chia1104/motoko-web-shared": "workspace:*",
+    "@earendil-works/chord": "catalog:pi",
+    "@earendil-works/pi-ai": "catalog:pi",
+    "@earendil-works/pi-durable": "catalog:pi",
+    "@earendil-works/pi-schema": "catalog:pi",
+    "@void/react": "catalog:web",
+    "agents": "catalog:cloudflare",
+    "hono": "catalog:web",
+    "react": "catalog:react",
+    "react-dom": "catalog:react",
+    "void": "catalog:web",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/react": "catalog:react",
+    "@types/react-dom": "catalog:react",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

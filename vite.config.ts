@@ -10,10 +10,11 @@ export default defineConfig({
       "coverage",
       ".vscode",
       ".idea",
-      // drizzle-kit writes the migrations, and the bench writes its results.
+      // drizzle-kit writes the migrations, the bench writes its results, and Void writes its lock file.
       "packages/store-postgres/migrations/**",
       "packages/store-postgres/bench/results/**",
       "packages/store-mysql/migrations/**",
+      "**/void.lock.json",
     ],
     sortImports: {
       groups: [["builtin"], ["external"], ["workspace"], ["internal"], ["parent"], ["sibling"], ["index"], "unknown"],
@@ -86,13 +87,15 @@ export default defineConfig({
         },
       },
       {
-        // The command-line tool, and the examples, bench and scripts that print what they show.
+        // The command-line tool, the examples, bench and scripts that print what they show, and the demo apps, whose
+        // servers report to their own terminal.
         files: [
           "packages/store-postgres/src/cli.ts",
           "packages/store-mysql/src/cli.ts",
           "**/examples/**",
           "**/bench/**",
           "**/scripts/**",
+          "apps/**",
         ],
         rules: { "no-console": "off" },
       },

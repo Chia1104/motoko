@@ -1,0 +1,11 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    // The server's side, as Node runs it: routes, loaders, the server's modules and the migration script.
+    // tsconfig.pages.json checks the pages as a browser sees them.
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node"]
+  },
+  "include": ["routes", "src", "scripts", "pages/**/*.server.ts", ".void", "*.ts"]
+}

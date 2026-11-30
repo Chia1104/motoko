@@ -1,0 +1,23 @@
+# Postgres for the Node demo, on the port and credentials the server defaults to (see the README).
+#   docker compose up -d --wait   (or `pnpm db:up`), then `pnpm db:migrate`
+name: motoko-web
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: motoko
+      POSTGRES_PASSWORD: motoko
+      POSTGRES_DB: motoko
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U motoko -d motoko"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres:

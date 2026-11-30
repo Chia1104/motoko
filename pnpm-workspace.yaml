@@ -1,5 +1,7 @@
 packages:
   - packages/*
+  # The demo web app: a shared chat UI and agent, served from Cloudflare and from a Node server.
+  - apps/web/*
 
 catalogMode: prefer
 
@@ -42,11 +44,20 @@ catalogs:
     "@earendil-works/pi-codemode": ~1.6.0
     "@earendil-works/pi-durable": ~1.6.0
     "@earendil-works/pi-schema": ~1.6.0
+  # apps/web's framework. Void pins its own Hono, so the apps import that same version.
+  web:
+    "@hono/node-server": ^2.1.11
+    "@void/react": 1.12.0
+    hono: 4.13.19
+    jose: ^6.2.18
+    void: 1.12.0
 
 # pi-ai's Google SDK and protobufjs only print notices from their install scripts, as does core-js-pure (through
-# the Agents SDK's mail parser). workerd's and esbuild's check the platform binary they run.
+# the Agents SDK's mail parser). workerd's and esbuild's check the platform binary they run. Void runs on binaries
+# of its own, so better-sqlite3 need not compile one.
 allowBuilds:
   "@google/genai": false
+  better-sqlite3: false
   protobufjs: false
   core-js-pure: false
   esbuild: true
@@ -56,6 +67,8 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - drizzle-kit@1.0.0-rc.6
   - drizzle-orm@1.0.0-rc.6
+  - void@1.12.0
+  - "@void/*"
 
 # Every `vite` in the graph is the Vite+ core, so one copy of Vite+ runs the tests and builds.
 overrides:
