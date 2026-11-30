@@ -1,6 +1,6 @@
 import * as z from "zod";
 
-import { callErrorOf, InstanceClosedError, runCall } from "@chia1104/motoko-core";
+import { callErrorOf, InstanceClosedError, InvalidCursorError, runCall } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
   AgentInstance,
@@ -11,7 +11,7 @@ import type {
 } from "@chia1104/motoko-core";
 import { LeaseHeldError } from "@chia1104/motoko-core/store";
 import { callSchemas, cursorSchema, decodeCursor, sessionIdSchema } from "@chia1104/motoko-wire";
-import type { Call, CallError, CallErrorCode, CallMethod, Cursor } from "@chia1104/motoko-wire";
+import type { Call, CallError, CallErrorCode, CallMethod, CallResult, Cursor } from "@chia1104/motoko-wire";
 
 /** The instance a request is for, as `resolve` answers it. Any other field the app puts on it reaches `authorize`. */
 export interface MotokoTarget {
@@ -27,6 +27,24 @@ export interface FollowCall {
 
 /** What a request asks of its instance, as `authorize` decides on it. It is one of the protocol's calls or a follow. */
 export type HttpCall = Call | FollowCall;
+
+/**
+ * The app's own handling of some calls, by method. Each override answers its call in place of the handler, with the
+ * call's params as the handler parsed them, once `authorize` let the call through. `run` runs the call on the instance
+ * as the handler would have, with other `params` when it is given them. An override that calls it adds the app's work
+ * before or after the call, and one that does not answers by itself. A rejection is answered as the handler answers one
+ * of the call's, by `callErrorOf`, or else `internal` with `onError`.
+ */
+export type CallOverrides<T> = {
+  readonly [M in CallMethod]?: (
+    params: Call<M>["params"],
+    context: {
+      readonly target: T;
+      readonly request: Request;
+      readonly run: (params?: Call<M>["params"]) => Promise<CallResult<M>>;
+    },
+  ) => CallResult<M> | Promise<CallResult<M>>;
+};
 
 /**
  * Experimental. This node's place in a cluster of nodes on one shared-database store, such as `nodeCluster` of
@@ -65,6 +83,12 @@ export interface MotokoHandlerOptions<T extends MotokoTarget, C = void> {
   readonly sessionOptions?: (
     target: T,
   ) => Omit<SessionOptions, "requestId"> | Promise<Omit<SessionOptions, "requestId">>;
+  /**
+   * The app's own handling of some calls, such as a `createSession` that also files the session in the app's tables.
+   * In a cluster, a call whose `run` finds the instance held by another node is forwarded there, and the override runs
+   * again on that node. So what it does before `run` must be safe to do twice.
+   */
+  readonly calls?: CallOverrides<T>;
   /** Receives an error that is not the runtime's, such as one `resolve` throws. Its request is answered `internal`. */
   readonly onError?: (error: unknown) => void;
   /** How often a follow sends a comment line, in ms, so proxies keep a quiet stream open. Default: 15 000. */
@@ -93,6 +117,14 @@ const STATUS = {
   lease_held: 503,
 } as const satisfies Record<CallErrorCode, number>;
 
+/**
+ * The HTTP status `motokoHandler` answers a call error with. An app's own route that answers `{ error }` uses it, as
+ * `httpTransport` reads it.
+ */
+export function statusOf(code: CallErrorCode): number {
+  return STATUS[code];
+}
+
 type Route = { readonly kind: "call" } | { readonly kind: "follow"; readonly segment: string };
 
 const ROUTE_METHODS = { call: "POST", follow: "GET" } as const;
@@ -113,6 +145,56 @@ const EVENT_STREAM_HEADERS = {
 
 const encoder = new TextEncoder();
 const HEARTBEAT = ": heartbeat\n\n";
+const HEARTBEAT_MS = 15_000;
+
+const errorWith =
+  (onError: ((error: unknown) => void) | undefined) =>
+  (error: unknown): CallError => {
+    const known = callErrorOf(error);
+    if (known !== undefined) return known;
+    onError?.(error);
+    return INTERNAL;
+  };
+
+export interface SessionEventStreamOptions {
+  /**
+   * The cursor the client resumes after, as it sent it. That is the `Last-Event-ID` header, which a client sends when it
+   * reconnects, or else a query parameter of the app's, because EventSource cannot set headers on its first connection.
+   * None or empty means the session's start.
+   */
+  readonly from?: string | null | undefined;
+  /** Stops the stream and the session's reader, such as the request's `signal`. */
+  readonly signal?: AbortSignal;
+  /** How often a comment line goes out, in ms, so proxies keep a quiet stream open. Default: 15 000. */
+  readonly heartbeatMs?: number;
+  /** Receives an error that is not the runtime's, which ends the follow with `internal`. */
+  readonly onError?: (error: unknown) => void;
+}
+
+/**
+ * Session `sessionId`'s wire events after `from`, then each new one as it comes, as the `text/event-stream` response
+ * that `GET .../events` answers, for a route of the app's own such as a controller's. Before the stream starts, it
+ * rejects with core's `InvalidCursorError` for a cursor that is not one of the session's, `SessionNotFoundError` for a
+ * session the instance does not hold, and what opening the instance rejects with, such as `LeaseHeldError`.
+ * `callErrorOf` and `statusOf` answer each. A delegate's child session is followed as any session is.
+ */
+export async function sessionEventStream(
+  instance: AgentInstance,
+  sessionId: string,
+  options: SessionEventStreamOptions = {},
+): Promise<Response> {
+  const from = cursorFor(sessionId, options.from);
+  // These checks run before the stream starts, so a session that is gone, or an instance that cannot open here, is
+  // answered with its status. EventSource reconnects after a stream ends, but not after a refusal. `settings()` finds
+  // a delegate's child session too, which `listSessions` leaves out.
+  await instance.session(sessionId).settings();
+  const stop = new AbortController();
+  const signal = options.signal === undefined ? stop.signal : AbortSignal.any([options.signal, stop.signal]);
+  const frames = framesOf(instance, sessionId, from, signal, errorWith(options.onError));
+  return new Response(eventStream(frames, signal, stop, options.heartbeatMs ?? HEARTBEAT_MS), {
+    headers: EVENT_STREAM_HEADERS,
+  });
+}
 
 /**
  * Motoko's routes under `basePath` as a Fetch handler, for any framework that uses `Request` and `Response`, or for
@@ -128,16 +210,11 @@ export function motokoHandler<T extends MotokoTarget, C = void>(
 ): MotokoHandler<C> {
   const basePath = options.basePath?.replace(/\/+$/, "") ?? "";
   if (basePath !== "" && !basePath.startsWith("/")) throw new TypeError("`basePath` starts with a `/`");
-  const heartbeatMs = options.heartbeatMs ?? 15_000;
+  const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS;
   const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;
   const forward = options.cluster;
 
-  const errorOf = (error: unknown): CallError => {
-    const known = callErrorOf(error);
-    if (known !== undefined) return known;
-    options.onError?.(error);
-    return INTERNAL;
-  };
+  const errorOf = errorWith(options.onError);
 
   const allowed = async (request: Request, call: HttpCall, target: T) =>
     options.authorize === undefined || (await options.authorize(request, call, target)) === true;
@@ -164,30 +241,33 @@ export function motokoHandler<T extends MotokoTarget, C = void>(
     if (read instanceof Response) return read;
     const { call, body } = read;
     if (!(await allowed(request, call, target))) return forbidden(call.method);
-    return serveOrForward(request, body, async () =>
-      Response.json({ result: await runCall(instanceOf(target), call, callOptionsOf(target)) }),
-    );
+    return serveOrForward(request, body, async () => Response.json({ result: await resultOf(request, call, target) }));
+  }
+
+  function resultOf<M extends CallMethod>(request: Request, call: Call<M>, target: T): Promise<CallResult<M>> {
+    const run = (params: Call<M>["params"] = call.params) => {
+      const next: Call<M> = { method: call.method, params };
+      return runCall(instanceOf(target), next, callOptionsOf(target));
+    };
+    const override = options.calls?.[call.method];
+    return override === undefined ? run() : Promise.resolve(override(call.params, { target, request, run }));
   }
 
   async function follow(request: Request, url: URL, target: T, segment: string): Promise<Response> {
     const sessionId = sessionIdOf(segment);
     if (sessionId === undefined) return failure({ code: "invalid_request", message: "Not a session id" });
-    const from = cursorOf(request, url, sessionId);
-    if (from instanceof Response) return from;
+    // `Last-Event-ID` wins, because EventSource reconnects to the URL it opened, so its `from` is older.
+    const from = cursorFor(sessionId, request.headers.get("last-event-id") || url.searchParams.get("from"));
     const call: FollowCall = { method: "follow", params: { sessionId, ...(from !== undefined && { from }) } };
     if (!(await allowed(request, call, target))) return forbidden(call.method);
-    return serveOrForward(request, undefined, async () => {
-      // These checks run before the stream starts, so a session that is gone, or an instance that cannot open here,
-      // is answered with its status. EventSource reconnects after a stream ends, but not after a refusal.
-      const instance = instanceOf(target);
-      // Rejects with `SessionNotFoundError` for a session the instance does not hold, and finds a delegate's child
-      // session too, which `listSessions` leaves out.
-      await instance.session(sessionId).settings();
-      const stop = new AbortController();
-      const signal = AbortSignal.any([request.signal, stop.signal]);
-      const frames = framesOf(instance, sessionId, from, signal, errorOf);
-      return new Response(eventStream(frames, signal, stop, heartbeatMs), { headers: EVENT_STREAM_HEADERS });
-    });
+    return serveOrForward(request, undefined, () =>
+      sessionEventStream(instanceOf(target), sessionId, {
+        from,
+        signal: request.signal,
+        heartbeatMs,
+        ...(options.onError !== undefined && { onError: options.onError }),
+      }),
+    );
   }
 
   return async (request, context) => {
@@ -297,12 +377,11 @@ function sessionIdOf(segment: string): string | undefined {
   }
 }
 
-function cursorOf(request: Request, url: URL, sessionId: string): Cursor | undefined | Response {
-  const raw = request.headers.get("last-event-id") || url.searchParams.get("from") || undefined;
-  if (raw === undefined) return undefined;
+function cursorFor(sessionId: string, raw: string | null | undefined): Cursor | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
   const cursor = cursorSchema.safeParse(raw);
   if (cursor.success && decodeCursor(cursor.data)?.session === sessionId) return cursor.data;
-  return failure({ code: "invalid_cursor", message: `Not a cursor of session ${sessionId}` });
+  throw new InvalidCursorError(raw);
 }
 
 async function* framesOf(

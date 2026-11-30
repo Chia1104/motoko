@@ -99,7 +99,10 @@ process.on("SIGTERM", () => {
 
 ```ts
 // @chia1104/motoko-node/http
-motokoHandler<T, C = void>(runtime, { resolve, authorize?, sessionOptions?, onError?, basePath?, heartbeatMs?, maxBodyBytes?, cluster? }): MotokoHandler<C>
+motokoHandler<T, C = void>(runtime, { resolve, authorize?, sessionOptions?, calls?, onError?, basePath?, heartbeatMs?, maxBodyBytes?, cluster? }): MotokoHandler<C>
+sessionEventStream(instance, sessionId, { from?, signal?, heartbeatMs?, onError? }?): Promise<Response>  // a follow's answer, for the app's own route
+statusOf(code: CallErrorCode): number                                     // the status a call error is answered with
+type CallOverrides<T> = { [M in CallMethod]?: (params, { target, request, run }) => CallResult<M> }  // calls: the app's own handling
 type MotokoHandler<C = void> = (request: Request, context: C) => Promise<Response>  // context: the app's, for resolve
 type MotokoCluster = (error: LeaseHeldError, request: Request, path: string, body: string | undefined) => Promise<Response | undefined>
 interface MotokoTarget { agent: AgentDefinition | string; name: string } // what resolve answers, with the app's own fields
@@ -159,8 +162,9 @@ that talks to a Durable Object over its socket. It reads a follow's stream with 
 
 ### Calls
 
-The handler parses a call's body with wire's `callSchemas` and runs it with core's `runCall`. A
-call that fails is answered with its `CallError` and this status:
+The handler parses a call's body with wire's `callSchemas` and runs it with core's `runCall`, or
+with the app's override of its method (see [The app's own handling of a call](#the-apps-own-handling-of-a-call)).
+A call that fails is answered with its `CallError` and this status, which `statusOf(code)` answers too:
 
 | `code`                 | Status |
 | ---------------------- | ------ |
@@ -270,6 +274,88 @@ stands as it was made. A throw is answered `internal`, goes to
 `onError`, and makes no session. Without it, a session runs with the agent's defaults.
 
 CORS is the app's: answer preflight requests before the handler, which answers `OPTIONS` with 405.
+
+### The app's own handling of a call
+
+`calls` takes over some calls, by method, for an app whose services do more around one, such as filing
+each new session in its own tables, or refusing what its own rules forbid. Each override gets the
+call's params as the handler parsed them, once `authorize` let the call through, and `{ target, request,
+run }`. `run(params?)` runs the call on the instance as the handler would have, with other params if it
+is given them. What the override answers is the call's result, typed by the method:
+
+```ts
+const handler = motokoHandler(runtime, {
+  basePath: "/motoko",
+  resolve: (_request, { user }: { readonly user: User }) => ({ agent: assistant, name: user.id, user }),
+  calls: {
+    // File each new chat under the user's project, in the app's own table.
+    createSession: async (_params, { target, run }) => {
+      const session = await run();
+      await chats.insert({ sessionId: session.id, userId: target.user.id, projectId: target.user.projectId });
+      return session;
+    },
+    // Refused as the runtime refuses a call: 400 `invalid_request`.
+    deleteSession: async (params, { run }) => {
+      if (await chats.isArchived(params.sessionId)) throw new InvalidRequestError("Archived chats are kept");
+      return run();
+    },
+  },
+});
+```
+
+An override that does not call `run` answers by itself, and nothing runs on the instance. A rejection
+is answered as one of the call's: one of core's errors with its code (`InvalidRequestError` from
+`@chia1104/motoko-core` answers `invalid_request`), anything else `internal`, through `onError`. In a
+cluster, a call whose `run` finds its instance held by another node is forwarded there, and the
+override runs again on that node, so what it does before `run` must be safe to do twice.
+
+### The app's own routes
+
+An app that serves Motoko from controllers of its own, with its own paths, DTOs and services, uses
+what the handler is made of. Core's `runCall` runs a call and `callErrorOf` reads what it rejects
+with; `statusOf(code)` is the status the handler answers that with; and
+`sessionEventStream(instance, sessionId, options)` is a follow's answer, the `text/event-stream`
+`Response` above, with its heartbeat, its `ended` frame and its reader stopped once `signal` aborts.
+`from` is the cursor as the client sent it, `Last-Event-ID` or a query parameter. Before the stream
+starts, it rejects with core's `InvalidCursorError` for a cursor that is not the session's,
+`SessionNotFoundError` for a session the instance does not hold, and what opening the instance
+rejects with, such as `LeaseHeldError`, each answered by its code:
+
+```ts
+import { callErrorOf, runCall } from "@chia1104/motoko-core";
+import { sessionEventStream, statusOf } from "@chia1104/motoko-node/http";
+import { callSchemas } from "@chia1104/motoko-wire";
+
+/** The runtime's errors as the client reads a call's; any other is the app's own. */
+function refusal(error: unknown): Response {
+  const known = callErrorOf(error);
+  if (known === undefined) throw error;
+  return Response.json({ error: known }, { status: statusOf(known.code) });
+}
+
+// Hono: the app's controller of a chat's messages, and of its events. The body is the protocol's, `{ method, params }`.
+app.post("/api/chats/:id/messages", requireUser, async (c) => {
+  const { params } = await c.req.json<{ params: unknown }>();
+  const input = callSchemas.submit.params.safeParse(params);
+  if (!input.success) return c.json({ error: { code: "invalid_request", message: input.error.message } }, 400);
+  // The app's services go here, around the call.
+  const instance = runtime.get(assistant, c.get("user").id);
+  return runCall(instance, { method: "submit", params: input.data }).then((result) => c.json({ result }), refusal);
+});
+app.get("/api/chats/:id/events", requireUser, (c) =>
+  sessionEventStream(runtime.get(assistant, c.get("user").id), c.req.param("id"), {
+    from: c.req.header("last-event-id") ?? c.req.query("from"),
+    signal: c.req.raw.signal,
+  }).catch(refusal),
+);
+```
+
+The client's `httpTransport` sends each call and follow to the app's paths with its `paths` option,
+and reads the answers as the handler's: a call's `{ result }` or `{ error }`, and a follow's stream.
+On a framework of Node's own `req` and `res`, such as Express, `nodeListener` writes the `Response`:
+`nodeListener((request) => sessionEventStream(instance, id, { from, signal: request.signal }))(req, res)`.
+Forwarding is the handler's: an app's own route answers an instance held by another node 503
+`lease_held`.
 
 ### Node's `http`
 

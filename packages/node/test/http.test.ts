@@ -10,18 +10,22 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import {
+  callErrorOf,
   createAgentRuntime,
   defineAgent,
   defineDelegate,
   defineTool,
   inProcessLeases,
+  InvalidCursorError,
+  InvalidRequestError,
   processHost,
+  SessionNotFoundError,
 } from "@chia1104/motoko-core";
 import type { AgentRuntime } from "@chia1104/motoko-core";
 import { delegateOf, encodeCursor, foldEvents, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
-import { motokoHandler } from "../src/http.ts";
+import { motokoHandler, sessionEventStream, statusOf } from "../src/http.ts";
 import type { HttpCall, MotokoHandlerOptions, MotokoTarget } from "../src/http.ts";
 import { nodeCluster, nodeListener, sqliteStorage } from "../src/index.ts";
 
@@ -381,6 +385,75 @@ describe("what the app decides", () => {
   });
 });
 
+describe("the app's own handling of a call", () => {
+  it("runs the call inside the app's override, which sees the call's target and request", async () => {
+    const runtime = runtimeOf();
+    const filed: { sessionId: string; user: string; path: string }[] = [];
+    const handler = handlerOf(runtime, {
+      calls: {
+        createSession: async (_params, { target, request, run }) => {
+          const session = await run();
+          filed.push({ sessionId: session.id, user: target.name, path: new URL(request.url).pathname });
+          return session;
+        },
+      },
+    });
+
+    const id = await createSession(handler);
+    expect(filed).toEqual([{ sessionId: id, user: "a", path: "/motoko/call" }]);
+    expect(await runtime.get(agent, "a").listSessions()).toMatchObject([{ id }]);
+  });
+
+  it("runs the call with the params the override gives run, and answers what the override answers", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime, {
+      calls: {
+        renameSession: async (params, { run }) => {
+          const session = await run({ ...params, title: params.title?.toUpperCase() ?? null });
+          return { ...session, metadata: { renamedBy: "the app" } };
+        },
+      },
+    });
+    const id = await createSession(handler);
+
+    expect(await call(handler, "renameSession", { sessionId: id, title: "Kyoto trip" })).toMatchObject({
+      status: 200,
+      body: { result: { id, title: "KYOTO TRIP", metadata: { renamedBy: "the app" } } },
+    });
+    const [listed] = await runtime.get(agent, "a").listSessions();
+    expect(listed).toMatchObject({ id, title: "KYOTO TRIP" });
+    expect(listed).not.toHaveProperty("metadata");
+  });
+
+  it("answers an override that answers by itself, and its throws as the handler answers a call's", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime, {
+      calls: {
+        listSessions: () => [],
+        deleteSession: () => {
+          throw new InvalidRequestError("Archived chats are kept");
+        },
+        abort: async () => {
+          throw new Error("audit log is down");
+        },
+      },
+    });
+    const id = await createSession(handler);
+
+    expect(await call(handler, "listSessions")).toEqual({ status: 200, body: { result: [] } });
+    expect(await call(handler, "deleteSession", { sessionId: id })).toEqual({
+      status: 400,
+      body: { error: { code: "invalid_request", message: "Archived chats are kept" } },
+    });
+    expect(await call(handler, "abort", { sessionId: id })).toEqual({
+      status: 500,
+      body: { error: { code: "internal", message: "Internal error" } },
+    });
+    expect(reported).toEqual([new Error("audit log is down")]);
+    expect(await runtime.get(agent, "a").listSessions()).toMatchObject([{ id }]);
+  });
+});
+
 describe("a call's body", () => {
   const json = { "content-type": "application/json" };
   const listSessions = JSON.stringify({ method: "listSessions", params: {} });
@@ -723,6 +796,52 @@ describe("following a session over SSE", () => {
 
     sse.disconnect();
     await eventually(() => instance.state === "dormant", 2_000);
+    expect(readersOf(runtime)).toBe(0);
+  });
+});
+
+describe("a session's events on the app's own route", () => {
+  it("streams them as the handler does, after the cursor the route hands it, until its signal aborts", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime);
+    const instance = runtime.get(agent, "a");
+    const route = (request: Request) =>
+      sessionEventStream(instance, new URL(request.url).pathname.split("/")[3]!, {
+        from: request.headers.get("last-event-id"),
+        signal: request.signal,
+      });
+    const base = await listen(route);
+    const id = await createSession(handler);
+    faux.setResponses([fauxAssistantMessage("Hello there.")]);
+    await call(handler, "submit", { sessionId: id, text: "Hi", requestId: "r1" });
+
+    const first = await openFollow(base, id);
+    expect(first.response.headers.get("content-type")).toBe("text/event-stream");
+    const received = await readUntil(first.frames, isRunEnd);
+    first.disconnect();
+    const again = await openFollow(base, id, { lastEventId: received[0]!.cursor });
+    const resumed = await readUntil(again.frames, isRunEnd);
+    expect(resumed.map(({ event }) => event.type)).not.toContain("run:start");
+    const viewOf = (list: readonly Received[]) => foldEvents(list.map(({ event }) => event));
+    expect(viewOf([received[0]!, ...resumed])).toEqual(viewOf(received));
+    again.disconnect();
+    await eventually(() => readersOf(runtime) === 0);
+  });
+
+  it("rejects before streaming with the runtime's error, which statusOf answers", async () => {
+    const runtime = runtimeOf();
+    const instance = runtime.get(agent, "a");
+    const id = await createSession(handlerOf(runtime));
+    const refusal = (from: string | undefined, sessionId = id) =>
+      sessionEventStream(instance, sessionId, { from }).catch((error: unknown) => error);
+
+    const notCursor = await refusal("nonsense");
+    expect(notCursor).toBeInstanceOf(InvalidCursorError);
+    expect(statusOf(callErrorOf(notCursor)!.code)).toBe(400);
+    expect(await refusal(encodeCursor({ session: "999", entry: 0 }))).toBeInstanceOf(InvalidCursorError);
+    const missing = await refusal(undefined, "999");
+    expect(missing).toBeInstanceOf(SessionNotFoundError);
+    expect(statusOf(callErrorOf(missing)!.code)).toBe(404);
     expect(readersOf(runtime)).toBe(0);
   });
 });
