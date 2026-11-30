@@ -222,7 +222,8 @@ committed state anywhere else.
 Before the stream starts, the handler answers these with a call error and its status: a cursor that
 is not one of the session's (400 `invalid_cursor`), a session that does not exist (404), and an
 instance this process cannot open (503 `lease_held`). EventSource does not reconnect after a
-refusal.
+refusal. A delegate's child session exists while its parent does, so it is followed as any session
+is, though `listSessions` leaves it out.
 
 The body is read only as fast as the client takes it. When the client goes away (`request.signal`
 aborts, or the body is cancelled), the handler stops the session's reader, so the instance closes

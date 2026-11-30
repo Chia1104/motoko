@@ -1,6 +1,6 @@
 import * as z from "zod";
 
-import { callErrorOf, InstanceClosedError, runCall, SessionNotFoundError } from "@chia1104/motoko-core";
+import { callErrorOf, InstanceClosedError, runCall } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
   AgentInstance,
@@ -180,8 +180,9 @@ export function motokoHandler<T extends MotokoTarget, C = void>(
       // These checks run before the stream starts, so a session that is gone, or an instance that cannot open here,
       // is answered with its status. EventSource reconnects after a stream ends, but not after a refusal.
       const instance = instanceOf(target);
-      const sessions = await instance.listSessions();
-      if (!sessions.some(({ id }) => id === sessionId)) throw new SessionNotFoundError(sessionId);
+      // Rejects with `SessionNotFoundError` for a session the instance does not hold, and finds a delegate's child
+      // session too, which `listSessions` leaves out.
+      await instance.session(sessionId).settings();
       const stop = new AbortController();
       const signal = AbortSignal.any([request.signal, stop.signal]);
       const frames = framesOf(instance, sessionId, from, signal, errorOf);
