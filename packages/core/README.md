@@ -669,7 +669,8 @@ oldest first: `{ id, createdAt, updatedAt, title?, metadata? }`. It is one read 
   that admits it; a retry of either changes nothing, and an ask (`replyTo`) leaves it as it was.
 - `title` is, until the session is named, the start of the first message submitted to it, on one
   line: wire's `titleOf`, each run of whitespace one space, trimmed and cut to 100 characters (code
-  points). It is absent before the first message.
+  points). It is absent before the first message. `submit` answers the title as its commit left it,
+  so a client lists it without listing again, whatever order its submits answer in.
 - `session.rename(title)` names it, after the first message or before it, and resolves the session as
   the list shows it now; the name stays whatever is submitted later. `rename(null)` puts back the
   first message's. A title that is blank or longer than 100 characters, once on one line, rejects with

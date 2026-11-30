@@ -221,7 +221,7 @@ adds what only it has, such as following several sessions on one socket.
 | --------------- | -------------------------------------------------------------- | --------------------------- | -------- |
 | `createSession` | `requestId?`                                                   | a session                   | yes      |
 | `listSessions`  | `{}`                                                           | `[session]`, oldest first   | no       |
-| `submit`        | `sessionId`, `text`, `requestId`, `whenBusy?`, `replyTo?`      | `{ submissionId }`          | yes      |
+| `submit`        | `sessionId`, `text`, `requestId`, `whenBusy?`, `replyTo?`      | `{ submissionId, title? }`  | yes      |
 | `continue`      | `sessionId`, `requestId`                                       | `{ submissionId }`          | yes      |
 | `approve`       | `sessionId`, `decisions: [{ toolCallId, approved, comment? }]` | `[{ toolCallId, outcome }]` | yes      |
 | `reply`         | `sessionId`, `toolCallId`, `token`, `text`, `isError?`         | `{ outcome }`               | yes      |
@@ -241,7 +241,8 @@ longer than that (`invalid_request`). `metadata` is a JSON object the server gav
 the project it is filed under; no call of a client sets it.
 
 `submit`'s `whenBusy` is `queue` (default), `steer` or `reject` (see Steering and the queue), and
-its `submissionId` is what `withdraw` takes back while the input waits. `withdraw`'s `outcome` is
+its `submissionId` is what `withdraw` takes back while the input waits. Its `title` is the session's
+title once the input was admitted, as `listSessions` lists it then, absent for an ask. `withdraw`'s `outcome` is
 `withdrawn`, `already_placed` when a run took the input first, or `settled` when it was answered,
 withdrawn or dropped already, so it may be sent again. `abort` drops every input waiting too.
 `compact` asks for a compaction, with `instructions` for what its summary should keep, and is answered

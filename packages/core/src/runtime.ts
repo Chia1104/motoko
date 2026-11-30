@@ -314,6 +314,11 @@ export interface SubmitInput {
 
 export interface SubmitResult {
   readonly submissionId: string;
+  /**
+   * The session's title once `submit` admitted the input, as `listSessions` lists it then. Absent for an ask, for a
+   * `continue`, and for a session that still has none.
+   */
+  readonly title?: string;
 }
 
 export interface ContinueInput {
@@ -1145,10 +1150,11 @@ class Instance implements AgentInstance {
                 ...(input.whenBusy === "reject" && { whenBusy: "reject" as const }),
                 ...(entry !== undefined && { entry }),
               });
-              if (known === undefined) touch((await tx.doc(SessionsDoc)).sessions[sessionId], text);
-              return admitted;
+              const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
+              if (known === undefined) touch(record, text);
+              return { admitted, title: record?.title ?? record?.firstMessage };
             }, context);
-            return { submissionId: String(id) };
+            return { submissionId: String(id.admitted), ...(id.title !== undefined && { title: id.title }) };
           } catch (error) {
             throw error instanceof ConversationBusy ? new SessionBusyError(sessionId) : error;
           }

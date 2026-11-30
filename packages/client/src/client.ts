@@ -1,4 +1,4 @@
-import { applyEvent, callSchemas, emptySessionView, titleOf } from "@chia1104/motoko-wire";
+import { applyEvent, callSchemas, emptySessionView } from "@chia1104/motoko-wire";
 import type { AgentSessionView, CallMethod, CallParams, CallResult, Cursor, StreamItem } from "@chia1104/motoko-wire";
 import type { MotokoErrorCode } from "@chia1104/motoko-wire/socket";
 
@@ -129,8 +129,8 @@ export interface MotokoClient {
    * Watches the instance's session list. `listener` hears each new state until the returned function is called. The
    * first watcher lists the sessions, as does the first after all have left, and `listSessions` lists them again. This
    * client's own `createSession`, `startSession`, `renameSession` and `deleteSession` change the list as they answer,
-   * even while a listing sent before them is under way. Its first `submit` to an untitled session titles it, as the
-   * server does. Another client's changes show at the next listing, and so does each session's `updatedAt`.
+   * even while a listing sent before them is under way. A `submit` to an untitled session titles it with the title the
+   * server answered it with. Another client's changes show at the next listing, and so does each session's `updatedAt`.
    */
   watchSessions(listener: (state: MotokoSessionsState) => void): () => void;
   /** The session list as `watchSessions` tells it. Unchanged, the same object. */
@@ -183,7 +183,7 @@ const NOT_LISTED: MotokoSessionsState = Object.freeze({ loading: false });
 type SessionChange =
   | { readonly add: SessionInfo }
   | { readonly update: SessionInfo }
-  | { readonly submitted: string; readonly text: string }
+  | { readonly titled: string; readonly title: string }
   | { readonly remove: string };
 
 const olderFirst = (a: SessionInfo, b: SessionInfo) =>
@@ -198,11 +198,9 @@ function changed(sessions: readonly SessionInfo[], change: SessionChange): reado
   }
   if ("remove" in change) return sessions.filter(({ id }) => id !== change.remove);
   if ("update" in change) return sessions.map((session) => (session.id === change.update.id ? change.update : session));
-  const title = titleOf(change.text);
+  const { titled, title } = change;
   return sessions.map((session) =>
-    session.id !== change.submitted || session.title !== undefined || title === undefined
-      ? session
-      : { ...session, title },
+    session.id !== titled || session.title !== undefined ? session : { ...session, title },
   );
 }
 
@@ -325,7 +323,7 @@ class TransportClient implements MotokoClient {
 
   async submit(sessionId: string, input: SubmitInput): Promise<SubmitResult> {
     const result = await this.#call("submit", { sessionId, ...input });
-    if (input.replyTo === undefined) this.#change({ submitted: sessionId, text: input.text });
+    if (result.title !== undefined) this.#change({ titled: sessionId, title: result.title });
     return result;
   }
 

@@ -212,7 +212,7 @@ describe("calls", () => {
     const reader = follow(runtime.get(agent, "a").session(id));
     expect(await call(handler, "submit", { sessionId: id, text: "Tell Bob", requestId: "r1" })).toEqual({
       status: 200,
-      body: { result: { submissionId: expect.any(String) } },
+      body: { result: { submissionId: expect.any(String), title: "Tell Bob" } },
     });
     await eventually(() => has(reader.items, "approval:request"));
     expect(

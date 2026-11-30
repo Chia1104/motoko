@@ -114,7 +114,10 @@ describe("a socket client of an Agent with Motoko installed", () => {
     await until(client, sessionId, (state) => state.status === "live");
     const { submissionId } = await client.submit(sessionId, { text: "Shout hi", requestId: "r-1" });
     expect(submissionId).toEqual(expect.any(String));
-    expect(await client.submit(sessionId, { text: "Shout hi", requestId: "r-1" })).toEqual({ submissionId });
+    expect(await client.submit(sessionId, { text: "Shout hi", requestId: "r-1" })).toEqual({
+      submissionId,
+      title: "Shout hi",
+    });
     await runEnded(socket, sessionId);
 
     // pi-ai's faux model answers whole, without streaming.

@@ -88,7 +88,14 @@ const schemas = {
       /** Makes the input an ask. The run's answer goes to this address once the run ends. An ask always queues. */
       replyTo: replyAddressSchema.optional(),
     }),
-    result: z.object({ submissionId: z.string() }),
+    result: z.object({
+      submissionId: z.string(),
+      /**
+       * The session's title once the input was admitted, as `listSessions` lists it then. Absent for an ask, and for a
+       * session that still has none.
+       */
+      title: z.string().optional(),
+    }),
     writes: true,
   },
   /**

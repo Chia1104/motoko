@@ -208,7 +208,10 @@ describe("httpTransport against motokoHandler", () => {
       fauxAssistantMessage("Sent."),
     ]);
     const { submissionId } = await client.submit(id, { text: "Tell Bob", requestId: "r-1" });
-    expect(await client.submit(id, { text: "Tell Bob", requestId: "r-1" })).toEqual({ submissionId });
+    expect(await client.submit(id, { text: "Tell Bob", requestId: "r-1" })).toEqual({
+      submissionId,
+      title: "Tell Bob",
+    });
     await eventually(() => client.sessionState(id).view.status === "awaiting_approval");
     expect(client.sessionState(id).view.pendingApprovals).toEqual(["call-1"]);
     expect(await client.approve(id, [{ toolCallId: "call-1", approved: true }])).toEqual([

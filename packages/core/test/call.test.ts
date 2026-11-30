@@ -140,7 +140,7 @@ describe("runCall", () => {
     faux.setResponses([fauxAssistantMessage("Hello there.")]);
     const { id } = await call(instance, "createSession", {});
     const submitted = await call(instance, "submit", { sessionId: id, text: "Hi", requestId: "m1" });
-    expect(submitted).toEqual({ submissionId: expect.any(String) });
+    expect(submitted).toEqual({ submissionId: expect.any(String), title: "Hi" });
     expect(await call(instance, "submit", { sessionId: id, text: "Hi", requestId: "m1" })).toEqual(submitted);
     const items = await readUntil(instance.session(id), isRunEnd);
     expect(items.map((item) => item.event)).toContainEqual({ type: "run:end", reason: "done" });

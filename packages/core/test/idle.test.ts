@@ -338,7 +338,7 @@ describe("a call that comes while an idle close releases the lease", () => {
     expect(place.log).toEqual(["acquire notes/race"]);
     letGo();
 
-    expect(await submitted).toEqual({ submissionId: expect.any(String) });
+    expect(await submitted).toEqual({ submissionId: expect.any(String), title: "First" });
     expect(await listed).toMatchObject([{ id }]);
     const items = await readUntil(session, (_event, read) => runEnds(read) === 2);
     expect(

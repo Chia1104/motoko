@@ -581,7 +581,7 @@ describe("the session list", () => {
     });
   });
 
-  it("takes a rename as it answered, and titles an untitled session by this client's message, as the server does", async () => {
+  it("takes a rename as it answered, and titles an untitled session as the server answered its submit", async () => {
     const transport = new FakeTransport();
     const client = motokoClient(transport);
     client.watchSessions(() => undefined);
@@ -593,13 +593,13 @@ describe("the session list", () => {
     transport.last("renameSession").resolve({ ...session("1"), title: "Trip", metadata: { pinned: true } });
     expect(await renamed).toEqual({ ...session("1"), title: "Trip", metadata: { pinned: true } });
 
-    for (const [sessionId, text] of [
-      ["2", "Hello"],
-      ["3", "  Plan\nthe  day "],
-      ["3", "Later"],
+    for (const [sessionId, text, title] of [
+      ["2", "Hello", "Named"],
+      ["3", "  Plan\nthe  day ", "Plan the day"],
+      ["3", "Later", "Plan the day"],
     ] as const) {
       const submitted = client.submit(sessionId, { text, requestId: `r-${sessionId}` });
-      transport.last("submit").resolve({ submissionId: "s" });
+      transport.last("submit").resolve({ submissionId: "s", title });
       await submitted;
     }
     const replyTo = { scope: { kind: "notes", name: "bob" }, sessionId: "9", toolCallId: "q", token: "t" };
@@ -647,7 +647,7 @@ describe("the session list", () => {
     await settle();
     expect(client.sessionsState().sessions).toEqual([session("5")]);
     expect(transport.last("submit").params).toEqual({ sessionId: "5", text: "Hi", requestId: "r-1" });
-    transport.last("submit").resolve({ submissionId: "s-1" });
+    transport.last("submit").resolve({ submissionId: "s-1", title: "Hi" });
     expect(await started).toEqual({ session: session("5"), submissionId: "s-1" });
     expect(client.sessionsState().sessions).toEqual([{ ...session("5"), title: "Hi" }]);
 

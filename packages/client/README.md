@@ -123,7 +123,7 @@ client.startSession({ text, requestId? }): Promise<{ session, submissionId }>  /
 client.listSessions(): Promise<SessionInfo[]>       // { id, createdAt, updatedAt, title?, metadata? }, oldest first
 client.watchSessions(listener: (state: MotokoSessionsState) => void): () => void  // lists for its first watcher
 client.sessionsState(): MotokoSessionsState        // the same object until it changes
-client.submit(sessionId, { text, requestId, whenBusy?, replyTo? }): Promise<{ submissionId }>  // whenBusy: queue · steer · reject
+client.submit(sessionId, { text, requestId, whenBusy?, replyTo? }): Promise<{ submissionId, title? }>  // whenBusy: queue · steer · reject
 client.continue(sessionId, { requestId? }?): Promise<{ submissionId }>  // carries on a run; requestId: a fresh one by default
 client.withdraw(sessionId, submissionId): Promise<{ outcome }>  // withdrawn · already_placed · settled
 client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
@@ -149,7 +149,7 @@ isBusy(view) · canContinue(view) · delegateOf(item)  // wire's, with the view'
 
 // @chia1104/motoko-client/react
 useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & {
-  submit(text, { requestId?, whenBusy? }?): Promise<{ submissionId }>  // requestId: a fresh one by default
+  submit(text, { requestId?, whenBusy? }?): Promise<{ submissionId, title? }>  // requestId: a fresh one by default
   continue({ requestId? }?): Promise<{ submissionId }>  // carries on a run that ended without an answer
   withdraw(submissionId): Promise<{ outcome }>     // an input waiting in view.queued
   decide(decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
@@ -198,11 +198,11 @@ watcher lists them, as does the first after all have left, so a remounted list s
 lists them again. `listSessions`, from anywhere, lists them again too. The client's own `createSession`,
 `startSession`, `renameSession` and `deleteSession` change the list as their calls answer, so nothing lists again
 after one. A created session takes its place oldest first, whatever order the creates answer in. The client's `submit`
-to a session with no title yet titles it with the message's start, as the server does (wire's `titleOf`). This holds
-while a listing sent before the call is under way: its answer may not show the call yet, so the client applies the
-call to it again. The answer or failure of a listing sent before the one shown is dropped. Another client's changes,
-such as another tab's, show at the next listing, and so do a name the server gave and each session's `updatedAt`:
-nothing pushes them. A listing that fails keeps the sessions known and sets `error` until one answers.
+to a session with no title yet titles it with the title the server answers it with, whatever order its submits answer
+in. This holds while a listing sent before the call is under way: its answer may not show the call yet, so the client
+applies the call to it again. The answer or failure of a listing sent before the one shown is dropped. Another
+client's changes, such as another tab's, show at the next listing, and so do a name the server gave and each session's
+`updatedAt`: nothing pushes them. A listing that fails keeps the sessions known and sets `error` until one answers.
 
 A session's `title` is the name `renameSession` gave it, or else the start of its first message; a session with
 neither has none, so a list shows something else for it, such as when it was made. `renameSession` refuses a title
