@@ -1,8 +1,9 @@
 # Motoko
 
-An AI-agent runtime on pi-durable, published as the `@chia1104/motoko-*` packages in `packages/`. Before changing a
-package, read its `AGENTS.md`. Each package's README is its spec, and tests cite its sections: a change in behaviour
-updates the README in the same change.
+An AI-agent runtime on pi-durable, published as the `@chia1104/motoko-*` packages in `packages/`, with its docs site
+in `apps/docs`. Before changing a package or the site, read its `AGENTS.md`. A package's pages in
+`apps/docs/content/docs/<package>` are its spec, and tests cite them by title: a change in behaviour updates them in
+the same change. A package's README is its npm page: what it is, how to install it, and a link to its docs.
 
 ## Commands
 
@@ -46,9 +47,8 @@ TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:5432/postgres TEST_MYSQL_URL=
   `node:*` import and no Node global.
 - A library reports through the app's `onReport`. `console` is for CLIs, examples, benches and scripts only.
 - `packages/node/test/workspace.test.ts` enforces the import rules above for every package.
-- A README's usage example is a file in `examples/`, shown verbatim: edit the file, then paste it into the README
-  unchanged. A new example joins the list in the package's `test/readme.test.ts`, or in
-  `packages/node/test/workspace.test.ts` for wire, core and node.
+- A docs page's usage example is a file in the package's `examples/`, which the package typechecks and the page
+  embeds with `<include>` (a path relative to the page), so the page always shows the file as it is.
 - Docs, code comments and commit messages are in English.
 
 ## Words

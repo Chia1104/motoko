@@ -1,7 +1,7 @@
 # @chia1104/motoko-cluster-tests
 
-Private and unpublished: two Motoko nodes in one process on one database, testing node's forwarding end to end. Node's
-README ("Forwarding (experimental)") is the spec.
+Private and unpublished: two Motoko nodes in one process on one database, testing node's forwarding end to end. The node
+docs' "Forwarding (experimental)" page is the spec.
 
 - Cross-node tests go here: they need node, store-postgres and client together, and node cannot dev-depend on the
   store, which dev-depends on node.

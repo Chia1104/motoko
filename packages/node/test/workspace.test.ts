@@ -106,18 +106,3 @@ describe("package boundaries", () => {
     }
   });
 });
-
-describe("README examples", () => {
-  for (const [pkg, example] of [
-    ["wire", "client.ts"],
-    ["core", "notes-agent.ts"],
-    ["core", "per-caller.ts"],
-    ["node", "server.ts"],
-  ] as const) {
-    it(`${pkg}'s README shows examples/${example} verbatim`, async () => {
-      const readme = await readFile(join(packages, pkg, "README.md"), "utf8");
-      const code = await readFile(join(packages, pkg, "examples", example), "utf8");
-      expect(readme).toContain(`\`\`\`ts\n${code}\`\`\``);
-    });
-  }
-});

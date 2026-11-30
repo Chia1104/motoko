@@ -14,6 +14,8 @@ export default defineConfig({
       "packages/store-postgres/migrations/**",
       "packages/store-postgres/bench/results/**",
       "packages/store-mysql/migrations/**",
+      // TanStack Router writes the docs site's route tree.
+      "apps/docs/src/routeTree.gen.ts",
     ],
     sortImports: {
       groups: [["builtin"], ["external"], ["workspace"], ["internal"], ["parent"], ["sibling"], ["index"], "unknown"],
@@ -21,8 +23,8 @@ export default defineConfig({
     },
     overrides: [
       {
-        // The READMEs' code blocks are laid out by hand for reading.
-        files: ["**/*.md"],
+        // The READMEs' and the docs' code blocks are laid out by hand for reading.
+        files: ["**/*.md", "**/*.mdx"],
         options: { embeddedLanguageFormatting: "off" },
       },
     ],
@@ -36,6 +38,7 @@ export default defineConfig({
       "node_modules/**",
       "packages/store-postgres/migrations/**",
       "packages/store-mysql/migrations/**",
+      "apps/docs/src/routeTree.gen.ts",
     ],
     options: { typeAware: true, typeCheck: true },
     rules: {

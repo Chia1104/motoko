@@ -1,0 +1,19 @@
+---
+title: "@chia1104/motoko-wire"
+description: "Motoko's client contract: wire events, cursors, the session view reducer, the call protocol and the socket protocol's frames."
+---
+
+The client contract of Motoko: one domain-free event vocabulary (`AgentWireEvent`), its zod
+schemas, the `Cursor` a client resumes a stream from, `applyEvent`, the pure reducer that folds
+events into a session view, and the call protocol every transport carries to an instance. It
+imports nothing but zod: no pi, no provider SDK, no Node, so a browser bundle can use it.
+
+The server derives every event from committed conversation state. Live events, replayed history and
+a resumed stream fold through the same reducer, so a client that attaches late, reconnects, or
+follows a restarted process ends with the view a client connected all along has.
+
+## Usage
+
+<include>../../../../../packages/wire/examples/client.ts</include>
+
+(`examples/client.ts`, typechecked with the package.)

@@ -1,0 +1,9 @@
+---
+title: "Other entries"
+---
+
+- `@chia1104/motoko-store-postgres/schema`: the Drizzle tables, for reading the runtime's data with the app's
+  own Drizzle instance. Records are JSON in `text` columns, not `jsonb`, because pi-durable stores
+  strings jsonb rejects. Only the runtime writes these tables.
+- `@chia1104/motoko-store-postgres/pglite`: the same store over a PGlite instance, for tests and local
+  development. The root entry never loads PGlite.

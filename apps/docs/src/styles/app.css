@@ -1,0 +1,128 @@
+@import "tailwindcss";
+/* The docs' Spacious layout keeps its styles out of Fumadocs' preset. */
+@import "fumadocs-ui/css/generated/spacious.css";
+/* Fumadocs' own tokens, which the palette below overrides; its static ones (callouts, diffs) stay. */
+@import "fumadocs-ui/css/lib/default-colors.css";
+@import "fumadocs-ui/css/preset.css";
+@import "@fontsource-variable/geist-pixel";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * The palette is the portrait's: watercolour paper for the ground, navy ink for the text, the blue of the hair for the
+ * one hue that marks what is primary or selected, and the red of the eyes for what is lit or in shadow (focus, the
+ * glyphs under the pointer, the dense half of every ASCII surface). Fumadocs reads its `fd` tokens.
+ *
+ * The look is a pixel screen's: square corners, hard shadows with no blur, a pixel face for display type, and changes
+ * that snap or step rather than ease.
+ */
+@theme {
+  --color-fd-background: #f7f5f7;
+  --color-fd-foreground: #1b1f33;
+  --color-fd-muted: #eeecf1;
+  --color-fd-muted-foreground: #5c6078;
+  --color-fd-popover: #fbfafc;
+  --color-fd-popover-foreground: #1b1f33;
+  --color-fd-card: #fbfafc;
+  --color-fd-card-foreground: #1b1f33;
+  --color-fd-border: #dedbe5;
+  --color-fd-primary: #2d5fcf;
+  --color-fd-primary-foreground: #f7f5f7;
+  --color-fd-secondary: #eeecf1;
+  --color-fd-secondary-foreground: #1b1f33;
+  --color-fd-accent: #e4e8f7;
+  --color-fd-accent-foreground: #1b1f33;
+  --color-fd-ring: #d4104c;
+  --color-fd-overlay: rgb(27 31 51 / 0.2);
+
+  /* The eyes: what is lit. */
+  --color-iris: #d4104c;
+  /*
+   * The glyphs' ink: the hair's hue with its saturation held to 70%, at 50% lightness (58% in dark). The design system's
+   * stage sits behind text and goes lighter on paper; this portrait has its own panel, so it keeps the hair's weight.
+   */
+  --color-glyph: #2666d9;
+  /*
+   * The stage's ink, the design system's glyph tone: the hair's hue with its saturation held to 70%, at 60% lightness
+   * (44% in dark), a texture behind the page rather than a picture.
+   */
+  --color-glyph-tone: #5285e0;
+
+  /* The display face: wordmark and headings, at sizes where its pixels read. */
+  --font-pixel: "Geist Pixel Variable", ui-monospace, monospace;
+
+  /* Shadows are offsets of solid ink, with no blur, as a pixel screen draws them. */
+  --shadow-2xs: 1px 1px 0 0 var(--pixel-shadow);
+  --shadow-xs: 1px 1px 0 0 var(--pixel-shadow);
+  --shadow-sm: 2px 2px 0 0 var(--pixel-shadow);
+  --shadow: 2px 2px 0 0 var(--pixel-shadow);
+  --shadow-md: 3px 3px 0 0 var(--pixel-shadow);
+  --shadow-lg: 4px 4px 0 0 var(--pixel-shadow);
+  --shadow-xl: 6px 6px 0 0 var(--pixel-shadow);
+  --shadow-2xl: 8px 8px 0 0 var(--pixel-shadow);
+
+  /* Fades step through four levels rather than gliding. */
+  --animate-fade-in: fade-in 600ms steps(4, jump-end) both;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+:root {
+  --pixel-shadow: rgb(27 31 51 / 0.16);
+}
+
+.dark {
+  --color-fd-background: #0d1020;
+  --color-fd-foreground: #e7e9f3;
+  --color-fd-muted: #161b2e;
+  --color-fd-muted-foreground: #959bb5;
+  --color-fd-popover: #131829;
+  --color-fd-popover-foreground: #e7e9f3;
+  --color-fd-card: #131829;
+  --color-fd-card-foreground: #e7e9f3;
+  --color-fd-border: #262c44;
+  --color-fd-primary: #8aaaf4;
+  --color-fd-primary-foreground: #0d1020;
+  --color-fd-secondary: #161b2e;
+  --color-fd-secondary-foreground: #e7e9f3;
+  --color-fd-accent: #1c2440;
+  --color-fd-accent-foreground: #e7e9f3;
+  --color-fd-ring: #ff4f82;
+  --color-fd-overlay: rgb(0 0 0 / 0.4);
+
+  --color-iris: #ff4f82;
+  --color-glyph: #497ee0;
+  --color-glyph-tone: #225abf;
+  --pixel-shadow: rgb(0 0 0 / 0.55);
+}
+
+/*
+ * Outside every layer, so it holds over every utility and Fumadocs' own styles: no corner is rounded, nothing excepted.
+ */
+*,
+::before,
+::after {
+  border-radius: 0;
+}
+
+/* Display type in the pixel face, which has one weight: never thickened by the browser, which would smear its pixels. */
+h1,
+h2,
+h3 {
+  font-family: var(--font-pixel);
+  font-weight: 400;
+  font-synthesis: none;
+  letter-spacing: 0;
+}
+
+::selection {
+  background: #8884;
+}
+
+html {
+  scrollbar-gutter: stable;
+}

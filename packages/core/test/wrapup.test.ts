@@ -1,4 +1,4 @@
-// Each test expects what the `afterRun` bullet of the README's "App extensions" says.
+// Each test expects what the `afterRun` bullet of the core docs' "App extensions" says.
 
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTask, GenerationTask, hook, hookTask } from "@earendil-works/pi-durable";

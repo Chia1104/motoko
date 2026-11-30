@@ -1,0 +1,3 @@
+{
+  "pages": ["index", "---Packages---", "core", "node", "cloudflare", "client", "wire", "store-postgres", "store-mysql"]
+}

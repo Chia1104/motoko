@@ -1,4 +1,4 @@
-// Each test expects what the README's "Deferred tools" says.
+// Each test expects what the core docs' "Deferred tools" says.
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";

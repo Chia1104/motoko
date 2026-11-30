@@ -1,4 +1,4 @@
-// Each test expects what the README's "Input metadata" says.
+// Each test expects what the core docs' "Input metadata" says.
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message, UserMessage } from "@earendil-works/pi-ai";

@@ -1,0 +1,50 @@
+---
+title: "@chia1104/motoko-cloudflare"
+description: "Motoko in a Cloudflare Durable Object: an Agents SDK capability on the object's SQLite and alarm, serving its WebSockets."
+---
+
+Motoko in a Cloudflare Durable Object, as an Agents SDK capability. `MotokoCapability` runs one
+instance, the one whose scope is the object (`{ kind: agent.kind, name: <the object's name> }`), on a
+host made of the object's SQLite database (the store) and its alarm (the wake-up), through the
+Lifecycle's job queue. It installs on an `Agent` or on a plain Durable Object with the `Lifecycle`,
+beside the SDK's own capabilities: the scheduler, state and WebSockets share the one alarm with it,
+and none overwrites another's.
+
+Browsers reach the instance over the object's WebSockets, on the socket the Agents SDK's client
+already opens. The capability serves Motoko's socket protocol there beside the app's own frames, and
+[`@chia1104/motoko-client`](/docs/client)'s `webSocketTransport` speaks it: its client follows a
+session's wire events by cursor, folds them into a session view and makes the calls an app needs, and
+its `/react` puts a hook on top. The same client runs over HTTP to a Node server, so the browser code
+does not change with the host.
+
+The Agents SDK and pi are peers: `agents` within one minor, `>=0.34.0 <0.35.0` (each minor supports
+one pi minor, and 0.34 supports pi `~1.6.0`), and the `@earendil-works/*` packages at `~1.6.0`.
+
+```bash
+pnpm add @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.34.0 \
+  @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 \
+  @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
+# the browser's side
+pnpm add @chia1104/motoko-client
+```
+
+The object's class is SQLite-backed (`new_sqlite_classes` in its Wrangler migration) and addressed by
+name (`getByName`, `idFromName`), since the name is half of its instance's scope.
+
+## Usage
+
+The object, and the Worker that routes each user to their own:
+
+<include>../../../../../packages/cloudflare/examples/notes-agent.ts</include>
+
+(`examples/notes-agent.ts`, typechecked with the package.)
+
+The browser, with React:
+
+<include>../../../../../packages/cloudflare/examples/browser/notes-session.tsx</include>
+
+And without, over the SDK's `AgentClient`:
+
+<include>../../../../../packages/cloudflare/examples/browser/notes-client.ts</include>
+
+(`examples/browser/`, typechecked with the DOM's globals by its own `tsconfig.json`.)

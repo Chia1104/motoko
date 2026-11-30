@@ -1,0 +1,68 @@
+# @chia1104/motoko-docs
+
+Motoko's docs site: a home page and the docs, on TanStack Start and Fumadocs, prerendered and deployed to Cloudflare
+Workers through Void. It is modeled on Solyx's website (`apps/website` in Chia1104/solyx); its look follows the
+Chia1104 design system's ruled sheet and hobby mode's ASCII glyphs, in the palette of the portrait in `public/`.
+
+## Content
+
+- The docs are the packages' spec. `content/docs/<package>` holds each package's pages, ordered by its `meta.json`;
+  tests cite a page by its title. A change in a package's behaviour updates its pages in the same change.
+- A usage example is a file in the package's `examples/`, which the package typechecks; a page embeds it with
+  `<include>../../../../../packages/<package>/examples/<file></include>`, never a copy.
+- A page may use only the MDX components `src/components/mdx.tsx` registers, plus `include`. Prose escapes `{`, `}` and
+  `<` outside code. The formatter leaves code blocks as written.
+
+## Boundaries
+
+- Every page is prerendered into the build, so a route that needs a server per request does not belong here. A loader
+  reads what it needs where it runs, in the browser on client-side navigation, never through a server function.
+  Search downloads the index `/api/search` exports and runs in the browser.
+- The site builds on Void, which needs Node 24.22 or later, so CI builds and tests it only on the Node 26 leg.
+  `void.config.ts` holds the Worker's settings, including its one domain `motoko.chia1104.dev`; `void.lock.json`,
+  which pins the account and the Worker, is committed beside it. Every push to `main` that changes what the site is
+  built from deploys it (`.github/workflows/docs.yml`).
+- Every deploy checks the new version through the domain itself (`/__void/ready`), from CI's cloud network. The
+  `chia1104.dev` zone challenges datacenter networks on its other hosts, so this host stays exempt from that rule, or
+  every deploy from CI is refused and rolled back.
+
+## Locales
+
+English is the only locale so far, and the structure takes more: `src/lib/locale.ts` lists the locales, English keeps
+the site's own paths and every other locale is the path's first segment (`/{-$lang}`), and `vite.config.ts` lists
+every page in every locale for the prerender. A locale added there needs its catalog in `src/locales`, its entry in
+`src/lib/i18n.ts`, and Fumadocs' preset for its words. A translated page is `name.<locale>.mdx` beside the English one,
+and each heading ends with the English heading's id (`## 標題 [#english-id]`).
+
+## Look
+
+- The look is a pixel screen's. `src/styles/app.css` sets the palette as Fumadocs' `fd` tokens: watercolour paper,
+  navy ink, the hair's blue as the one hue (`primary`), and the eyes' red for what is lit or in shadow (`iris`: focus,
+  the glyphs under the pointer, the dense half of every ASCII surface).
+- No corner is rounded: one rule outside every layer zeroes them all, Fumadocs' included. Shadows are solid offsets
+  with no blur, display type (the wordmark, `h1` to `h3`) is Geist Pixel at its one weight, never synthesized bold,
+  and changes snap or step (`steps()`) rather than ease. Separate things with hairlines; add no hatching or gradients.
+- The home and status pages are a ruled sheet (`src/components/sheet.tsx`): one column between hairline rails, and
+  panels closed by hairlines bled to the viewport's edges, a gap between them.
+- The footer ends in `GlyphTide`, swells of glyphs the width of the viewport (`src/lib/tide.ts`): blue at their crests,
+  the iris in their depths. It steps at 8 frames a second on a 2D canvas, only while on screen, and holds one frame
+  under reduced motion.
+- ASCII surfaces draw with one ramp, `80o();:~-.`, and the picture rules in `src/lib/glyphs.ts`, ported from
+  `@chia/shaders`: a picture is drawn by its darks (darkness rank, density = darkness^1.5, blank under 0.06). They
+  share one grid, `GLYPH_CELL` CSS pixels a cell, and one face, Geist Pixel (`GLYPH_FONT`): a shader field turns the
+  cell into the library's `cellSize` from its box's height, and the 2D surfaces ink their atlases in the face.
+- The site's icon is an ASCII sphere lit from the upper left (`src/lib/sphere.ts`): the hair's blue on its lit side and
+  the iris on its shadow, the dense half of the ramp. The header draws it inline (`SphereIcon`) and `/icon.svg`, the
+  favicon, is prerendered from the same glyphs; the favicon carries the two tokens itself, held to the stylesheet's by
+  a test.
+- The home page has two glyph fields from `AsciiField` (`createShader` from `shaders/js`). `GlyphStage`, as the hobby
+  mode's stage, is fixed behind the whole page in the stage's lighter glyph tone, and the sheet and the footer stand on
+  paper over it, so it shows down both sides and above; the pointer's trail is lit in the iris. `PortraitField` draws
+  the portrait in solid glyphs (an alpha mask, the darkest cells blank) on a dense grid, with only its eyes in the iris;
+  where WebGPU is missing the still `GlyphPortrait`, drawn on a 2D canvas, stays in its place.
+- A shader redraws the whole canvas every frame, so the fields run only when they show something new. They load once
+  the page is idle, share one GPU device asked of the low-power adapter, run only while the reader is active and while
+  they are on screen, and hold still under reduced motion and on a device that cannot hover. A picture's field stops
+  drawing the noise under it once the picture covers it. The stage mounts only from 72rem, where its sides show past
+  the 64rem column. The tide steps on a timer at its own 8 frames a second.
+- `Ascii` fetches its default face from Google Fonts, so every field names the self-hosted one.

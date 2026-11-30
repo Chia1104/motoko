@@ -25,3 +25,10 @@ coverage
 
 # AI agent worktrees
 .claude/worktrees/
+
+# The docs site's build: TanStack Start's and Void's state, and the Workers output
+.tanstack
+.void
+.cloudflare
+.void-wrangler.jsonc
+.wrangler
