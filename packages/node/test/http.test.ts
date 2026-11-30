@@ -9,9 +9,16 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool, inProcessLeases, processHost } from "@chia1104/motoko-core";
+import {
+  createAgentRuntime,
+  defineAgent,
+  defineDelegate,
+  defineTool,
+  inProcessLeases,
+  processHost,
+} from "@chia1104/motoko-core";
 import type { AgentRuntime } from "@chia1104/motoko-core";
-import { encodeCursor, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
+import { delegateOf, encodeCursor, foldEvents, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
 import { motokoHandler } from "../src/http.ts";
@@ -29,10 +36,12 @@ const send = defineTool({
     return { text: `sent to ${to}` };
   },
 });
+const helper = defineAgent({ kind: "helper", instructions: "Help.", tools: [] });
+const ask = defineDelegate({ name: "ask", description: "Ask the helper", tier: "delegate", agent: helper });
 const agent = defineAgent({
   kind: "chat",
   instructions: "Chat.",
-  tools: [send],
+  tools: [send, ask],
   policy: { requiresApproval: ["external"] },
 });
 const faux = fauxProvider();
@@ -608,6 +617,32 @@ describe("following a session over SSE", () => {
       body: { error: { code: "session_not_found" } },
     });
     expect(readersOf(runtime)).toBe(0);
+  });
+
+  it("streams a delegate's child session, which the session list leaves out", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime);
+    const base = await listen(handler);
+    const id = await createSession(handler);
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("ask", { task: "Look it up" }, { id: "d-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Found it."),
+      fauxAssistantMessage("Here it is."),
+    ]);
+    const parent = follow(runtime.get(agent, "a").session(id));
+    await call(handler, "submit", { sessionId: id, text: "Find it", requestId: "r1" });
+    await eventually(() => has(parent.items, "run:end"));
+    await parent.stop();
+    const tool = foldEvents(parent.items.map(({ event }) => event)).items.find((item) => item.kind === "tool");
+    const child = delegateOf(tool!)!.sessionId;
+
+    const sse = await openFollow(base, child);
+    expect(sse.response.status).toBe(200);
+    const received = await readUntil(sse.frames, isRunEnd);
+    expect(received.map(({ event }) => event)).toContainEqual(
+      expect.objectContaining({ type: "assistant:end", text: "Found it." }),
+    );
+    sse.disconnect();
   });
 
   it("ends the follow of a deleted session with an ended event, and closes the stream", async () => {
