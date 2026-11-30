@@ -197,11 +197,12 @@ no client can loosen the approval gate.
 watcher lists them, as does the first after all have left, so a remounted list shows the sessions it knew while it
 lists them again. `listSessions`, from anywhere, lists them again too. The client's own `createSession`,
 `startSession`, `renameSession` and `deleteSession` change the list as their calls answer, so nothing lists again
-after one, and its `submit` to a session with no title yet titles it with the message's start, as the server does
-(wire's `titleOf`). This holds while a listing sent before the call is under way: its answer may not show the call
-yet, so the client applies the call to it again. An answer older than the one shown is dropped. Another client's
-changes, such as another tab's, show at the next listing, and so do a name the server gave and each session's
-`updatedAt`: nothing pushes them. A listing that fails keeps the sessions known and sets `error` until one answers.
+after one. A created session takes its place oldest first, whatever order the creates answer in. The client's `submit`
+to a session with no title yet titles it with the message's start, as the server does (wire's `titleOf`). This holds
+while a listing sent before the call is under way: its answer may not show the call yet, so the client applies the
+call to it again. The answer or failure of a listing sent before the one shown is dropped. Another client's changes,
+such as another tab's, show at the next listing, and so do a name the server gave and each session's `updatedAt`:
+nothing pushes them. A listing that fails keeps the sessions known and sets `error` until one answers.
 
 A session's `title` is the name `renameSession` gave it, or else the start of its first message; a session with
 neither has none, so a list shows something else for it, such as when it was made. `renameSession` refuses a title

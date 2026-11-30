@@ -186,8 +186,16 @@ type SessionChange =
   | { readonly submitted: string; readonly text: string }
   | { readonly remove: string };
 
+const olderFirst = (a: SessionInfo, b: SessionInfo) =>
+  a.createdAt - b.createdAt || a.id.localeCompare(b.id, undefined, { numeric: true });
+
 function changed(sessions: readonly SessionInfo[], change: SessionChange): readonly SessionInfo[] {
-  if ("add" in change) return sessions.some(({ id }) => id === change.add.id) ? sessions : [...sessions, change.add];
+  if ("add" in change) {
+    const { add } = change;
+    if (sessions.some(({ id }) => id === add.id)) return sessions;
+    const after = sessions.findIndex((session) => olderFirst(add, session) < 0);
+    return after === -1 ? [...sessions, add] : [...sessions.slice(0, after), add, ...sessions.slice(after)];
+  }
   if ("remove" in change) return sessions.filter(({ id }) => id !== change.remove);
   if ("update" in change) return sessions.map((session) => (session.id === change.update.id ? change.update : session));
   const title = titleOf(change.text);
@@ -228,7 +236,8 @@ class TransportClient implements MotokoClient {
   #changeCount = 0;
   #changes: { readonly at: number; readonly change: SessionChange }[] = [];
   #listings = 0;
-  #listedAt = -1;
+  #listingsSent = 0;
+  #shownListing = -1;
 
   constructor(transport: MotokoTransport) {
     this.#transport = transport;
@@ -277,20 +286,22 @@ class TransportClient implements MotokoClient {
 
   async listSessions(): Promise<SessionInfo[]> {
     const sentAt = this.#changeCount;
+    const listing = this.#listingsSent++;
     this.#listings += 1;
     this.#setSessions({ loading: true });
     let answered: Partial<MotokoSessionsState> = {};
     try {
       const sessions = await this.#call("listSessions", {});
-      if (sentAt >= this.#listedAt) {
-        this.#listedAt = sentAt;
+      if (listing > this.#shownListing) {
+        this.#shownListing = listing;
         const since = this.#changes.filter(({ at }) => at >= sentAt);
         const shown = since.reduce<readonly SessionInfo[]>((list, { change }) => changed(list, change), sessions);
         answered = { sessions: shown, error: undefined };
       }
       return sessions;
     } catch (error) {
-      if (sentAt >= this.#listedAt) {
+      if (listing > this.#shownListing) {
+        this.#shownListing = listing;
         answered = { error: error instanceof MotokoError ? error : new MotokoError("internal", String(error)) };
       }
       throw error;
