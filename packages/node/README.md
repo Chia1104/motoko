@@ -85,7 +85,7 @@ process.on("SIGTERM", () => {
 ## API
 
 ```ts
-motokoHandler(runtime, { resolve, authorize?, onError?, basePath?, heartbeatMs?, maxBodyBytes?, cluster? }): (request: Request) => Promise<Response>
+motokoHandler(runtime, { resolve, authorize?, sessionOptions?, onError?, basePath?, heartbeatMs?, maxBodyBytes?, cluster? }): (request: Request) => Promise<Response>
 nodeListener(handler, { onError? }?): (req: IncomingMessage, res: ServerResponse) => void
 
 interface ClusterOptions {                                // experimental: see "Forwarding"
@@ -228,14 +228,21 @@ Two of the app's functions decide, as on the Cloudflare socket:
 
 - `resolve(request)` authenticates. It answers the instance the request is for, `{ agent, name }`,
   or a `Response` to refuse, such as a 401, which is sent as it is before anything runs. Its answer
-  may carry more of the app's fields, such as the signed-in user, and `authorize` gets all of it as
-  `target`.
+  may carry more of the app's fields, such as the signed-in user, and `authorize` and `sessionOptions`
+  get all of it as `target`.
 - `authorize(request, call, target)` decides each request that `resolve` let through: every call,
   and every follow. `call` is an `HttpCall`, one of wire's `Call`s or a follow,
   `{ method: "follow", params: { sessionId, from? } }`, which `method` tells apart. Any answer but
   `true` is 403 `forbidden`, and nothing runs. Without `authorize`, the handler allows every call.
   To make a caller read-only, refuse each call whose `callSchemas[call.method].writes` is true. A
   follow writes nothing.
+
+What a session runs with is the server's to choose as well: a `createSession` call carries only its
+request ID. `sessionOptions(target)` answers the options of each session `createSession` makes, as
+core's `createSession` takes them without `requestId` (`model`, `thinkingLevel`, `maxTurns`, `tools`,
+`requiresApproval`), such as a model by the user's plan. It is asked for each `createSession`, a
+retry's too, whose first session stands as it was made. A throw is answered `internal`, goes to
+`onError`, and makes no session. Without it, a session runs with the agent's defaults.
 
 CORS is the app's: answer preflight requests before the handler, which answers `OPTIONS` with 405.
 

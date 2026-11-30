@@ -392,6 +392,17 @@ describe("a socket client of an Agent with Motoko installed", () => {
     ]);
   });
 
+  it("runs a session a socket's createSession makes with the object's sessionOptions for that connection", async () => {
+    const stub = agent(objectName("planned"));
+    const pro = clientOf(await new TestSocket(() => stub, "http://motoko.test/?_pk=pro").connect());
+    const free = clientOf(await new TestSocket(() => stub, "http://motoko.test/?_pk=free").connect());
+
+    const { id: proSession } = await pro.createSession();
+    const { id: freeSession } = await free.createSession();
+    expect(await stub.runsWith(proSession)).toEqual({ maxTurns: 10, tools: ["save"] });
+    expect(await stub.runsWith(freeSession)).toEqual({ maxTurns: 2, tools: ["save"] });
+  });
+
   it("leaves the app's own frames on the same socket to the app", async () => {
     const stub = agent();
     const socket = await new TestSocket(() => stub).connect();

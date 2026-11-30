@@ -1,7 +1,14 @@
 import * as z from "zod";
 
 import { callErrorOf, InstanceClosedError, runCall, SessionNotFoundError } from "@chia1104/motoko-core";
-import type { AgentDefinition, AgentInstance, AgentRuntime, StorageScope } from "@chia1104/motoko-core";
+import type {
+  AgentDefinition,
+  AgentInstance,
+  AgentRuntime,
+  RunCallOptions,
+  SessionOptions,
+  StorageScope,
+} from "@chia1104/motoko-core";
 import { LeaseHeldError } from "@chia1104/motoko-core/store";
 import { callSchemas, cursorSchema, decodeCursor, sessionIdSchema } from "@chia1104/motoko-wire";
 import type { Call, CallError, CallErrorCode, CallMethod, Cursor } from "@chia1104/motoko-wire";
@@ -34,6 +41,13 @@ export interface MotokoHandlerOptions<T extends MotokoTarget> {
   readonly resolve: (request: Request) => T | Response | Promise<T | Response>;
   /** Decides whether `request` may make `call`. A call it refuses is answered `forbidden` and runs nothing. */
   readonly authorize?: (request: Request, call: HttpCall, target: T) => boolean | Promise<boolean>;
+  /**
+   * What a session `createSession` makes for `target` runs with, as the server chooses it: core's `runCall`
+   * `sessionOptions`. Default: the agent's and the runtime's defaults.
+   */
+  readonly sessionOptions?: (
+    target: T,
+  ) => Omit<SessionOptions, "requestId"> | Promise<Omit<SessionOptions, "requestId">>;
   /** Receives an error that is not the runtime's, such as one `resolve` throws. Its request is answered `internal`. */
   readonly onError?: (error: unknown) => void;
   /** How often a follow sends a comment line, in ms, so proxies keep a quiet stream open. Default: 15 000. */
@@ -112,6 +126,11 @@ export function motokoHandler<T extends MotokoTarget>(
 
   const instanceOf = (target: T) => runtime.get(target.agent, target.name);
 
+  const callOptionsOf = (target: T): RunCallOptions => {
+    const { sessionOptions } = options;
+    return sessionOptions === undefined ? {} : { sessionOptions: () => sessionOptions(target) };
+  };
+
   async function serveOrForward(request: Request, body: string | undefined, serve: () => Promise<Response>) {
     try {
       return await serve();
@@ -128,7 +147,7 @@ export function motokoHandler<T extends MotokoTarget>(
     const { call, body } = read;
     if (!(await allowed(request, call, target))) return forbidden(call.method);
     return serveOrForward(request, body, async () =>
-      Response.json({ result: await runCall(instanceOf(target), call) }),
+      Response.json({ result: await runCall(instanceOf(target), call, callOptionsOf(target)) }),
     );
   }
 

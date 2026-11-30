@@ -19,7 +19,7 @@ import {
   SessionNotFoundError,
   SessionOwnedError,
 } from "../src/index.ts";
-import type { AgentInstance, AgentRuntime, ToolContext } from "../src/index.ts";
+import type { AgentInstance, AgentRuntime, RunCallOptions, ToolContext } from "../src/index.ts";
 
 import { fauxModels, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
 
@@ -75,9 +75,10 @@ async function call<M extends CallMethod>(
   instance: AgentInstance,
   method: M,
   params: CallParams<M>,
+  options?: RunCallOptions,
 ): Promise<CallResult<M>> {
   const parsed: Call<M> = { method, params: callSchemas[method].params.parse(params) };
-  const result = await runCall(instance, parsed);
+  const result = await runCall(instance, parsed, options);
   return callSchemas[method].result.parse(result);
 }
 
@@ -96,6 +97,29 @@ describe("runCall", () => {
     const second = await call(instance, "createSession", {});
     expect(first).toEqual({ id: expect.any(String), createdAt: expect.any(Number) });
     expect(await call(instance, "listSessions", {})).toEqual([first, second]);
+  });
+
+  it("createSession runs the session with the server's sessionOptions, asked again for a retry", async () => {
+    const { instance } = setup();
+    let maxTurns = 3;
+    const asked: number[] = [];
+    const options: RunCallOptions = {
+      sessionOptions: async () => {
+        asked.push(maxTurns);
+        return { tools: ["remove"], maxTurns };
+      },
+    };
+    const first = await call(instance, "createSession", { requestId: "new-chat" }, options);
+    expect(await instance.session(first.id).settings()).toMatchObject({ tools: ["remove"], maxTurns: 3 });
+
+    maxTurns = 7;
+    expect(await call(instance, "createSession", { requestId: "new-chat" }, options)).toEqual(first);
+    expect(await instance.session(first.id).settings()).toMatchObject({ maxTurns: 3 });
+    expect(asked).toEqual([3, 7]);
+
+    const failing: RunCallOptions = { sessionOptions: () => Promise.reject(new Error("plans are down")) };
+    await expect(call(instance, "createSession", {}, failing)).rejects.toThrow("plans are down");
+    expect(await call(instance, "listSessions", {})).toEqual([first]);
   });
 
   it("submit admits the input once per requestId and runs it", async () => {

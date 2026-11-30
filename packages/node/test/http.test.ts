@@ -319,6 +319,39 @@ describe("calls", () => {
   });
 });
 
+describe("what the app decides", () => {
+  it("runs a session createSession makes with what sessionOptions says for its target", async () => {
+    const runtime = runtimeOf();
+    const asked: MotokoTarget[] = [];
+    const handler = handlerOf(runtime, {
+      sessionOptions: (target) => {
+        asked.push(target);
+        return { tools: [], maxTurns: 2 };
+      },
+    });
+
+    const id = await createSession(handler);
+    expect(asked).toEqual([{ agent, name: "a" }]);
+    expect(await runtime.get(agent, "a").session(id).settings()).toMatchObject({ tools: [], maxTurns: 2 });
+  });
+
+  it("answers a throw of sessionOptions as internal, reports it, and makes no session", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime, {
+      sessionOptions: () => {
+        throw new Error("plans are down");
+      },
+    });
+
+    expect(await call(handler, "createSession")).toEqual({
+      status: 500,
+      body: { error: { code: "internal", message: "Internal error" } },
+    });
+    expect(reported).toEqual([new Error("plans are down")]);
+    expect(await runtime.get(agent, "a").listSessions()).toEqual([]);
+  });
+});
+
 describe("a call's body", () => {
   const json = { "content-type": "application/json" };
   const listSessions = JSON.stringify({ method: "listSessions", params: {} });

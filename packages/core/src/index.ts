@@ -15,6 +15,7 @@ export {
   SessionOwnedError,
 } from "./errors.ts";
 export { callErrorOf, runCall } from "./call.ts";
+export type { RunCallOptions } from "./call.ts";
 export { assertScope, inProcessLeases, scopeKey } from "./host.ts";
 export type { AgentHost, AgentStore, HostWake, Lease, StorageScope } from "./host.ts";
 export { createAgentRuntime } from "./runtime.ts";
