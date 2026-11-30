@@ -15,7 +15,8 @@ export interface HttpTransportOptions {
    * Where each request goes below `baseUrl`, for routes of the app's own. `call` gives each call's path from the call,
    * and `events` each session's events' path. Each path starts with `/`, with what it takes from the call encoded with
    * `encodeURIComponent`. The requests and the answers stay `motokoHandler`'s. Default: its routes, `/call` and
-   * `/sessions/:sessionId/events`.
+   * `/sessions/:sessionId/events`. What a path function throws, and a `TypeError` for a path that does not start with
+   * `/`, rejects the call or throws from `follow` before anything is sent.
    */
   readonly paths?: {
     readonly call?: (call: SentCall) => string;
@@ -53,13 +54,15 @@ export function httpTransport(options: HttpTransportOptions): MotokoTransport {
   };
 
   async function call<M extends CallMethod>(method: M, params: CallParams<M>, signal: AbortSignal) {
+    // Before the `try`, so a throw of the app's `paths.call` rejects the call as it is, not as `connection_closed`:
+    // nothing was sent.
+    // SAFETY: `params` are `method`'s, and TypeScript cannot pair them across a generic `M`.
+    const path = pathOf("call", options.paths?.call?.({ method, params } as SentCall) ?? "/call");
     let response: Response;
     let text: string;
     try {
       const headers = await headersOf({ "content-type": "application/json" });
-      // SAFETY: `params` are `method`'s, and TypeScript cannot pair them across a generic `M`.
-      const path = options.paths?.call?.({ method, params } as SentCall);
-      response = await send(`${base}${path ?? "/call"}`, {
+      response = await send(`${base}${path}`, {
         method: "POST",
         headers,
         body: JSON.stringify({ method, params }),
@@ -77,7 +80,8 @@ export function httpTransport(options: HttpTransportOptions): MotokoTransport {
   function follow(sessionId: string, from: () => Cursor | undefined, listener: FollowListener): () => void {
     const stop = new AbortController();
     const { signal } = stop;
-    const url = `${base}${options.paths?.events?.(sessionId) ?? `/sessions/${encodeURIComponent(sessionId)}/events`}`;
+    const path = options.paths?.events?.(sessionId) ?? `/sessions/${encodeURIComponent(sessionId)}/events`;
+    const url = `${base}${pathOf("events", path)}`;
 
     async function connect(): Promise<"ended" | "dropped" | "unreachable"> {
       const cursor = from();
@@ -145,6 +149,13 @@ export function httpTransport(options: HttpTransportOptions): MotokoTransport {
 }
 
 const closed = () => new MotokoError("connection_closed", "The connection closed before the reply came");
+
+function pathOf(of: keyof NonNullable<HttpTransportOptions["paths"]>, path: string): string {
+  if (typeof path !== "string" || !path.startsWith("/")) {
+    throw new TypeError(`\`paths.${of}\` gave ${JSON.stringify(path)}, which does not start with a \`/\``);
+  }
+  return path;
+}
 
 function jsonOf(text: string): unknown {
   try {

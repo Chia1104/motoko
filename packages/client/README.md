@@ -260,8 +260,9 @@ interface FollowListener {
 ```
 
 `call` resolves with the result as the server answered it, which the client parses, or rejects with a
-`MotokoError`; once `signal` aborts (the client closed), it rejects with `connection_closed` and is
-not sent if it was not yet. `follow` asks `from()` for the client's cursor each time it connects, so a
+`MotokoError`, or with what the app's own code it runs throws before sending, such as `httpTransport`'s
+`paths`; once `signal` aborts (the client closed), it rejects with `connection_closed` and is not sent
+if it was not yet. `follow` asks `from()` for the client's cursor each time it connects, so a
 reconnect resumes after the last event the client folded, not the last one the transport saw. `follow`
 may throw only before it has told the listener anything: the client's `follow` then throws that error,
 and the session's next follower starts it afresh. Once it has told the listener something, a follow it
@@ -307,7 +308,10 @@ follow ends with that error and is not tried again.
 An app that serves Motoko from routes of its own, its controllers rather than `motokoHandler`, says
 where each request goes with `paths`, below `baseUrl`: a call's path from the call, so one carries
 what its params say, and a session's events' path. Each starts with `/`, with what it takes from the
-call encoded. The requests and the answers stay the handler's: a call's JSON `{ method, params }`
+call encoded. A path function is the app's code, so what it throws rejects the call, or throws from
+`follow`, as it is, and a path that does not start with `/` does so as a `TypeError`. Either way
+nothing is sent, so it is not a `connection_closed` to retry. The requests and the answers stay the
+handler's: a call's JSON `{ method, params }`
 answered `{ result }` or `{ error }` with its status, and a follow's event stream, which node's
 `sessionEventStream` and `statusOf` give the app's routes (see node's
 [The app's own routes](../node#the-apps-own-routes)):
@@ -333,7 +337,8 @@ renders each hook once with `react-dom/server`. `test/http.test.ts` runs `httpTr
 `motokoHandler` on Node's `http`, on a runtime with pi-ai's faux provider, offline: a run's events in
 order, a stream the server cuts mid-run resumed from the client's cursor with exactly the events a
 reader that stayed connected got, the headers reaching `resolve`, refusals ending the follow
-untried again, and the app's own routes, served with `sessionEventStream`, reached through `paths`. Its
+untried again, and the app's own routes, served with `sessionEventStream`, reached through `paths`, a
+path function's throw and a path without a leading `/` sending nothing. Its
 last tests feed the SSE reader a stream one byte at a time.
 [`@chia1104/motoko-cloudflare`](../cloudflare)'s workerd tests run `webSocketTransport` against a real
 Durable Object.

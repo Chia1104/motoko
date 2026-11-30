@@ -60,7 +60,8 @@ export interface FollowListener {
 export interface MotokoTransport {
   /**
    * Sends one call. It resolves with its result as the server answered it, which the client parses, or rejects with a
-   * `MotokoError`. Once `signal` aborts, the call rejects with `connection_closed`, and is not sent if it was not yet.
+   * `MotokoError`, or with what the app's own code it runs throws before sending, such as `httpTransport`'s `paths`.
+   * Once `signal` aborts, the call rejects with `connection_closed`, and is not sent if it was not yet.
    */
   call<M extends CallMethod>(method: M, params: CallParams<M>, signal: AbortSignal): Promise<unknown>;
   /**
