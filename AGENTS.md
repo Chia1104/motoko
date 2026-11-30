@@ -10,17 +10,33 @@ Run from the root with Vite+ (`vp`):
 
 - `vp check`: format, lint and type-aware lint. `vp check --fix` formats and applies safe fixes.
 - `vp run -r typecheck`, `vp run -r test`, `vp run -r build`.
-- `vp run ready`: the four above, in order. CI runs these plus each store's `check:package`.
+- `vp run ready`: the four above, in order.
 
-Tests run offline on pi-ai's faux provider, against the workspace sources (the `@chia1104/motoko-source` export
-condition), so nothing needs building first. The stores' real-database cases run only when `TEST_DATABASE_URL` and
-`TEST_MYSQL_URL` are set. CI sets both; set them yourself before calling a store change done:
+Tests run offline on pi-ai's faux provider, against the workspace sources, so nothing needs building first. The
+stores' real-database cases run only when `TEST_DATABASE_URL` and `TEST_MYSQL_URL` are set; set them before calling a
+store change done:
 
 ```bash
 docker run -d --rm --name motoko-pg -e POSTGRES_PASSWORD=pw -p 5432:5432 postgres:17
 docker run -d --rm --name motoko-mysql -e MYSQL_ROOT_PASSWORD=pw -p 3306:3306 mysql:8.4
 TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:5432/postgres TEST_MYSQL_URL=mysql://root:pw@127.0.0.1:3306 vp run -r test
 ```
+
+## Design
+
+- Motoko is unreleased, so for now an API changes outright: remove the obsolete path, option or export in the same
+  change, with no compatibility layer, fallback or alias. Stored data is the exception: a store's tables change
+  through a new migration, and a pi-durable document, task or signal whose stored shape changes takes the next
+  `version` with a `migrate`. This rule ends at the first release; from then on a change keeps existing apps working
+  wherever it can.
+- Build the simplest implementation that fully meets today's requirements, with no speculative abstraction,
+  configuration or indirection. Simple is not a stopgap: make architectural decisions for the long term, and land no
+  design meant to be replaced later.
+- Grow a feature in layers: first the smallest version that works end to end, then each capability on top of it, with
+  `vp run ready` passing at every step.
+- Use what the packages already depend on, pi above all, before writing your own or adding a package, and read its
+  documentation and types before concluding it lacks a capability. Add an established, maintained library only when
+  it removes more complexity than it brings.
 
 ## Rules across packages
 
@@ -30,8 +46,10 @@ TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:5432/postgres TEST_MYSQL_URL=
   `node:*` import and no Node global.
 - A library reports through the app's `onReport`. `console` is for CLIs, examples, benches and scripts only.
 - `packages/node/test/workspace.test.ts` enforces the import rules above for every package.
-- A README whose usage example lives in `examples/` shows the file verbatim, and a test compares them. Edit the example,
-  then paste it into the README unchanged. The formatter leaves Markdown code blocks as written.
+- A README's usage example is a file in `examples/`, shown verbatim: edit the file, then paste it into the README
+  unchanged. A new example joins the list in the package's `test/readme.test.ts`, or in
+  `packages/node/test/workspace.test.ts` for wire, core and node.
+- Docs, code comments and commit messages are in English.
 
 ## Words
 
@@ -44,13 +62,3 @@ The code uses these words precisely:
 - **store**: storage plus a single-writer lease. A **host** is a store plus wake-ups.
 - **home**: wherever an instance's lease is held. Every call and reader of the instance is served there.
 - **ports**: the app's capabilities that tools call, resolved for the caller who owns the instance.
-
-## Commits
-
-Conventional Commits, scoped by package directory: `feat(core):`, `fix(store-mysql):`, `test(client):`. `store`
-covers both SQL stores; a change across several packages takes no scope. The subject states the behaviour in plain
-words, such as `feat(client): keep a follow five seconds after its last follower leaves`. A test that pins a bug lands
-as its own `test(...)` commit before the `fix(...)`. A breaking change takes `!` and a `BREAKING CHANGE:` footer
-saying what the app must do.
-
-Docs, code comments and commit messages are in English.
