@@ -321,6 +321,26 @@ describe("httpTransport against motokoHandler", () => {
     expect(anonymous.sessionState(id).error).toMatchObject({ code: "forbidden" });
   });
 
+  it("rejects a call with what its headers function throws, sending nothing", async () => {
+    const sent: string[] = [];
+    const refused = new Error("The token could not be refreshed");
+    const client = clientOf(
+      httpTransport({
+        baseUrl: "/api",
+        fetch: async (input) => {
+          sent.push(input);
+          return Response.json({ result: [] });
+        },
+        headers: async () => {
+          throw refused;
+        },
+      }),
+    );
+
+    await expect(client.listSessions()).rejects.toBe(refused);
+    expect(sent).toEqual([]);
+  });
+
   it("ends a follow the server refuses before streaming with the refusal's code, and does not try it again", async () => {
     const runtime = runtimeOf();
     const { baseUrl } = await serve(runtime, { authorize: (_request, call) => call.method !== "follow" });
