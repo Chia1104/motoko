@@ -783,6 +783,15 @@ describe("following a session over SSE", () => {
     expect((await sse.frames.next()).value).toEqual({ comment: "heartbeat" });
   });
 
+  it("refuses a heartbeatMs outside 1 to 2 147 483 647, which setInterval would run every millisecond", () => {
+    const runtime = runtimeOf();
+    for (const heartbeatMs of [0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31]) {
+      expect(() => handlerOf(runtime, { heartbeatMs })).toThrow(TypeError);
+    }
+    expect(() => handlerOf(runtime, { heartbeatMs: 1 })).not.toThrow();
+    expect(() => handlerOf(runtime, { heartbeatMs: 2 ** 31 - 1 })).not.toThrow();
+  });
+
   it("stops the reader when the client goes away, so the instance closes once idle", async () => {
     const runtime = runtimeOf({ closeIdleAfterMs: 50 });
     const instance = runtime.get(agent, "a");
@@ -842,6 +851,21 @@ describe("a session's events on the app's own route", () => {
     const missing = await refusal(undefined, "999");
     expect(missing).toBeInstanceOf(SessionNotFoundError);
     expect(statusOf(callErrorOf(missing)!.code)).toBe(404);
+    expect(readersOf(runtime)).toBe(0);
+  });
+
+  it("rejects a heartbeatMs outside 1 to 2 147 483 647 before streaming", async () => {
+    const runtime = runtimeOf();
+    const instance = runtime.get(agent, "a");
+    const id = await createSession(handlerOf(runtime));
+    const stop = new AbortController();
+    try {
+      for (const heartbeatMs of [0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31]) {
+        await expect(sessionEventStream(instance, id, { heartbeatMs, signal: stop.signal })).rejects.toThrow(TypeError);
+      }
+    } finally {
+      stop.abort();
+    }
     expect(readersOf(runtime)).toBe(0);
   });
 });
