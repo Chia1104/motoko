@@ -114,7 +114,10 @@ interface HttpTransportOptions {
 client.follow(sessionId, listener: (state: MotokoSessionState) => void): () => void  // returns the unfollow
 client.sessionState(sessionId): MotokoSessionState  // the same object until it changes
 client.createSession({ requestId? }?): Promise<SessionInfo>  // { id, createdAt }; requestId: a fresh one by default
+client.startSession({ text, requestId? }): Promise<{ session, submissionId }>  // one requestId for both calls
 client.listSessions(): Promise<SessionInfo[]>       // oldest first
+client.watchSessions(listener: (state: MotokoSessionsState) => void): () => void  // lists for its first watcher
+client.sessionsState(): MotokoSessionsState        // the same object until it changes
 client.submit(sessionId, { text, requestId, whenBusy?, replyTo? }): Promise<{ submissionId }>  // whenBusy: queue · steer · reject
 client.continue(sessionId, { requestId? }?): Promise<{ submissionId }>  // carries on a run; requestId: a fresh one by default
 client.withdraw(sessionId, submissionId): Promise<{ outcome }>  // withdrawn · already_placed · settled
@@ -130,6 +133,11 @@ interface MotokoSessionState {
   status: "connecting" | "live" | "ended";          // the follow's; the run's is view.status
   error?: MotokoError;                              // why it ended
 }
+interface MotokoSessionsState {
+  sessions?: readonly SessionInfo[];                // oldest first; absent until a listing answers
+  loading: boolean;                                 // a listing is under way
+  error?: MotokoError;                              // why the last listing failed, until one answers
+}
 class MotokoError extends Error { code: MotokoErrorCode | "connection_closed" }
 isBusy(view) · canContinue(view) · delegateOf(item)  // wire's, with the view's types: AgentSessionView, SessionViewItem, ...
 
@@ -141,6 +149,12 @@ useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & 
   decide(decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
   abort(): Promise<void>
   compact(instructions?): Promise<void>
+}
+useMotokoSessions(client: MotokoClient): MotokoSessionsState & {
+  refresh(): Promise<void>                          // lists again
+  create({ requestId? }?): Promise<SessionInfo>
+  start(text, { requestId? }?): Promise<{ session, submissionId }>
+  remove(sessionId): Promise<void>
 }
 ```
 
@@ -169,6 +183,38 @@ const session = await create().catch((error: unknown) => {
 
 A request ID is all `createSession` takes: what a session runs with stays the server's to choose, so
 no client can loosen the approval gate.
+
+### The session list
+
+`watchSessions` keeps the instance's sessions for a sidebar, and `useMotokoSessions` reads them in React. The first
+watcher lists them, as does the first after all have left, so a remounted list shows the sessions it knew while it
+lists them again. `listSessions`, from anywhere, lists them again too. The client's own `createSession`,
+`startSession` and `deleteSession` change the list as their calls answer, so nothing lists again after one. This
+holds while a listing sent before the call is under way: its answer may not show the call yet, so the client applies
+the call to it again. An answer older than the one shown is dropped. Another client's creates and deletes, such as
+another tab's, show at the next listing: nothing pushes them. A listing that fails keeps the sessions known and sets
+`error` until one answers.
+
+`startSession({ text })` is a new chat's first message: it creates the session, then submits `text` to it, with one
+`requestId` for both, since a session's submissions are keyed apart from the instance's sessions. After
+`connection_closed` at either step, starting again with the same `requestId` gets the session the first call made and
+its one submission:
+
+```tsx
+function Sidebar({ client, open }: { readonly client: MotokoClient; readonly open: (id: string) => void }) {
+  const { sessions, start } = useMotokoSessions(client);
+  return (
+    <>
+      <ul>
+        {sessions?.map(({ id, createdAt }) => (
+          <li key={id}>{new Date(createdAt).toLocaleString()}</li>
+        ))}
+      </ul>
+      <button onClick={() => void start("Hello").then(({ session }) => open(session.id))}>Say hello</button>
+    </>
+  );
+}
+```
 
 `submit` with `replyTo` makes the submission an ask, and `reply` answers a deferred call (see core's
 [Deferred tools](../core#deferred-tools)). Both are for the app's server code, which delivers one instance's answer to
@@ -246,9 +292,10 @@ follow ends with that error and is not tried again.
 ## Testing
 
 `test/client.test.ts` tests the client against a fake transport: the fold, the status across a drop,
-the cursor it hands the transport, shared follows, parsed results and typed errors, and `close`.
+the cursor it hands the transport, shared follows, parsed results and typed errors, the session list
+with listings that answer around the client's own creates and deletes, and `close`.
 `test/web-socket.test.ts` tests `webSocketTransport` against a fake socket, and `test/react.test.ts`
-renders the hook once with `react-dom/server`. `test/http.test.ts` runs `httpTransport` against a real
+renders each hook once with `react-dom/server`. `test/http.test.ts` runs `httpTransport` against a real
 `motokoHandler` on Node's `http`, on a runtime with pi-ai's faux provider, offline: a run's events in
 order, a stream the server cuts mid-run resumed from the client's cursor with exactly the events a
 reader that stayed connected got, the headers reaching `resolve`, and refusals ending the follow
