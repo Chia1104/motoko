@@ -1,4 +1,4 @@
-import { applyEvent, callSchemas, emptySessionView } from "@chia1104/motoko-wire";
+import { applyEvent, callSchemas, emptySessionView, titleOf } from "@chia1104/motoko-wire";
 import type { AgentSessionView, CallMethod, CallParams, CallResult, Cursor, StreamItem } from "@chia1104/motoko-wire";
 import type { MotokoErrorCode } from "@chia1104/motoko-wire/socket";
 
@@ -128,8 +128,9 @@ export interface MotokoClient {
   /**
    * Watches the instance's session list. `listener` hears each new state until the returned function is called. The
    * first watcher lists the sessions, as does the first after all have left, and `listSessions` lists them again. This
-   * client's own `createSession`, `startSession` and `deleteSession` change the list as they answer, even while a
-   * listing sent before them is under way. Another client's changes show at the next listing.
+   * client's own `createSession`, `startSession`, `renameSession` and `deleteSession` change the list as they answer,
+   * even while a listing sent before them is under way. Its first `submit` to an untitled session titles it, as the
+   * server does. Another client's changes show at the next listing, and so does each session's `updatedAt`.
    */
   watchSessions(listener: (state: MotokoSessionsState) => void): () => void;
   /** The session list as `watchSessions` tells it. Unchanged, the same object. */
@@ -166,6 +167,11 @@ export interface MotokoClient {
    * keeps them. Resolves once the compaction is admitted; the view's `compaction` shows it going on, or why it failed.
    */
   compact(sessionId: string, instructions?: string): Promise<void>;
+  /**
+   * Names the session, on one line and up to 100 characters, and a blank or longer title is `invalid_request`. `null`
+   * puts back its default title, the start of its first message. Resolves the session as the list shows it now.
+   */
+  renameSession(sessionId: string, title: string | null): Promise<SessionInfo>;
   deleteSession(sessionId: string): Promise<void>;
   /** Leaves the transport. Pending calls reject with `connection_closed`, and the follows stop. */
   close(): void;
@@ -174,14 +180,23 @@ export interface MotokoClient {
 const NOT_FOLLOWED: MotokoSessionState = Object.freeze({ view: emptySessionView(), status: "connecting" });
 const NOT_LISTED: MotokoSessionsState = Object.freeze({ loading: false });
 
-type SessionChange = { readonly add: SessionInfo } | { readonly remove: string };
+type SessionChange =
+  | { readonly add: SessionInfo }
+  | { readonly update: SessionInfo }
+  | { readonly submitted: string; readonly text: string }
+  | { readonly remove: string };
 
-const changed = (sessions: readonly SessionInfo[], change: SessionChange): readonly SessionInfo[] =>
-  "add" in change
-    ? sessions.some(({ id }) => id === change.add.id)
-      ? sessions
-      : [...sessions, change.add]
-    : sessions.filter(({ id }) => id !== change.remove);
+function changed(sessions: readonly SessionInfo[], change: SessionChange): readonly SessionInfo[] {
+  if ("add" in change) return sessions.some(({ id }) => id === change.add.id) ? sessions : [...sessions, change.add];
+  if ("remove" in change) return sessions.filter(({ id }) => id !== change.remove);
+  if ("update" in change) return sessions.map((session) => (session.id === change.update.id ? change.update : session));
+  const title = titleOf(change.text);
+  return sessions.map((session) =>
+    session.id !== change.submitted || session.title !== undefined || title === undefined
+      ? session
+      : { ...session, title },
+  );
+}
 
 function tell<S>(listeners: ReadonlySet<(state: S) => void>, state: S) {
   for (const listener of [...listeners]) {
@@ -297,8 +312,10 @@ class TransportClient implements MotokoClient {
     return this.#sessions;
   }
 
-  submit(sessionId: string, input: SubmitInput): Promise<SubmitResult> {
-    return this.#call("submit", { sessionId, ...input });
+  async submit(sessionId: string, input: SubmitInput): Promise<SubmitResult> {
+    const result = await this.#call("submit", { sessionId, ...input });
+    if (input.replyTo === undefined) this.#change({ submitted: sessionId, text: input.text });
+    return result;
   }
 
   continue(sessionId: string, options?: Partial<ContinueOptions>): Promise<SubmitResult> {
@@ -323,6 +340,12 @@ class TransportClient implements MotokoClient {
 
   async compact(sessionId: string, instructions?: string): Promise<void> {
     await this.#call("compact", { sessionId, ...(instructions !== undefined && { instructions }) });
+  }
+
+  async renameSession(sessionId: string, title: string | null): Promise<SessionInfo> {
+    const session = await this.#call("renameSession", { sessionId, title });
+    this.#change({ update: session });
+    return session;
   }
 
   async deleteSession(sessionId: string): Promise<void> {

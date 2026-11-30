@@ -2,7 +2,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import type { ConversationId, Storage } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
 import { foldEvents } from "@chia1104/motoko-wire";
@@ -13,6 +13,7 @@ import {
   createAgentRuntime,
   defineAgent,
   defineTool,
+  InvalidRequestError,
   SessionNotFoundError,
 } from "../src/index.ts";
 import type { AgentHost, AgentRuntime, InstanceReport, StorageScope, ToolContext } from "../src/index.ts";
@@ -188,6 +189,143 @@ describe("creating a session by a request ID", () => {
     expect(await instance.createSession({ requestId: "r-1" })).toEqual(again);
     expect(await instance.listSessions()).toEqual([again]);
     await expect(instance.session(deleted.id).settings()).rejects.toBeInstanceOf(SessionNotFoundError);
+  });
+});
+
+describe("a session as a list shows it", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is titled by the start of its first message, on one line, and updated by each message or continue it takes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { runtime, faux } = setup();
+    const instance = runtime.get(agent, "alice");
+    vi.setSystemTime(1_000);
+    const { id } = await instance.createSession();
+    expect(await instance.listSessions()).toEqual([{ id, createdAt: 1_000, updatedAt: 1_000 }]);
+
+    const session = instance.session(id);
+    faux.setResponses([fauxAssistantMessage("Sure."), fauxAssistantMessage("Done.")]);
+    vi.setSystemTime(2_000);
+    await session.submit({ text: "  Plan the\n\ttrip   to Kyoto ", requestId: "m-1" });
+    await readUntil(session, isRunEnd);
+    expect(await instance.listSessions()).toEqual([
+      { id, createdAt: 1_000, updatedAt: 2_000, title: "Plan the trip to Kyoto" },
+    ]);
+
+    vi.setSystemTime(3_000);
+    await session.submit({ text: "Again", requestId: "m-1" });
+    expect(await instance.listSessions()).toMatchObject([{ updatedAt: 2_000 }]);
+    vi.setSystemTime(4_000);
+    await session.submit({ text: "And book a hotel", requestId: "m-2" });
+    await readUntil(session, (_event, items) => items.filter(({ event }) => isRunEnd(event)).length === 2);
+    vi.setSystemTime(5_000);
+    await session.continue({ requestId: "c-1" });
+    expect(await instance.listSessions()).toEqual([
+      { id, createdAt: 1_000, updatedAt: 5_000, title: "Plan the trip to Kyoto" },
+    ]);
+  });
+
+  it("cuts a long first message to its first 100 characters, counted in code points", async () => {
+    const { runtime, faux } = setup();
+    const instance = runtime.get(agent, "alice");
+    const { id } = await instance.createSession();
+    faux.setResponses([fauxAssistantMessage("Hi.")]);
+    await instance.session(id).submit({ text: "🙂".repeat(120), requestId: "m-1" });
+    const [listed] = await instance.listSessions();
+    expect(listed?.title).toBe("🙂".repeat(100));
+  });
+
+  it("takes a rename's title, keeps it after a restart, and puts back the first message's for null", async () => {
+    const place = memoryPlace();
+    const { runtime: before, faux } = setup({ host: durableMemoryHost(place) });
+    const instance = before.get(agent, "alice");
+    const { id } = await instance.createSession();
+    faux.setResponses([fauxAssistantMessage("Sure.")]);
+    await instance.session(id).submit({ text: "Plan the trip", requestId: "m-1" });
+
+    const renamed = await instance.session(id).rename("  Kyoto,\n spring ");
+    expect(renamed).toMatchObject({ id, title: "Kyoto, spring" });
+    expect(await instance.listSessions()).toEqual([renamed]);
+    const { id: named } = await instance.createSession();
+    await instance.session(named).rename("Groceries");
+    faux.setResponses([fauxAssistantMessage("Milk.")]);
+    await instance.session(named).submit({ text: "What do I need?", requestId: "m-2" });
+    expect((await instance.listSessions()).map(({ title }) => title)).toEqual(["Kyoto, spring", "Groceries"]);
+    await before.close();
+
+    const { runtime: after } = setup({ host: durableMemoryHost(place) });
+    const reopened = after.get(agent, "alice");
+    expect((await reopened.listSessions()).map(({ title }) => title)).toEqual(["Kyoto, spring", "Groceries"]);
+    expect(await reopened.session(id).rename(null)).toMatchObject({ id, title: "Plan the trip" });
+    expect(await reopened.session(named).rename(null)).toMatchObject({ id: named, title: "What do I need?" });
+    const { id: fresh } = await reopened.createSession();
+    await reopened.session(fresh).rename("Soon");
+    expect(await reopened.session(fresh).rename(null)).not.toHaveProperty("title");
+    expect((await reopened.listSessions()).map(({ title }) => title)).toEqual([
+      "Plan the trip",
+      "What do I need?",
+      undefined,
+    ]);
+  });
+
+  it("refuses a title that is blank or longer than 100 characters on one line, and changes nothing", async () => {
+    const { runtime } = setup();
+    const instance = runtime.get(agent, "alice");
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.rename("Kept");
+
+    for (const title of [" \n\t ", "x".repeat(101), "\ud800"]) {
+      await expect(session.rename(title)).rejects.toBeInstanceOf(InvalidRequestError);
+    }
+    expect(await session.rename(` ${"x".repeat(50)}\n\n${"y".repeat(49)} `)).toMatchObject({
+      title: `${"x".repeat(50)} ${"y".repeat(49)}`,
+    });
+    await expect(instance.session("404").rename("Gone")).rejects.toBeInstanceOf(SessionNotFoundError);
+    expect(await instance.listSessions()).toEqual([expect.objectContaining({ id, title: expect.any(String) })]);
+  });
+
+  it("holds the app's metadata from createSession, which configure replaces whole and null takes away", async () => {
+    const { runtime } = setup();
+    const instance = runtime.get(agent, "alice");
+    const first = await instance.createSession({ metadata: { project: "p-1", tags: ["travel"] } });
+    const second = await instance.createSession();
+    expect(first.metadata).toEqual({ project: "p-1", tags: ["travel"] });
+    expect(await instance.session(first.id).settings()).toEqual({
+      ...runsWith,
+      tools: ["remove", "lookup", "wait"],
+      metadata: { project: "p-1", tags: ["travel"] },
+    });
+
+    await instance.session(first.id).configure({ metadata: { project: "p-2" } });
+    await instance.session(second.id).configure({ metadata: { pinned: true } });
+    expect((await instance.listSessions()).map(({ metadata }) => metadata)).toEqual([
+      { project: "p-2" },
+      { pinned: true },
+    ]);
+    await instance.session(first.id).configure({ metadata: null });
+    expect(await instance.listSessions()).toEqual([
+      { id: first.id, createdAt: first.createdAt, updatedAt: first.updatedAt },
+      expect.objectContaining({ metadata: { pinned: true } }),
+    ]);
+  });
+
+  it("refuses metadata that is not a JSON object, and changes nothing", async () => {
+    const { runtime } = setup();
+    const instance = runtime.get(agent, "alice");
+    // SAFETY: a JavaScript caller's values, which the types refuse.
+    const bad = [[1], "p-1", { at: new Date() }, { n: Number.NaN }] as never[];
+    for (const metadata of bad) {
+      await expect(instance.createSession({ metadata })).rejects.toBeInstanceOf(TypeError);
+    }
+    const { id } = await instance.createSession({ metadata: { project: "p-1" } });
+    for (const metadata of bad) {
+      await expect(instance.session(id).configure({ metadata, maxTurns: 2 })).rejects.toBeInstanceOf(TypeError);
+    }
+    expect(await instance.listSessions()).toEqual([expect.objectContaining({ id, metadata: { project: "p-1" } })]);
+    expect(await instance.session(id).settings()).not.toHaveProperty("maxTurns");
   });
 });
 

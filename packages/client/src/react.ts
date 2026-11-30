@@ -66,12 +66,14 @@ export interface MotokoSessionsHandle extends MotokoSessionsState {
   create(options?: CreateSessionOptions): Promise<SessionInfo>;
   /** A new session with `text` as its first message; `requestId`, for both, defaults to a fresh one. */
   start(text: string, options?: { readonly requestId?: string }): Promise<StartSessionResult>;
+  /** Names a session. `null` puts back its default title, the start of its first message. */
+  rename(sessionId: string, title: string | null): Promise<SessionInfo>;
   remove(sessionId: string): Promise<void>;
 }
 
 /**
  * The instance's sessions over `client`: listed when the first component watches them, and changed by this client's
- * own creates and deletes as they answer, so no component lists them again after one.
+ * own creates, renames and deletes as they answer, so no component lists them again after one.
  */
 export function useMotokoSessions(client: MotokoClient): MotokoSessionsHandle {
   const watch = useCallback((onChange: () => void) => client.watchSessions(onChange), [client]);
@@ -83,6 +85,10 @@ export function useMotokoSessions(client: MotokoClient): MotokoSessionsHandle {
     (text: string, options?: { readonly requestId?: string }) => client.startSession({ ...options, text }),
     [client],
   );
+  const rename = useCallback(
+    (sessionId: string, title: string | null) => client.renameSession(sessionId, title),
+    [client],
+  );
   const remove = useCallback((sessionId: string) => client.deleteSession(sessionId), [client]);
-  return { ...state, refresh, create, start, remove };
+  return { ...state, refresh, create, start, rename, remove };
 }

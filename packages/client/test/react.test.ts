@@ -47,7 +47,7 @@ describe("useMotokoSessions", () => {
     socket.open();
     const client = motokoClient(webSocketTransport(socket));
     client.watchSessions(() => undefined);
-    socket.reply(socket.last("listSessions"), [{ id: "7", createdAt: 1 }]);
+    socket.reply(socket.last("listSessions"), [{ id: "7", createdAt: 1, updatedAt: 1 }]);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     let handle: MotokoSessionsHandle | undefined;
@@ -59,11 +59,13 @@ describe("useMotokoSessions", () => {
 
     void handle!.create({ requestId: "c-1" });
     void handle!.start("Hi", { requestId: "r-1" });
+    void handle!.rename("7", "Trip");
     void handle!.remove("7");
     void handle!.refresh();
-    expect(socket.sent.slice(-4).map((call) => [call.method, call.params])).toEqual([
+    expect(socket.sent.slice(-5).map((call) => [call.method, call.params])).toEqual([
       ["createSession", { requestId: "c-1" }],
       ["createSession", { requestId: "r-1" }],
+      ["renameSession", { sessionId: "7", title: "Trip" }],
       ["deleteSession", { sessionId: "7" }],
       ["listSessions", {}],
     ]);

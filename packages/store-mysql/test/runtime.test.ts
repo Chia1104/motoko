@@ -109,7 +109,7 @@ for (const factory of backendFactories) {
 
       const second = openRuntime();
       const reopened = second.get(agent, "team");
-      expect(await reopened.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+      expect(await reopened.listSessions()).toMatchObject([{ id }]);
       const replayed = await readUntil(reopened.session(id), (event) => event.type === "run:end");
       expect(foldEvents(replayed)).toEqual(view);
       await second.close();

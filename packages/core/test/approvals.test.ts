@@ -152,6 +152,7 @@ async function conversationOf(
         if (rule === undefined) return;
         (await tx.doc(SessionsDoc)).sessions[String(id)] = {
           createdAt: 1,
+          updatedAt: 1,
           requiresApproval: rule as string[] | { add?: string[]; remove?: string[] },
         };
       },

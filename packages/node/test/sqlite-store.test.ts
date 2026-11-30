@@ -148,7 +148,7 @@ describe("deleting a session on sqliteStore", () => {
     } finally {
       await database.close();
     }
-    expect(await runtime.get(agent, "eraser").listSessions()).toEqual([kept]);
+    expect(await runtime.get(agent, "eraser").listSessions()).toMatchObject([{ id: kept.id, title: "Kept question" }]);
   });
 
   it("erases nothing from a file that does not exist", async () => {

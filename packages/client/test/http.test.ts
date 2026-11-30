@@ -163,7 +163,7 @@ describe("httpTransport against motokoHandler", () => {
     const { events: delivered, transport } = recording(httpTransport({ baseUrl }));
     const client = clientOf(transport);
     const { id } = await client.createSession();
-    expect(await client.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await client.listSessions()).toMatchObject([{ id }]);
     const stayed = reader(runtime.get(agent, "a").session(id));
     client.follow(id, () => undefined);
     await eventually(() => status(client, id) === "live" && readersOf(runtime) === 2);
@@ -273,7 +273,7 @@ describe("httpTransport against motokoHandler", () => {
     expect(seen).toEqual(["Bearer t-1", "Bearer t-2"]);
 
     const fixed = clientOf(httpTransport({ baseUrl, headers: { authorization: "Bearer fixed" } }));
-    expect(await fixed.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await fixed.listSessions()).toMatchObject([{ id }]);
     expect(seen.at(-1)).toBe("Bearer fixed");
 
     const anonymous = clientOf(httpTransport({ baseUrl }));

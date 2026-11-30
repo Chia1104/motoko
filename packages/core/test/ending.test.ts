@@ -133,7 +133,7 @@ describe("a lease lost while the instance is open", () => {
 
     const fresh = runtime.get(agent, "l");
     expect(fresh).not.toBe(instance);
-    expect(await fresh.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await fresh.listSessions()).toMatchObject([{ id }]);
   });
 });
 

@@ -113,9 +113,9 @@ interface HttpTransportOptions {
 
 client.follow(sessionId, listener: (state: MotokoSessionState) => void): () => void  // returns the unfollow
 client.sessionState(sessionId): MotokoSessionState  // the same object until it changes
-client.createSession({ requestId? }?): Promise<SessionInfo>  // { id, createdAt }; requestId: a fresh one by default
+client.createSession({ requestId? }?): Promise<SessionInfo>  // requestId: a fresh one by default
 client.startSession({ text, requestId? }): Promise<{ session, submissionId }>  // one requestId for both calls
-client.listSessions(): Promise<SessionInfo[]>       // oldest first
+client.listSessions(): Promise<SessionInfo[]>       // { id, createdAt, updatedAt, title?, metadata? }, oldest first
 client.watchSessions(listener: (state: MotokoSessionsState) => void): () => void  // lists for its first watcher
 client.sessionsState(): MotokoSessionsState        // the same object until it changes
 client.submit(sessionId, { text, requestId, whenBusy?, replyTo? }): Promise<{ submissionId }>  // whenBusy: queue · steer · reject
@@ -125,6 +125,7 @@ client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcom
 client.reply(sessionId, { toolCallId, token, text, isError? }): Promise<{ outcome }>  // applied · already_replied
 client.abort(sessionId): Promise<void>
 client.compact(sessionId, instructions?): Promise<void>  // view.compaction: running, or why it failed
+client.renameSession(sessionId, title | null): Promise<SessionInfo>  // null puts back the first message's
 client.deleteSession(sessionId): Promise<void>
 client.close(): void                                // pending calls reject; the follows stop
 interface MotokoSessionState {
@@ -154,6 +155,7 @@ useMotokoSessions(client: MotokoClient): MotokoSessionsState & {
   refresh(): Promise<void>                          // lists again
   create({ requestId? }?): Promise<SessionInfo>
   start(text, { requestId? }?): Promise<{ session, submissionId }>
+  rename(sessionId, title | null): Promise<SessionInfo>
   remove(sessionId): Promise<void>
 }
 ```
@@ -189,11 +191,18 @@ no client can loosen the approval gate.
 `watchSessions` keeps the instance's sessions for a sidebar, and `useMotokoSessions` reads them in React. The first
 watcher lists them, as does the first after all have left, so a remounted list shows the sessions it knew while it
 lists them again. `listSessions`, from anywhere, lists them again too. The client's own `createSession`,
-`startSession` and `deleteSession` change the list as their calls answer, so nothing lists again after one. This
-holds while a listing sent before the call is under way: its answer may not show the call yet, so the client applies
-the call to it again. An answer older than the one shown is dropped. Another client's creates and deletes, such as
-another tab's, show at the next listing: nothing pushes them. A listing that fails keeps the sessions known and sets
-`error` until one answers.
+`startSession`, `renameSession` and `deleteSession` change the list as their calls answer, so nothing lists again
+after one, and its `submit` to a session with no title yet titles it with the message's start, as the server does
+(wire's `titleOf`). This holds while a listing sent before the call is under way: its answer may not show the call
+yet, so the client applies the call to it again. An answer older than the one shown is dropped. Another client's
+changes, such as another tab's, show at the next listing, and so do a name the server gave and each session's
+`updatedAt`: nothing pushes them. A listing that fails keeps the sessions known and sets `error` until one answers.
+
+A session's `title` is the name `renameSession` gave it, or else the start of its first message; a session with
+neither has none, so a list shows something else for it, such as when it was made. `renameSession` refuses a title
+that is blank or longer than 100 characters on one line (`invalid_request`), and `null` puts back the first
+message's. The server may name sessions too (see core's [Listing and naming sessions](../core#listing-and-naming-sessions)).
+`metadata` is the server's, as it filed the session; the list hands it back as it is.
 
 `startSession({ text })` is a new chat's first message: it creates the session, then submits `text` to it, with one
 `requestId` for both, since a session's submissions are keyed apart from the instance's sessions. After
@@ -206,8 +215,8 @@ function Sidebar({ client, open }: { readonly client: MotokoClient; readonly ope
   return (
     <>
       <ul>
-        {sessions?.map(({ id, createdAt }) => (
-          <li key={id}>{new Date(createdAt).toLocaleString()}</li>
+        {sessions?.map(({ id, createdAt, title }) => (
+          <li key={id}>{title ?? new Date(createdAt).toLocaleString()}</li>
         ))}
       </ul>
       <button onClick={() => void start("Hello").then(({ session }) => open(session.id))}>Say hello</button>

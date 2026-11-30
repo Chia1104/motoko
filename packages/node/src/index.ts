@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
+import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
 import type { Storage } from "@earendil-works/pi-durable";
 import type { NodeSqliteStorageOptions } from "@earendil-works/pi-durable/storage/sqlite/node";
 
@@ -35,7 +36,7 @@ export type SqliteStorageOptions = (
       readonly path: (scope: StorageScope) => string;
     }
 ) & {
-  /** Passed to pi-durable's `openNodeSqliteStorage`, such as a table `prefix`. */
+  /** pi-durable's options of a Node SQLite storage, such as the connection's `busyTimeoutMs` and a table `prefix`. */
   readonly sqlite?: NodeSqliteStorageOptions;
 };
 
@@ -147,8 +148,8 @@ function fileOf(options: SqliteStorageOptions): (scope: StorageScope) => string 
 
 /**
  * pi-durable's SQLite storage on Node's built-in `node:sqlite`, one database file per scope. pi's
- * SQLite store runs in WAL mode, so commits survive a process crash. SQLite's file locks do not make
- * two writers safe. The lease does, within its reach.
+ * SQLite store runs in WAL mode, so commits survive a process crash. `secure_delete` is on, so what pi-durable deletes
+ * is overwritten. SQLite's file locks do not make two writers safe. The lease does, within its reach.
  */
 export function sqliteStorage(options: SqliteStorageOptions): StorageFactory {
   const fileFor = fileOf(options);
@@ -162,9 +163,24 @@ export function sqliteStorage(options: SqliteStorageOptions): StorageFactory {
         if (error.code !== "EEXIST") throw error;
       });
     }
+    const { prefix, ...connection } = options.sqlite ?? {};
+    if (prefix !== undefined) validateSqliteSchemaPrefix(prefix);
     // Imported here, so an app that takes only the listener or the cluster from this package never loads `node:sqlite`.
-    const { openNodeSqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite/node");
-    return openNodeSqliteStorage(file, options.sqlite);
+    const [{ openNodeSqliteDatabase }, { SqliteStorage }] = await Promise.all([
+      import("@earendil-works/pi-durable/storage/sqlite/node"),
+      import("@earendil-works/pi-durable/storage/sqlite"),
+    ]);
+    const database = await openNodeSqliteDatabase(file, connection);
+    try {
+      // What pi-durable deletes while the file is open, such as the revisions a deleted session's record was in, is
+      // overwritten rather than left in free pages.
+      await database.exec("PRAGMA secure_delete = ON");
+    } catch (error) {
+      await database.close().catch(() => undefined);
+      throw error;
+    }
+    // `SqliteStorage.open` closes the database itself when it fails.
+    return SqliteStorage.open(database, { ...(prefix !== undefined && { prefix }) });
   };
 }
 

@@ -291,8 +291,8 @@ describe("motokoClient", () => {
     const client = motokoClient(transport);
 
     const created = client.createSession();
-    transport.last("createSession").resolve({ id: "9", createdAt: 5, extra: true });
-    expect(await created).toEqual({ id: "9", createdAt: 5 });
+    transport.last("createSession").resolve({ id: "9", createdAt: 5, updatedAt: 5, extra: true });
+    expect(await created).toEqual({ id: "9", createdAt: 5, updatedAt: 5 });
 
     void client.createSession();
     void client.createSession({ requestId: "c-1" });
@@ -302,11 +302,11 @@ describe("motokoClient", () => {
     expect(second?.requestId).toEqual(expect.any(String));
     expect(second?.requestId).not.toBe(first?.requestId);
     expect(named).toEqual({ requestId: "c-1" });
-    for (const call of made.slice(1)) call.resolve({ id: "9", createdAt: 5 });
+    for (const call of made.slice(1)) call.resolve({ id: "9", createdAt: 5, updatedAt: 5 });
 
     const listed = client.listSessions();
-    transport.last("listSessions").resolve([{ id: "9", createdAt: 5 }]);
-    expect(await listed).toEqual([{ id: "9", createdAt: 5 }]);
+    transport.last("listSessions").resolve([{ id: "9", createdAt: 5, updatedAt: 5 }]);
+    expect(await listed).toEqual([{ id: "9", createdAt: 5, updatedAt: 5 }]);
 
     const submitted = client.submit("7", { text: "Go", requestId: "r-1", whenBusy: "reject" });
     expect(transport.last("submit").params).toEqual({
@@ -424,7 +424,7 @@ describe("motokoClient", () => {
 describe("the session list", () => {
   /** Lets every call the test settled answer its caller. */
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const session = (id: string, createdAt = Number(id)) => ({ id, createdAt });
+  const session = (id: string, createdAt = Number(id)) => ({ id, createdAt, updatedAt: createdAt });
   const listings = (transport: FakeTransport) => transport.calls.filter(({ method }) => method === "listSessions");
 
   it("is listed for its first watcher alone, and again for the first after all left", async () => {
@@ -556,6 +556,47 @@ describe("the session list", () => {
     });
   });
 
+  it("takes a rename as it answered, and titles an untitled session by this client's message, as the server does", async () => {
+    const transport = new FakeTransport();
+    const client = motokoClient(transport);
+    client.watchSessions(() => undefined);
+    transport.last("listSessions").resolve([session("1"), { ...session("2"), title: "Named" }, session("3")]);
+    await settle();
+
+    const renamed = client.renameSession("1", "  Trip ");
+    expect(transport.last("renameSession").params).toEqual({ sessionId: "1", title: "  Trip " });
+    transport.last("renameSession").resolve({ ...session("1"), title: "Trip", metadata: { pinned: true } });
+    expect(await renamed).toEqual({ ...session("1"), title: "Trip", metadata: { pinned: true } });
+
+    for (const [sessionId, text] of [
+      ["2", "Hello"],
+      ["3", "  Plan\nthe  day "],
+      ["3", "Later"],
+    ] as const) {
+      const submitted = client.submit(sessionId, { text, requestId: `r-${sessionId}` });
+      transport.last("submit").resolve({ submissionId: "s" });
+      await submitted;
+    }
+    const replyTo = { scope: { kind: "notes", name: "bob" }, sessionId: "9", toolCallId: "q", token: "t" };
+    const listedAsk = client.createSession();
+    transport.last("createSession").resolve(session("4"));
+    await listedAsk;
+    const asked = client.submit("4", { text: "Why?", requestId: "r-4", replyTo });
+    transport.last("submit").resolve({ submissionId: "s" });
+    await asked;
+    expect(client.sessionsState().sessions?.map(({ id, title }) => [id, title])).toEqual([
+      ["1", "Trip"],
+      ["2", "Named"],
+      ["3", "Plan the day"],
+      ["4", undefined],
+    ]);
+
+    const reset = client.renameSession("1", null);
+    transport.last("renameSession").resolve(session("1"));
+    await reset;
+    expect(client.sessionsState().sessions?.[0]).toEqual(session("1"));
+  });
+
   it("starts a session with its first message under one request ID, and lists it once it is made", async () => {
     const transport = new FakeTransport();
     const client = motokoClient(transport);
@@ -571,6 +612,7 @@ describe("the session list", () => {
     expect(transport.last("submit").params).toEqual({ sessionId: "5", text: "Hi", requestId: "r-1" });
     transport.last("submit").resolve({ submissionId: "s-1" });
     expect(await started).toEqual({ session: session("5"), submissionId: "s-1" });
+    expect(client.sessionsState().sessions).toEqual([{ ...session("5"), title: "Hi" }]);
 
     void client.startSession({ text: "Again" });
     const { requestId } = transport.last("createSession").params as { readonly requestId: string };

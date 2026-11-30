@@ -59,6 +59,7 @@ const handlers: {
     await instance.session(sessionId).compact(instructions === undefined ? {} : { instructions });
     return null;
   },
+  renameSession: (instance, { sessionId, title }) => instance.session(sessionId).rename(title),
   deleteSession: async (instance, { sessionId }) => {
     await instance.session(sessionId).delete();
     return null;

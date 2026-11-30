@@ -95,7 +95,7 @@ describe("runCall", () => {
     const { instance } = setup();
     const first = await call(instance, "createSession", {});
     const second = await call(instance, "createSession", {});
-    expect(first).toEqual({ id: expect.any(String), createdAt: expect.any(Number) });
+    expect(first).toEqual({ id: expect.any(String), createdAt: expect.any(Number), updatedAt: first.createdAt });
     expect(await call(instance, "listSessions", {})).toEqual([first, second]);
   });
 
@@ -106,10 +106,11 @@ describe("runCall", () => {
     const options: RunCallOptions = {
       sessionOptions: async () => {
         asked.push(maxTurns);
-        return { tools: ["remove"], maxTurns };
+        return { tools: ["remove"], maxTurns, metadata: { plan: "pro" } };
       },
     };
     const first = await call(instance, "createSession", { requestId: "new-chat" }, options);
+    expect(first.metadata).toEqual({ plan: "pro" });
     expect(await instance.session(first.id).settings()).toMatchObject({ tools: ["remove"], maxTurns: 3 });
 
     maxTurns = 7;
@@ -120,6 +121,18 @@ describe("runCall", () => {
     const failing: RunCallOptions = { sessionOptions: () => Promise.reject(new Error("plans are down")) };
     await expect(call(instance, "createSession", {}, failing)).rejects.toThrow("plans are down");
     expect(await call(instance, "listSessions", {})).toEqual([first]);
+  });
+
+  it("renameSession names the session and answers it as listSessions lists it; a blank title is invalid", async () => {
+    const { instance } = setup();
+    const { id } = await call(instance, "createSession", {});
+    const renamed = await call(instance, "renameSession", { sessionId: id, title: "Trip" });
+    expect(renamed).toEqual({ id, createdAt: expect.any(Number), updatedAt: expect.any(Number), title: "Trip" });
+    expect(await call(instance, "listSessions", {})).toEqual([renamed]);
+    expect(await failure(call(instance, "renameSession", { sessionId: id, title: " " }))).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(await call(instance, "renameSession", { sessionId: id, title: null })).not.toHaveProperty("title");
   });
 
   it("submit admits the input once per requestId and runs it", async () => {

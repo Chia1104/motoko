@@ -139,8 +139,10 @@ function toDelegate(
           tools: null,
           ...(agent.model !== undefined && { model: agent.model }),
         });
+        const createdAt = Date.now();
         sessions.sessions[String(id)] = {
-          createdAt: Date.now(),
+          createdAt,
+          updatedAt: createdAt,
           agent: agent.kind,
           parent: { sessionId: String(api.conversationId), toolCallId: api.callId },
         };

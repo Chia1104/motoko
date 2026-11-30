@@ -224,7 +224,7 @@ describe("restart recovery on a real SQLite file", () => {
     const third = openRuntime();
     const final = await readUntil(third.session(id), isRunEnd);
     expect(foldEvents(final.map((item) => item.event))).toEqual(live);
-    expect(await third.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await third.listSessions()).toMatchObject([{ id }]);
   });
 
   it("keeps a decision made just before a restart", async () => {

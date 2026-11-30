@@ -131,8 +131,9 @@ type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
 any lease, so `processHost({ storage: sqliteStorage(options) })` is a host too, one that neither
 recovers nor erases.
 
-`sqliteStorage` and `sqliteStore` also take `sqlite`, passed to pi-durable's `openNodeSqliteStorage` (for example a
-table `prefix`). Any other pi-durable storage is a `StorageFactory` as it is: for tests and demos,
+`sqliteStorage` and `sqliteStore` also take `sqlite`, pi-durable's `NodeSqliteStorageOptions`: the connection's
+(such as `busyTimeoutMs`) and a table `prefix`. Each file opens in WAL mode with SQLite's `secure_delete` on, so
+what pi-durable deletes while it is open is overwritten, not only unlinked. Any other pi-durable storage is a `StorageFactory` as it is: for tests and demos,
 `storage: async () => new MemoryStorage()` with `MemoryStorage` from `@earendil-works/pi-durable`
 (a fresh, empty storage at every open). pi-durable is a peer dependency at `~1.6.0`, as for
 `@chia1104/motoko-core`.
@@ -262,8 +263,9 @@ its own context from it, as for any other request, and its `resolve` runs again.
 What a session runs with is the server's to choose as well: a `createSession` call carries only its
 request ID. `sessionOptions(target)` answers the options of each session `createSession` makes, as
 core's `createSession` takes them without `requestId` (`model`, `thinkingLevel`, `maxTurns`, `tools`,
-`requiresApproval`), such as a model by the user's plan. It is asked for each `createSession`, a
-retry's too, whose first session stands as it was made. A throw is answered `internal`, goes to
+`requiresApproval`, `metadata`), such as a model by the user's plan, or as its metadata the project
+the request's route names. It is asked for each `createSession`, a retry's too, whose first session
+stands as it was made. A throw is answered `internal`, goes to
 `onError`, and makes no session. Without it, a session runs with the agent's defaults.
 
 CORS is the app's: answer preflight requests before the handler, which answers `OPTIONS` with 405.
@@ -486,5 +488,7 @@ documents, in one transaction on a connection of its own, while the instance's s
 The statements are `eraseConversations` of `@chia1104/motoko-core/sqlite`, which write pi-durable's
 tables directly, against its SQLite schema version 2 (pi-durable 1.6), and refuse a file in any other
 version, changing nothing. Around them it turns on SQLite's `secure_delete` and truncates the
-write-ahead log, so the erased text is overwritten in the file, not only unlinked. A conversation that
+write-ahead log, so the erased text is overwritten in the file, not only unlinked. The deleted
+session's title, first message and metadata, which the sessions record held, went when it was
+deleted: that commit drops the record's earlier revisions, and the open file overwrites them. A conversation that
 still has unfinished work, or that another conversation forks from, is left for the next close.

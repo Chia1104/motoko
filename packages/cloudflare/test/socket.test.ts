@@ -107,7 +107,7 @@ describe("a socket client of an Agent with Motoko installed", () => {
     const socket = await new TestSocket(() => stub).connect();
     const client = clientOf(socket);
     const { id: sessionId } = await client.createSession();
-    expect(await client.listSessions()).toEqual([{ id: sessionId, createdAt: expect.any(Number) }]);
+    expect(await client.listSessions()).toMatchObject([{ id: sessionId }]);
 
     const states: MotokoSessionState["status"][] = [];
     const unfollow = client.follow(sessionId, (state) => states.push(state.status));
@@ -177,7 +177,7 @@ describe("a socket client of an Agent with Motoko installed", () => {
     await expect(client.submit(childId, { text: "Again", requestId: "r-2" })).rejects.toMatchObject({
       code: "session_owned",
     });
-    expect(await client.listSessions()).toEqual([{ id: parentId, createdAt: expect.any(Number) }]);
+    expect(await client.listSessions()).toMatchObject([{ id: parentId }]);
     unfollowChild();
     unfollow();
   });

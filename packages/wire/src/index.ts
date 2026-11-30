@@ -49,8 +49,10 @@ export {
   callSchemas,
   followedEventSchema,
   followEndedSchema,
+  MAX_TITLE_LENGTH,
   replyAddressSchema,
   sessionIdSchema,
+  titleOf,
 } from "./call.ts";
 export type {
   Call,

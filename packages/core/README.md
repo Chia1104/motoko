@@ -285,8 +285,8 @@ runtime.recover({ concurrency? })             // open the scopes the host lists 
 runtime.inspect(): AgentRuntimeInspection     // what the runtime holds: { open, instances }
 runtime.close()
 instance.state                                // dormant · opening · open · closing · closed · lease_lost · failed
-instance.open() · createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, requestId? })
-instance.listSessions() · session(id)
+instance.open() · createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, metadata?, requestId? })
+instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }], oldest first
 instance.resume() · refreshModels() · refreshExtensions() · close()
 session.submit({ text, requestId, whenBusy?, replyTo?, metadata? })  // idempotent on requestId; replyTo makes an ask
 session.continue({ requestId })                 // carries on a run that ended without an answer; idempotent
@@ -296,8 +296,9 @@ session.approve([{ toolCallId, approved, comment? }])  // one commit: all of the
 session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
 session.abort()
 session.compact({ instructions? })              // resolves once admitted; the stream shows it go
-session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval? })  // one commit; null puts back the agent's
-session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval? }
+session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, metadata? })  // one commit; null puts back the agent's
+session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, metadata? }
+session.rename(title | null)                    // its title; null puts back its first message's
 session.delete()                                // with its child sessions
 ```
 
@@ -657,6 +658,43 @@ const again = await instance.createSession({ requestId });
   grows with the sessions alone, and a later call with that ID makes a new session; the deleted one
   stays gone.
 - Without a `requestId`, every call makes a session.
+
+## Listing and naming sessions
+
+`listSessions()` answers what a list of sessions shows, each session as `createSession` answers it,
+oldest first: `{ id, createdAt, updatedAt, title?, metadata? }`. It is one read of the sessions record
+(see [Deleting a session](#deleting-a-session)), however many sessions there are.
+
+- `updatedAt` is its creation, or the last `submit` or `continue` it admitted, written in the commit
+  that admits it; a retry of either changes nothing, and an ask (`replyTo`) leaves it as it was.
+- `title` is, until the session is named, the start of the first message submitted to it, on one
+  line: wire's `titleOf`, each run of whitespace one space, trimmed and cut to 100 characters (code
+  points). It is absent before the first message.
+- `session.rename(title)` names it, after the first message or before it, and resolves the session as
+  the list shows it now; the name stays whatever is submitted later. `rename(null)` puts back the
+  first message's. A title that is blank or longer than 100 characters, once on one line, rejects with
+  `InvalidRequestError` and changes nothing. A child session's rejects with `SessionOwnedError`.
+- `metadata` is the app's, a JSON object: `createSession({ metadata })` sets it,
+  `configure({ metadata })` replaces it whole and `null` takes it away, and `settings()` reads it.
+  Something else rejects with a `TypeError` and changes nothing. Every listing reads all of it, so
+  keep it small: the project a session is filed under, say, not its files. No call of a client sets it;
+  over a transport, `sessionOptions` gives each new session its own.
+
+The wire's `renameSession` call is `rename`, so a user names a session from the client. A server that
+names it itself, say with a small model of its own, calls `rename` with the model's answer:
+
+```ts
+import { titleOf } from "@chia1104/motoko-wire";
+
+const session = instance.session(id);
+const text = "Which of my notes mention the Q3 launch, and what did we decide on pricing?";
+await session.submit({ text, requestId: crypto.randomUUID() });
+// The list shows the start of `text` until then. `summarize` is the app's; titleOf fits its answer on one line.
+const name = titleOf(await summarize(text));
+const listed = (await instance.listSessions()).find((info) => info.id === id);
+// A name the user gave in the meantime stands.
+if (name !== undefined && listed?.title === titleOf(text)) await session.rename(name);
+```
 
 ## What a session runs with
 
@@ -1059,9 +1097,12 @@ after a crash) the runtime hands the deleted sessions to the host's `erase()`, w
 A failure is reported as `erase_failed` and tried again at the next close. A host without `erase()`
 only hides the session.
 
-The runtime keeps its sessions in one document (`runtime.sessions`): each session's creation time,
-approval rule and request ID, a child session's sub-agent and parent, and the deleted sessions still to erase.
-`listSessions()` is one read of it, and a conversation is a session only while it lists it.
+The runtime keeps its sessions in one document (`runtime.sessions`): each session's creation and update
+times, title, first message's start, metadata, approval rule and request ID, a child session's sub-agent
+and parent, and the deleted sessions still to erase. `listSessions()` is one read of it, and a
+conversation is a session only while it lists it. The commit that deletes a session stores the document
+whole, and pi-durable drops its earlier revisions with it: the deleted session's title, first message
+and metadata leave storage then, before its conversation is erased.
 
 A store on pi-durable's SQLite schema erases with `@chia1104/motoko-core/sqlite`, the statements every
 such store shares:

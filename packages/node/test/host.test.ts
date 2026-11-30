@@ -55,7 +55,7 @@ describe("the lease", () => {
 
     await first.close();
     const { id } = await second.get(agent, "x").createSession();
-    expect(await second.get(agent, "x").listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await second.get(agent, "x").listSessions()).toMatchObject([{ id }]);
   });
 
   it("closes the instance when the lease is lost", async () => {
@@ -136,7 +136,7 @@ describe("idle instances on SQLite", () => {
     }
 
     const other = runtimeOn(processHost({ storage: sqliteStorage({ directory }), lease: leases }));
-    expect(await other.get(agent, "idle").listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await other.get(agent, "idle").listSessions()).toMatchObject([{ id }]);
     await other.get(agent, "idle").close();
 
     await session.submit({ text: "Second", requestId: "2" });
