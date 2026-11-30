@@ -1,0 +1,78 @@
+import { createFileRoute, notFound } from "@tanstack/react-router";
+import { DocsLayout } from "fumadocs-ui/layouts/spacious";
+import { DocsBody, DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/layouts/spacious/page";
+import { Suspense, use } from "react";
+
+import { useMDXComponents } from "../../../components/mdx.tsx";
+import { translators, useLocale } from "../../../lib/i18n.ts";
+import { baseOptions } from "../../../lib/layout.tsx";
+import { DEFAULT_LOCALE, localeOf } from "../../../lib/locale.ts";
+import { docs, source } from "../../../lib/source.ts";
+
+// The loader runs in the browser on client-side navigation, so it reads the source there rather than through a
+// server function: the Worker answers no navigation, and the prerender runs on workerd, where a static server
+// function cannot write its results to files.
+export const Route = createFileRoute("/{-$lang}/docs/$")({
+  component: Page,
+  loader: async ({ params }) => {
+    const locale = localeOf(params.lang);
+
+    if (!locale) throw notFound();
+
+    const page = source.getPage(params._splat?.split("/").filter(Boolean) ?? [], locale);
+
+    if (!page) throw notFound();
+
+    await docs.getPage(page.path)?.preload();
+
+    return {
+      path: page.path,
+      title: page.data.title,
+      description: page.data.description,
+    };
+  },
+  head: ({ loaderData, params }) => {
+    const { t } = translators[localeOf(params.lang) ?? DEFAULT_LOCALE];
+
+    return {
+      meta: loaderData
+        ? [
+            { title: t("meta.page-title", { title: loaderData.title }) },
+            { name: "description", content: loaderData.description ?? "" },
+          ]
+        : [],
+    };
+  },
+});
+
+function Content({ path }: { path: string }) {
+  const page = docs.getPage(path);
+
+  if (!page) throw new Error(`No docs page at ${path}`);
+
+  const { toc } = use(page.load());
+  const MDX = page.body;
+
+  return (
+    <DocsPage toc={toc}>
+      <DocsTitle>{page.title}</DocsTitle>
+      <DocsDescription>{page.description}</DocsDescription>
+      <DocsBody>
+        <MDX components={useMDXComponents()} />
+      </DocsBody>
+    </DocsPage>
+  );
+}
+
+function Page() {
+  const { path } = Route.useLoaderData();
+  const locale = useLocale();
+
+  return (
+    <DocsLayout {...baseOptions(locale)} tree={source.getPageTree(locale)}>
+      <Suspense>
+        <Content path={path} />
+      </Suspense>
+    </DocsLayout>
+  );
+}

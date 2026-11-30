@@ -1,0 +1,39 @@
+---
+title: "@chia1104/motoko-client"
+description: "Motoko from the browser: a session's view folded from its events and resumed by cursor, and the calls, over a WebSocket to a Durable Object or HTTP and server-sent events to a Node server."
+---
+
+Motoko from the browser: one client over every transport. It follows sessions, folding each one's
+wire events into a session view with [`@chia1104/motoko-wire`](/docs/wire)'s `applyEvent`, resumes each
+from its last cursor when its connection drops, and makes the calls an app needs. The same client,
+and the same app code, runs over either transport:
+
+- `webSocketTransport(socket)`: a WebSocket to a Durable Object that serves Motoko's socket protocol,
+  [`@chia1104/motoko-cloudflare`](/docs/cloudflare)'s `MotokoCapability`, over the Agents SDK's
+  `AgentClient`, the socket `useAgent` returns, or any WebSocket.
+- `httpTransport({ baseUrl })`: HTTP and server-sent events to a server that mounts `motokoHandler`
+  of [`@chia1104/motoko-node/http`](/docs/node), on Node, Bun, Deno or any other Fetch runtime, or to the
+  app's own routes (`paths`).
+
+It imports nothing but `@chia1104/motoko-wire` (and React, for `/react`): no server, Agents SDK, pi
+or Node code. React `^19` is an optional peer, for the hook alone. It re-exports the view's types and
+the helpers a UI reads it with (wire's [view](/docs/wire/events#the-view)), so a browser app imports from the
+client alone.
+
+```bash
+pnpm add @chia1104/motoko-client
+```
+
+## Usage
+
+<include>../../../../../packages/client/examples/http.ts</include>
+
+Over a socket to a Durable Object, only the transport changes:
+`motokoClient(webSocketTransport(agent))`, with `agent` the Agents SDK's `AgentClient` or the socket
+`useAgent` returns (see [`@chia1104/motoko-cloudflare`](/docs/cloudflare#usage)).
+
+With React, a component takes the client and does not care which transport it has:
+
+<include>../../../../../packages/client/examples/session.tsx</include>
+
+(`examples/`, typechecked with the DOM's globals by their own `tsconfig.json`.)

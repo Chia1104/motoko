@@ -1,0 +1,41 @@
+{
+  "name": "@chia1104/motoko-docs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "preview": "vp preview",
+    "test": "vp test"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist-pixel": "catalog:docs",
+    "@tailwindcss/vite": "catalog:docs",
+    "@tanstack/react-router": "catalog:docs",
+    "@tanstack/react-start": "catalog:docs",
+    "@types/mdx": "catalog:docs",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:react",
+    "@types/react-dom": "catalog:react",
+    "@vitejs/plugin-react": "catalog:docs",
+    "fumadocs-core": "catalog:docs",
+    "fumadocs-mdx": "catalog:docs",
+    "fumadocs-ui": "catalog:docs",
+    "i18next": "catalog:docs",
+    "lucide-react": "catalog:docs",
+    "react": "catalog:react",
+    "react-dom": "catalog:react",
+    "react-i18next": "catalog:docs",
+    "shaders": "catalog:docs",
+    "tailwindcss": "catalog:docs",
+    "takumi-js": "catalog:docs",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:",
+    "void": "catalog:docs",
+    "zod": "catalog:"
+  },
+  "engines": {
+    "node": "^24.22.0 || >=26.12.0"
+  }
+}

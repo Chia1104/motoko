@@ -10,7 +10,7 @@ A change to one store's behaviour needs the same change in store-postgres, in it
   pool created with `multipleStatements: true`. Bind every value as a parameter.
 - A write runs only while the migrations journal holds exactly this package's migrations (`journalCheck` in
   `src/migrations.ts`), checked inside the write with no round trip of its own.
-- A feature newer than MySQL 8.0.24 raises the minimum in the README's version table.
+- A feature newer than MySQL 8.0.24 raises the minimum in the version table of the docs' "Schema" page.
 
 ## Migrations
 
@@ -23,6 +23,8 @@ drizzle-kit writes `migrations/`. To change the schema:
 
 ## Tests
 
-Without `TEST_MYSQL_URL`, `vp run test` checks only the migration files and the CLI's usage.
-`test/round-trips.test.ts` pins the statements the README's table states, so a changed statement updates both. After
-`vp run build`, `vp run check:package` checks the built package as an app sees it.
+Without `TEST_MYSQL_URL`, `vp run test` checks only the migration files and the CLI's usage. With a server, they run
+pi-durable's storage conformance suite unmodified, Motoko's host suite, and the shared-database store suite of
+`@chia1104/motoko-core/store/testing`, with its other-process case; each test file creates and drops a database of its
+own. `test/round-trips.test.ts` pins the round trips the table on the docs' index page states, so a changed statement
+updates both. After `vp run build`, `vp run check:package` checks the built package as an app sees it.

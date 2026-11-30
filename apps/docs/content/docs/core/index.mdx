@@ -1,0 +1,20 @@
+---
+title: "@chia1104/motoko-core"
+description: "Motoko's runtime: agent definitions, the host contract and createAgentRuntime, on pi-durable."
+---
+
+The Motoko runtime on pi-durable: agent definitions, the host contract, and `createAgentRuntime`, which runs
+named agent instances. It uses no Node built-ins, so it can run in a Node process, Electron or a
+Durable Object. `processHost(store)` is the host of a long-lived process on any store, such as
+`@chia1104/motoko-node`'s SQLite files or `@chia1104/motoko-store-postgres`'s database.
+
+pi is a peer dependency: install `@earendil-works/pi-durable`, `pi-ai`, `chord` and `pi-schema` at
+`~1.6.0` beside the runtime, and import models, providers and storages from them.
+
+## Usage
+
+The host here is written out to show the contract; `processHost(store)` makes the same from a store.
+
+<include>../../../../../packages/core/examples/notes-agent.ts</include>
+
+(`examples/notes-agent.ts`, typechecked with the package.)

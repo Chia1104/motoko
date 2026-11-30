@@ -1,4 +1,4 @@
-// Each test expects what the README's "App extensions" says.
+// Each test expects what the core docs' "App extensions" says.
 
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";

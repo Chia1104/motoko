@@ -1,0 +1,44 @@
+{
+  "meta": {
+    "title": "Motoko",
+    "description": "An AI-agent runtime for apps built on pi: durable instances and sessions on any host, with approvals that outlive the process.",
+    "page-title": "{{title}} · Motoko"
+  },
+  "nav": {
+    "docs": "Docs",
+    "github": "GitHub",
+    "footer": "Site"
+  },
+  "home": {
+    "title": "Agents that carry on after a restart",
+    "lede": "One agent definition runs on SQLite, Postgres, MySQL or a Durable Object. pi-durable commits every message, tool call and decision before anyone sees it, so a crash loses nothing and an approval can wait for days.",
+    "start": "Read the docs",
+    "packages": "Packages",
+    "packages-lede": "Each package does one part; an app installs the ones its host needs.",
+    "package": {
+      "core": "Agent definitions, the host contract and the runtime",
+      "node": "SQLite per scope, and calls and session events over HTTP",
+      "cloudflare": "An Agents SDK capability on a Durable Object's SQLite and alarm",
+      "client": "The browser client over a WebSocket or HTTP, with React hooks",
+      "wire": "Wire events, cursors, the reducer and the protocols",
+      "store-postgres": "A Postgres store on Drizzle, with migrations",
+      "store-mysql": "A MySQL 8.0.24+ store on Drizzle, with migrations"
+    },
+    "install": "Start with the runtime, then add the package for your host."
+  },
+  "footer": {
+    "copyright": "MIT licensed. Made by Chia1104."
+  },
+  "status": {
+    "home": "Home",
+    "not-found": {
+      "title": "Nothing is here",
+      "lede": "No page has this address. It may have moved, or the link may be mistyped."
+    },
+    "error": {
+      "title": "This page failed to draw",
+      "lede": "Something broke while the page loaded. Trying again reloads it.",
+      "retry": "Try again"
+    }
+  }
+}

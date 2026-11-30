@@ -1,4 +1,4 @@
-// Each test pins the statements the README's table states.
+// Each test pins the round trips the store-mysql docs' table states, on its index page.
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";

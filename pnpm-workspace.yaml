@@ -1,4 +1,5 @@
 packages:
+  - apps/*
   - packages/*
 
 catalogMode: prefer
@@ -28,6 +29,27 @@ catalogs:
     drizzle-orm: 1.0.0-rc.6
   lint:
     "@chiastack/oxlint": ^1.1.0
+  # The docs site's: Fumadocs on TanStack Start, deployed through Void. The default build of Fumadocs' UI is on Base UI;
+  # the plain npm package is its Radix build.
+  docs:
+    # The display face, self-hosted so the site loads nothing from another origin.
+    "@fontsource-variable/geist-pixel": 5.3.1
+    "@tailwindcss/vite": 4.3.5
+    "@tanstack/react-router": 1.170.46
+    # react-start pins the router exactly; upgrade the two together.
+    "@tanstack/react-start": 1.169.5
+    "@types/mdx": 2.0.14
+    "@vitejs/plugin-react": ^6.3.0
+    fumadocs-core: 16.18.4
+    fumadocs-mdx: 15.5.3
+    fumadocs-ui: npm:@fumadocs/base-ui@16.18.4
+    i18next: 27.1.1
+    lucide-react: 1.72.0
+    react-i18next: 18.0.1
+    shaders: 4.0.7
+    takumi-js: 2.20.0
+    tailwindcss: 4.3.5
+    void: 1.12.2
   # @chia1104/motoko-client/react's. pi and the Agents SDK take React as an optional peer, so the root installs it
   # too: every package then resolves the one instance of them that resolved it, not a second one beside it.
   react:

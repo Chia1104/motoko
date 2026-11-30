@@ -1,4 +1,4 @@
-// Each test expects what the README's "Delegates" says.
+// Each test expects what the core docs' "Delegates" says.
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";

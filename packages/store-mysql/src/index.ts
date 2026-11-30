@@ -33,7 +33,8 @@ export type { MysqlLease, MysqlStore, MysqlStoreOptions } from "./store.ts";
  * delete checks that, and throws `SchemaVersionError` when it is not.
  *
  * The pool must be created with `multipleStatements: true`, or this throws a `TypeError`, because the store sends each
- * of its transactions as one multi-statement query. Give the store a pool of its own, as the README says.
+ * of its transactions as one multi-statement query. Give the store a pool of its own, as the store-mysql docs' "A pool
+ * of its own" says.
  */
 export function createMysqlStore(pool: Pool, options?: MysqlStoreOptions): MysqlStore {
   // mysql2 keeps the options it resolved on the core pool, which its typings do not show.
