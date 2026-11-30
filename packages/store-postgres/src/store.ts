@@ -16,7 +16,7 @@ export type PostgresStoreOptions = SharedStoreOptions;
 
 /**
  * Many independent pi-durable storages, one per scope, in the runtime's tables of one database. It is the runtime's
- * store, which `nodeHost(store)` makes the host of a long-lived process. Its lease and storage come only as a pair,
+ * store, which `processHost(store)` makes the host of a long-lived process. Its lease and storage come only as a pair,
  * because the storage fences every commit with the lease's row. A lease from anywhere else would fence nothing.
  */
 export type PostgresStore = SharedStore<PostgresStorage>;

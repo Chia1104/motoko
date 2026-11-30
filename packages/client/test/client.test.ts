@@ -291,8 +291,8 @@ describe("motokoClient", () => {
     const client = motokoClient(transport);
 
     const created = client.createSession();
-    transport.last("createSession").resolve({ id: "9", createdAt: 5, extra: true });
-    expect(await created).toEqual({ id: "9", createdAt: 5 });
+    transport.last("createSession").resolve({ id: "9", createdAt: 5, updatedAt: 5, extra: true });
+    expect(await created).toEqual({ id: "9", createdAt: 5, updatedAt: 5 });
 
     void client.createSession();
     void client.createSession({ requestId: "c-1" });
@@ -302,11 +302,11 @@ describe("motokoClient", () => {
     expect(second?.requestId).toEqual(expect.any(String));
     expect(second?.requestId).not.toBe(first?.requestId);
     expect(named).toEqual({ requestId: "c-1" });
-    for (const call of made.slice(1)) call.resolve({ id: "9", createdAt: 5 });
+    for (const call of made.slice(1)) call.resolve({ id: "9", createdAt: 5, updatedAt: 5 });
 
     const listed = client.listSessions();
-    transport.last("listSessions").resolve([{ id: "9", createdAt: 5 }]);
-    expect(await listed).toEqual([{ id: "9", createdAt: 5 }]);
+    transport.last("listSessions").resolve([{ id: "9", createdAt: 5, updatedAt: 5 }]);
+    expect(await listed).toEqual([{ id: "9", createdAt: 5, updatedAt: 5 }]);
 
     const submitted = client.submit("7", { text: "Go", requestId: "r-1", whenBusy: "reject" });
     expect(transport.last("submit").params).toEqual({
@@ -418,5 +418,244 @@ describe("motokoClient", () => {
     const next = motokoClient(transport);
     expect(next).not.toBe(client);
     expect(next.sessionState("7").status).toBe("connecting");
+  });
+});
+
+describe("the session list", () => {
+  const answersArrive = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const session = (id: string, createdAt = Number(id)) => ({ id, createdAt, updatedAt: createdAt });
+  const listings = (transport: FakeTransport) => transport.calls.filter(({ method }) => method === "listSessions");
+
+  it("is listed for its first watcher alone, and again for the first after all left", async () => {
+    const transport = new FakeTransport();
+    const client = motokoClient(transport);
+    const heard: unknown[] = [];
+
+    const leave = client.watchSessions((state) => heard.push(state));
+    expect(listings(transport)).toHaveLength(1);
+    expect(client.sessionsState()).toEqual({ loading: true });
+    transport.last("listSessions").resolve([session("1"), session("2")]);
+    await answersArrive();
+    const second = client.watchSessions(() => undefined);
+    expect(listings(transport)).toHaveLength(1);
+    const listed = client.sessionsState();
+    expect(listed).toEqual({ sessions: [session("1"), session("2")], loading: false, error: undefined });
+    expect(heard.at(-1)).toBe(listed);
+    expect(client.sessionsState()).toBe(listed);
+
+    leave();
+    second();
+    client.watchSessions(() => undefined);
+    expect(listings(transport)).toHaveLength(2);
+    expect(client.sessionsState()).toEqual({ sessions: [session("1"), session("2")], loading: true, error: undefined });
+  });
+
+  it("takes this client's own creates and deletes as they answer, oldest first in whatever order they answer", async () => {
+    const transport = new FakeTransport();
+    const client = motokoClient(transport);
+    client.watchSessions(() => undefined);
+    transport.last("listSessions").resolve([session("1"), session("2")]);
+    await answersArrive();
+
+    const created = client.createSession();
+    transport.last("createSession").resolve(session("3"));
+    await created;
+    const deleted = client.deleteSession("1");
+    expect(client.sessionsState().sessions).toEqual([session("1"), session("2"), session("3")]);
+    transport.last("deleteSession").resolve(null);
+    await deleted;
+    expect(client.sessionsState().sessions).toEqual([session("2"), session("3")]);
+
+    const again = client.createSession({ requestId: "c-1" });
+    transport.last("createSession").resolve(session("2"));
+    await again;
+    expect(client.sessionsState().sessions).toEqual([session("2"), session("3")]);
+
+    const refused = client.deleteSession("2");
+    transport.last("deleteSession").reject(new MotokoError("forbidden", "No"));
+    await expect(refused).rejects.toMatchObject({ code: "forbidden" });
+    expect(client.sessionsState().sessions).toEqual([session("2"), session("3")]);
+
+    const fourth = client.createSession();
+    const fourthCall = transport.last("createSession");
+    const fifth = client.createSession();
+    transport.last("createSession").resolve(session("5"));
+    await fifth;
+    fourthCall.resolve(session("4"));
+    await fourth;
+    expect(client.sessionsState().sessions).toEqual([session("2"), session("3"), session("4"), session("5")]);
+  });
+
+  it("shows a create or delete that answered while a listing sent before it was under way", async () => {
+    const transport = new FakeTransport();
+    const client = motokoClient(transport);
+    client.watchSessions(() => undefined);
+    const first = transport.last("listSessions");
+
+    const created = client.createSession();
+    transport.last("createSession").resolve(session("3"));
+    await created;
+    const deleted = client.deleteSession("1");
+    transport.last("deleteSession").resolve(null);
+    await deleted;
+    expect(client.sessionsState().sessions).toBeUndefined();
+    first.resolve([session("1"), session("2")]);
+    await answersArrive();
+    expect(client.sessionsState().sessions).toEqual([session("2"), session("3")]);
+
+    const next = client.listSessions();
+    transport.last("listSessions").resolve([session("2"), session("4")]);
+    await next;
+    expect(client.sessionsState().sessions).toEqual([session("2"), session("4")]);
+  });
+
+  it("shows nothing of a listing that answers after one sent later, nor of its failure", async () => {
+    const transport = new FakeTransport();
+    const client = motokoClient(transport);
+    const older = client.listSessions();
+    const created = client.createSession();
+    transport.last("createSession").resolve(session("3"));
+    await created;
+    const newer = client.listSessions();
+
+    transport.last("listSessions").resolve([session("3")]);
+    await newer;
+    expect(client.sessionsState()).toEqual({ sessions: [session("3")], loading: true, error: undefined });
+    listings(transport)[0]!.resolve([session("1")]);
+    await older;
+    expect(client.sessionsState()).toEqual({ sessions: [session("3")], loading: false, error: undefined });
+
+    const stale = client.listSessions();
+    const created2 = client.createSession();
+    transport.last("createSession").resolve(session("4"));
+    await created2;
+    const fresh = client.listSessions();
+    transport.last("listSessions").resolve([session("3"), session("4")]);
+    await fresh;
+    listings(transport)[2]!.reject(new MotokoError("connection_closed", "Closed"));
+    await expect(stale).rejects.toMatchObject({ code: "connection_closed" });
+    expect(client.sessionsState()).toEqual({
+      sessions: [session("3"), session("4")],
+      loading: false,
+      error: undefined,
+    });
+
+    const behind = client.listSessions();
+    const ahead = client.listSessions();
+    listings(transport)[5]!.resolve([session("3"), session("4"), session("5")]);
+    await ahead;
+    listings(transport)[4]!.resolve([session("3")]);
+    await behind;
+    expect(client.sessionsState().sessions).toEqual([session("3"), session("4"), session("5")]);
+
+    const failing = client.listSessions();
+    const answering = client.listSessions();
+    listings(transport)[7]!.resolve([session("3")]);
+    await answering;
+    listings(transport)[6]!.reject(new MotokoError("connection_closed", "Closed"));
+    await expect(failing).rejects.toMatchObject({ code: "connection_closed" });
+    expect(client.sessionsState()).toEqual({ sessions: [session("3")], loading: false, error: undefined });
+  });
+
+  it("keeps the sessions it knew when a listing fails, with its error until one answers", async () => {
+    const transport = new FakeTransport();
+    const client = motokoClient(transport);
+    client.watchSessions(() => undefined);
+    transport.last("listSessions").resolve([session("1")]);
+    await answersArrive();
+
+    const failed = client.listSessions();
+    transport.last("listSessions").reject(new MotokoError("forbidden", "Signed out"));
+    await expect(failed).rejects.toMatchObject({ code: "forbidden" });
+    expect(client.sessionsState()).toMatchObject({ sessions: [session("1")], loading: false });
+    expect(client.sessionsState().error).toMatchObject({ code: "forbidden" });
+
+    const listed = client.listSessions();
+    transport.last("listSessions").resolve([session("1"), session("2")]);
+    await listed;
+    expect(client.sessionsState()).toEqual({
+      sessions: [session("1"), session("2")],
+      loading: false,
+      error: undefined,
+    });
+  });
+
+  it("takes a rename as it answered, and titles an untitled session as the server answered its submit", async () => {
+    const transport = new FakeTransport();
+    const client = motokoClient(transport);
+    client.watchSessions(() => undefined);
+    transport.last("listSessions").resolve([session("1"), { ...session("2"), title: "Named" }, session("3")]);
+    await answersArrive();
+
+    const renamed = client.renameSession("1", "  Trip ");
+    expect(transport.last("renameSession").params).toEqual({ sessionId: "1", title: "  Trip " });
+    transport.last("renameSession").resolve({ ...session("1"), title: "Trip", metadata: { pinned: true } });
+    expect(await renamed).toEqual({ ...session("1"), title: "Trip", metadata: { pinned: true } });
+
+    for (const [sessionId, text, title] of [
+      ["2", "Hello", "Named"],
+      ["3", "  Plan\nthe  day ", "Plan the day"],
+      ["3", "Later", "Plan the day"],
+    ] as const) {
+      const submitted = client.submit(sessionId, { text, requestId: `r-${sessionId}` });
+      transport.last("submit").resolve({ submissionId: "s", title });
+      await submitted;
+    }
+    const replyTo = { scope: { kind: "notes", name: "bob" }, sessionId: "9", toolCallId: "q", token: "t" };
+    const listedAsk = client.createSession();
+    transport.last("createSession").resolve(session("4"));
+    await listedAsk;
+    const asked = client.submit("4", { text: "Why?", requestId: "r-4", replyTo });
+    transport.last("submit").resolve({ submissionId: "s" });
+    await asked;
+    expect(client.sessionsState().sessions?.map(({ id, title }) => [id, title])).toEqual([
+      ["1", "Trip"],
+      ["2", "Named"],
+      ["3", "Plan the day"],
+      ["4", undefined],
+    ]);
+
+    const reset = client.renameSession("1", null);
+    transport.last("renameSession").resolve(session("1"));
+    await reset;
+    expect(client.sessionsState().sessions?.[0]).toEqual(session("1"));
+
+    const listedFifth = client.createSession();
+    transport.last("createSession").resolve(session("5"));
+    await listedFifth;
+    const first = client.submit("5", { text: "First", requestId: "r-5a" });
+    const firstCall = transport.last("submit");
+    const second = client.submit("5", { text: "Second", requestId: "r-5b" });
+    transport.last("submit").resolve({ submissionId: "s-5b", title: "First" });
+    await second;
+    firstCall.resolve({ submissionId: "s-5a", title: "First" });
+    await first;
+    expect(client.sessionsState().sessions?.at(-1)?.title).toBe("First");
+  });
+
+  it("starts a session with its first message under one request ID, and lists it once it is made", async () => {
+    const transport = new FakeTransport();
+    const client = motokoClient(transport);
+    client.watchSessions(() => undefined);
+    transport.last("listSessions").resolve([]);
+    await answersArrive();
+
+    const started = client.startSession({ text: "Hi", requestId: "r-1" });
+    expect(transport.last("createSession").params).toEqual({ requestId: "r-1" });
+    transport.last("createSession").resolve(session("5"));
+    await answersArrive();
+    expect(client.sessionsState().sessions).toEqual([session("5")]);
+    expect(transport.last("submit").params).toEqual({ sessionId: "5", text: "Hi", requestId: "r-1" });
+    transport.last("submit").resolve({ submissionId: "s-1", title: "Hi" });
+    expect(await started).toEqual({ session: session("5"), submissionId: "s-1" });
+    expect(client.sessionsState().sessions).toEqual([{ ...session("5"), title: "Hi" }]);
+
+    void client.startSession({ text: "Again" });
+    const { requestId } = transport.last("createSession").params as { readonly requestId: string };
+    expect(requestId).toEqual(expect.any(String));
+    expect(requestId).not.toBe("r-1");
+    transport.last("createSession").resolve(session("6"));
+    await answersArrive();
+    expect(transport.last("submit").params).toEqual({ sessionId: "6", text: "Again", requestId });
   });
 });

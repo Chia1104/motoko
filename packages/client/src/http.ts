@@ -9,12 +9,28 @@ export interface HttpTransportOptions {
   readonly baseUrl: string;
   /** Defaults to the global `fetch`. */
   readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
-  /** Sent with every request, such as `Authorization`; a function is asked again for each, so a token can change. */
+  /**
+   * Sent with every request, such as `Authorization`; a function is asked again for each, so a token can change. What
+   * it throws rejects a call before anything is sent, and a follow tries again after a backoff.
+   */
   readonly headers?: HttpHeaders | (() => HttpHeaders | Promise<HttpHeaders>);
+  /**
+   * Where each request goes below `baseUrl`, for routes of the app's own. `call` gives each call's path from the call,
+   * and `events` each session's events' path. Each path starts with `/`, with what it takes from the call encoded with
+   * `encodeURIComponent`. The requests and the answers stay `motokoHandler`'s. Default: its routes, `/call` and
+   * `/sessions/:sessionId/events`. What a path function throws, and a `TypeError` for a path that does not start with
+   * `/`, rejects the call or throws from `follow` before anything is sent.
+   */
+  readonly paths?: {
+    readonly call?: (call: SentCall) => string;
+    readonly events?: (sessionId: string) => string;
+  };
 }
 
 /** What `fetch` takes as `headers`: a `Headers`, a record or a list of pairs. */
 export type HttpHeaders = NonNullable<RequestInit["headers"]>;
+
+type SentCall = { readonly [M in CallMethod]: { readonly method: M; readonly params: CallParams<M> } }[CallMethod];
 
 const FIRST_RETRY_MS = 500;
 const LAST_RETRY_MS = 30_000;
@@ -23,12 +39,13 @@ const reconnectDelay = (retries: number) =>
   Math.min(LAST_RETRY_MS, FIRST_RETRY_MS * 2 ** retries) * (0.5 + Math.random() / 2);
 
 /**
- * Motoko's call protocol over HTTP, as `@chia1104/motoko-node`'s `motokoHandler` serves it. Each call is a `POST
+ * Motoko's call protocol over HTTP, as `@chia1104/motoko-node/http`'s `motokoHandler` serves it. Each call is a `POST
  * {baseUrl}/call`. Each follow is a `GET {baseUrl}/sessions/:id/events` whose server-sent events are read through
- * `fetch`, so a follow can send `headers` as a call does. A follow whose stream ends reconnects after a backoff, with
- * `Last-Event-ID` set to the client's cursor. So does a follow the server cannot serve now, answered with a 408, a 429
- * or a 5xx. A follow the server refuses before streaming, for a cursor or a session it cannot follow or a caller it does
- * not let, ends with that refusal and is not tried again.
+ * `fetch`, so a follow can send `headers` as a call does. With `paths`, both go to the app's own routes instead. A
+ * follow whose stream ends reconnects after a backoff, with `Last-Event-ID` set to the client's cursor. So does a
+ * follow the server cannot serve now, answered with a 408, a 429 or a 5xx. A follow the server refuses before
+ * streaming, for a cursor or a session it cannot follow or a caller it does not let, ends with that refusal and is not
+ * tried again.
  */
 export function httpTransport(options: HttpTransportOptions): MotokoTransport {
   const base = options.baseUrl.replace(/\/+$/, "");
@@ -40,11 +57,13 @@ export function httpTransport(options: HttpTransportOptions): MotokoTransport {
   };
 
   async function call<M extends CallMethod>(method: M, params: CallParams<M>, signal: AbortSignal) {
+    // SAFETY: `params` are `method`'s, and TypeScript cannot pair them across a generic `M`.
+    const path = pathOf("call", options.paths?.call?.({ method, params } as SentCall) ?? "/call");
+    const headers = await headersOf({ "content-type": "application/json" });
     let response: Response;
     let text: string;
     try {
-      const headers = await headersOf({ "content-type": "application/json" });
-      response = await send(`${base}/call`, {
+      response = await send(`${base}${path}`, {
         method: "POST",
         headers,
         body: JSON.stringify({ method, params }),
@@ -62,7 +81,8 @@ export function httpTransport(options: HttpTransportOptions): MotokoTransport {
   function follow(sessionId: string, from: () => Cursor | undefined, listener: FollowListener): () => void {
     const stop = new AbortController();
     const { signal } = stop;
-    const url = `${base}/sessions/${encodeURIComponent(sessionId)}/events`;
+    const path = options.paths?.events?.(sessionId) ?? `/sessions/${encodeURIComponent(sessionId)}/events`;
+    const url = `${base}${pathOf("events", path)}`;
 
     async function connect(): Promise<"ended" | "dropped" | "unreachable"> {
       const cursor = from();
@@ -130,6 +150,13 @@ export function httpTransport(options: HttpTransportOptions): MotokoTransport {
 }
 
 const closed = () => new MotokoError("connection_closed", "The connection closed before the reply came");
+
+function pathOf(of: keyof NonNullable<HttpTransportOptions["paths"]>, path: string): string {
+  if (typeof path !== "string" || !path.startsWith("/")) {
+    throw new TypeError(`\`paths.${of}\` gave ${JSON.stringify(path)}, which does not start with a \`/\``);
+  }
+  return path;
+}
 
 function jsonOf(text: string): unknown {
   try {

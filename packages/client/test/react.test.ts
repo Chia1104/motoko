@@ -3,8 +3,8 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { motokoClient, webSocketTransport } from "../src/index.ts";
-import { useMotokoSession } from "../src/react.ts";
-import type { MotokoSessionHandle } from "../src/react.ts";
+import { useMotokoSession, useMotokoSessions } from "../src/react.ts";
+import type { MotokoSessionHandle, MotokoSessionsHandle } from "../src/react.ts";
 
 import { FakeSocket } from "./fake-socket.ts";
 
@@ -37,6 +37,37 @@ describe("useMotokoSession", () => {
       ["abort", { sessionId: "7" }],
       ["compact", { sessionId: "7" }],
       ["continue", { sessionId: "7", requestId: "r-2" }],
+    ]);
+  });
+});
+
+describe("useMotokoSessions", () => {
+  it("renders the session list as the client holds it, and makes the list's calls", async () => {
+    const socket = new FakeSocket();
+    socket.open();
+    const client = motokoClient(webSocketTransport(socket));
+    client.watchSessions(() => undefined);
+    socket.reply(socket.last("listSessions"), [{ id: "7", createdAt: 1, updatedAt: 1 }]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    let handle: MotokoSessionsHandle | undefined;
+    function Sessions() {
+      handle = useMotokoSessions(client);
+      return createElement("p", null, handle.sessions?.map(({ id }) => id).join(", "));
+    }
+    expect(renderToString(createElement(Sessions))).toBe("<p>7</p>");
+
+    void handle!.create({ requestId: "c-1" });
+    void handle!.start("Hi", { requestId: "r-1" });
+    void handle!.rename("7", "Trip");
+    void handle!.remove("7");
+    void handle!.refresh();
+    expect(socket.sent.slice(-5).map((call) => [call.method, call.params])).toEqual([
+      ["createSession", { requestId: "c-1" }],
+      ["createSession", { requestId: "r-1" }],
+      ["renameSession", { sessionId: "7", title: "Trip" }],
+      ["deleteSession", { sessionId: "7" }],
+      ["listSessions", {}],
     ]);
   });
 });

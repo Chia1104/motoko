@@ -8,11 +8,14 @@ and the same app code, runs over either transport:
 - `webSocketTransport(socket)`: a WebSocket to a Durable Object that serves Motoko's socket protocol,
   [`@chia1104/motoko-cloudflare`](../cloudflare)'s `MotokoCapability`, over the Agents SDK's
   `AgentClient`, the socket `useAgent` returns, or any WebSocket.
-- `httpTransport({ baseUrl })`: HTTP and server-sent events to a Node server that mounts
-  [`@chia1104/motoko-node`](../node)'s `motokoHandler`.
+- `httpTransport({ baseUrl })`: HTTP and server-sent events to a server that mounts `motokoHandler`
+  of [`@chia1104/motoko-node/http`](../node), on Node, Bun, Deno or any other Fetch runtime, or to the
+  app's own routes (`paths`).
 
 It imports nothing but `@chia1104/motoko-wire` (and React, for `/react`): no server, Agents SDK, pi
-or Node code. React `^19` is an optional peer, for the hook alone.
+or Node code. React `^19` is an optional peer, for the hook alone. It re-exports the view's types and
+the helpers a UI reads it with (wire's [view](../wire#the-view)), so a browser app imports from the
+client alone.
 
 ```bash
 pnpm add @chia1104/motoko-client
@@ -97,7 +100,7 @@ export function Session({ client, sessionId }: { readonly client: MotokoClient; 
 ```ts
 motokoClient(transport: MotokoTransport): MotokoClient  // one per transport, shared by every caller
 webSocketTransport(socket: MotokoSocket): MotokoTransport  // one per socket
-httpTransport({ baseUrl, fetch?, headers? }): MotokoTransport
+httpTransport({ baseUrl, fetch?, headers?, paths? }): MotokoTransport
 interface MotokoSocket {                                 // AgentClient, useAgent's socket, or a WebSocket
   readyState: number; send(data: string): void;
   addEventListener(type: "open" | "close" | "message", listener: (event: Event) => void): void;
@@ -107,19 +110,27 @@ interface HttpTransportOptions {
   baseUrl: string;                                       // motokoHandler's basePath: "/motoko", or a full URL
   fetch?: (input: string, init: RequestInit) => Promise<Response>;  // default: the global fetch
   headers?: HttpHeaders | (() => HttpHeaders | Promise<HttpHeaders>);  // a function is asked for each request
+  paths?: {                                              // below baseUrl, for the app's own routes
+    call?(call: { method, params }): string;             // default: "/call"
+    events?(sessionId: string): string;                  // default: "/sessions/:sessionId/events"
+  };
 }
 
 client.follow(sessionId, listener: (state: MotokoSessionState) => void): () => void  // returns the unfollow
 client.sessionState(sessionId): MotokoSessionState  // the same object until it changes
-client.createSession({ requestId? }?): Promise<SessionInfo>  // { id, createdAt }; requestId: a fresh one by default
-client.listSessions(): Promise<SessionInfo[]>       // oldest first
-client.submit(sessionId, { text, requestId, whenBusy?, replyTo? }): Promise<{ submissionId }>  // whenBusy: queue · steer · reject
+client.createSession({ requestId? }?): Promise<SessionInfo>  // requestId: a fresh one by default
+client.startSession({ text, requestId? }): Promise<{ session, submissionId }>  // one requestId for both calls
+client.listSessions(): Promise<SessionInfo[]>       // { id, createdAt, updatedAt, title?, metadata? }, oldest first
+client.watchSessions(listener: (state: MotokoSessionsState) => void): () => void  // lists for its first watcher
+client.sessionsState(): MotokoSessionsState        // the same object until it changes
+client.submit(sessionId, { text, requestId, whenBusy?, replyTo? }): Promise<{ submissionId, title? }>  // whenBusy: queue · steer · reject
 client.continue(sessionId, { requestId? }?): Promise<{ submissionId }>  // carries on a run; requestId: a fresh one by default
 client.withdraw(sessionId, submissionId): Promise<{ outcome }>  // withdrawn · already_placed · settled
 client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
 client.reply(sessionId, { toolCallId, token, text, isError? }): Promise<{ outcome }>  // applied · already_replied
 client.abort(sessionId): Promise<void>
 client.compact(sessionId, instructions?): Promise<void>  // view.compaction: running, or why it failed
+client.renameSession(sessionId, title | null): Promise<SessionInfo>  // null puts back the first message's
 client.deleteSession(sessionId): Promise<void>
 client.close(): void                                // pending calls reject; the follows stop
 interface MotokoSessionState {
@@ -128,16 +139,29 @@ interface MotokoSessionState {
   status: "connecting" | "live" | "ended";          // the follow's; the run's is view.status
   error?: MotokoError;                              // why it ended
 }
+interface MotokoSessionsState {
+  sessions?: readonly SessionInfo[];                // oldest first; absent until a listing answers
+  loading: boolean;                                 // a listing is under way
+  error?: MotokoError;                              // why the last listing failed, until one answers
+}
 class MotokoError extends Error { code: MotokoErrorCode | "connection_closed" }
+isBusy(view) · canContinue(view) · delegateOf(item)  // wire's, with the view's types: AgentSessionView, SessionViewItem, ...
 
 // @chia1104/motoko-client/react
 useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & {
-  submit(text, { requestId?, whenBusy? }?): Promise<{ submissionId }>  // requestId: a fresh one by default
+  submit(text, { requestId?, whenBusy? }?): Promise<{ submissionId, title? }>  // requestId: a fresh one by default
   continue({ requestId? }?): Promise<{ submissionId }>  // carries on a run that ended without an answer
   withdraw(submissionId): Promise<{ outcome }>     // an input waiting in view.queued
   decide(decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
   abort(): Promise<void>
   compact(instructions?): Promise<void>
+}
+useMotokoSessions(client: MotokoClient): MotokoSessionsState & {
+  refresh(): Promise<void>                          // lists again
+  create({ requestId? }?): Promise<SessionInfo>
+  start(text, { requestId? }?): Promise<{ session, submissionId }>
+  rename(sessionId, title | null): Promise<SessionInfo>
+  remove(sessionId): Promise<void>
 }
 ```
 
@@ -166,6 +190,46 @@ const session = await create().catch((error: unknown) => {
 
 A request ID is all `createSession` takes: what a session runs with stays the server's to choose, so
 no client can loosen the approval gate.
+
+### The session list
+
+`watchSessions` keeps the instance's sessions for a sidebar, and `useMotokoSessions` reads them in React. The first
+watcher lists them, as does the first after all have left, so a remounted list shows the sessions it knew while it
+lists them again. `listSessions`, from anywhere, lists them again too. The client's own `createSession`,
+`startSession`, `renameSession` and `deleteSession` change the list as their calls answer, so nothing lists again
+after one. A created session takes its place oldest first, whatever order the creates answer in. The client's `submit`
+to a session with no title yet titles it with the title the server answers it with, whatever order its submits answer
+in. This holds while a listing sent before the call is under way: its answer may not show the call yet, so the client
+applies the call to it again. The answer or failure of a listing sent before the one shown is dropped. Another
+client's changes, such as another tab's, show at the next listing, and so do a name the server gave and each session's
+`updatedAt`: nothing pushes them. A listing that fails keeps the sessions known and sets `error` until one answers.
+
+A session's `title` is the name `renameSession` gave it, or else the start of its first message; a session with
+neither has none, so a list shows something else for it, such as when it was made. `renameSession` refuses a title
+that is blank or longer than 100 characters on one line (`invalid_request`), and `null` puts back the first
+message's. The server may name sessions too (see core's [Listing and naming sessions](../core#listing-and-naming-sessions)).
+`metadata` is the server's, as it filed the session; the list hands it back as it is.
+
+`startSession({ text })` is a new chat's first message: it creates the session, then submits `text` to it, with one
+`requestId` for both, since a session's submissions are keyed apart from the instance's sessions. After
+`connection_closed` at either step, starting again with the same `requestId` gets the session the first call made and
+its one submission:
+
+```tsx
+function Sidebar({ client, open }: { readonly client: MotokoClient; readonly open: (id: string) => void }) {
+  const { sessions, start } = useMotokoSessions(client);
+  return (
+    <>
+      <ul>
+        {sessions?.map(({ id, createdAt, title }) => (
+          <li key={id}>{title ?? new Date(createdAt).toLocaleString()}</li>
+        ))}
+      </ul>
+      <button onClick={() => void start("Hello").then(({ session }) => open(session.id))}>Say hello</button>
+    </>
+  );
+}
+```
 
 `submit` with `replyTo` makes the submission an ask, and `reply` answers a deferred call (see core's
 [Deferred tools](../core#deferred-tools)). Both are for the app's server code, which delivers one instance's answer to
@@ -196,8 +260,9 @@ interface FollowListener {
 ```
 
 `call` resolves with the result as the server answered it, which the client parses, or rejects with a
-`MotokoError`; once `signal` aborts (the client closed), it rejects with `connection_closed` and is
-not sent if it was not yet. `follow` asks `from()` for the client's cursor each time it connects, so a
+`MotokoError`, or with what the app's own code it runs throws before sending, such as `httpTransport`'s
+`headers` and `paths`; once `signal` aborts (the client closed), it rejects with `connection_closed`
+and is not sent if it was not yet. `follow` asks `from()` for the client's cursor each time it connects, so a
 reconnect resumes after the last event the client folded, not the last one the transport saw. `follow`
 may throw only before it has told the listener anything: the client's `follow` then throws that error,
 and the session's next follower starts it afresh. Once it has told the listener something, a follow it
@@ -227,7 +292,8 @@ own refusal in `resolve`, a proxy's error page) rejects with `forbidden` for a 4
 
 A follow is a `GET {baseUrl}/sessions/:sessionId/events`, its server-sent events read through
 `fetch`'s streaming body rather than `EventSource`, so it sends `headers` (an `Authorization` header,
-say) as a call does. The transport reads the stream as the SSE spec does: lines that end in CRLF, LF
+say) as a call does. A `headers` function is the app's code: what it throws rejects a call as it is,
+before anything is sent, and a follow tries again after the backoff below. The transport reads the stream as the SSE spec does: lines that end in CRLF, LF
 or CR, comments, `data` over several lines, and an `ended` event that ends the follow. It leaves `id`
 and `retry` alone: the cursor is in each event's data, and the client keeps its own.
 
@@ -240,15 +306,41 @@ Any other answer before the stream starts is the server's answer to the follow: 
 honour (400 `invalid_cursor`), a caller it does not let (401, 403), a session that is gone (404). The
 follow ends with that error and is not tried again.
 
+An app that serves Motoko from routes of its own, its controllers rather than `motokoHandler`, says
+where each request goes with `paths`, below `baseUrl`: a call's path from the call, so one carries
+what its params say, and a session's events' path. Each starts with `/`, with what it takes from the
+call encoded. A path function is the app's code, so what it throws rejects the call, or throws from
+`follow`, as it is, and a path that does not start with `/` does so as a `TypeError`. Either way
+nothing is sent, so it is not a `connection_closed` to retry. The requests and the answers stay the
+handler's: a call's JSON `{ method, params }`
+answered `{ result }` or `{ error }` with its status, and a follow's event stream, which node's
+`sessionEventStream` and `statusOf` give the app's routes (see node's
+[The app's own routes](../node#the-apps-own-routes)):
+
+```ts
+const transport = httpTransport({
+  baseUrl: "/api",
+  paths: {
+    call: ({ method, params }) =>
+      method === "submit" ? `/chats/${encodeURIComponent(params.sessionId)}/messages` : `/calls/${method}`,
+    events: (sessionId) => `/chats/${encodeURIComponent(sessionId)}/events`,
+  },
+});
+```
+
 ## Testing
 
 `test/client.test.ts` tests the client against a fake transport: the fold, the status across a drop,
-the cursor it hands the transport, shared follows, parsed results and typed errors, and `close`.
+the cursor it hands the transport, shared follows, parsed results and typed errors, the session list
+with listings that answer around the client's own creates and deletes, and `close`.
 `test/web-socket.test.ts` tests `webSocketTransport` against a fake socket, and `test/react.test.ts`
-renders the hook once with `react-dom/server`. `test/http.test.ts` runs `httpTransport` against a real
+renders each hook once with `react-dom/server`. `test/http.test.ts` runs `httpTransport` against a real
 `motokoHandler` on Node's `http`, on a runtime with pi-ai's faux provider, offline: a run's events in
 order, a stream the server cuts mid-run resumed from the client's cursor with exactly the events a
-reader that stayed connected got, the headers reaching `resolve`, and refusals ending the follow
-untried again. Its last tests feed the SSE reader a stream one byte at a time.
+reader that stayed connected got, the headers reaching `resolve` and a throw of their function
+rejecting the call unsent, refusals ending the follow
+untried again, and the app's own routes, served with `sessionEventStream`, reached through `paths`, a
+path function's throw and a path without a leading `/` sending nothing. Its
+last tests feed the SSE reader a stream one byte at a time.
 [`@chia1104/motoko-cloudflare`](../cloudflare)'s workerd tests run `webSocketTransport` against a real
 Durable Object.

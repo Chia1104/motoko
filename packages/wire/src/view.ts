@@ -113,6 +113,23 @@ export const emptySessionView = (): AgentSessionView => ({
   status: "idle",
 });
 
+/**
+ * Whether the session is busy: a run is going, waits for a decision, or is still wrapping up. An input submitted now
+ * waits for it, and `submit` with `whenBusy: "reject"` and `continue` are refused (`session_busy`). A compaction going
+ * on does not count: it runs beside the session's work.
+ */
+export const isBusy = (view: AgentSessionView): boolean => view.status !== "idle" || view.wrappingUp === true;
+
+/**
+ * Whether `continue` would carry the newest run on: the session is not busy, and that run ended without an answer
+ * (its notice is the newest item but compaction notes), with something left to answer. Whether to offer it after the
+ * user stopped the run (`reason: "aborted"`) is the UI's to decide. A child session refuses it whatever its view says.
+ */
+export function canContinue(view: AgentSessionView): boolean {
+  const newest = view.items.findLast((item) => item.kind !== "compaction");
+  return !isBusy(view) && newest?.kind === "notice" && newest.code !== "nothing_to_answer";
+}
+
 const isTool = (item: SessionViewItem | undefined, toolCallId: string): item is ToolItem =>
   item?.kind === "tool" && item.toolCallId === toolCallId;
 

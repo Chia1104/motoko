@@ -57,6 +57,25 @@ describe("package boundaries", () => {
     }
   });
 
+  it("node's /http entry uses nothing of Node, so its handler runs on any Fetch runtime", async () => {
+    const file = join(packages, "node", "src", "http.ts");
+    for (const specifier of (await importsOf("node")).get(file)!) {
+      expect(specifier.startsWith("node:") || specifier.startsWith("./"), `http.ts imports ${specifier}`).toBe(false);
+    }
+    const text = await readFile(file, "utf8");
+    expect(/\b(process|Buffer|__dirname|require)\b[.(]/.test(text), "http.ts uses a Node global").toBe(false);
+  });
+
+  it("node loads node:sqlite only once a SQLite file opens, so an app of its listener or cluster alone never does", async () => {
+    for (const [file] of await importsOf("node")) {
+      const text = await readFile(file, "utf8");
+      expect(
+        /^import\s+(?!type\b)[^;]*from\s+"(?:node:sqlite|[^"]*\/sqlite\/node)"/m.test(text),
+        `${file} imports SQLite statically`,
+      ).toBe(false);
+    }
+  });
+
   it("core re-exports nothing of pi: the app imports pi itself", async () => {
     const manifest = JSON.parse(await readFile(join(packages, "core", "package.json"), "utf8")) as {
       exports: Record<string, unknown>;

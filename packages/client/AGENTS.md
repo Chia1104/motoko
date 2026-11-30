@@ -2,7 +2,7 @@
 
 The browser client. It follows sessions, folds their events with wire's `applyEvent`, resumes each from its cursor
 after a drop, and makes the calls. One client runs over two transports: `webSocketTransport` (a Durable Object serving
-the socket protocol) and `httpTransport` (a Node server's `motokoHandler`). `/react` adds a hook.
+the socket protocol) and `httpTransport` (a server's `motokoHandler`, of `@chia1104/motoko-node/http`). `/react` adds two hooks: a session's, and the session list's.
 
 - It imports only `@chia1104/motoko-wire` and `@chia1104/motoko-wire/socket`, plus `react` in `src/react.ts` alone,
   and uses no Node global. React `^19` is an optional peer.

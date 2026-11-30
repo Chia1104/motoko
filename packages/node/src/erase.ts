@@ -2,7 +2,6 @@ import { access } from "node:fs/promises";
 
 import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
 import type { ConversationId } from "@earendil-works/pi-durable";
-import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 
 import { eraseConversations } from "@chia1104/motoko-core/sqlite";
 
@@ -26,6 +25,7 @@ export async function eraseSqliteConversations(
   } catch {
     return;
   }
+  const { openNodeSqliteDatabase } = await import("@earendil-works/pi-durable/storage/sqlite/node");
   const database = await openNodeSqliteDatabase(file);
   try {
     await database.exec("PRAGMA secure_delete = ON");

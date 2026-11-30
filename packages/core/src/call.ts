@@ -11,12 +11,26 @@ import {
   SessionNotFoundError,
   SessionOwnedError,
 } from "./errors.ts";
-import type { AgentInstance } from "./runtime.ts";
+import type { AgentInstance, SessionOptions } from "./runtime.ts";
+
+/** What the server, not the call, decides about a call it runs. */
+export interface RunCallOptions {
+  /**
+   * What a session `createSession` makes runs with. Asked for each `createSession`, a retry's too, whose first session
+   * stands as it was made. A call carries only its request ID, so no caller chooses these.
+   */
+  readonly sessionOptions?: () => Omit<SessionOptions, "requestId"> | Promise<Omit<SessionOptions, "requestId">>;
+}
 
 const handlers: {
-  readonly [M in CallMethod]: (instance: AgentInstance, params: Call<M>["params"]) => Promise<CallResult<M>>;
+  readonly [M in CallMethod]: (
+    instance: AgentInstance,
+    params: Call<M>["params"],
+    options: RunCallOptions,
+  ) => Promise<CallResult<M>>;
 } = {
-  createSession: (instance, { requestId }) => instance.createSession(requestId === undefined ? {} : { requestId }),
+  createSession: async (instance, { requestId }, { sessionOptions }) =>
+    instance.createSession({ ...(await sessionOptions?.()), ...(requestId !== undefined && { requestId }) }),
   listSessions: (instance) => instance.listSessions(),
   submit: (instance, { sessionId, text, requestId, whenBusy, replyTo }) =>
     instance.session(sessionId).submit({
@@ -45,6 +59,7 @@ const handlers: {
     await instance.session(sessionId).compact(instructions === undefined ? {} : { instructions });
     return null;
   },
+  renameSession: (instance, { sessionId, title }) => instance.session(sessionId).rename(title),
   deleteSession: async (instance, { sessionId }) => {
     await instance.session(sessionId).delete();
     return null;
@@ -52,8 +67,12 @@ const handlers: {
 };
 
 /** Runs one parsed call on `instance`. It rejects with what the instance threw, which `callErrorOf` reads. */
-export async function runCall<M extends CallMethod>(instance: AgentInstance, call: Call<M>): Promise<CallResult<M>> {
-  return handlers[call.method](instance, call.params);
+export async function runCall<M extends CallMethod>(
+  instance: AgentInstance,
+  call: Call<M>,
+  options: RunCallOptions = {},
+): Promise<CallResult<M>> {
+  return handlers[call.method](instance, call.params, options);
 }
 
 const CODES: readonly (readonly [abstract new (...args: never[]) => Error, CallErrorCode])[] = [

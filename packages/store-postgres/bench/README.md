@@ -1,7 +1,7 @@
 # Motoko on a remote Postgres
 
 What a turn costs when the database is a network hop away, where the time goes, and what to set. The
-benchmark drives the runtime's public API (`createAgentRuntime` over `nodeHost`) on MemoryStorage, SQLite and
+benchmark drives the runtime's public API (`createAgentRuntime` over `processHost`) on MemoryStorage, SQLite and
 Postgres, the last through a proxy that delays every byte by a set time each way. The model is pi-ai's
 faux provider, streaming at a set rate: no keys, no network.
 

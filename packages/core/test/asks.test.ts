@@ -663,7 +663,7 @@ describe("an ask", () => {
       token: "t",
     };
     const first = await bob.submit({ text: "Hi", requestId: "r-1" });
-    expect(await bob.submit({ text: "Hi", requestId: "r-1", replyTo })).toEqual(first);
+    expect(await bob.submit({ text: "Hi", requestId: "r-1", replyTo })).toEqual({ submissionId: first.submissionId });
     await readUntil(bob, isRunEnd);
     expect(await bobStored(place)).toEqual({ couriers: [], submissions: 1 });
     expect(replyFailures(reports)).toEqual([]);

@@ -21,7 +21,7 @@ import type {
   Wake,
 } from "@earendil-works/pi-durable";
 
-import { replyAddressSchema, UNKNOWN_TIER } from "@chia1104/motoko-wire";
+import { replyAddressSchema, titleOf, UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type { Cursor, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
 
 import { agentsOf, defineAgent } from "./agent.ts";
@@ -40,7 +40,7 @@ import { ModelAccess } from "./engine/models.ts";
 import type { ModelsResolver } from "./engine/models.ts";
 import { applyReply } from "./engine/replies.ts";
 import type { ReplyInput, ReplyResult } from "./engine/replies.ts";
-import { selectedTools, SessionsDoc, storedRule, withChildren } from "./engine/sessions.ts";
+import { refusedTitle, selectedTools, SessionsDoc, storedRule, withChildren } from "./engine/sessions.ts";
 import type { ApprovalRule, SessionRecord, ToolSelection } from "./engine/sessions.ts";
 import { ContinueEntry } from "./engine/transcriber.ts";
 import type { ToolInfo } from "./engine/transcriber.ts";
@@ -225,6 +225,15 @@ export interface SessionInfo {
   readonly id: string;
   /** Milliseconds since the epoch. */
   readonly createdAt: number;
+  /** Milliseconds since the epoch of its creation or of the last `submit` or `continue` it admitted. An ask leaves it. */
+  readonly updatedAt: number;
+  /**
+   * The name `rename` gave it, or else the start of the first message submitted to it, on one line and up to 100
+   * characters. Absent before either.
+   */
+  readonly title?: string;
+  /** The app's, as `createSession` or `configure` set it, such as what a list of sessions files it under. */
+  readonly metadata?: JsonObject;
 }
 
 export interface SessionOptions {
@@ -241,6 +250,11 @@ export interface SessionOptions {
   readonly tools?: ToolSelection;
   /** Which of the session's calls wait for approval. By default the agent's policy decides. */
   readonly requiresApproval?: ApprovalRule;
+  /**
+   * The app's JSON object, which `listSessions` hands back with the session, such as the project it belongs to.
+   * Every listing reads all of it, so keep it small.
+   */
+  readonly metadata?: JsonObject;
   /**
    * An idempotency key. Creating with the same one again returns the session it made, as it is, whatever the other
    * options say, for as long as that session is not deleted.
@@ -259,6 +273,8 @@ export interface SessionChange {
   readonly maxTurns?: number | null;
   readonly tools?: ToolSelection | null;
   readonly requiresApproval?: ApprovalRule | null;
+  /** Replaces the app's metadata whole. `null` takes it away. */
+  readonly metadata?: JsonObject | null;
 }
 
 /** What a session runs with now. */
@@ -271,6 +287,7 @@ export interface SessionSettings {
   readonly tools: readonly string[];
   /** The session's own approval rule. When absent, the agent's policy decides. */
   readonly requiresApproval?: ApprovalRule;
+  readonly metadata?: JsonObject;
 }
 
 export interface SubmitInput {
@@ -297,6 +314,11 @@ export interface SubmitInput {
 
 export interface SubmitResult {
   readonly submissionId: string;
+  /**
+   * The session's title once `submit` admitted the input, as `listSessions` lists it then. Absent for an ask, for a
+   * `continue`, and for a session that still has none.
+   */
+  readonly title?: string;
 }
 
 export interface ContinueInput {
@@ -381,6 +403,12 @@ export interface AgentSession {
    */
   configure(change: SessionChange): Promise<void>;
   settings(): Promise<SessionSettings>;
+  /**
+   * Names the session. `title` is its title from now on, on one line, and `null` puts back its default, the start of
+   * its first message. Resolves the session as `listSessions` lists it now. Rejects with `InvalidRequestError` for a
+   * title that is blank or longer than 100 characters, and changes nothing.
+   */
+  rename(title: string | null): Promise<SessionInfo>;
   /**
    * Deletes the session and its child sessions. It stops its run, ends their readers and hides them at once, so their
    * calls reject with `SessionNotFoundError`. The host erases their data once the instance's storage is closed by an
@@ -511,8 +539,31 @@ const toollessAgent = (kind: string): AgentDefinition => defineAgent({ kind, ins
 function refusedMetadata({ metadata, replyTo }: SubmitInput): string | undefined {
   if (metadata === undefined) return undefined;
   if (replyTo !== undefined) return "An ask takes no `metadata`";
-  const object = typeof metadata === "object" && metadata !== null && !Array.isArray(metadata);
-  return object && isJsonValue(metadata) ? undefined : "`metadata` is not a JSON object";
+  return isJsonObject(metadata) ? undefined : "`metadata` is not a JSON object";
+}
+
+const isJsonObject = (value: unknown): value is JsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value) && isJsonValue(value);
+
+function infoOf(id: string, { createdAt, updatedAt, title, firstMessage, metadata }: SessionRecord): SessionInfo {
+  const named = title ?? firstMessage;
+  return {
+    id,
+    createdAt,
+    updatedAt,
+    ...(named !== undefined && { title: named }),
+    // SAFETY: the runtime checked the metadata was a JSON object. A JSON copy, because a commit's document is a
+    // pi-durable proxy that `structuredClone` cannot copy.
+    ...(metadata !== undefined && { metadata: JSON.parse(JSON.stringify(metadata)) as JsonObject }),
+  };
+}
+
+function touch(record: SessionRecord | undefined, text?: string) {
+  if (record === undefined) return;
+  record.updatedAt = Date.now();
+  if (record.firstMessage !== undefined || text === undefined) return;
+  const first = titleOf(text);
+  if (first !== undefined) record.firstMessage = first;
 }
 
 function assertInstallable(registry: Registry, app: AppExtensions): void {
@@ -976,9 +1027,11 @@ class Instance implements AgentInstance {
   createSession(options?: SessionOptions): Promise<SessionInfo> {
     let model: ModelRef;
     let tools: string[] | undefined;
+    const metadata = options?.metadata;
     try {
       model = this.#modelOf(options?.model);
       if (options?.tools !== undefined) tools = selectedTools(this.agent, options.tools);
+      if (metadata !== undefined && !isJsonObject(metadata)) throw new TypeError("`metadata` is not a JSON object");
     } catch (error) {
       return Promise.reject(error);
     }
@@ -990,7 +1043,7 @@ class Instance implements AgentInstance {
         const doc = await tx.doc(SessionsDoc);
         if (requestId !== undefined) {
           for (const [id, record] of Object.entries(doc.sessions)) {
-            if (record.requestId === requestId) return { id, createdAt: record.createdAt };
+            if (record.requestId === requestId) return infoOf(id, record);
           }
         }
         const createdAt = Date.now();
@@ -1002,12 +1055,15 @@ class Instance implements AgentInstance {
           ...(options?.maxTurns !== undefined && { maxTurns: options.maxTurns }),
           ...(tools !== undefined && this.#toolsChange(opened, tools)),
         });
-        doc.sessions[String(id)] = {
+        const record: SessionRecord = {
           createdAt,
+          updatedAt: createdAt,
           ...(rule !== undefined && { requiresApproval: rule }),
           ...(requestId !== undefined && { requestId }),
+          ...(metadata !== undefined && { metadata }),
         };
-        return { id: String(id), createdAt };
+        doc.sessions[String(id)] = record;
+        return infoOf(String(id), record);
       }, context);
       await this.#readSessions(opened);
       return session;
@@ -1018,7 +1074,7 @@ class Instance implements AgentInstance {
     return this.#lifecycle.run(async (opened) => {
       const sessions = (await this.#readSessions(opened))?.sessions ?? {};
       return Object.entries(sessions)
-        .flatMap(([id, { createdAt, parent }]) => (parent === undefined ? [{ id, createdAt }] : []))
+        .flatMap(([id, record]) => (record.parent === undefined ? [infoOf(id, record)] : []))
         .sort((a, b) => Number(a.id) - Number(b.id));
     });
   }
@@ -1081,19 +1137,24 @@ class Instance implements AgentInstance {
           }
           try {
             const entry = inputEntry(input.whenBusy === "steer", input.metadata);
-            // pi's `followUp`, its default, is what `queue` asks for. A steer to an idle session starts a run.
-            const submission = await conversation.submit(
-              {
+            const { text, requestId } = input;
+            const id = await harness.commit(async (tx) => {
+              // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
+              const known = await tx.submissionByRequest(conversation.id, requestId);
+              // pi's `followUp`, its default, is what `queue` asks for. A steer to an idle session starts a run.
+              const admitted = await conversation.submit(tx, {
                 type: "input",
-                content: input.text,
-                requestId: input.requestId,
+                content: text,
+                requestId,
                 ...(input.whenBusy === "steer" && { whenBusy: "steer" as const }),
                 ...(input.whenBusy === "reject" && { whenBusy: "reject" as const }),
                 ...(entry !== undefined && { entry }),
-              },
-              context,
-            );
-            return { submissionId: String(submission.id) };
+              });
+              const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
+              if (known === undefined) touch(record, text);
+              return { admitted, title: record?.title ?? record?.firstMessage };
+            }, context);
+            return { submissionId: String(id.admitted), ...(id.title !== undefined && { title: id.title }) };
           } catch (error) {
             throw error instanceof ConversationBusy ? new SessionBusyError(sessionId) : error;
           }
@@ -1120,6 +1181,7 @@ class Instance implements AgentInstance {
               if (known === undefined && alone) {
                 await tx.appendEntry(ContinueEntry, conversation.id, { data: { submissionId: admitted } });
               }
+              if (known === undefined) touch((await tx.doc(SessionsDoc)).sessions[sessionId]);
               return admitted;
             }, context);
             return { submissionId: String(id) };
@@ -1223,9 +1285,13 @@ class Instance implements AgentInstance {
   configure(sessionId: string, change: SessionChange): Promise<void> {
     let model: ModelRef | undefined;
     let tools: string[] | null | undefined;
+    const { metadata } = change;
     try {
       if (change.model !== undefined) model = this.#modelOf(change.model ?? undefined);
       if (change.tools !== undefined) tools = change.tools === null ? null : selectedTools(this.agent, change.tools);
+      if (metadata !== undefined && metadata !== null && !isJsonObject(metadata)) {
+        throw new TypeError("`metadata` is not a JSON object");
+      }
     } catch (error) {
       return Promise.reject(error);
     }
@@ -1245,15 +1311,17 @@ class Instance implements AgentInstance {
         ...(tools !== undefined && this.#toolsChange(opened, tools)),
       };
       const agentChanges = Object.keys(agentChange).length > 0;
-      if (!agentChanges && rule === undefined) return;
+      if (!agentChanges && rule === undefined && metadata === undefined) return;
       // One commit, so pi-durable's `RangeError` for a bad `maxTurns` discards the whole change.
       await harness.commit(async (tx) => {
         if (agentChanges) await configure(tx, conversation.id, agentChange);
-        if (rule === undefined) return;
+        if (rule === undefined && metadata === undefined) return;
         const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
         if (record === undefined) throw new SessionNotFoundError(sessionId);
         if (rule === null) delete record.requiresApproval;
-        else record.requiresApproval = rule;
+        else if (rule !== undefined) record.requiresApproval = rule;
+        if (metadata === null) delete record.metadata;
+        else if (metadata !== undefined) record.metadata = metadata;
       }, context);
       await this.#readSessions(opened);
     });
@@ -1266,6 +1334,7 @@ class Instance implements AgentInstance {
       if (agent.model === undefined) throw new Error(`Session ${sessionId} has no model`);
       const offered = new Set(agent.tools.map((tool) => tool.name));
       const rule = ruleOf(opened.sessions, conversation.id);
+      const metadata = opened.sessions?.sessions[sessionId]?.metadata;
       return {
         model: { provider: agent.model.provider, modelId: agent.model.modelId },
         thinkingLevel: agent.thinkingLevel,
@@ -1274,7 +1343,27 @@ class Instance implements AgentInstance {
           .tools.map((tool) => tool.name)
           .filter((name) => offered.has(name)),
         ...(rule !== undefined && { requiresApproval: rule }),
+        ...(metadata !== undefined && { metadata }),
       };
+    });
+  }
+
+  rename(sessionId: string, title: string | null): Promise<SessionInfo> {
+    const refused = title === null ? undefined : refusedTitle(title);
+    if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
+    return this.#lifecycle.run(async (opened) => {
+      await this.#conversation(opened, sessionId);
+      this.#refuseOwned(opened, sessionId);
+      const renamed = await opened.harness.commit(async (tx) => {
+        const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
+        if (record === undefined) throw new SessionNotFoundError(sessionId);
+        const named = title === null ? undefined : titleOf(title);
+        if (named === undefined) delete record.title;
+        else record.title = named;
+        return infoOf(sessionId, record);
+      }, context);
+      await this.#readSessions(opened);
+      return renamed;
     });
   }
 
@@ -1347,6 +1436,10 @@ class Session implements AgentSession {
 
   settings(): Promise<SessionSettings> {
     return this.#instance.settings(this.id);
+  }
+
+  rename(title: string | null): Promise<SessionInfo> {
+    return this.#instance.rename(this.id, title);
   }
 
   delete(): Promise<void> {

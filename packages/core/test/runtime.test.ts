@@ -123,7 +123,9 @@ describe("a submitted message", () => {
       { kind: "assistant", text: "Hello there.", streaming: false, stopReason: "stop" },
     ]);
     expect(foldEvents((await readUntil(instance.session(id), isRunEnd)).map((item) => item.event))).toEqual(view);
-    expect(await instance.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await instance.listSessions()).toEqual([
+      { id, createdAt: expect.any(Number), updatedAt: expect.any(Number), title: "Hi" },
+    ]);
   });
 
   it("rejects an unknown session", async () => {

@@ -13,7 +13,7 @@ export default mergeConfig(
       },
     },
     pack: {
-      entry: ["src/index.ts"],
+      entry: { index: "src/index.ts", http: "src/http.ts" },
       format: "esm",
       platform: "node",
       dts: { tsconfig: "tsconfig.src.json" },

@@ -6,7 +6,7 @@ connects to; each instance (a scope of `{ kind, name }`) gets its own pi-durable
 opening a new one is a row, never DDL.
 
 ```bash
-pnpm add @chia1104/motoko-store-mysql @chia1104/motoko-node mysql2
+pnpm add @chia1104/motoko-core @chia1104/motoko-store-mysql mysql2
 ```
 
 `drizzle-orm` is this package's own dependency, so it works whatever Drizzle version the app uses. The
@@ -24,8 +24,7 @@ such store.
 ## Use
 
 ```ts
-import { createAgentRuntime } from "@chia1104/motoko-core";
-import { nodeHost } from "@chia1104/motoko-node";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-core";
 import { createMysqlStore } from "@chia1104/motoko-store-mysql";
 import mysql from "mysql2/promise";
 
@@ -33,7 +32,7 @@ import mysql from "mysql2/promise";
 const pool = mysql.createPool({ uri: process.env.DATABASE_URL, multipleStatements: true });
 const store = createMysqlStore(pool);
 
-const runtime = createAgentRuntime({ agents, host: nodeHost(store), models, ports, closeIdleAfterMs: 60_000 });
+const runtime = createAgentRuntime({ agents, host: processHost(store), models, ports, closeIdleAfterMs: 60_000 });
 // Take over what a previous process left; again every lease TTL or so, for one that crashed.
 await runtime.recover();
 ```

@@ -19,7 +19,7 @@ import {
   SessionNotFoundError,
   SessionOwnedError,
 } from "../src/index.ts";
-import type { AgentInstance, AgentRuntime, ToolContext } from "../src/index.ts";
+import type { AgentInstance, AgentRuntime, RunCallOptions, ToolContext } from "../src/index.ts";
 
 import { fauxModels, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
 
@@ -75,9 +75,10 @@ async function call<M extends CallMethod>(
   instance: AgentInstance,
   method: M,
   params: CallParams<M>,
+  options?: RunCallOptions,
 ): Promise<CallResult<M>> {
   const parsed: Call<M> = { method, params: callSchemas[method].params.parse(params) };
-  const result = await runCall(instance, parsed);
+  const result = await runCall(instance, parsed, options);
   return callSchemas[method].result.parse(result);
 }
 
@@ -94,8 +95,44 @@ describe("runCall", () => {
     const { instance } = setup();
     const first = await call(instance, "createSession", {});
     const second = await call(instance, "createSession", {});
-    expect(first).toEqual({ id: expect.any(String), createdAt: expect.any(Number) });
+    expect(first).toEqual({ id: expect.any(String), createdAt: expect.any(Number), updatedAt: first.createdAt });
     expect(await call(instance, "listSessions", {})).toEqual([first, second]);
+  });
+
+  it("createSession runs the session with the server's sessionOptions, asked again for a retry", async () => {
+    const { instance } = setup();
+    let maxTurns = 3;
+    const asked: number[] = [];
+    const options: RunCallOptions = {
+      sessionOptions: async () => {
+        asked.push(maxTurns);
+        return { tools: ["remove"], maxTurns, metadata: { plan: "pro" } };
+      },
+    };
+    const first = await call(instance, "createSession", { requestId: "new-chat" }, options);
+    expect(first.metadata).toEqual({ plan: "pro" });
+    expect(await instance.session(first.id).settings()).toMatchObject({ tools: ["remove"], maxTurns: 3 });
+
+    maxTurns = 7;
+    expect(await call(instance, "createSession", { requestId: "new-chat" }, options)).toEqual(first);
+    expect(await instance.session(first.id).settings()).toMatchObject({ maxTurns: 3 });
+    expect(asked).toEqual([3, 7]);
+
+    const failing: RunCallOptions = { sessionOptions: () => Promise.reject(new Error("plans are down")) };
+    await expect(call(instance, "createSession", {}, failing)).rejects.toThrow("plans are down");
+    expect(await call(instance, "listSessions", {})).toEqual([first]);
+  });
+
+  it("renameSession names the session and answers it as listSessions lists it; a blank title is invalid", async () => {
+    const { instance } = setup();
+    const { id } = await call(instance, "createSession", {});
+    const renamed = await call(instance, "renameSession", { sessionId: id, title: "Trip" });
+    expect(renamed).toEqual({ id, createdAt: expect.any(Number), updatedAt: expect.any(Number), title: "Trip" });
+    expect(await call(instance, "listSessions", {})).toEqual([renamed]);
+    expect(await failure(call(instance, "renameSession", { sessionId: id, title: " " }))).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(await call(instance, "renameSession", { sessionId: id, title: null })).not.toHaveProperty("title");
   });
 
   it("submit admits the input once per requestId and runs it", async () => {
@@ -103,7 +140,7 @@ describe("runCall", () => {
     faux.setResponses([fauxAssistantMessage("Hello there.")]);
     const { id } = await call(instance, "createSession", {});
     const submitted = await call(instance, "submit", { sessionId: id, text: "Hi", requestId: "m1" });
-    expect(submitted).toEqual({ submissionId: expect.any(String) });
+    expect(submitted).toEqual({ submissionId: expect.any(String), title: "Hi" });
     expect(await call(instance, "submit", { sessionId: id, text: "Hi", requestId: "m1" })).toEqual(submitted);
     const items = await readUntil(instance.session(id), isRunEnd);
     expect(items.map((item) => item.event)).toContainEqual({ type: "run:end", reason: "done" });

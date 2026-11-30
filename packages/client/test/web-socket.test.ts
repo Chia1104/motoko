@@ -80,8 +80,8 @@ describe("webSocketTransport", () => {
       ["listSessions", {}],
       ["subscribe", { sessionId: "7", from: "7.1.1" }],
     ]);
-    socket.reply(socket.last("listSessions"), [{ id: "7", createdAt: 1 }]);
-    expect(await queued).toEqual([{ id: "7", createdAt: 1 }]);
+    socket.reply(socket.last("listSessions"), [{ id: "7", createdAt: 1, updatedAt: 1 }]);
+    expect(await queued).toEqual([{ id: "7", createdAt: 1, updatedAt: 1 }]);
     socket.reply(socket.last("subscribe"));
     for (const [cursor, event] of run.slice(2)) socket.event("7", cursor, event);
     expect(client.sessionState("7").view).toEqual(foldEvents(run.map(([, event]) => event)));
@@ -126,8 +126,8 @@ describe("webSocketTransport", () => {
   it("answers calls with their typed results, and refusals with their codes", async () => {
     const { socket, client } = following();
     const created = client.createSession();
-    socket.reply(socket.last("createSession"), { id: "9", createdAt: 5 });
-    expect(await created).toEqual({ id: "9", createdAt: 5 });
+    socket.reply(socket.last("createSession"), { id: "9", createdAt: 5, updatedAt: 5 });
+    expect(await created).toEqual({ id: "9", createdAt: 5, updatedAt: 5 });
 
     const submitted = client.submit("7", { text: "Go", requestId: "r-1", whenBusy: "reject" });
     expect(socket.last("submit").params).toEqual({ sessionId: "7", text: "Go", requestId: "r-1", whenBusy: "reject" });

@@ -5,7 +5,26 @@ import { agentWireEventSchema } from "./events.ts";
 
 export const sessionIdSchema = z.string().min(1).max(64);
 
-const sessionInfoSchema = z.object({ id: z.string(), createdAt: z.number() });
+/** How many characters (code points) a session's title has at most, the start of its first message included. */
+export const MAX_TITLE_LENGTH = 100;
+
+/**
+ * `text` as a session's title. Each run of whitespace becomes one space, and the text is trimmed and cut to
+ * `MAX_TITLE_LENGTH` characters. Undefined when that leaves nothing. A session's first message becomes its title this
+ * way, and so does a rename's title.
+ */
+export function titleOf(text: string): string | undefined {
+  const title = [...text.toWellFormed().replace(/\s+/g, " ").trim()].slice(0, MAX_TITLE_LENGTH).join("");
+  return title === "" ? undefined : title;
+}
+
+const sessionInfoSchema = z.object({
+  id: z.string(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  title: z.string().optional(),
+  metadata: z.record(z.string(), z.json()).optional(),
+});
 const decisionSchema = z.object({
   toolCallId: z.string(),
   approved: z.boolean(),
@@ -69,7 +88,14 @@ const schemas = {
       /** Makes the input an ask. The run's answer goes to this address once the run ends. An ask always queues. */
       replyTo: replyAddressSchema.optional(),
     }),
-    result: z.object({ submissionId: z.string() }),
+    result: z.object({
+      submissionId: z.string(),
+      /**
+       * The session's title once the input was admitted, as `listSessions` lists it then. Absent for an ask, and for a
+       * session that still has none.
+       */
+      title: z.string().optional(),
+    }),
     writes: true,
   },
   /**
@@ -123,6 +149,16 @@ const schemas = {
     result: z.object({ outcome: z.enum(["withdrawn", "already_placed", "settled"]) }),
     writes: true,
   },
+  /**
+   * Names the session. `title` is its title from now on, on one line and up to `MAX_TITLE_LENGTH` characters, and a
+   * blank or longer one is `invalid_request`. `null` puts back its default, the start of its first message. Answers the
+   * session as `listSessions` lists it now.
+   */
+  renameSession: {
+    params: z.object({ sessionId: sessionIdSchema, title: z.string().nullable() }),
+    result: sessionInfoSchema,
+    writes: true,
+  },
   deleteSession: { params: z.object({ sessionId: sessionIdSchema }), result: z.null(), writes: true },
 } satisfies Record<string, CallSchema>;
 
@@ -145,16 +181,16 @@ export type Call<M extends CallMethod = CallMethod> = {
 /** The errors a call is answered with. `internal` carries no detail, because the server reports it. */
 export const callErrorCodeSchema = z.enum([
   /**
-   * A call that does not parse: an unknown method, a missing field, a cursor of another session, or a `withdraw` of an
-   * input the session does not hold or of an ask's.
+   * A call that does not parse: an unknown method, a missing field, a cursor of another session, a `withdraw` of an
+   * input the session does not hold or of an ask's, or a title `renameSession` refuses.
    */
   "invalid_request",
   "session_not_found",
   /** `submit` with `whenBusy: "reject"`, or `continue`, while a run is going or wraps up after `wrapup:start`. */
   "session_busy",
   /**
-   * `submit`, `continue`, `withdraw`, `compact` or `deleteSession` of a child session. Only its delegate submits to it,
-   * and it goes with its parent.
+   * `submit`, `continue`, `withdraw`, `compact`, `renameSession` or `deleteSession` of a child session. Only its
+   * delegate submits to it, and it goes with its parent.
    */
   "session_owned",
   /** A decision for a call that is not waiting for one; no decision of the batch was applied. */

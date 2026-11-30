@@ -122,7 +122,7 @@ describe("an idle instance", () => {
       defaultModel: model,
     });
     runtimes.push(other);
-    expect(await other.get(agent, "alice").listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await other.get(agent, "alice").listSessions()).toMatchObject([{ id }]);
     await other.close();
 
     expect(runtime.get(agent, "alice")).toBe(alice);
@@ -338,8 +338,8 @@ describe("a call that comes while an idle close releases the lease", () => {
     expect(place.log).toEqual(["acquire notes/race"]);
     letGo();
 
-    expect(await submitted).toEqual({ submissionId: expect.any(String) });
-    expect(await listed).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await submitted).toEqual({ submissionId: expect.any(String), title: "First" });
+    expect(await listed).toMatchObject([{ id }]);
     const items = await readUntil(session, (_event, read) => runEnds(read) === 2);
     expect(
       items.filter((item) => item.event.type === "user").map((item) => item.event.type === "user" && item.event.text),
@@ -362,7 +362,7 @@ describe("closing for good", () => {
     );
     const fresh = runtime.get(agent, "c");
     expect(fresh).not.toBe(instance);
-    expect(await fresh.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await fresh.listSessions()).toMatchObject([{ id }]);
 
     const other = runtime.get(agent, "d");
     await other.open();

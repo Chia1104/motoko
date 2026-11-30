@@ -3,12 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   agentWireEventSchema,
   applyEvent,
+  canContinue,
   cursorSchema,
   decodeCursor,
   delegateOf,
   emptySessionView,
   encodeCursor,
   foldEvents,
+  isBusy,
 } from "../src/index.ts";
 import type { AgentSessionView, AgentWireEvent, ToolItem } from "../src/index.ts";
 
@@ -315,6 +317,43 @@ describe("a wrap-up", () => {
     expect(applyEvent(wrapping, { type: "stream:reset" })).toEqual(emptySessionView());
     expect(agentWireEventSchema.parse(start)).toEqual(start);
     expect(agentWireEventSchema.parse(end)).toEqual(end);
+  });
+});
+
+describe("isBusy and canContinue", () => {
+  const unanswered: AgentWireEvent[] = [
+    { type: "run:start" },
+    { type: "user", messageId: "1", text: "Count to a hundred", at: 1 },
+    { type: "run:end", reason: "error", code: "turn_limit" },
+  ];
+  const answered = live;
+  const running = answered.slice(0, 3);
+  const awaitingApproval = answered.slice(0, 9);
+
+  it("call a session busy while a run goes, waits for a decision, or wraps up, and not for a compaction", () => {
+    expect(isBusy(emptySessionView())).toBe(false);
+    expect(isBusy(foldEvents(running))).toBe(true);
+    expect(isBusy(foldEvents(awaitingApproval))).toBe(true);
+    expect(isBusy(foldEvents(answered))).toBe(false);
+    const wrapping = foldEvents([...answered, { type: "wrapup:start" }]);
+    expect(wrapping.status).toBe("idle");
+    expect(isBusy(wrapping)).toBe(true);
+    expect(isBusy(applyEvent(wrapping, { type: "wrapup:end" }))).toBe(false);
+    expect(isBusy(foldEvents([...answered, { type: "compaction:start", reason: "manual" }]))).toBe(false);
+  });
+
+  it("offer to carry on a run that ended unanswered once the session is not busy, past compaction notes", () => {
+    expect(canContinue(foldEvents(unanswered))).toBe(true);
+    expect(canContinue(foldEvents(answered))).toBe(false);
+    expect(canContinue(emptySessionView())).toBe(false);
+    const compacted = foldEvents([...unanswered, { type: "session:compacted", messageId: "2", summary: "Counting." }]);
+    expect(canContinue(compacted)).toBe(true);
+    expect(canContinue(foldEvents([...unanswered, { type: "run:start" }]))).toBe(false);
+    expect(canContinue(foldEvents([...unanswered, { type: "wrapup:start" }]))).toBe(false);
+    const nothing: AgentWireEvent = { type: "run:end", reason: "error", code: "nothing_to_answer" };
+    expect(canContinue(foldEvents([...unanswered, { type: "run:start" }, nothing]))).toBe(false);
+    const aborted: AgentWireEvent = { type: "run:end", reason: "aborted", code: "aborted" };
+    expect(canContinue(foldEvents([...unanswered.slice(0, 2), aborted]))).toBe(true);
   });
 });
 

@@ -223,7 +223,7 @@ describe("a delegate", () => {
       { kind: "user", text: "Find a" },
       { kind: "assistant", text: "a is apples" },
     ]);
-    expect(await instance.listSessions()).toEqual([{ id: parent.id, createdAt: expect.any(Number) }]);
+    expect(await instance.listSessions()).toMatchObject([{ id: parent.id }]);
   });
 
   it("offers each session only its own agent's tools and instructions", async () => {
@@ -309,7 +309,7 @@ describe("a delegate", () => {
     expect(toolItem(fold(await readUntil(parent, isRunEnd)), "d-1")).toMatchObject({ status: "ok" });
   });
 
-  it("refuses submit, configure and delete on a child session as `session_owned`, and changes nothing", async () => {
+  it("refuses submit, configure, rename and delete on a child session as `session_owned`, and changes nothing", async () => {
     const { faux, instance } = setup();
     script(faux, {
       parent: [delegateCall("Find a"), fauxAssistantMessage("Done.")],
@@ -324,11 +324,13 @@ describe("a delegate", () => {
     await expect(child.continue({ requestId: "c" })).rejects.toBeInstanceOf(SessionOwnedError);
     await expect(child.configure({ tools: null })).rejects.toBeInstanceOf(SessionOwnedError);
     await expect(child.configure({ model: null, maxTurns: 2 })).rejects.toBeInstanceOf(SessionOwnedError);
+    await expect(child.rename("Mine")).rejects.toBeInstanceOf(SessionOwnedError);
     await expect(child.delete()).rejects.toBeInstanceOf(SessionOwnedError);
     for (const call of [
       { method: "submit", params: { sessionId: child.id, text: "Again", requestId: "3" } },
       { method: "continue", params: { sessionId: child.id, requestId: "c" } },
       { method: "compact", params: { sessionId: child.id } },
+      { method: "renameSession", params: { sessionId: child.id, title: "Mine" } },
       { method: "deleteSession", params: { sessionId: child.id } },
     ] as const) {
       const error = await runCall(instance, call).catch((caught: unknown) => caught);

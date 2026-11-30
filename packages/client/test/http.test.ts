@@ -9,12 +9,13 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
+import { callErrorOf, createAgentRuntime, defineAgent, defineTool, processHost, runCall } from "@chia1104/motoko-core";
 import type { AgentRuntime, AgentSession } from "@chia1104/motoko-core";
-import { motokoHandler, nodeHost, nodeListener, sqliteStorage } from "@chia1104/motoko-node";
-import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node";
-import { encodeCursor, foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+import { nodeListener, sqliteStorage } from "@chia1104/motoko-node";
+import { motokoHandler, sessionEventStream, statusOf } from "@chia1104/motoko-node/http";
+import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node/http";
+import { callSchemas, encodeCursor, foldEvents } from "@chia1104/motoko-wire";
+import type { AgentWireEvent, Call, CallMethod, StreamItem } from "@chia1104/motoko-wire";
 
 import { httpTransport, motokoClient, MotokoError } from "../src/index.ts";
 import type { HttpTransportOptions, MotokoClient, MotokoSessionState, MotokoTransport } from "../src/index.ts";
@@ -59,7 +60,7 @@ afterEach(async () => {
 function runtimeOf(): AgentRuntime {
   const runtime = createAgentRuntime({
     agents: [agent],
-    host: nodeHost({ storage: sqliteStorage({ directory }) }),
+    host: processHost({ storage: sqliteStorage({ directory }) }),
     models,
     ports: {},
     defaultModel,
@@ -80,6 +81,41 @@ async function serve(runtime: AgentRuntime, options: Partial<MotokoHandlerOption
     baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/motoko`,
     cut: () => server.closeAllConnections(),
   };
+}
+
+function parsedCall<M extends CallMethod>(method: M, params: unknown): Call<M> {
+  const call: Call<M> = { method, params: callSchemas[method].params.parse(params) };
+  return call;
+}
+
+async function serveOwnRoutes(runtime: AgentRuntime) {
+  const instance = runtime.get(agent, "a");
+  const requests: string[] = [];
+  const refusal = (error: unknown) => {
+    const known = callErrorOf(error);
+    if (known === undefined) throw error;
+    return Response.json({ error: known }, { status: statusOf(known.code) });
+  };
+  const route = async (request: Request): Promise<Response> => {
+    const { pathname } = new URL(request.url);
+    requests.push(`${request.method} ${pathname}`);
+    const stream = /^\/api\/chats\/([^/]+)\/stream$/.exec(pathname);
+    if (stream !== null) {
+      const from = request.headers.get("last-event-id");
+      return sessionEventStream(instance, decodeURIComponent(stream[1]!), { from, signal: request.signal }).catch(
+        refusal,
+      );
+    }
+    const { method, params } = (await request.json()) as { method: CallMethod; params: unknown };
+    return runCall(instance, parsedCall(method, params)).then((result) => Response.json({ result }), refusal);
+  };
+  const server = createServer(nodeListener(route));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  servers.push(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(() => resolve()));
+  });
+  return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`, requests };
 }
 
 interface Sent {
@@ -162,7 +198,7 @@ describe("httpTransport against motokoHandler", () => {
     const { events: delivered, transport } = recording(httpTransport({ baseUrl }));
     const client = clientOf(transport);
     const { id } = await client.createSession();
-    expect(await client.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await client.listSessions()).toMatchObject([{ id }]);
     const stayed = reader(runtime.get(agent, "a").session(id));
     client.follow(id, () => undefined);
     await eventually(() => status(client, id) === "live" && readersOf(runtime) === 2);
@@ -172,7 +208,10 @@ describe("httpTransport against motokoHandler", () => {
       fauxAssistantMessage("Sent."),
     ]);
     const { submissionId } = await client.submit(id, { text: "Tell Bob", requestId: "r-1" });
-    expect(await client.submit(id, { text: "Tell Bob", requestId: "r-1" })).toEqual({ submissionId });
+    expect(await client.submit(id, { text: "Tell Bob", requestId: "r-1" })).toEqual({
+      submissionId,
+      title: "Tell Bob",
+    });
     await eventually(() => client.sessionState(id).view.status === "awaiting_approval");
     expect(client.sessionState(id).view.pendingApprovals).toEqual(["call-1"]);
     expect(await client.approve(id, [{ toolCallId: "call-1", approved: true }])).toEqual([
@@ -272,7 +311,7 @@ describe("httpTransport against motokoHandler", () => {
     expect(seen).toEqual(["Bearer t-1", "Bearer t-2"]);
 
     const fixed = clientOf(httpTransport({ baseUrl, headers: { authorization: "Bearer fixed" } }));
-    expect(await fixed.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await fixed.listSessions()).toMatchObject([{ id }]);
     expect(seen.at(-1)).toBe("Bearer fixed");
 
     const anonymous = clientOf(httpTransport({ baseUrl }));
@@ -280,6 +319,26 @@ describe("httpTransport against motokoHandler", () => {
     anonymous.follow(id, () => undefined);
     await eventually(() => status(anonymous, id) === "ended");
     expect(anonymous.sessionState(id).error).toMatchObject({ code: "forbidden" });
+  });
+
+  it("rejects a call with what its headers function throws, sending nothing", async () => {
+    const sent: string[] = [];
+    const refused = new Error("The token could not be refreshed");
+    const client = clientOf(
+      httpTransport({
+        baseUrl: "/api",
+        fetch: async (input) => {
+          sent.push(input);
+          return Response.json({ result: [] });
+        },
+        headers: async () => {
+          throw refused;
+        },
+      }),
+    );
+
+    await expect(client.listSessions()).rejects.toBe(refused);
+    expect(sent).toEqual([]);
   });
 
   it("ends a follow the server refuses before streaming with the refusal's code, and does not try it again", async () => {
@@ -329,6 +388,75 @@ describe("httpTransport against motokoHandler", () => {
     expect(client.sessionState(id).error).toMatchObject({ code: "session_not_found" });
     await pause(PAST_FIRST_RETRY_MS);
     expect(gated.follows()).toHaveLength(1);
+  });
+});
+
+describe("httpTransport against the app's own routes", () => {
+  it("sends each call and follow to the path its paths give, and reads their answers as motokoHandler's", async () => {
+    const runtime = runtimeOf();
+    const { baseUrl, requests } = await serveOwnRoutes(runtime);
+    const client = clientOf(
+      httpTransport({
+        baseUrl,
+        paths: {
+          call: ({ method, params }) =>
+            method === "submit" ? `/chats/${encodeURIComponent(params.sessionId)}/messages` : `/calls/${method}`,
+          events: (sessionId) => `/chats/${encodeURIComponent(sessionId)}/stream`,
+        },
+      }),
+    );
+    const { id } = await client.createSession();
+    client.follow(id, () => undefined);
+    await eventually(() => status(client, id) === "live");
+
+    faux.setResponses([fauxAssistantMessage("Hello there.")]);
+    await client.submit(id, { text: "Hi", requestId: "r-1" });
+    await eventually(() => client.sessionState(id).view.items.at(-1)?.kind === "assistant");
+    expect(client.sessionState(id).view.items.at(-1)).toMatchObject({ text: "Hello there." });
+    await expect(client.submit("999", { text: "Nobody", requestId: "r-2" })).rejects.toMatchObject({
+      code: "session_not_found",
+    });
+    const ended: MotokoError[] = [];
+    client.follow("999", (state) => {
+      if (state.error !== undefined) ended.push(state.error);
+    });
+    await eventually(() => ended.length > 0);
+    expect(ended[0]).toMatchObject({ code: "session_not_found" });
+
+    expect(requests).toEqual([
+      "POST /api/calls/createSession",
+      `GET /api/chats/${id}/stream`,
+      `POST /api/chats/${id}/messages`,
+      "POST /api/chats/999/messages",
+      "GET /api/chats/999/stream",
+    ]);
+  });
+
+  it("rejects a call with what its path throws, and refuses a path without a leading /, sending neither", async () => {
+    const sent: string[] = [];
+    const fetch: HttpTransportOptions["fetch"] = async (input) => {
+      sent.push(input);
+      return Response.json({ result: [] });
+    };
+    const thrown = new TypeError("A listing has no session id to put in its path");
+    const client = clientOf(
+      httpTransport({
+        baseUrl: "/api",
+        fetch,
+        paths: {
+          call: ({ method }) => {
+            if (method === "listSessions") throw thrown;
+            return `calls/${method}`;
+          },
+          events: (sessionId) => `chats/${sessionId}/stream`,
+        },
+      }),
+    );
+
+    await expect(client.listSessions()).rejects.toBe(thrown);
+    await expect(client.createSession()).rejects.toThrow(TypeError);
+    expect(() => client.follow("7", () => undefined)).toThrow(TypeError);
+    expect(sent).toEqual([]);
   });
 });
 

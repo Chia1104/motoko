@@ -28,7 +28,7 @@ export type { MysqlLease, MysqlStore, MysqlStoreOptions } from "./store.ts";
 
 /**
  * Creates the store over `pool`, which is mysql2's promise pool or a callback pool's `.promise()`. It is the runtime's
- * store on the runtime's tables, whose host is `nodeHost(store)`, and it serves `store.deleteScope` for any scope. The
+ * store on the runtime's tables, whose host is `processHost(store)`, and it serves `store.deleteScope` for any scope. The
  * store does not own the pool. The database must be migrated by `migrate()` or the CLI. Every lease, storage open and
  * delete checks that, and throws `SchemaVersionError` when it is not.
  *

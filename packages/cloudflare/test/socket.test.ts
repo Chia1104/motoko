@@ -107,14 +107,17 @@ describe("a socket client of an Agent with Motoko installed", () => {
     const socket = await new TestSocket(() => stub).connect();
     const client = clientOf(socket);
     const { id: sessionId } = await client.createSession();
-    expect(await client.listSessions()).toEqual([{ id: sessionId, createdAt: expect.any(Number) }]);
+    expect(await client.listSessions()).toMatchObject([{ id: sessionId }]);
 
     const states: MotokoSessionState["status"][] = [];
     const unfollow = client.follow(sessionId, (state) => states.push(state.status));
     await until(client, sessionId, (state) => state.status === "live");
     const { submissionId } = await client.submit(sessionId, { text: "Shout hi", requestId: "r-1" });
     expect(submissionId).toEqual(expect.any(String));
-    expect(await client.submit(sessionId, { text: "Shout hi", requestId: "r-1" })).toEqual({ submissionId });
+    expect(await client.submit(sessionId, { text: "Shout hi", requestId: "r-1" })).toEqual({
+      submissionId,
+      title: "Shout hi",
+    });
     await runEnded(socket, sessionId);
 
     // pi-ai's faux model answers whole, without streaming.
@@ -177,7 +180,7 @@ describe("a socket client of an Agent with Motoko installed", () => {
     await expect(client.submit(childId, { text: "Again", requestId: "r-2" })).rejects.toMatchObject({
       code: "session_owned",
     });
-    expect(await client.listSessions()).toEqual([{ id: parentId, createdAt: expect.any(Number) }]);
+    expect(await client.listSessions()).toMatchObject([{ id: parentId }]);
     unfollowChild();
     unfollow();
   });
@@ -390,6 +393,17 @@ describe("a socket client of an Agent with Motoko installed", () => {
       { connection: "alice", method: "listSessions", params: {} },
       { connection: "alice", method: "abort", params: { sessionId } },
     ]);
+  });
+
+  it("runs a session a socket's createSession makes with the object's sessionOptions for that connection", async () => {
+    const stub = agent(objectName("planned"));
+    const pro = clientOf(await new TestSocket(() => stub, "http://motoko.test/?_pk=pro").connect());
+    const free = clientOf(await new TestSocket(() => stub, "http://motoko.test/?_pk=free").connect());
+
+    const { id: proSession } = await pro.createSession();
+    const { id: freeSession } = await free.createSession();
+    expect(await stub.runsWith(proSession)).toEqual({ maxTurns: 10, tools: ["save"] });
+    expect(await stub.runsWith(freeSession)).toEqual({ maxTurns: 2, tools: ["save"] });
   });
 
   it("leaves the app's own frames on the same socket to the app", async () => {

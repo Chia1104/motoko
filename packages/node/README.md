@@ -1,10 +1,22 @@
 # @chia1104/motoko-node
 
-The Motoko host for a long-lived process: an Electron backend or a Node server (Node 22.19 or
-later, for `node:sqlite`). pi-durable's own timers wake sleeping work, and opening an instance
-resumes whatever the previous process left unfinished: replay-safe tool calls run again, others are
-reported to the model as interrupted, and calls parked for approval stay decidable. A server also
-answers a browser: calls over HTTP, and each session's events as server-sent events.
+Motoko in a long-lived process: an Electron backend or a Node server (Node 22.19 or later, for
+`node:sqlite`). It keeps each instance in a SQLite file of its own, and answers a browser: calls
+over HTTP, and each session's events as server-sent events. `processHost` of
+`@chia1104/motoko-core` makes the SQLite store a host: pi-durable's own timers wake sleeping work,
+and opening an instance resumes whatever the previous process left unfinished: replay-safe tool
+calls run again, others are reported to the model as interrupted, and calls parked for approval stay
+decidable.
+
+| Entry                        | What                                                               | Runs on           |
+| ---------------------------- | ------------------------------------------------------------------ | ----------------- |
+| `@chia1104/motoko-node/http` | `motokoHandler`: calls and session events as a Fetch handler       | any Fetch runtime |
+| `@chia1104/motoko-node`      | `sqliteStore`, `nodeListener` for Node's `http`, and `nodeCluster` | Node ≥ 22.19      |
+
+The handler uses nothing of Node, so a server on another store, such as
+`@chia1104/motoko-store-postgres`, takes it alone, in Node, Bun or Deno, behind the app's own
+framework. The root loads `node:sqlite` only once a SQLite file opens, so a server that takes
+`nodeListener` or `nodeCluster` from it never loads SQLite.
 
 ## Usage
 
@@ -15,8 +27,9 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
-import { motokoHandler, nodeHost, nodeListener, sqliteStore } from "@chia1104/motoko-node";
+import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
+import { nodeListener, sqliteStore } from "@chia1104/motoko-node";
+import { motokoHandler } from "@chia1104/motoko-node/http";
 
 const clock = defineTool({
   name: "clock",
@@ -42,7 +55,7 @@ models.setProvider(openaiProvider()); // reads OPENAI_API_KEY
 const runtime = createAgentRuntime({
   agents: [assistant],
   // One SQLite file per instance: ./data/assistant/<user>.sqlite
-  host: nodeHost(sqliteStore({ directory: "./data" })),
+  host: processHost(sqliteStore({ directory: "./data" })),
   models,
   ports: {},
   closeIdleAfterMs: 5 * 60_000,
@@ -85,61 +98,57 @@ process.on("SIGTERM", () => {
 ## API
 
 ```ts
-motokoHandler(runtime, { resolve, authorize?, onError?, basePath?, heartbeatMs?, maxBodyBytes?, cluster? }): (request: Request) => Promise<Response>
-nodeListener(handler, { onError? }?): (req: IncomingMessage, res: ServerResponse) => void
+// @chia1104/motoko-node/http
+motokoHandler<T, C = void>(runtime, { resolve, authorize?, sessionOptions?, calls?, onError?, basePath?, heartbeatMs?, maxBodyBytes?, cluster? }): MotokoHandler<C>
+sessionEventStream(instance, sessionId, { from?, signal?, heartbeatMs?, onError? }?): Promise<Response>  // a follow's answer, for the app's own route
+statusOf(code: CallErrorCode): number                                     // the status a call error is answered with
+type CallOverrides<T> = { [M in CallMethod]?: (params, { target, request, run }) => CallResult<M> }  // calls: the app's own handling
+type MotokoHandler<C = void> = (request: Request, context: C) => Promise<Response>  // context: the app's, for resolve
+type MotokoCluster = (error: LeaseHeldError, request: Request, path: string, body: string | undefined) => Promise<Response | undefined>
+interface MotokoTarget { agent: AgentDefinition | string; name: string } // what resolve answers, with the app's own fields
+type HttpCall = Call | FollowCall                                         // what authorize decides on
+interface FollowCall { method: "follow"; params: { sessionId: string; from?: Cursor } }
 
-interface ClusterOptions {                                // experimental: see "Forwarding"
+// @chia1104/motoko-node
+nodeListener(handler, { onError? }?): (req: IncomingMessage, res: ServerResponse) => void
+nodeCluster(options: ClusterOptions): MotokoCluster       // experimental: see "Forwarding"
+interface ClusterOptions {
   self: string;                                           // this node's internal base URL, and its lease holder
   peers: readonly string[] | ((holder: string) => boolean); // the holders it may forward to
   connectTimeoutMs?: number;                              // default 2 000
 }
 FORWARDED_BY = "motoko-forwarded-by"                      // the header a forward sets
 
-interface MotokoTarget { agent: AgentDefinition | string; name: string } // what resolve answers, with the app's own fields
-type HttpCall = Call | FollowCall                                         // what authorize decides on
-interface FollowCall { method: "follow"; params: { sessionId: string; from?: Cursor } }
-
-nodeHost(store: NodeStore): AgentHost                     // wake: { kind: "process" }
 sqliteStore({ directory } | { path }, lease?): AgentStore // sqliteStorage with unfinished and erase
 sqliteStorage({ directory } | { path }): StorageFactory
 sqliteScopes(directory): AsyncIterable<StorageScope>     // every scope with a file under directory
 eraseSqliteConversations(file, conversations, { prefix? })
-processLeases: LeaseProvider                   // the default, shared by every nodeHost of the process
 scopeFile(directory, scope) · scopeFileSegment(value)
-
-type NodeStore<L extends Lease = Lease> = {              // an AgentStore, or a storage alone
-  lease: (scope: StorageScope) => Promise<L>;            // optional when L is Lease, default: processLeases
-  storage: (scope: StorageScope, lease: L) => Promise<Storage>;
-  unfinished?: () => AsyncIterable<StorageScope>;
-  erase?: (scope: StorageScope, lease: L, conversations) => Promise<void>;
-}
 type StorageFactory = (scope: StorageScope, lease: Lease) => Promise<Storage>;
 type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
 ```
 
-`nodeHost(store)` adds the process's wake-ups to a store: one from `sqliteStore`, one from a database
-package such as `@chia1104/motoko-store-postgres`, or the app's own. The store's storage and `erase`
-get only the lease that its own `lease` returns. A store with no `lease` gets `processLeases`, so its
-storage must take any lease. `sqliteStorage({ directory })` does. A storage that fences its commits
-with its own lease, such as Postgres's, does not, so `nodeHost({ storage: store.storage })` of a
-Postgres store does not type-check.
-
-`sqliteStore` is the complete store on SQLite files: `sqliteStorage` under `lease` (default
+`sqliteStore` is the complete store on SQLite files: `sqliteStorage` under `lease` (default core's
 `processLeases`), `erase` from `eraseSqliteConversations`, and, with `directory`, `unfinished` from
-`sqliteScopes`.
+`sqliteScopes`. `processHost(sqliteStore(options))` is its host. `sqliteStorage({ directory })` takes
+any lease, so `processHost({ storage: sqliteStorage(options) })` is a host too, one that neither
+recovers nor erases.
 
-`sqliteStorage` and `sqliteStore` also take `sqlite`, passed to pi-durable's `openNodeSqliteStorage` (for example a
-table `prefix`). Any other pi-durable storage is a `StorageFactory` as it is: for tests and demos,
+`sqliteStorage` and `sqliteStore` also take `sqlite`, pi-durable's `NodeSqliteStorageOptions`: the connection's
+(such as `busyTimeoutMs`) and a table `prefix`. Each file opens in WAL mode with SQLite's `secure_delete` on, so
+what pi-durable deletes while it is open is overwritten, not only unlinked. Any other pi-durable storage is a `StorageFactory` as it is: for tests and demos,
 `storage: async () => new MemoryStorage()` with `MemoryStorage` from `@earendil-works/pi-durable`
 (a fresh, empty storage at every open). pi-durable is a peer dependency at `~1.6.0`, as for
 `@chia1104/motoko-core`.
 
 ## Calls and session events over HTTP
 
-`motokoHandler(runtime, options)` serves the [call protocol](../wire#the-call-protocol) as a Fetch
-handler, `(request: Request) => Promise<Response>`. It mounts in any framework that speaks `Request`
-and `Response`, such as Hono or a Next.js route handler, and in Node's `http` through `nodeListener`.
-Its two routes are under `basePath`:
+`motokoHandler(runtime, options)`, of `@chia1104/motoko-node/http`, serves the
+[call protocol](../wire#the-call-protocol) as a Fetch handler,
+`(request: Request, context) => Promise<Response>`. It uses nothing of Node, so it mounts in any
+runtime and framework that speaks `Request` and `Response`, such as Hono on Node, Bun or Deno, or a
+Next.js route handler, and in Node's `http` through `nodeListener`. Its two routes are under
+`basePath`:
 
 | Route                                       | Request                                                 | Answer                                 |
 | ------------------------------------------- | ------------------------------------------------------- | -------------------------------------- |
@@ -153,8 +162,9 @@ that talks to a Durable Object over its socket. It reads a follow's stream with 
 
 ### Calls
 
-The handler parses a call's body with wire's `callSchemas` and runs it with core's `runCall`. A
-call that fails is answered with its `CallError` and this status:
+The handler parses a call's body with wire's `callSchemas` and runs it with core's `runCall`, or
+with the app's override of its method (see [The app's own handling of a call](#the-apps-own-handling-of-a-call)).
+A call that fails is answered with its `CallError` and this status, which `statusOf(code)` answers too:
 
 | `code`                 | Status |
 | ---------------------- | ------ |
@@ -200,7 +210,9 @@ carries two other frames:
   closes after it. Close the EventSource on `ended`. Otherwise the browser reconnects, and the
   reconnect is answered 404.
 - `: heartbeat`, a comment line every `heartbeatMs` (default 15 000), so a proxy keeps a quiet stream
-  open. EventSource ignores comments.
+  open. EventSource ignores comments. `heartbeatMs` is from 1 to 2 147 483 647, the delays
+  `setInterval` keeps; `motokoHandler` throws a `TypeError` for another, which would send a
+  heartbeat about every millisecond.
 
 A stream that closes without `ended` means that the instance closed: the server shut down, or lost
 the instance's lease. EventSource reconnects with `Last-Event-ID`, and whatever serves the instance
@@ -216,7 +228,8 @@ committed state anywhere else.
 Before the stream starts, the handler answers these with a call error and its status: a cursor that
 is not one of the session's (400 `invalid_cursor`), a session that does not exist (404), and an
 instance this process cannot open (503 `lease_held`). EventSource does not reconnect after a
-refusal.
+refusal. A delegate's child session exists while its parent does, so it is followed as any session
+is, though `listSessions` leaves it out.
 
 The body is read only as fast as the client takes it. When the client goes away (`request.signal`
 aborts, or the body is cancelled), the handler stops the session's reader, so the instance closes
@@ -226,10 +239,10 @@ once idle (`closeIdleAfterMs`).
 
 Two of the app's functions decide, as on the Cloudflare socket:
 
-- `resolve(request)` authenticates. It answers the instance the request is for, `{ agent, name }`,
+- `resolve(request, context)` authenticates. It answers the instance the request is for, `{ agent, name }`,
   or a `Response` to refuse, such as a 401, which is sent as it is before anything runs. Its answer
-  may carry more of the app's fields, such as the signed-in user, and `authorize` gets all of it as
-  `target`.
+  may carry more of the app's fields, such as the signed-in user, and `authorize` and `sessionOptions`
+  get all of it as `target`. `context` is whatever the app called the handler with.
 - `authorize(request, call, target)` decides each request that `resolve` let through: every call,
   and every follow. `call` is an `HttpCall`, one of wire's `Call`s or a follow,
   `{ method: "follow", params: { sessionId, from? } }`, which `method` tells apart. Any answer but
@@ -237,7 +250,115 @@ Two of the app's functions decide, as on the Cloudflare socket:
   To make a caller read-only, refuse each call whose `callSchemas[call.method].writes` is true. A
   follow writes nothing.
 
+An app whose own middleware already signed the caller in hands that to the handler as its second
+argument, so `resolve` reads it instead of the request again. The handler's type follows `resolve`'s:
+
+```ts
+const handler = motokoHandler(runtime, {
+  basePath: "/motoko",
+  resolve: (_request, { user }: { readonly user: User }) => ({ agent: assistant, name: user.id, user }),
+});
+
+// Hono, behind the app's sign-in middleware:
+app.all("/motoko/*", requireUser, (c) => handler(c.req.raw, { user: c.get("user") }));
+```
+
+Without a second argument, `context` is `undefined` and the handler takes the request alone, as
+`nodeListener` calls it. A forwarded request reaches the home as a request: the home's route builds
+its own context from it, as for any other request, and its `resolve` runs again.
+
+What a session runs with is the server's to choose as well: a `createSession` call carries only its
+request ID. `sessionOptions(target)` answers the options of each session `createSession` makes, as
+core's `createSession` takes them without `requestId` (`model`, `thinkingLevel`, `maxTurns`, `tools`,
+`requiresApproval`, `metadata`), such as a model by the user's plan, or as its metadata the project
+the request's route names. It is asked for each `createSession`, a retry's too, whose first session
+stands as it was made. A throw is answered `internal`, goes to
+`onError`, and makes no session. Without it, a session runs with the agent's defaults.
+
 CORS is the app's: answer preflight requests before the handler, which answers `OPTIONS` with 405.
+
+### The app's own handling of a call
+
+`calls` takes over some calls, by method, for an app whose services do more around one, such as filing
+each new session in its own tables, or refusing what its own rules forbid. Each override gets the
+call's params as the handler parsed them, once `authorize` let the call through, and `{ target, request,
+run }`. `run(params?)` runs the call on the instance as the handler would have, with other params if it
+is given them. What the override answers is the call's result, typed by the method:
+
+```ts
+const handler = motokoHandler(runtime, {
+  basePath: "/motoko",
+  resolve: (_request, { user }: { readonly user: User }) => ({ agent: assistant, name: user.id, user }),
+  calls: {
+    // File each new chat under the user's project, in the app's own table.
+    createSession: async (_params, { target, run }) => {
+      const session = await run();
+      await chats.insert({ sessionId: session.id, userId: target.user.id, projectId: target.user.projectId });
+      return session;
+    },
+    // Refused as the runtime refuses a call: 400 `invalid_request`.
+    deleteSession: async (params, { run }) => {
+      if (await chats.isArchived(params.sessionId)) throw new InvalidRequestError("Archived chats are kept");
+      return run();
+    },
+  },
+});
+```
+
+An override that does not call `run` answers by itself, and nothing runs on the instance. A rejection
+is answered as one of the call's: one of core's errors with its code (`InvalidRequestError` from
+`@chia1104/motoko-core` answers `invalid_request`), anything else `internal`, through `onError`. In a
+cluster, a call whose `run` finds its instance held by another node is forwarded there, and the
+override runs again on that node, so what it does before `run` must be safe to do twice.
+
+### The app's own routes
+
+An app that serves Motoko from controllers of its own, with its own paths, DTOs and services, uses
+what the handler is made of. Core's `runCall` runs a call and `callErrorOf` reads what it rejects
+with; `statusOf(code)` is the status the handler answers that with; and
+`sessionEventStream(instance, sessionId, options)` is a follow's answer, the `text/event-stream`
+`Response` above, with its heartbeat, its `ended` frame and its reader stopped once `signal` aborts.
+`from` is the cursor as the client sent it, `Last-Event-ID` or a query parameter. Before the stream
+starts, it rejects with a `TypeError` for a `heartbeatMs` the handler would refuse, such as `NaN` from
+an unset variable. It rejects with core's `InvalidCursorError` for a cursor that is not the session's,
+`SessionNotFoundError` for a session the instance does not hold, and what opening the instance
+rejects with, such as `LeaseHeldError`, each answered by its code:
+
+```ts
+import { callErrorOf, runCall } from "@chia1104/motoko-core";
+import { sessionEventStream, statusOf } from "@chia1104/motoko-node/http";
+import { callSchemas } from "@chia1104/motoko-wire";
+
+/** The runtime's errors as the client reads a call's; any other is the app's own. */
+function refusal(error: unknown): Response {
+  const known = callErrorOf(error);
+  if (known === undefined) throw error;
+  return Response.json({ error: known }, { status: statusOf(known.code) });
+}
+
+// Hono: the app's controller of a chat's messages, and of its events. The body is the protocol's, `{ method, params }`.
+app.post("/api/chats/:id/messages", requireUser, async (c) => {
+  const { params } = await c.req.json<{ params: unknown }>();
+  const input = callSchemas.submit.params.safeParse(params);
+  if (!input.success) return c.json({ error: { code: "invalid_request", message: input.error.message } }, 400);
+  // The app's services go here, around the call.
+  const instance = runtime.get(assistant, c.get("user").id);
+  return runCall(instance, { method: "submit", params: input.data }).then((result) => c.json({ result }), refusal);
+});
+app.get("/api/chats/:id/events", requireUser, (c) =>
+  sessionEventStream(runtime.get(assistant, c.get("user").id), c.req.param("id"), {
+    from: c.req.header("last-event-id") ?? c.req.query("from"),
+    signal: c.req.raw.signal,
+  }).catch(refusal),
+);
+```
+
+The client's `httpTransport` sends each call and follow to the app's paths with its `paths` option,
+and reads the answers as the handler's: a call's `{ result }` or `{ error }`, and a follow's stream.
+On a framework of Node's own `req` and `res`, such as Express, `nodeListener` writes the `Response`:
+`nodeListener((request) => sessionEventStream(instance, id, { from, signal: request.signal }))(req, res)`.
+Forwarding is the handler's: an app's own route answers an instance held by another node 503
+`lease_held`.
 
 ### Node's `http`
 
@@ -267,9 +388,16 @@ const self = process.env.MOTOKO_SELF!;
 const peers = process.env.MOTOKO_PEERS!.split(",");
 
 const store = createPostgresStore(pool, { holder: self, ttlMs: 5_000 }); // or createMysqlStore(pool, { ... })
-const runtime = createAgentRuntime({ agents, host: nodeHost(store), models, ports });
-const handler = motokoHandler(runtime, { basePath: "/motoko", resolve, authorize, cluster: { self, peers } });
+const runtime = createAgentRuntime({ agents, host: processHost(store), models, ports });
+const cluster = nodeCluster({ self, peers });
+const handler = motokoHandler(runtime, { basePath: "/motoko", resolve, authorize, cluster });
 ```
+
+The handler makes no connection itself: it hands each request whose instance a peer holds to its
+`cluster`, a `MotokoCluster`, which answers the home's response, or `undefined` for 503
+`lease_held`. `nodeCluster(options)` is that function on Node's `http` and `https`, and it validates
+its options, throwing a `TypeError` for a `self` that is not an http(s) URL or a `connectTimeoutMs`
+that is not positive:
 
 - `self` is the base URL of this node's routes, `basePath` included, at an address its peers can
   reach. The store's `holder` must be the same string. `createPostgresStore` and `createMysqlStore`
@@ -418,10 +546,10 @@ without distinct table prefixes and a shared connection, which this package does
 
 ## The lease
 
-The default lease is in-process: one writer per scope across every `nodeHost` in the process, so two
-runtimes in one process never both write a scope. It is `@chia1104/motoko-core`'s `inProcessLeases()`, made once
-for the process; a host that needs a lease table of its own passes `lease: inProcessLeases()`. It
-cannot see other processes: pi-durable has no cross-process locking, and SQLite's file locks do not
+`sqliteStore`'s default lease is core's `processLeases`: one writer per scope across every
+`processHost` in the process, so two runtimes in one process never both write a scope. It is core's
+`inProcessLeases()`, made once for the process; a store that needs a lease table of its own passes
+`lease: inProcessLeases()`. It cannot see other processes: pi-durable has no cross-process locking, and SQLite's file locks do not
 make two Harnesses on one file safe. A deployment where two processes may open the same storage
 passes its own `lease` (a lock file, a database advisory lock) whose `signal` aborts when the lock
 is lost; the runtime then closes the instance at once.
@@ -450,5 +578,7 @@ documents, in one transaction on a connection of its own, while the instance's s
 The statements are `eraseConversations` of `@chia1104/motoko-core/sqlite`, which write pi-durable's
 tables directly, against its SQLite schema version 2 (pi-durable 1.6), and refuse a file in any other
 version, changing nothing. Around them it turns on SQLite's `secure_delete` and truncates the
-write-ahead log, so the erased text is overwritten in the file, not only unlinked. A conversation that
+write-ahead log, so the erased text is overwritten in the file, not only unlinked. The deleted
+session's title, first message and metadata, which the sessions record held, went when it was
+deleted: that commit drops the record's earlier revisions, and the open file overwrites them. A conversation that
 still has unfinished work, or that another conversation forks from, is left for the next close.

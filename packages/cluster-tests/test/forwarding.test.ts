@@ -131,7 +131,10 @@ for (const { name, open, skip } of databases) {
       });
       await eventually(() => types(onB.items).includes("run:end"));
       await onB.stop();
-      expect(await call(a.url, "listSessions", {}, as)).toMatchObject({ status: 200, body: { result: [session] } });
+      expect(await call(a.url, "listSessions", {}, as)).toMatchObject({
+        status: 200,
+        body: { result: [{ id: session.id, title: "Tell Bob" }] },
+      });
 
       expect(nodes.sent).toEqual([{ node: b.url, to: "bob" }]);
       expect(b.received.map((request) => request.call)).toEqual(["createSession", "submit", "approve", "listSessions"]);
@@ -139,7 +142,7 @@ for (const { name, open, skip } of databases) {
         expect(request.headers.get("authorization")).toBe(as.authorization);
         expect(request.headers.get(FORWARDED_BY)).toBe(a.url);
       }
-      expect(await b.runtime.get(agent, user).listSessions()).toEqual([session]);
+      expect(await b.runtime.get(agent, user).listSessions()).toMatchObject([{ id: session.id, title: "Tell Bob" }]);
       expect(a.opened).toEqual([]);
       expect(a.runtime.inspect().open).toBe(0);
       expect(await database.lease(scopeOf(user))).toEqual({ holder: b.url, held: true });

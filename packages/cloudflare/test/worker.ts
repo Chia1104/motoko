@@ -207,7 +207,10 @@ function echo(connection: Connection, message: WSMessage, seen: string[]) {
   if (frame.type === "echo") connection.send(JSON.stringify({ type: "echoed", text: frame.text }));
 }
 
-type FixtureOptions = Pick<MotokoCapabilityOptions<unknown>, "closeIdleAfterMs" | "store" | "authorize">;
+type FixtureOptions = Pick<
+  MotokoCapabilityOptions<unknown>,
+  "closeIdleAfterMs" | "store" | "authorize" | "sessionOptions"
+>;
 
 const ownStore = (name: string, storage: DurableObjectStorage) =>
   durableObjectStore(storage, { kind: assistant.kind, name });
@@ -217,6 +220,9 @@ const fixtures = {
   held: (name, storage) => ({ store: holdable(name, ownStore(name, storage)) }),
   gated: (name, storage) => ({ store: gated(name, ownStore(name, storage)) }),
   guarded: (name) => ({ authorize: guard(name) }),
+  planned: () => ({
+    sessionOptions: (connection: Connection) => ({ maxTurns: connection.id === "pro" ? 10 : 2, tools: ["save"] }),
+  }),
 } satisfies Record<string, (name: string, storage: DurableObjectStorage) => FixtureOptions>;
 
 export type Fixture = keyof typeof fixtures;
@@ -261,6 +267,11 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
 
   override shouldConnectionBeReadonly(_connection: Connection, { request }: { request: Request }): boolean {
     return readonlyUpgrade(request);
+  }
+
+  async runsWith(sessionId: string): Promise<{ readonly maxTurns?: number; readonly tools: readonly string[] }> {
+    const { maxTurns, tools } = await (await this.motoko.instance()).session(sessionId).settings();
+    return { ...(maxTurns !== undefined && { maxTurns }), tools };
   }
 
   async authorized(): Promise<readonly (MotokoCall & { readonly connection: string })[]> {

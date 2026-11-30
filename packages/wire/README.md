@@ -154,7 +154,19 @@ waiting for a run, absent while none waits, and `compaction`, `{ status: "runnin
 compaction goes on or `{ status: "failed", error }` after one failed, absent otherwise, and
 `wrappingUp`, `true` from `wrapup:start` to `wrapup:end`, absent otherwise; `run:start` and
 `run:end` leave it as it is. A user message that steered its run has `steer: true`.
-Every event that names an item upserts it.
+Every event that names an item upserts it. An item stays where it was placed: a later event changes
+the newest items or appends, and only `stream:reset` clears the list, so an item's index is a stable
+key for the items that have no id of their own, such as notices.
+
+Two questions every UI asks of a view:
+
+- `isBusy(view)`: a run is going, waits for a decision, or wraps up (`wrappingUp`, while `status` is
+  already `idle`). An input submitted now waits, and `submit` with `whenBusy: "reject"` and
+  `continue` are refused. A compaction going on does not count.
+- `canContinue(view)`: the session is not busy and its newest item, past compaction notes, is a
+  notice, so `continue` would carry that run on. A notice with `code: "nothing_to_answer"` does not
+  count, since carrying on would end the same way. A run the user stopped (`reason: "aborted"`) does,
+  and whether to offer it then is the UI's choice.
 
 A tool call's `args` are those the model wrote (`tool:start`) until its `approval:request`, whose `args`
 replace them: the arguments the call runs with, which an app's hook may have rewritten before the gate.
@@ -207,19 +219,30 @@ adds what only it has, such as following several sessions on one socket.
 
 | `method`        | `params`                                                       | `result`                    | `writes` |
 | --------------- | -------------------------------------------------------------- | --------------------------- | -------- |
-| `createSession` | `requestId?`                                                   | `{ id, createdAt }`         | yes      |
-| `listSessions`  | `{}`                                                           | `[{ id, createdAt }]`       | no       |
-| `submit`        | `sessionId`, `text`, `requestId`, `whenBusy?`, `replyTo?`      | `{ submissionId }`          | yes      |
+| `createSession` | `requestId?`                                                   | a session                   | yes      |
+| `listSessions`  | `{}`                                                           | `[session]`, oldest first   | no       |
+| `submit`        | `sessionId`, `text`, `requestId`, `whenBusy?`, `replyTo?`      | `{ submissionId, title? }`  | yes      |
 | `continue`      | `sessionId`, `requestId`                                       | `{ submissionId }`          | yes      |
 | `approve`       | `sessionId`, `decisions: [{ toolCallId, approved, comment? }]` | `[{ toolCallId, outcome }]` | yes      |
 | `reply`         | `sessionId`, `toolCallId`, `token`, `text`, `isError?`         | `{ outcome }`               | yes      |
 | `abort`         | `sessionId`                                                    | `null`                      | yes      |
 | `compact`       | `sessionId`, `instructions?`                                   | `null`                      | yes      |
 | `withdraw`      | `sessionId`, `submissionId`                                    | `{ outcome }`               | yes      |
+| `renameSession` | `sessionId`, `title: string \| null`                           | a session                   | yes      |
 | `deleteSession` | `sessionId`                                                    | `null`                      | yes      |
 
+A session, as these answer it, is `{ id, createdAt, updatedAt, title?, metadata? }`, what a list of
+sessions shows. `createdAt` and `updatedAt` are epoch ms; `updatedAt` is its creation, or the last
+`submit` or `continue` it admitted, an ask's aside. `title` is the name `renameSession` gave it, or
+else the start of the first message submitted to it, absent before either: `titleOf(text)` makes
+one, each run of whitespace one space, trimmed and cut to `MAX_TITLE_LENGTH` (100) characters.
+`renameSession` with `title: null` puts the first message's back, and refuses a title that is blank or
+longer than that (`invalid_request`). `metadata` is a JSON object the server gave the session, such as
+the project it is filed under; no call of a client sets it.
+
 `submit`'s `whenBusy` is `queue` (default), `steer` or `reject` (see Steering and the queue), and
-its `submissionId` is what `withdraw` takes back while the input waits. `withdraw`'s `outcome` is
+its `submissionId` is what `withdraw` takes back while the input waits. Its `title` is the session's
+title once the input was admitted, as `listSessions` lists it then, absent for an ask. `withdraw`'s `outcome` is
 `withdrawn`, `already_placed` when a run took the input first, or `settled` when it was answered,
 withdrawn or dropped already, so it may be sent again. `abort` drops every input waiting too.
 `compact` asks for a compaction, with `instructions` for what its summary should keep, and is answered
@@ -250,19 +273,19 @@ its `callErrorOf` maps what the instance threw to a code.
 
 A call that fails answers a `CallError`, `{ code, message }` (`callErrorSchema`):
 
-| `code`                 | When                                                                                                                                                      |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid_request`      | A call that does not parse, or core's `InvalidRequestError` (a refused `replyTo`, or a `withdraw` of an ask's input or of one the session does not hold). |
-| `session_not_found`    | Core's `SessionNotFoundError`; also the end of a follow whose session was deleted.                                                                        |
-| `session_busy`         | Core's `SessionBusyError`: `submit` with `whenBusy: "reject"`, or `continue`, while a run is going.                                                       |
-| `session_owned`        | Core's `SessionOwnedError`: `submit`, `continue`, `withdraw`, `compact` or `deleteSession` of a child session.                                            |
-| `approval_not_pending` | Core's `ApprovalNotPendingError`; no decision of the batch was applied.                                                                                   |
-| `reply_not_pending`    | Core's `ReplyNotPendingError`: no such call waits for this reply, or its token is wrong.                                                                  |
-| `invalid_cursor`       | A cursor of another session, or core's `InvalidCursorError`.                                                                                              |
-| `instance_closed`      | Core's `InstanceClosedError`: the instance lost its lease or its storage failed.                                                                          |
-| `lease_held`           | Core's `LeaseHeldError`: another writer holds the instance.                                                                                               |
-| `forbidden`            | A readonly caller's call that writes, or one the app's `authorize` refused; nothing ran.                                                                  |
-| `internal`             | Anything else; the message says nothing, and the server reports the error.                                                                                |
+| `code`                 | When                                                                                                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invalid_request`      | A call that does not parse, or core's `InvalidRequestError` (a refused `replyTo` or title, or a `withdraw` of an ask's input or of one the session does not hold). |
+| `session_not_found`    | Core's `SessionNotFoundError`; also the end of a follow whose session was deleted.                                                                                 |
+| `session_busy`         | Core's `SessionBusyError`: `submit` with `whenBusy: "reject"`, or `continue`, while a run is going.                                                                |
+| `session_owned`        | Core's `SessionOwnedError`: `submit`, `continue`, `withdraw`, `compact`, `renameSession` or `deleteSession` of a child session.                                    |
+| `approval_not_pending` | Core's `ApprovalNotPendingError`; no decision of the batch was applied.                                                                                            |
+| `reply_not_pending`    | Core's `ReplyNotPendingError`: no such call waits for this reply, or its token is wrong.                                                                           |
+| `invalid_cursor`       | A cursor of another session, or core's `InvalidCursorError`.                                                                                                       |
+| `instance_closed`      | Core's `InstanceClosedError`: the instance lost its lease or its storage failed.                                                                                   |
+| `lease_held`           | Core's `LeaseHeldError`: another writer holds the instance.                                                                                                        |
+| `forbidden`            | A readonly caller's call that writes, or one the app's `authorize` refused; nothing ran.                                                                           |
+| `internal`             | Anything else; the message says nothing, and the server reports the error.                                                                                         |
 
 A client that follows a session gets each event as `{ sessionId, cursor, event }`
 (`followedEventSchema`), and `{ sessionId, error }` (`followEndedSchema`) when the server stops

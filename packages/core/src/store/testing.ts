@@ -537,7 +537,10 @@ export function registerStoreConformance<S extends Storage>(
       await instance.session(doomed.id).delete();
       await instance.close();
       assert.deepEqual(reports, []);
-      assert.deepEqual(await runtime.get(agent, name).listSessions(), [kept]);
+      assert.deepEqual(
+        (await runtime.get(agent, name).listSessions()).map(({ id, title }) => ({ id, title })),
+        [{ id: kept.id, title: "Kept question" }],
+      );
       await runtime.close();
 
       const scope = { kind: agent.kind, name };

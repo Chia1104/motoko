@@ -2,14 +2,15 @@
 
 The Motoko runtime on pi-durable: agent definitions, the host contract, and `createAgentRuntime`, which runs
 named agent instances. It uses no Node built-ins, so it can run in a Node process, Electron or a
-Durable Object; the long-lived Node host is `@chia1104/motoko-node`.
+Durable Object. `processHost(store)` is the host of a long-lived process on any store, such as
+`@chia1104/motoko-node`'s SQLite files or `@chia1104/motoko-store-postgres`'s database.
 
 pi is a peer dependency: install `@earendil-works/pi-durable`, `pi-ai`, `chord` and `pi-schema` at
 `~1.6.0` beside the runtime, and import models, providers and storages from them.
 
 ## Usage
 
-The host here is written out to show the contract; `@chia1104/motoko-node` ships one with SQLite.
+The host here is written out to show the contract; `processHost(store)` makes the same from a store.
 
 ```ts
 // pi is the app's own dependency: its models, providers and storages come from it directly.
@@ -149,6 +150,15 @@ type HostWake =
 assertScope(scope): void    // the one definition of a valid scope, for every host and storage
 scopeKey(scope): string     // a stable string for maps and lease tables
 inProcessLeases(): (scope) => Promise<Lease>  // a lease table of its own, held in this process's memory
+
+processHost(store: ProcessStore): AgentHost    // a long-lived process's host, wake: { kind: "process" }
+processLeases: (scope) => Promise<Lease>       // the default, shared by every processHost of the process
+type ProcessStore<L extends Lease = Lease> = {  // an AgentStore, or a storage alone
+  lease: (scope: StorageScope) => Promise<L>;   // optional when L is Lease, default: processLeases
+  storage: (scope: StorageScope, lease: L) => Promise<Storage>;
+  unfinished?: () => AsyncIterable<StorageScope>;
+  erase?: (scope: StorageScope, lease: L, conversations) => Promise<void>;
+}
 ```
 
 `assertScope` accepts a scope whose `kind` and `name` are strings of 1 to 1024 characters (Unicode
@@ -158,9 +168,17 @@ storage that keys anything by scope calls it too.
 
 A database supplies the store: its lease and its storage, always as one pair, because a storage may
 fence its commits with the lease its own `lease()` made. The environment adds the wake-ups that make
-the store a host, such as `nodeHost(store)` of `@chia1104/motoko-node` in a long-lived process. The
-store's methods may take a narrower lease than `Lease`, since the runtime hands `storage` and `erase`
-the lease that the same store's `lease()` returned.
+the store a host, such as `processHost(store)` in a long-lived process. The store's methods may take
+a narrower lease than `Lease`, since the runtime hands `storage` and `erase` the lease that the same
+store's `lease()` returned.
+
+`processHost(store)` is the host of a Node, Bun or Deno server or an Electron backend:
+pi-durable's own timers wake sleeping work. Its store is `sqliteStore` of `@chia1104/motoko-node`,
+one of a database package such as `@chia1104/motoko-store-postgres`, or the app's own. The store's
+storage and `erase` get only the lease that its own `lease` returns. A store with no `lease` gets
+`processLeases`, so its storage must take any lease, as `sqliteStorage({ directory })` does. A
+storage that fences its commits with its own lease, such as Postgres's, does not, so
+`processHost({ storage: store.storage })` of a Postgres store does not type-check.
 
 pi-durable keeps durability in the storage, so this is all a host supplies. Opening an instance
 takes the lease, opens the storage, opens one Harness, attaches to the sessions that have unfinished
@@ -184,8 +202,8 @@ conversation that still has unfinished work or that another conversation forks f
 asks again at the instance's next close.
 
 `inProcessLeases()` admits one writer per scope among the hosts given the same function, and sees
-no other process. It is the lease of a host that runs in one process, such as `@chia1104/motoko-node`'s
-default.
+no other process. `processLeases` is one, made once for the process: the lease of every
+`processHost` whose store brings none.
 
 ### Checking a host
 
@@ -267,8 +285,8 @@ runtime.recover({ concurrency? })             // open the scopes the host lists 
 runtime.inspect(): AgentRuntimeInspection     // what the runtime holds: { open, instances }
 runtime.close()
 instance.state                                // dormant · opening · open · closing · closed · lease_lost · failed
-instance.open() · createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, requestId? })
-instance.listSessions() · session(id)
+instance.open() · createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, metadata?, requestId? })
+instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }], oldest first
 instance.resume() · refreshModels() · refreshExtensions() · close()
 session.submit({ text, requestId, whenBusy?, replyTo?, metadata? })  // idempotent on requestId; replyTo makes an ask
 session.continue({ requestId })                 // carries on a run that ended without an answer; idempotent
@@ -278,8 +296,9 @@ session.approve([{ toolCallId, approved, comment? }])  // one commit: all of the
 session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
 session.abort()
 session.compact({ instructions? })              // resolves once admitted; the stream shows it go
-session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval? })  // one commit; null puts back the agent's
-session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval? }
+session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, metadata? })  // one commit; null puts back the agent's
+session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, metadata? }
+session.rename(title | null)                    // its title; null puts back its first message's
 session.delete()                                // with its child sessions
 ```
 
@@ -355,11 +374,16 @@ The call protocol of [`@chia1104/motoko-wire`](../wire#the-call-protocol) maps o
 free of any transport:
 
 ```ts
-runCall<M>(instance, call: Call<M>): Promise<CallResult<M>>  // a call parsed with wire's callSchemas
-callErrorOf(error): CallError | undefined                   // { code, message }; undefined: not the runtime's
+runCall<M>(instance, call: Call<M>, { sessionOptions? }?): Promise<CallResult<M>>  // a call parsed with wire's callSchemas
+callErrorOf(error): CallError | undefined                                          // { code, message }; undefined: not the runtime's
 ```
 
-`runCall` runs the call on the instance and rejects with what the instance threw. `callErrorOf` maps
+`runCall` runs the call on the instance and rejects with what the instance threw. A `createSession`
+call carries only its request ID, so what the session runs with is the server's to choose:
+`sessionOptions()` answers it, as `createSession`'s options without `requestId`, and is asked for each
+`createSession`, a retry's too, whose first session stands as it was made. A throw or rejection makes
+no session, and `runCall` rejects with it. The transports take it from the app: `motokoHandler`'s and
+`MotokoCapability`'s `sessionOptions`. `callErrorOf` maps
 the runtime's errors to their codes (`SessionNotFoundError` is `session_not_found`, `SessionBusyError`
 `session_busy`, `SessionOwnedError` `session_owned`, `ApprovalNotPendingError` `approval_not_pending`,
 `ReplyNotPendingError` `reply_not_pending`, `InvalidRequestError` `invalid_request`, `InvalidCursorError`
@@ -393,7 +417,7 @@ import * as z from "zod";
 import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { AgentHost, ToolContext } from "@chia1104/motoko-core";
 
-// A host whose storage outlives an instance: @chia1104/motoko-node's, or Postgres's.
+// A host whose storage outlives an instance, such as processHost of a SQLite or Postgres store.
 declare const host: AgentHost;
 
 // ─── The app's own tables (a database in a real server) ───────────────────────
@@ -634,6 +658,44 @@ const again = await instance.createSession({ requestId });
   grows with the sessions alone, and a later call with that ID makes a new session; the deleted one
   stays gone.
 - Without a `requestId`, every call makes a session.
+
+## Listing and naming sessions
+
+`listSessions()` answers what a list of sessions shows, each session as `createSession` answers it,
+oldest first: `{ id, createdAt, updatedAt, title?, metadata? }`. It is one read of the sessions record
+(see [Deleting a session](#deleting-a-session)), however many sessions there are.
+
+- `updatedAt` is its creation, or the last `submit` or `continue` it admitted, written in the commit
+  that admits it; a retry of either changes nothing, and an ask (`replyTo`) leaves it as it was.
+- `title` is, until the session is named, the start of the first message submitted to it, on one
+  line: wire's `titleOf`, each run of whitespace one space, trimmed and cut to 100 characters (code
+  points). It is absent before the first message. `submit` answers the title as its commit left it,
+  so a client lists it without listing again, whatever order its submits answer in.
+- `session.rename(title)` names it, after the first message or before it, and resolves the session as
+  the list shows it now; the name stays whatever is submitted later. `rename(null)` puts back the
+  first message's. A title that is blank or longer than 100 characters, once on one line, rejects with
+  `InvalidRequestError` and changes nothing. A child session's rejects with `SessionOwnedError`.
+- `metadata` is the app's, a JSON object: `createSession({ metadata })` sets it,
+  `configure({ metadata })` replaces it whole and `null` takes it away, and `settings()` reads it.
+  Something else rejects with a `TypeError` and changes nothing. Every listing reads all of it, so
+  keep it small: the project a session is filed under, say, not its files. No call of a client sets it;
+  over a transport, `sessionOptions` gives each new session its own.
+
+The wire's `renameSession` call is `rename`, so a user names a session from the client. A server that
+names it itself, say with a small model of its own, calls `rename` with the model's answer:
+
+```ts
+import { titleOf } from "@chia1104/motoko-wire";
+
+const session = instance.session(id);
+const text = "Which of my notes mention the Q3 launch, and what did we decide on pricing?";
+await session.submit({ text, requestId: crypto.randomUUID() });
+// The list shows the start of `text` until then. `summarize` is the app's; titleOf fits its answer on one line.
+const name = titleOf(await summarize(text));
+const listed = (await instance.listSessions()).find((info) => info.id === id);
+// A name the user gave in the meantime stands.
+if (name !== undefined && listed?.title === titleOf(text)) await session.rename(name);
+```
 
 ## What a session runs with
 
@@ -1036,9 +1098,12 @@ after a crash) the runtime hands the deleted sessions to the host's `erase()`, w
 A failure is reported as `erase_failed` and tried again at the next close. A host without `erase()`
 only hides the session.
 
-The runtime keeps its sessions in one document (`runtime.sessions`): each session's creation time,
-approval rule and request ID, a child session's sub-agent and parent, and the deleted sessions still to erase.
-`listSessions()` is one read of it, and a conversation is a session only while it lists it.
+The runtime keeps its sessions in one document (`runtime.sessions`): each session's creation and update
+times, title, first message's start, metadata, approval rule and request ID, a child session's sub-agent
+and parent, and the deleted sessions still to erase. `listSessions()` is one read of it, and a
+conversation is a session only while it lists it. The commit that deletes a session stores the document
+whole, and pi-durable drops its earlier revisions with it: the deleted session's title, first message
+and metadata leave storage then, before its conversation is erased.
 
 A store on pi-durable's SQLite schema erases with `@chia1104/motoko-core/sqlite`, the statements every
 such store shares:
@@ -1182,7 +1247,7 @@ script, which has none by default.
 ## What Motoko owns, and what is pi's
 
 Motoko exports what it adds: `defineTool` (zod parameters, ports, tiers), `defineDelegate`,
-`defineDeferredTool`, `defineAgent`, the host contract with `assertScope`, `scopeKey`, `inProcessLeases` and
+`defineDeferredTool`, `defineAgent`, the host contract with `assertScope`, `scopeKey`, `inProcessLeases`, `processHost` and
 the `@chia1104/motoko-core/testing` suite, `createAgentRuntime`, the session, approval, reply and recovery
 API, `runInputs` and `locateInputs` for the app's hooks, the error classes (which hide pi's own, such as `ConversationBusy`), the wire events, and
 `eraseConversations` of `@chia1104/motoko-core/sqlite`. Everything else is pi's and comes from

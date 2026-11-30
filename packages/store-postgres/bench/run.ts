@@ -6,9 +6,9 @@ import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import type { Storage } from "@earendil-works/pi-durable";
 import pg from "pg";
 
-import { createAgentRuntime, inProcessLeases } from "@chia1104/motoko-core";
+import { createAgentRuntime, inProcessLeases, processHost } from "@chia1104/motoko-core";
 import type { AgentHost, AgentRuntime, AgentSession } from "@chia1104/motoko-core";
-import { nodeHost, sqliteStorage } from "@chia1104/motoko-node";
+import { sqliteStorage } from "@chia1104/motoko-node";
 
 import { createPostgresStore, migrate } from "../src/index.ts";
 
@@ -352,7 +352,7 @@ async function idleLeases(pool: pg.Pool, prefix: string, samples: Sample[]) {
   const store = createPostgresStore(meter.pool(pool), { ttlMs: 3_000 });
   const runtime = createAgentRuntime({
     agents: [agent],
-    host: nodeHost(store),
+    host: processHost(store),
     models,
     ports: {},
     defaultModel: paced.model,
@@ -428,7 +428,7 @@ async function main() {
   try {
     if (BACKENDS.has("memory")) {
       const storages = new Map<string, Storage>();
-      const host = nodeHost({
+      const host = processHost({
         lease: inProcessLeases(),
         storage: async (scope) => {
           const key = `${scope.kind}/${scope.name}`;
@@ -448,7 +448,7 @@ async function main() {
       const directory = await mkdtemp(join(tmpdir(), "agent-runtime-bench-"));
       cleanups.push(() => rm(directory, { recursive: true, force: true }));
       const open = sqliteStorage({ directory });
-      const host = nodeHost({
+      const host = processHost({
         lease: inProcessLeases(),
         storage: async (scope, lease) => meter.storage(await open(scope, lease)),
       });
@@ -515,7 +515,7 @@ async function main() {
       const store = createPostgresStore(meter.pool(direct));
       const proxiedStore = createPostgresStore(meter.pool(pool));
       const hostOf = (s: typeof store): AgentHost =>
-        nodeHost({ ...s, storage: async (scope, lease) => meter.storage(await s.storage(scope, lease)) });
+        processHost({ ...s, storage: async (scope, lease) => meter.storage(await s.storage(scope, lease)) });
       if (BACKENDS.has("direct")) {
         targets.push({
           target: {

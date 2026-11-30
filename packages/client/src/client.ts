@@ -13,6 +13,21 @@ export type ReplyInput = Omit<CallParams<"reply">, "sessionId">;
 export type ReplyResult = CallResult<"reply">;
 export type WithdrawResult = CallResult<"withdraw">;
 
+/** A new session's first message: `startSession`'s input. */
+export interface StartSessionInput {
+  readonly text: string;
+  /**
+   * The idempotency key of both the session and its first submission, a fresh one by default: after
+   * `connection_closed`, start again with the same one to get the session and submission the first call made.
+   */
+  readonly requestId?: string;
+}
+
+export interface StartSessionResult {
+  readonly session: SessionInfo;
+  readonly submissionId: string;
+}
+
 /**
  * A call the server refused, a follow it ended, or a call whose reply can never come. The last has the code
  * `connection_closed`, and it was sent but not answered, so it may or may not have run.
@@ -45,7 +60,9 @@ export interface FollowListener {
 export interface MotokoTransport {
   /**
    * Sends one call. It resolves with its result as the server answered it, which the client parses, or rejects with a
-   * `MotokoError`. Once `signal` aborts, the call rejects with `connection_closed`, and is not sent if it was not yet.
+   * `MotokoError`, or with what the app's own code it runs throws before sending, such as `httpTransport`'s `headers`
+   * and `paths`.
+   * Once `signal` aborts, the call rejects with `connection_closed`, and is not sent if it was not yet.
    */
   call<M extends CallMethod>(method: M, params: CallParams<M>, signal: AbortSignal): Promise<unknown>;
   /**
@@ -71,6 +88,19 @@ export interface MotokoSessionState {
   readonly error?: MotokoError;
 }
 
+/** The instance's sessions as this client knows them, which `watchSessions` tells. */
+export interface MotokoSessionsState {
+  /**
+   * Oldest first: what the last listing answered, with the sessions this client created or deleted since, as their
+   * calls answered. Absent until a listing answers.
+   */
+  readonly sessions?: readonly SessionInfo[];
+  /** A listing is under way. */
+  readonly loading: boolean;
+  /** Why the last listing failed, until one answers. */
+  readonly error?: MotokoError;
+}
+
 export interface MotokoClient {
   /**
    * Follows a session. `listener` hears each new state until the returned function is called. Every follower of a
@@ -90,8 +120,23 @@ export interface MotokoClient {
    * the session the first call made, if it made one.
    */
   createSession(options?: CreateSessionOptions): Promise<SessionInfo>;
-  /** Oldest first. */
+  /**
+   * Creates a session and submits its first message, both under one `requestId`, so a retry with it neither makes a
+   * second session nor sends the message twice.
+   */
+  startSession(input: StartSessionInput): Promise<StartSessionResult>;
+  /** Oldest first. Its answer is also the list `watchSessions` tells. */
   listSessions(): Promise<SessionInfo[]>;
+  /**
+   * Watches the instance's session list. `listener` hears each new state until the returned function is called. The
+   * first watcher lists the sessions, as does the first after all have left, and `listSessions` lists them again. This
+   * client's own `createSession`, `startSession`, `renameSession` and `deleteSession` change the list as they answer,
+   * even while a listing sent before them is under way. A `submit` to an untitled session titles it with the title the
+   * server answered it with. Another client's changes show at the next listing, and so does each session's `updatedAt`.
+   */
+  watchSessions(listener: (state: MotokoSessionsState) => void): () => void;
+  /** The session list as `watchSessions` tells it. Unchanged, the same object. */
+  sessionsState(): MotokoSessionsState;
   /**
    * Idempotent by `requestId`, so submitting one again returns the first submission. While a run is going, `whenBusy`
    * says what the input does: `queue`, the default, waits for the run's answer, `steer` joins the run after its
@@ -124,12 +169,54 @@ export interface MotokoClient {
    * keeps them. Resolves once the compaction is admitted; the view's `compaction` shows it going on, or why it failed.
    */
   compact(sessionId: string, instructions?: string): Promise<void>;
+  /**
+   * Names the session, on one line and up to 100 characters, and a blank or longer title is `invalid_request`. `null`
+   * puts back its default title, the start of its first message. Resolves the session as the list shows it now.
+   */
+  renameSession(sessionId: string, title: string | null): Promise<SessionInfo>;
   deleteSession(sessionId: string): Promise<void>;
   /** Leaves the transport. Pending calls reject with `connection_closed`, and the follows stop. */
   close(): void;
 }
 
 const NOT_FOLLOWED: MotokoSessionState = Object.freeze({ view: emptySessionView(), status: "connecting" });
+const NOT_LISTED: MotokoSessionsState = Object.freeze({ loading: false });
+
+type SessionChange =
+  | { readonly add: SessionInfo }
+  | { readonly update: SessionInfo }
+  | { readonly titled: string; readonly title: string }
+  | { readonly remove: string };
+
+const olderFirst = (a: SessionInfo, b: SessionInfo) =>
+  a.createdAt - b.createdAt || a.id.localeCompare(b.id, undefined, { numeric: true });
+
+function changed(sessions: readonly SessionInfo[], change: SessionChange): readonly SessionInfo[] {
+  if ("add" in change) {
+    const { add } = change;
+    if (sessions.some(({ id }) => id === add.id)) return sessions;
+    const after = sessions.findIndex((session) => olderFirst(add, session) < 0);
+    return after === -1 ? [...sessions, add] : [...sessions.slice(0, after), add, ...sessions.slice(after)];
+  }
+  if ("remove" in change) return sessions.filter(({ id }) => id !== change.remove);
+  if ("update" in change) return sessions.map((session) => (session.id === change.update.id ? change.update : session));
+  const { titled, title } = change;
+  return sessions.map((session) =>
+    session.id !== titled || session.title !== undefined ? session : { ...session, title },
+  );
+}
+
+function tell<S>(listeners: ReadonlySet<(state: S) => void>, state: S) {
+  for (const listener of [...listeners]) {
+    try {
+      listener(state);
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
+}
 
 const LINGER_MS = 5_000;
 
@@ -144,6 +231,13 @@ class TransportClient implements MotokoClient {
   readonly #transport: MotokoTransport;
   readonly #follows = new Map<string, Follow>();
   readonly #closing = new AbortController();
+  #sessions = NOT_LISTED;
+  readonly #sessionWatchers = new Set<(state: MotokoSessionsState) => void>();
+  #changeCount = 0;
+  #changes: { readonly at: number; readonly change: SessionChange }[] = [];
+  #listings = 0;
+  #listingsSent = 0;
+  #shownListing = -1;
 
   constructor(transport: MotokoTransport) {
     this.#transport = transport;
@@ -178,16 +272,61 @@ class TransportClient implements MotokoClient {
     return this.#follows.get(sessionId)?.state ?? NOT_FOLLOWED;
   }
 
-  createSession(options?: CreateSessionOptions): Promise<SessionInfo> {
-    return this.#call("createSession", { requestId: options?.requestId ?? crypto.randomUUID() });
+  async createSession(options?: CreateSessionOptions): Promise<SessionInfo> {
+    const session = await this.#call("createSession", { requestId: options?.requestId ?? crypto.randomUUID() });
+    this.#change({ add: session });
+    return session;
   }
 
-  listSessions(): Promise<SessionInfo[]> {
-    return this.#call("listSessions", {});
+  async startSession({ text, requestId = crypto.randomUUID() }: StartSessionInput): Promise<StartSessionResult> {
+    const session = await this.createSession({ requestId });
+    const { submissionId } = await this.submit(session.id, { text, requestId });
+    return { session, submissionId };
   }
 
-  submit(sessionId: string, input: SubmitInput): Promise<SubmitResult> {
-    return this.#call("submit", { sessionId, ...input });
+  async listSessions(): Promise<SessionInfo[]> {
+    const sentAt = this.#changeCount;
+    const listing = this.#listingsSent++;
+    this.#listings += 1;
+    this.#setSessions({ loading: true });
+    let answered: Partial<MotokoSessionsState> = {};
+    try {
+      const sessions = await this.#call("listSessions", {});
+      if (listing > this.#shownListing) {
+        this.#shownListing = listing;
+        const since = this.#changes.filter(({ at }) => at >= sentAt);
+        const shown = since.reduce<readonly SessionInfo[]>((list, { change }) => changed(list, change), sessions);
+        answered = { sessions: shown, error: undefined };
+      }
+      return sessions;
+    } catch (error) {
+      if (listing > this.#shownListing) {
+        this.#shownListing = listing;
+        answered = { error: error instanceof MotokoError ? error : new MotokoError("internal", String(error)) };
+      }
+      throw error;
+    } finally {
+      this.#listings -= 1;
+      if (this.#listings === 0) this.#changes = [];
+      this.#setSessions({ ...answered, loading: this.#listings > 0 });
+    }
+  }
+
+  watchSessions(listener: (state: MotokoSessionsState) => void): () => void {
+    const entry = (state: MotokoSessionsState) => listener(state);
+    this.#sessionWatchers.add(entry);
+    if (this.#sessionWatchers.size === 1 && this.#listings === 0) this.listSessions().catch(() => undefined);
+    return () => void this.#sessionWatchers.delete(entry);
+  }
+
+  sessionsState(): MotokoSessionsState {
+    return this.#sessions;
+  }
+
+  async submit(sessionId: string, input: SubmitInput): Promise<SubmitResult> {
+    const result = await this.#call("submit", { sessionId, ...input });
+    if (result.title !== undefined) this.#change({ titled: sessionId, title: result.title });
+    return result;
   }
 
   continue(sessionId: string, options?: Partial<ContinueOptions>): Promise<SubmitResult> {
@@ -214,8 +353,15 @@ class TransportClient implements MotokoClient {
     await this.#call("compact", { sessionId, ...(instructions !== undefined && { instructions }) });
   }
 
+  async renameSession(sessionId: string, title: string | null): Promise<SessionInfo> {
+    const session = await this.#call("renameSession", { sessionId, title });
+    this.#change({ update: session });
+    return session;
+  }
+
   async deleteSession(sessionId: string): Promise<void> {
     await this.#call("deleteSession", { sessionId });
+    this.#change({ remove: sessionId });
   }
 
   close(): void {
@@ -232,6 +378,18 @@ class TransportClient implements MotokoClient {
     return this.#follows.get(sessionId) === follow;
   }
 
+  #change(change: SessionChange) {
+    if (this.#listings > 0) this.#changes.push({ at: this.#changeCount, change });
+    this.#changeCount += 1;
+    const { sessions } = this.#sessions;
+    if (sessions !== undefined) this.#setSessions({ sessions: changed(sessions, change) });
+  }
+
+  #setSessions(change: Partial<MotokoSessionsState>) {
+    this.#sessions = { ...this.#sessions, ...change };
+    tell(this.#sessionWatchers, this.#sessions);
+  }
+
   #drop(sessionId: string, follow: Follow) {
     clearTimeout(follow.linger);
     this.#follows.delete(sessionId);
@@ -241,15 +399,7 @@ class TransportClient implements MotokoClient {
   #start(sessionId: string, follow: Follow) {
     const update = (change: Partial<MotokoSessionState>) => {
       follow.state = { ...follow.state, ...change };
-      for (const listener of [...follow.listeners]) {
-        try {
-          listener(follow.state);
-        } catch (error) {
-          queueMicrotask(() => {
-            throw error;
-          });
-        }
-      }
+      tell(follow.listeners, follow.state);
     };
     const stop = this.#transport.follow(sessionId, () => follow.state.cursor, {
       live: () => update({ status: "live" }),

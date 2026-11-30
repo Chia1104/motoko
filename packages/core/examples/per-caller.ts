@@ -6,7 +6,7 @@ import * as z from "zod";
 import { createAgentRuntime, defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { AgentHost, ToolContext } from "@chia1104/motoko-core";
 
-// A host whose storage outlives an instance: @chia1104/motoko-node's, or Postgres's.
+// A host whose storage outlives an instance, such as processHost of a SQLite or Postgres store.
 declare const host: AgentHost;
 
 // ─── The app's own tables (a database in a real server) ───────────────────────

@@ -5,7 +5,7 @@ share one fixed set of tables in the `agent_runtime` schema; each instance (a sc
 its own pi-durable `Storage`, and opening a new one is a row, never DDL.
 
 ```bash
-pnpm add @chia1104/motoko-store-postgres @chia1104/motoko-node pg
+pnpm add @chia1104/motoko-core @chia1104/motoko-store-postgres pg
 ```
 
 `drizzle-orm` is this package's own dependency, so it works whatever Drizzle version the app uses. The
@@ -20,23 +20,23 @@ every such store.
 ## Use
 
 ```ts
-import { createAgentRuntime } from "@chia1104/motoko-core";
-import { nodeHost } from "@chia1104/motoko-node";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-core";
 import { createPostgresStore } from "@chia1104/motoko-store-postgres";
 import pg from "pg";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const store = createPostgresStore(pool);
 
-const runtime = createAgentRuntime({ agents, host: nodeHost(store), models, ports, closeIdleAfterMs: 60_000 });
+const runtime = createAgentRuntime({ agents, host: processHost(store), models, ports, closeIdleAfterMs: 60_000 });
 // Take over what a previous process left; again every lease TTL or so, for one that crashed.
 await runtime.recover();
 ```
 
-`store` is a Motoko store, and `nodeHost(store)` of `@chia1104/motoko-node` makes it the host of a
-long-lived process (`wake: { kind: "process" }`). Its lease and storage come only as a pair: the
+`store` is a Motoko store, and `processHost(store)` of `@chia1104/motoko-core` makes it the host of a
+long-lived process (`wake: { kind: "process" }`), in Node, Bun or Deno. To answer a browser, mount
+`motokoHandler` of `@chia1104/motoko-node/http` in the app's framework. Its lease and storage come only as a pair: the
 storage fences every commit with the lease's row, so a lease from anywhere else would fence nothing,
-and the storage refuses one. Splitting the pair, such as `nodeHost({ storage: store.storage })`, does
+and the storage refuses one. Splitting the pair, such as `processHost({ storage: store.storage })`, does
 not type-check, and throws a `TypeError` at the first open.
 
 - `store.lease(scope)` acquires the scope's lease row and rejects with `LeaseHeldError` (a

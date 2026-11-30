@@ -9,10 +9,19 @@ import pg from "pg";
 import * as z from "zod";
 
 import { httpTransport, motokoClient, MotokoError } from "@chia1104/motoko-client";
-import { createAgentRuntime, defineAgent, defineDeferredTool, defineTool, scopeKey } from "@chia1104/motoko-core";
+import {
+  createAgentRuntime,
+  defineAgent,
+  defineDeferredTool,
+  defineTool,
+  processHost,
+  scopeKey,
+} from "@chia1104/motoko-core";
 import type { AgentRuntime, DeferredContext, DeliverReply, StorageScope, ToolContext } from "@chia1104/motoko-core";
-import { motokoHandler, nodeHost, nodeListener } from "@chia1104/motoko-node";
-import type { ClusterOptions, MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node";
+import { nodeCluster, nodeListener } from "@chia1104/motoko-node";
+import type { ClusterOptions } from "@chia1104/motoko-node";
+import { motokoHandler } from "@chia1104/motoko-node/http";
+import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node/http";
 import { createPostgresStore, migrate } from "@chia1104/motoko-store-postgres";
 import type { PostgresStore, PostgresStoreOptions } from "@chia1104/motoko-store-postgres";
 import {
@@ -264,7 +273,7 @@ export function cluster(database: Database) {
     });
     const runtime = createAgentRuntime({
       agents: [agent],
-      host: nodeHost({
+      host: processHost({
         lease: (scope) => store.lease(scope),
         storage: (scope, lease) => {
           opened.push(scopeKey(scope));
@@ -283,11 +292,11 @@ export function cluster(database: Database) {
       resolve: options.resolve ?? resolveUser,
       ...(options.authorize !== undefined && { authorize: options.authorize }),
       onError: (error) => reported.push(error),
-      cluster: {
+      cluster: nodeCluster({
         self: url,
         peers: options.peers ?? ((holder) => nodes.some((node) => node.url === holder)),
         ...(options.connectTimeoutMs !== undefined && { connectTimeoutMs: options.connectTimeoutMs }),
-      },
+      }),
     });
 
     let closing: Promise<void> | undefined;

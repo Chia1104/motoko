@@ -1,4 +1,7 @@
 import { defineDoc } from "@earendil-works/pi-durable";
+import type { JsonObject } from "@earendil-works/pi-durable";
+
+import { MAX_TITLE_LENGTH, titleOf } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "../agent.ts";
 
@@ -22,6 +25,10 @@ type StoredRule = string[] | { add?: string[]; remove?: string[] };
 // oxlint-disable-next-line typescript/consistent-type-definitions
 export type SessionRecord = {
   createdAt: EpochMs;
+  updatedAt: EpochMs;
+  title?: string;
+  firstMessage?: string;
+  metadata?: JsonObject;
   requiresApproval?: StoredRule;
   requestId?: string;
   agent?: string;
@@ -33,7 +40,11 @@ export const SessionsDoc = defineDoc<{ sessions: Record<string, SessionRecord>; 
   version: 1,
   scope: "session",
   initial: () => ({ sessions: {}, erasing: [] }),
-  checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 64,
+  // A change that removes a session is stored whole, and pi-durable then drops the document's earlier revisions, since a
+  // session-scoped document keeps only its current state. So the removed record's title, first message and metadata
+  // leave storage in the commit that deletes it.
+  checkpointWhen: (_value, ops, { deltasSinceBase }) =>
+    deltasSinceBase >= 64 || ops.some((op) => op[0] === "d" && op[1][0] === "sessions"),
 });
 
 export function withChildren(sessions: Readonly<Record<string, SessionRecord>>, sessionId: string): string[] {
@@ -93,4 +104,13 @@ export function selectedTools(agent: AgentDefinition, selection: ToolSelection):
   }
   const named = new Set(names);
   return agent.tools.map((tool) => tool.name).filter((name) => named.has(name) === isList(selection));
+}
+
+export function refusedTitle(title: unknown): string | undefined {
+  if (typeof title !== "string" || !title.isWellFormed()) return "A title is a string of well-formed Unicode";
+  const named = titleOf(title);
+  if (named === undefined) return "A title is not blank";
+  return [...title.replace(/\s+/g, " ").trim()].length > MAX_TITLE_LENGTH
+    ? `A title is at most ${MAX_TITLE_LENGTH} characters`
+    : undefined;
 }

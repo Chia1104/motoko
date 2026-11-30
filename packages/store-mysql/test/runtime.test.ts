@@ -8,9 +8,9 @@ import {
   defineAgent,
   defineTool,
   LeaseHeldError as CoreLeaseHeldError,
+  processHost,
 } from "@chia1104/motoko-core";
 import type { AgentSession } from "@chia1104/motoko-core";
-import { nodeHost } from "@chia1104/motoko-node";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
@@ -70,7 +70,7 @@ for (const factory of backendFactories) {
       const openRuntime = () =>
         createAgentRuntime({
           agents: [agent],
-          host: nodeHost(store),
+          host: processHost(store),
           models,
           ports: {},
           defaultModel,
@@ -109,7 +109,7 @@ for (const factory of backendFactories) {
 
       const second = openRuntime();
       const reopened = second.get(agent, "team");
-      expect(await reopened.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+      expect(await reopened.listSessions()).toMatchObject([{ id }]);
       const replayed = await readUntil(reopened.session(id), (event) => event.type === "run:end");
       expect(foldEvents(replayed)).toEqual(view);
       await second.close();

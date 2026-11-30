@@ -21,7 +21,15 @@ export type {
 } from "./events.ts";
 export { cursorSchema, decodeCursor, encodeCursor, streamItemSchema } from "./cursor.ts";
 export type { Cursor, CursorPosition, StreamItem } from "./cursor.ts";
-export { applyEvent, delegateDetailsSchema, delegateOf, emptySessionView, foldEvents } from "./view.ts";
+export {
+  applyEvent,
+  canContinue,
+  delegateDetailsSchema,
+  delegateOf,
+  emptySessionView,
+  foldEvents,
+  isBusy,
+} from "./view.ts";
 export type {
   AgentSessionView,
   CompactionItem,
@@ -41,8 +49,10 @@ export {
   callSchemas,
   followedEventSchema,
   followEndedSchema,
+  MAX_TITLE_LENGTH,
   replyAddressSchema,
   sessionIdSchema,
+  titleOf,
 } from "./call.ts";
 export type {
   Call,

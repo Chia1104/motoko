@@ -275,7 +275,7 @@ describe("a resolver that fails", () => {
     faux.setResponses([fauxAssistantMessage("Back.")]);
     const instance = runtime.get(agent, "alice");
     const { id } = await instance.createSession();
-    expect(await instance.listSessions()).toEqual([{ id, createdAt: expect.any(Number) }]);
+    expect(await instance.listSessions()).toMatchObject([{ id }]);
     const session = instance.session(id);
     await session.submit({ text: "Hi", requestId: "1" });
     const failed = await readUntil(session, isRunEnd);

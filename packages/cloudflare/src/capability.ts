@@ -16,7 +16,7 @@ import type {
 } from "@chia1104/motoko-core";
 
 import { MotokoSockets } from "./socket.ts";
-import type { MotokoAuthorize, MotokoConnections } from "./socket.ts";
+import type { MotokoAuthorize, MotokoConnections, MotokoSessionOptions } from "./socket.ts";
 import { durableObjectStore } from "./store.ts";
 import { WakeLoop } from "./wake.ts";
 import type { WakeTiming } from "./wake.ts";
@@ -47,6 +47,11 @@ export type MotokoCapabilityOptions<Ports> = Pick<
      * `internal`.
      */
     readonly authorize?: MotokoAuthorize;
+    /**
+     * What a session `createSession` on `connections` makes runs with, as the object chooses it; a call carries only its
+     * request ID. Asked for each such call, a retry's too. Default: the agent's and the runtime's defaults.
+     */
+    readonly sessionOptions?: MotokoSessionOptions;
   };
 
 /** The capability's id, which is also its jobs' owner. It is fixed, so a pending job keeps its owner across deploys. */
@@ -103,7 +108,7 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
           this.lifecycle.events.emit("motoko:socket_error", {
             error: error instanceof Error ? error.message : String(error),
           }),
-        options.authorize,
+        { authorize: options.authorize, sessionOptions: options.sessionOptions },
       );
   }
 

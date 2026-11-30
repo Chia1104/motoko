@@ -2,7 +2,7 @@ import type { Connection, WSMessage } from "agents/lifecycle";
 import * as z from "zod";
 
 import { callErrorOf, InstanceClosedError, InvalidCursorError, runCall } from "@chia1104/motoko-core";
-import type { AgentInstance, StorageScope } from "@chia1104/motoko-core";
+import type { AgentInstance, SessionOptions, StorageScope } from "@chia1104/motoko-core";
 import { cursorSchema, decodeCursor } from "@chia1104/motoko-wire";
 import type { CallError, Cursor } from "@chia1104/motoko-wire";
 import { callFrameSchema, motokoCalls, motokoFrame } from "@chia1104/motoko-wire/socket";
@@ -26,6 +26,17 @@ export type MotokoConnections = { getConnections(): Iterable<Connection> } & (
 
 /** Decides whether `connection` may make `call`. A call it refuses is answered `forbidden` and runs nothing. */
 export type MotokoAuthorize = (connection: Connection, call: MotokoCall) => boolean | Promise<boolean>;
+
+/** What a session `createSession` on `connection` makes runs with, as the object chooses it: core's `runCall`'s. */
+export type MotokoSessionOptions = (
+  connection: Connection,
+) => Omit<SessionOptions, "requestId"> | Promise<Omit<SessionOptions, "requestId">>;
+
+/** The app's decisions on the calls of a connection. */
+export interface MotokoSocketOptions {
+  readonly authorize?: MotokoAuthorize | undefined;
+  readonly sessionOptions?: MotokoSessionOptions | undefined;
+}
 
 const STATE_KEY = "motoko";
 
@@ -69,6 +80,7 @@ export class MotokoSockets {
   readonly #instance: () => AgentInstance;
   readonly #report: (error: unknown) => void;
   readonly #authorize: MotokoAuthorize | undefined;
+  readonly #sessionOptions: MotokoSessionOptions | undefined;
   readonly #readers = new Map<Connection, Map<string, Reader>>();
   #disposed = false;
 
@@ -76,12 +88,13 @@ export class MotokoSockets {
     connections: MotokoConnections,
     instance: () => AgentInstance,
     report: (error: unknown) => void,
-    authorize?: MotokoAuthorize,
+    { authorize, sessionOptions }: MotokoSocketOptions = {},
   ) {
     this.#connections = connections;
     this.#instance = instance;
     this.#report = report;
     this.#authorize = authorize;
+    this.#sessionOptions = sessionOptions;
   }
 
   reattach(): void {
@@ -188,8 +201,14 @@ export class MotokoSockets {
       case "unsubscribe":
         this.#unfollow(connection, call.params.sessionId);
         return null;
-      default:
-        return runCall(this.#instance(), call);
+      default: {
+        const sessionOptions = this.#sessionOptions;
+        return runCall(
+          this.#instance(),
+          call,
+          sessionOptions === undefined ? {} : { sessionOptions: () => sessionOptions(connection) },
+        );
+      }
     }
   }
 

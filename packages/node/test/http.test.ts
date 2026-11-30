@@ -9,13 +9,25 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool, inProcessLeases } from "@chia1104/motoko-core";
+import {
+  callErrorOf,
+  createAgentRuntime,
+  defineAgent,
+  defineDelegate,
+  defineTool,
+  inProcessLeases,
+  InvalidCursorError,
+  InvalidRequestError,
+  processHost,
+  SessionNotFoundError,
+} from "@chia1104/motoko-core";
 import type { AgentRuntime } from "@chia1104/motoko-core";
-import { encodeCursor, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
+import { delegateOf, encodeCursor, foldEvents, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
-import { motokoHandler, nodeHost, nodeListener, sqliteStorage } from "../src/index.ts";
-import type { HttpCall, MotokoHandlerOptions, MotokoTarget } from "../src/index.ts";
+import { motokoHandler, sessionEventStream, statusOf } from "../src/http.ts";
+import type { HttpCall, MotokoHandlerOptions, MotokoTarget } from "../src/http.ts";
+import { nodeCluster, nodeListener, sqliteStorage } from "../src/index.ts";
 
 import { eventually, follow, has } from "./helpers.ts";
 
@@ -28,10 +40,12 @@ const send = defineTool({
     return { text: `sent to ${to}` };
   },
 });
+const helper = defineAgent({ kind: "helper", instructions: "Help.", tools: [] });
+const ask = defineDelegate({ name: "ask", description: "Ask the helper", tier: "delegate", agent: helper });
 const agent = defineAgent({
   kind: "chat",
   instructions: "Chat.",
-  tools: [send],
+  tools: [send, ask],
   policy: { requiresApproval: ["external"] },
 });
 const faux = fauxProvider();
@@ -57,7 +71,7 @@ afterEach(async () => {
 function runtimeOf(options: { closeIdleAfterMs?: number; leases?: ReturnType<typeof inProcessLeases> } = {}) {
   const runtime = createAgentRuntime({
     agents: [agent],
-    host: nodeHost({
+    host: processHost({
       storage: sqliteStorage({ directory }),
       ...(options.leases !== undefined && { lease: options.leases }),
     }),
@@ -186,7 +200,7 @@ describe("calls", () => {
     const created = await call(handler, "createSession");
     expect(created).toEqual({
       status: 200,
-      body: { result: { id: expect.any(String), createdAt: expect.any(Number) } },
+      body: { result: { id: expect.any(String), createdAt: expect.any(Number), updatedAt: expect.any(Number) } },
     });
     const { id } = created.body.result as { id: string };
     expect(await call(handler, "listSessions")).toEqual({ status: 200, body: { result: [created.body.result] } });
@@ -198,7 +212,7 @@ describe("calls", () => {
     const reader = follow(runtime.get(agent, "a").session(id));
     expect(await call(handler, "submit", { sessionId: id, text: "Tell Bob", requestId: "r1" })).toEqual({
       status: 200,
-      body: { result: { submissionId: expect.any(String) } },
+      body: { result: { submissionId: expect.any(String), title: "Tell Bob" } },
     });
     await eventually(() => has(reader.items, "approval:request"));
     expect(
@@ -268,17 +282,16 @@ describe("calls", () => {
   });
 
   it("refuses a cluster whose self is not an http(s) URL, or whose connect timeout is not positive", () => {
-    const runtime = runtimeOf();
-    expect(() => handlerOf(runtime, { cluster: { self: "worker-7:4242", peers: [] } })).toThrow(TypeError);
-    expect(() =>
-      handlerOf(runtime, { cluster: { self: "http://10.0.0.7:3000/motoko", peers: [], connectTimeoutMs: 0 } }),
-    ).toThrow(TypeError);
+    expect(() => nodeCluster({ self: "worker-7:4242", peers: [] })).toThrow(TypeError);
+    expect(() => nodeCluster({ self: "http://10.0.0.7:3000/motoko", peers: [], connectTimeoutMs: 0 })).toThrow(
+      TypeError,
+    );
   });
 
   it("answers an error that is not the runtime's as internal, with no detail, and reports it", async () => {
     const runtime = createAgentRuntime({
       agents: [agent],
-      host: nodeHost({ storage: sqliteStorage({ directory }) }),
+      host: processHost({ storage: sqliteStorage({ directory }) }),
       models,
       ports: {},
     });
@@ -316,6 +329,128 @@ describe("calls", () => {
     expect(response.status).toBe(401);
     expect(await response.text()).toBe("Sign in first");
     expect(await runtime.get(agent, "a").listSessions()).toEqual([]);
+  });
+});
+
+describe("what the app decides", () => {
+  const createRequest = () =>
+    new Request("http://app.test/motoko/call", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ method: "createSession", params: {} }),
+    });
+
+  it("hands resolve the context the app called the handler with", async () => {
+    const runtime = runtimeOf();
+    const handler = motokoHandler(runtime, {
+      basePath: "/motoko",
+      resolve: (_request, { user }: { readonly user: string }) => ({ agent, name: user }),
+    });
+
+    const response = await handler(createRequest(), { user: "bob" });
+    const { id } = ((await response.json()) as { result: { id: string } }).result;
+    expect(await runtime.get(agent, "bob").listSessions()).toMatchObject([{ id }]);
+    expect(await runtime.get(agent, "a").listSessions()).toEqual([]);
+  });
+
+  it("runs a session createSession makes with what sessionOptions says for its target", async () => {
+    const runtime = runtimeOf();
+    const asked: MotokoTarget[] = [];
+    const handler = handlerOf(runtime, {
+      sessionOptions: (target) => {
+        asked.push(target);
+        return { tools: [], maxTurns: 2 };
+      },
+    });
+
+    const id = await createSession(handler);
+    expect(asked).toEqual([{ agent, name: "a" }]);
+    expect(await runtime.get(agent, "a").session(id).settings()).toMatchObject({ tools: [], maxTurns: 2 });
+  });
+
+  it("answers a throw of sessionOptions as internal, reports it, and makes no session", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime, {
+      sessionOptions: () => {
+        throw new Error("plans are down");
+      },
+    });
+
+    expect(await call(handler, "createSession")).toEqual({
+      status: 500,
+      body: { error: { code: "internal", message: "Internal error" } },
+    });
+    expect(reported).toEqual([new Error("plans are down")]);
+    expect(await runtime.get(agent, "a").listSessions()).toEqual([]);
+  });
+});
+
+describe("the app's own handling of a call", () => {
+  it("runs the call inside the app's override, which sees the call's target and request", async () => {
+    const runtime = runtimeOf();
+    const filed: { sessionId: string; user: string; path: string }[] = [];
+    const handler = handlerOf(runtime, {
+      calls: {
+        createSession: async (_params, { target, request, run }) => {
+          const session = await run();
+          filed.push({ sessionId: session.id, user: target.name, path: new URL(request.url).pathname });
+          return session;
+        },
+      },
+    });
+
+    const id = await createSession(handler);
+    expect(filed).toEqual([{ sessionId: id, user: "a", path: "/motoko/call" }]);
+    expect(await runtime.get(agent, "a").listSessions()).toMatchObject([{ id }]);
+  });
+
+  it("runs the call with the params the override gives run, and answers what the override answers", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime, {
+      calls: {
+        renameSession: async (params, { run }) => {
+          const session = await run({ ...params, title: params.title?.toUpperCase() ?? null });
+          return { ...session, metadata: { renamedBy: "the app" } };
+        },
+      },
+    });
+    const id = await createSession(handler);
+
+    expect(await call(handler, "renameSession", { sessionId: id, title: "Kyoto trip" })).toMatchObject({
+      status: 200,
+      body: { result: { id, title: "KYOTO TRIP", metadata: { renamedBy: "the app" } } },
+    });
+    const [listed] = await runtime.get(agent, "a").listSessions();
+    expect(listed).toMatchObject({ id, title: "KYOTO TRIP" });
+    expect(listed).not.toHaveProperty("metadata");
+  });
+
+  it("answers an override that answers by itself, and its throws as the handler answers a call's", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime, {
+      calls: {
+        listSessions: () => [],
+        deleteSession: () => {
+          throw new InvalidRequestError("Archived chats are kept");
+        },
+        abort: async () => {
+          throw new Error("audit log is down");
+        },
+      },
+    });
+    const id = await createSession(handler);
+
+    expect(await call(handler, "listSessions")).toEqual({ status: 200, body: { result: [] } });
+    expect(await call(handler, "deleteSession", { sessionId: id })).toEqual({
+      status: 400,
+      body: { error: { code: "invalid_request", message: "Archived chats are kept" } },
+    });
+    expect(await call(handler, "abort", { sessionId: id })).toEqual({
+      status: 500,
+      body: { error: { code: "internal", message: "Internal error" } },
+    });
+    expect(reported).toEqual([new Error("audit log is down")]);
+    expect(await runtime.get(agent, "a").listSessions()).toMatchObject([{ id }]);
   });
 });
 
@@ -557,6 +692,32 @@ describe("following a session over SSE", () => {
     expect(readersOf(runtime)).toBe(0);
   });
 
+  it("streams a delegate's child session, which the session list leaves out", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime);
+    const base = await listen(handler);
+    const id = await createSession(handler);
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("ask", { task: "Look it up" }, { id: "d-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Found it."),
+      fauxAssistantMessage("Here it is."),
+    ]);
+    const parent = follow(runtime.get(agent, "a").session(id));
+    await call(handler, "submit", { sessionId: id, text: "Find it", requestId: "r1" });
+    await eventually(() => has(parent.items, "run:end"));
+    await parent.stop();
+    const tool = foldEvents(parent.items.map(({ event }) => event)).items.find((item) => item.kind === "tool");
+    const child = delegateOf(tool!)!.sessionId;
+
+    const sse = await openFollow(base, child);
+    expect(sse.response.status).toBe(200);
+    const received = await readUntil(sse.frames, isRunEnd);
+    expect(received.map(({ event }) => event)).toContainEqual(
+      expect.objectContaining({ type: "assistant:end", text: "Found it." }),
+    );
+    sse.disconnect();
+  });
+
   it("ends the follow of a deleted session with an ended event, and closes the stream", async () => {
     const runtime = runtimeOf();
     const handler = handlerOf(runtime);
@@ -622,6 +783,15 @@ describe("following a session over SSE", () => {
     expect((await sse.frames.next()).value).toEqual({ comment: "heartbeat" });
   });
 
+  it("refuses a heartbeatMs outside 1 to 2 147 483 647, which setInterval would run every millisecond", () => {
+    const runtime = runtimeOf();
+    for (const heartbeatMs of [0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31]) {
+      expect(() => handlerOf(runtime, { heartbeatMs })).toThrow(TypeError);
+    }
+    expect(() => handlerOf(runtime, { heartbeatMs: 1 })).not.toThrow();
+    expect(() => handlerOf(runtime, { heartbeatMs: 2 ** 31 - 1 })).not.toThrow();
+  });
+
   it("stops the reader when the client goes away, so the instance closes once idle", async () => {
     const runtime = runtimeOf({ closeIdleAfterMs: 50 });
     const instance = runtime.get(agent, "a");
@@ -635,6 +805,67 @@ describe("following a session over SSE", () => {
 
     sse.disconnect();
     await eventually(() => instance.state === "dormant", 2_000);
+    expect(readersOf(runtime)).toBe(0);
+  });
+});
+
+describe("a session's events on the app's own route", () => {
+  it("streams them as the handler does, after the cursor the route hands it, until its signal aborts", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime);
+    const instance = runtime.get(agent, "a");
+    const route = (request: Request) =>
+      sessionEventStream(instance, new URL(request.url).pathname.split("/")[3]!, {
+        from: request.headers.get("last-event-id"),
+        signal: request.signal,
+      });
+    const base = await listen(route);
+    const id = await createSession(handler);
+    faux.setResponses([fauxAssistantMessage("Hello there.")]);
+    await call(handler, "submit", { sessionId: id, text: "Hi", requestId: "r1" });
+
+    const first = await openFollow(base, id);
+    expect(first.response.headers.get("content-type")).toBe("text/event-stream");
+    const received = await readUntil(first.frames, isRunEnd);
+    first.disconnect();
+    const again = await openFollow(base, id, { lastEventId: received[0]!.cursor });
+    const resumed = await readUntil(again.frames, isRunEnd);
+    expect(resumed.map(({ event }) => event.type)).not.toContain("run:start");
+    const viewOf = (list: readonly Received[]) => foldEvents(list.map(({ event }) => event));
+    expect(viewOf([received[0]!, ...resumed])).toEqual(viewOf(received));
+    again.disconnect();
+    await eventually(() => readersOf(runtime) === 0);
+  });
+
+  it("rejects before streaming with the runtime's error, which statusOf answers", async () => {
+    const runtime = runtimeOf();
+    const instance = runtime.get(agent, "a");
+    const id = await createSession(handlerOf(runtime));
+    const refusal = (from: string | undefined, sessionId = id) =>
+      sessionEventStream(instance, sessionId, { from }).catch((error: unknown) => error);
+
+    const notCursor = await refusal("nonsense");
+    expect(notCursor).toBeInstanceOf(InvalidCursorError);
+    expect(statusOf(callErrorOf(notCursor)!.code)).toBe(400);
+    expect(await refusal(encodeCursor({ session: "999", entry: 0 }))).toBeInstanceOf(InvalidCursorError);
+    const missing = await refusal(undefined, "999");
+    expect(missing).toBeInstanceOf(SessionNotFoundError);
+    expect(statusOf(callErrorOf(missing)!.code)).toBe(404);
+    expect(readersOf(runtime)).toBe(0);
+  });
+
+  it("rejects a heartbeatMs outside 1 to 2 147 483 647 before streaming", async () => {
+    const runtime = runtimeOf();
+    const instance = runtime.get(agent, "a");
+    const id = await createSession(handlerOf(runtime));
+    const stop = new AbortController();
+    try {
+      for (const heartbeatMs of [0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31]) {
+        await expect(sessionEventStream(instance, id, { heartbeatMs, signal: stop.signal })).rejects.toThrow(TypeError);
+      }
+    } finally {
+      stop.abort();
+    }
     expect(readersOf(runtime)).toBe(0);
   });
 });

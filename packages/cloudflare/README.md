@@ -235,6 +235,7 @@ new MotokoCapability<Ports>({
   store?,                                    // an AgentStore; default durableObjectStore(object's storage, scope)
   connections?,                              // MotokoConnections: the Agent itself, or a plain object's WebSockets
   authorize?,                                // (connection, call: MotokoCall) => boolean | Promise<boolean>
+  sessionOptions?,                           // (connection) => what a session createSession makes runs with
 })
 capability.instance(): Promise<AgentInstance>  // waits for the object's startup; core's AgentInstance
 capability.scope: StorageScope                 // { kind: agent.kind, name: <the object's name> }
@@ -251,7 +252,7 @@ The options are `createAgentRuntime`'s for one agent, typed by `@chia1104/motoko
 (`AgentRuntimeModelsOption`, `AgentRuntimePortsOption`), so `modelsFor(scope)` and
 `portsFor({ scope, sessionId, ... })` work as there, with this object's scope. `instance()` resolves to
 core's `AgentInstance`: `createSession`, `listSessions`, `session(id)` with `submit`, `events`,
-`approve`, `reply`, `abort`, `configure` and `delete`, as `@chia1104/motoko-core`'s README describes them.
+`approve`, `reply`, `abort`, `configure`, `rename` and `delete`, as `@chia1104/motoko-core`'s README describes them.
 
 Install it on an `Agent` in the constructor, after `super()`: `this.lifecycle.use(this.motoko)`, with
 `connections: this`. On a plain Durable Object, declare it before the `lifecycle` field, with the
@@ -278,7 +279,7 @@ queues calls, fails the ones a close cut off, and follows again on every `open`.
 
 The socket carries Motoko's call protocol, the calls and errors of
 [`@chia1104/motoko-wire`](../wire#the-call-protocol): `createSession`, `listSessions`, `submit`,
-`continue`, `approve`, `reply`, `abort`, `withdraw`, `compact` and `deleteSession`, with their params, results and error codes, run on the
+`continue`, `approve`, `reply`, `abort`, `withdraw`, `compact`, `renameSession` and `deleteSession`, with their params, results and error codes, run on the
 instance by `@chia1104/motoko-core`'s `runCall`. What the socket adds is its framing, and the two calls
 and one error that exist because one socket follows several sessions.
 
@@ -371,11 +372,20 @@ reply still goes out when the call has run, and `subscribe`'s still before its f
 instance.
 
 A connection the SDK marks readonly only follows: `subscribe`, `unsubscribe` and `listSessions` run,
-and `createSession`, `submit`, `continue`, `approve`, `reply`, `abort`, `withdraw`, `compact` and `deleteSession` are answered `forbidden` before
+and `createSession`, `submit`, `continue`, `approve`, `reply`, `abort`, `withdraw`, `compact`, `renameSession` and `deleteSession` are answered `forbidden` before
 `authorize` is asked. Motoko reads the mark off `connections`: an `Agent`'s `isConnectionReadonly`
 (set with `shouldConnectionBeReadonly` or `setConnectionReadonly`), or the `WebSockets` capability's
 `isReadonly` (its `readonly` option or `setReadonly`), so `connections: this` and
 `connections: this.webSockets` need nothing more.
+
+What a session runs with is the object's to choose: a `createSession` call carries only its request
+ID. `sessionOptions(connection)` answers the options of each session a `createSession` on the socket
+makes, as core's `createSession` takes them without `requestId` (`model`, `thinkingLevel`, `maxTurns`,
+`tools`, `requiresApproval`, `metadata`), such as a turn limit by the user's plan, which the app keeps in the
+connection's state or its own storage. It is asked for each such call, a retry's too, whose first
+session stands as it was made. A throw is reported and answered `internal`, and makes no session.
+Without it, a session runs with the agent's defaults. An RPC method of the app's that calls
+`instance.createSession` passes its options itself.
 
 An object shared by several users would need checks per session: `authorize` sees each call's
 `sessionId`, and which sessions a connection's user may touch is the app's to keep. Simpler still, give
@@ -481,7 +491,7 @@ after both objects are reset.
 `test/socket.test.ts` drives the socket protocol through `@chia1104/motoko-client`'s client over
 `webSocketTransport`, on an `Agent` and on a plain Durable Object with `WebSockets`: a run's events
 in order, a reconnect that gets exactly the events it missed, a decision on a parked approval and the
-typed errors, a deferred call parked in an evicted object and resumed by a `reply` over the socket, a
+typed errors, sessions made with the object's `sessionOptions` for their connection, a deferred call parked in an evicted object and resumed by a `reply` over the socket, a
 deleted session's follow ending, the app's own frames reaching the app alone, and a
 follow carried on after `evictDurableObject()` with the socket hibernated, woken by an RPC call and
 by the socket's own call. `evictDurableObject()` waits for an object's work to drain, so it cannot
