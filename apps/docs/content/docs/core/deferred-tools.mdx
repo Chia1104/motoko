@@ -62,7 +62,8 @@ without `deliverReply`, or with `whenBusy: "reject"` or `"steer"`, since an ask 
 answer is the answer of a run of its own. It refuses an ask with `metadata` the same way. Its asker
 waits for that answer, so `withdraw` refuses an ask's submission the same way.
 
-The asked side keeps a courier for each ask, a background task of the asked session:
+The asked side keeps a courier for each ask. On motoko-pi it is a background task of the asked
+session:
 
 - `submit` creates the courier in one commit, and records it in the session's `runtime.asks` document
   by request ID. Then it submits, notifying the courier when the submission settles. A retry with the
@@ -78,6 +79,10 @@ The asked side keeps a courier for each ask, a background task of the asked sess
 - Deleting the asked session aborts its courier, which sends nothing: the asker's deadline ends its
   call. Aborting the asker stops its call, not the asked run; the reply that comes later is refused,
   and the courier ends.
+
+The durable runtime keeps the same rules for the answer, the retries, giving up and deletion, with
+the answer pending in the session's document and its delivery as a step of `advance`
+([asks](/docs/durable#asks)).
 
 `deliverReply` is the app's way to reach the asker's home: `session.reply` of the same runtime, a
 client of the cluster ([forwarding](/docs/node/forwarding-experimental) takes the call to the home), or a

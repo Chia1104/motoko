@@ -2,7 +2,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
 import type { JsonObject, ModelRef, StorageScope, StoredApprovalRule } from "@chia1104/motoko-core";
 import { scopeKey } from "@chia1104/motoko-core";
-import type { AgentWireEvent, CompactionReason } from "@chia1104/motoko-wire";
+import type { AgentWireEvent, CompactionReason, ReplyAddress } from "@chia1104/motoko-wire";
 
 import type { LoggedEntry } from "./log.ts";
 
@@ -23,6 +23,17 @@ export type CompactionState =
     }
   | { readonly status: "failed"; readonly error: string };
 
+/**
+ * An ask whose answer is not delivered yet: its `requestId`, the input it submitted, and where the answer goes. `failed`
+ * counts the deliveries that failed, and says when the next one goes and when the first one went.
+ */
+export interface PendingReply {
+  readonly requestId: string;
+  readonly submissionId: string;
+  readonly to: ReplyAddress;
+  readonly failed?: { readonly attempts: number; readonly at: number; readonly since: number };
+}
+
 /** An input waiting for a run. */
 export interface QueuedInput {
   readonly submissionId: string;
@@ -30,6 +41,8 @@ export interface QueuedInput {
   readonly whenBusy: "queue" | "steer";
   readonly at: number;
   readonly metadata?: JsonObject;
+  /** Set for an ask. */
+  readonly ask?: true;
 }
 
 /**
@@ -63,6 +76,8 @@ export interface SessionDoc {
   readonly retry?: { readonly attempt: number; readonly at: number; readonly error: string };
   /** A compaction that waits for its summary, or why the newest one failed, until a later one succeeds. */
   readonly compaction?: CompactionState;
+  /** The asks whose answers wait to be delivered, oldest first. Absent when there are none. */
+  readonly replies?: readonly PendingReply[];
   /** What each `submit` and `continue` returned, by its `requestId`. */
   readonly submissions: Readonly<Record<string, { readonly submissionId: string; readonly title?: string }>>;
 }

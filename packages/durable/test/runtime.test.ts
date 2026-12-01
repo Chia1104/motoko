@@ -1,16 +1,16 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineDeferredTool, defineTool } from "@chia1104/motoko-core";
-import type { DeferredContext } from "@chia1104/motoko-core";
+import { defineAgent, defineDeferredTool, defineTool, InvalidRequestError } from "@chia1104/motoko-core";
+import type { DeferredContext, DeliverReply, OutgoingReply } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent } from "@chia1104/motoko-wire";
+import type { AgentWireEvent, ReplyAddress } from "@chia1104/motoko-wire";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
-import type { DurableReport, DurableRuntime, DurableRuntimeOptions, SessionStore } from "../src/index.ts";
+import type { DurableReport, DurableRuntime, DurableRuntimeOptions, SessionDoc, SessionStore } from "../src/index.ts";
 
 describe("the durable runtime", () => {
   it("ends a run as aborted when the abort lands while the model's answer commits", async () => {
@@ -339,6 +339,93 @@ describe("the durable runtime", () => {
     });
   });
 
+  it("delivers an ask's answer again after a failed delivery, a second later, and reports the failure", async () => {
+    const deliveries: { reply: OutgoingReply; at: number }[] = [];
+    let failures = 1;
+    const deliverReply: DeliverReply = async (reply) => {
+      deliveries.push({ reply, at: Date.now() });
+      if (failures-- > 0) throw new Error("Alice's home cannot be reached");
+    };
+    await withAsked(deliverReply, async ({ session, reports, pending }) => {
+      await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+      await until(() => deliveries.length === 2);
+      expect(deliveries[1]!.at - deliveries[0]!.at).toBeGreaterThanOrEqual(1_000);
+      expect(deliveries.map(({ reply }) => reply)).toEqual([
+        { to: ALICE, text: "Because.", isError: false },
+        { to: ALICE, text: "Because.", isError: false },
+      ]);
+      const { token: _token, ...to } = ALICE;
+      expect(reports).toEqual([
+        {
+          scope: { kind: "answers", name: "bob" },
+          sessionId: session.id,
+          kind: "reply_failed",
+          requestId: "r-1",
+          to,
+          attempt: 1,
+          gaveUp: false,
+          error: new Error("Alice's home cannot be reached"),
+        },
+      ]);
+      await until(async () => (await pending()) === undefined);
+    });
+  });
+
+  it("gives up delivering an ask's answer a day after its first try, with a last report", async () => {
+    let skew = 0;
+    const realNow = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+    let calls = 0;
+    const deliverReply: DeliverReply = async () => {
+      // The second delivery, a second after the first, fails once a day has passed since the first.
+      if (++calls === 2) skew = 24 * 60 * 60_000;
+      throw new Error("Alice's home cannot be reached");
+    };
+    try {
+      await withAsked(deliverReply, async ({ session, reports, pending }) => {
+        await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+        await until(() => reports.length === 2);
+        expect(reports.map((report) => report.kind === "reply_failed" && [report.attempt, report.gaveUp])).toEqual([
+          [1, false],
+          [2, true],
+        ]);
+        expect(await pending()).toBeUndefined();
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("refuses an ask without deliverReply, as an invalid request", async () => {
+    await withAsked(undefined, async ({ session }) => {
+      await expect(session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE })).rejects.toThrow(
+        new InvalidRequestError("This runtime cannot reply to an ask: it has no `deliverReply`"),
+      );
+    });
+  });
+
+  it("stops a delivery when its session is deleted, and sends nothing more", async () => {
+    let calls = 0;
+    let stopped!: () => void;
+    const stop = new Promise<void>((resolve) => {
+      stopped = resolve;
+    });
+    const deliverReply: DeliverReply = (_reply, signal) => {
+      calls += 1;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => (stopped(), reject(signal.reason)), { once: true });
+      });
+    };
+    await withAsked(deliverReply, async ({ session }) => {
+      await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+      await until(() => calls === 1);
+      await session.delete();
+      await stop;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toBe(1);
+    });
+  });
+
   it("ends the run when its request overflows the window again after its compaction", async () => {
     await withNotes(
       [noted, overflowed, fauxAssistantMessage("SUMMARY: the first note."), overflowed],
@@ -496,6 +583,61 @@ async function withAsker(
       return reading.events;
     };
     await body({ session, started, events });
+  } finally {
+    await runtime.close();
+  }
+}
+
+/** The asking call an ask's answer goes to. */
+const ALICE: ReplyAddress = {
+  scope: { kind: "asker", name: "alice" },
+  sessionId: "s-a",
+  toolCallId: "q-1",
+  token: "t",
+};
+
+/** Resolves once `check` holds, checking every 5 ms, 1,000 times at most. It reads no clock, which a test may skew. */
+async function until(check: () => boolean | Promise<boolean>): Promise<void> {
+  for (let checks = 0; checks < 1_000; checks++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("It never held");
+}
+
+/**
+ * Runs `body` on a new session of bob, an agent that answers "Because.", on a runtime with `deliverReply`. `pending`
+ * reads the session's answers that wait to be delivered.
+ */
+async function withAsked(
+  deliverReply: DeliverReply | undefined,
+  body: (asked: {
+    session: Session;
+    reports: DurableReport[];
+    pending: () => Promise<SessionDoc["replies"]>;
+  }) => Promise<void>,
+): Promise<void> {
+  const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+  const faux = fauxProvider();
+  faux.setResponses([fauxAssistantMessage("Because.")]);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const store = memorySessionStore();
+  const reports: DurableReport[] = [];
+  const runtime = createDurableRuntime({
+    agents: [agent],
+    store,
+    models,
+    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+    ports: {},
+    ...(deliverReply !== undefined && { deliverReply }),
+    onReport: (report) => reports.push(report),
+  });
+  try {
+    const instance = runtime.get(agent, "bob");
+    const session = instance.session((await instance.createSession()).id);
+    const pending = async () => (await store.read(instance.scope, session.id))?.doc.replies;
+    await body({ session, reports, pending });
   } finally {
     await runtime.close();
   }

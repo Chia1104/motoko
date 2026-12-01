@@ -47,15 +47,17 @@ createDurableRuntime({
   retry?: { maxRetries?, baseDelayMs? },  // default 3 times, from 2000 ms, doubling up to 60 s
   live?,                                // a LiveChannel; default memoryLiveChannel()
   start?,                               // the app's driver; default memoryDriver in this process
-  onReport?,                            // { scope, sessionId, kind, error, toolCallId? }
+  deliverReply?,                        // delivers an ask's answer; without it, submit refuses replyTo
+  onReport?,                            // { scope, sessionId, kind, error, ... }
 }): DurableRuntime                      // the session contract's AgentRuntime, plus advance(ref)
 ```
 
 `onReport` gets the failures that fail no call of the app's: `advance_failed` for a throw of
 `advance` that `memoryDriver` calls again, `live_failed` for a notice the live channel refused,
 `models_failed` for a `modelsFor` that threw, which ends the run as `model_error`,
-`ports_failed` for a `portsFor` that threw, which ends that call with an error result, and
-`cancel_failed` for a deferred tool's `cancel` that threw, after which the call ends all the same.
+`ports_failed` for a `portsFor` that threw, which ends that call with an error result,
+`cancel_failed` for a deferred tool's `cancel` that threw, after which the call ends all the same,
+and `reply_failed` for a delivery of an ask's answer that failed ([Asks](#asks)).
 
 ## What it runs
 
@@ -65,14 +67,13 @@ decides it, one call at a time, after the round's calls that need no decision. I
 `maxTurns`, carries a run on with `continue`, sends a model request that failed for a passing
 reason again after a backoff, and stops on `abort`. A failed run leaves its waiting inputs for the
 next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"` does. It runs
-[deferred tools](#deferred-tools), and compacts a session when asked and when its context nears the
-model's window ([Compaction](#compaction)). Its stream sends [wire's events](/docs/wire/events),
+[deferred tools](#deferred-tools), answers [asks](#asks), and compacts a session when asked and when
+its context nears the model's window ([Compaction](#compaction)). Its stream sends [wire's events](/docs/wire/events),
 which fold into the same view live, replayed or resumed.
 
 It refuses what it does not run yet:
 
 - An agent with a delegate, for which `createDurableRuntime` throws a `TypeError`.
-- An ask, for which `submit` with `replyTo` rejects with `InvalidRequestError`.
 
 ## Deferred tools
 
@@ -89,6 +90,25 @@ text. A reply that lands while `start` still runs is kept, and the call ends wit
 waiting. An `abort` runs the tool's `cancel` before it ends the call, and runs it again when its
 step runs again. A call that went past the gate is never gated again, whatever the session's rule
 says by then.
+
+## Asks
+
+An [ask](/docs/core/deferred-tools#asks) is a `submit` with `replyTo`, which queues like any input.
+The commit that admits it also records its answer as pending in the session's document, so a crash
+after `submit` loses nothing. Its input carries the mark of an ask, and `withdraw` refuses it.
+
+Once the log shows that the run holding the ask's input ended, the next step calls `deliverReply`
+with the answer: the run's last reply, or why it has none, such as
+`The asked agent ended without an answer (aborted).` A delivery that resolves takes the answer off
+the pending list. One that rejects is reported as `reply_failed` with its attempt from 1, and goes
+again 1 second later, then after twice the wait each time, at most 5 minutes. A delivery a day or more
+after the first is the last, and its report says `gaveUp`. Meanwhile an idle session's step returns
+`sleep` until the next delivery is due, so the driver stays responsible for it.
+
+A delivery is a step like any other: the session's next step waits for it. A crash after a delivery,
+or two workers that take one at once, can send it twice, so `deliverReply` must take a reply that
+already landed, as `reply` does with `already_replied`. Deleting the session stops a delivery that is going on, through its
+signal, and sends nothing more. The runtime's `close` stops it too, and the next step delivers again.
 
 ## Compaction
 

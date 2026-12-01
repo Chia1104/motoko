@@ -14,6 +14,7 @@ import {
   ModelsUnavailableError,
   omitOfferedNulls,
   PortsUnavailableError,
+  refusedAsk,
   refusedTitle,
   ReplyNotPendingError,
   scopeKey,
@@ -33,6 +34,7 @@ import type {
   CompactOptions,
   ContinueInput,
   DeferredContext,
+  DeliverReply,
   DeferredDefinition,
   EventsOptions,
   ModelRef,
@@ -52,7 +54,7 @@ import type {
   WithdrawResult,
 } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor, titleOf } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, AgentWireEventOf, StreamItem } from "@chia1104/motoko-wire";
+import type { AgentWireEvent, AgentWireEventOf, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
 
 import {
   contextTokens,
@@ -64,13 +66,14 @@ import {
 } from "./compaction.ts";
 import { memoryDriver } from "./driver.ts";
 import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
-import { clip, endOf, eventsOf, messagesOf, nextStep, startsRun } from "./log.ts";
+import { answerOf, clip, endOf, eventsOf, messagesOf, nextStep, startsRun } from "./log.ts";
 import type { DeferEntry, EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry, Step } from "./log.ts";
 import { memoryLiveChannel, topicOf } from "./store.ts";
 import type {
   CompactionState,
   LiveChannel,
   LiveNotice,
+  PendingReply,
   QueuedInput,
   SessionDoc,
   SessionStore,
@@ -80,14 +83,27 @@ import type {
 /**
  * A failure that fails no call of the app's. `advance_failed` is a throw of `advance` that the in-process loop will
  * call again. `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
+ * `reply_failed` names an ask whose answer `deliverReply` failed to deliver: the delivery from 1, where it went without
+ * its token, and whether it was the last.
  */
-export interface DurableReport {
-  readonly scope: StorageScope;
-  readonly sessionId: string;
-  readonly kind: "advance_failed" | "live_failed" | "models_failed" | "ports_failed" | "cancel_failed";
-  readonly error: unknown;
-  readonly toolCallId?: string;
-}
+export type DurableReport =
+  | {
+      readonly scope: StorageScope;
+      readonly sessionId: string;
+      readonly kind: "advance_failed" | "live_failed" | "models_failed" | "ports_failed" | "cancel_failed";
+      readonly error: unknown;
+      readonly toolCallId?: string;
+    }
+  | {
+      readonly scope: StorageScope;
+      readonly sessionId: string;
+      readonly kind: "reply_failed";
+      readonly requestId: string;
+      readonly to: Omit<ReplyAddress, "token">;
+      readonly attempt: number;
+      readonly gaveUp: boolean;
+      readonly error: unknown;
+    };
 
 interface DurableRuntimeCommonOptions<Ports> {
   readonly agents: readonly AgentDefinition<Ports>[];
@@ -109,6 +125,12 @@ interface DurableRuntimeCommonOptions<Ports> {
    * the wait before the first resend, which doubles each time. Default: 3 times, from 2000 ms.
    */
   readonly retry?: { readonly maxRetries?: number; readonly baseDelayMs?: number };
+  /**
+   * Delivers an ask's answer to the address its asker gave. Resolve once the reply landed or was refused for good, as
+   * `reply_not_pending` and `session_not_found` are, and reject to have it tried again later. Without it, `submit`
+   * refuses `replyTo`.
+   */
+  readonly deliverReply?: DeliverReply;
   readonly onReport?: (report: DurableReport) => void;
 }
 
@@ -129,12 +151,15 @@ export type DurableRuntimeOptions<Ports> = DurableRuntimeCommonOptions<Ports> &
 /** The session API on a `SessionStore`, and the step a driver takes. */
 export interface DurableRuntime extends AgentRuntime {
   /**
-   * Takes the session's next step and commits it: it takes an input, asks the model once, ends one tool call, parks
-   * the run at a gated call, or ends the run. Calling it again, at once or after a throw, is safe: it reads what is
+   * Takes the session's next step and commits it: it takes an input, asks the model once, ends one tool call, delivers
+   * an ask's answer, parks the run at a gated call, or ends the run. Calling it again, at once or after a throw, is safe: it reads what is
    * committed and does what comes next, and a step another call committed first is not committed twice.
    */
   advance(ref: SessionRef): Promise<AdvanceResult>;
 }
+
+/** When a failed delivery of an ask's answer goes again: after 1 s, doubling to at most 5 minutes, for a day. */
+const DELIVERY = { firstMs: 1_000, maxMs: 5 * 60_000, giveUpMs: 24 * 60 * 60_000 };
 
 const CONTINUE: AdvanceResult = { kind: "continue" };
 const PARK: AdvanceResult = { kind: "park" };
@@ -328,16 +353,65 @@ class DurableEngine<Ports> implements DurableRuntime {
       });
       return CONTINUE;
     }
+    const reply = nextReply(doc, log);
+    if (reply !== undefined && "answer" in reply) return this.#deliver(ref, reply.pending, reply.answer);
     // A compaction lands between two steps, which are a run's boundaries here, so its summary keeps every open call.
     if (doc.compaction?.status === "running") return this.#compact(ref, doc, log, doc.compaction);
     switch (step.kind) {
       case "idle":
+        // A failed delivery goes again later, and the driver stays responsible for the session until then.
+        if (reply !== undefined) return { kind: "sleep", ms: reply.at - now() };
         return this.#idle(ref, doc);
       case "model":
         return this.#ask(ref, agent, doc, log, step);
       case "tools":
         return this.#tools(ref, agent, doc, step.run, step.calls);
     }
+  }
+
+  /**
+   * Delivers an ask's answer with the app's `deliverReply`. A delivery that fails is reported and goes again after a
+   * backoff, until a day after the first one, and a session deleted meanwhile sends nothing. The session's next step
+   * waits for it.
+   */
+  async #deliver(
+    ref: SessionRef,
+    pending: PendingReply,
+    answer: { readonly text: string; readonly isError: boolean },
+  ): Promise<AdvanceResult> {
+    const tried = now();
+    const controller = new AbortController();
+    const unwatch = this.#watch(ref, undefined, controller);
+    let failure: { readonly error: unknown } | undefined;
+    try {
+      const deliver = this.#options.deliverReply;
+      if (deliver === undefined) throw new Error("This runtime has no `deliverReply`");
+      await deliver({ to: pending.to, ...answer }, controller.signal);
+    } catch (error) {
+      // A deleted session sends nothing, and one whose runtime closed delivers when it steps again.
+      if (controller.signal.aborted) return CONTINUE;
+      failure = { error };
+    } finally {
+      unwatch();
+      this.#checkOpen(ref.scope);
+    }
+    const attempts = (pending.failed?.attempts ?? 0) + 1;
+    const since = pending.failed?.since ?? tried;
+    const gaveUp = failure !== undefined && now() - since >= DELIVERY.giveUpMs;
+    if (failure !== undefined) {
+      const { token: _token, ...to } = pending.to;
+      const { requestId } = pending;
+      this.#report({ ...ref, kind: "reply_failed", requestId, to, attempt: attempts, gaveUp, ...failure });
+    }
+    await this.#commitWith(ref, (fresh) => {
+      const replies = fresh.replies ?? [];
+      const index = replies.findIndex(({ requestId }) => requestId === pending.requestId);
+      if (index === -1) return undefined;
+      if (failure === undefined || gaveUp) return { doc: withReplies(fresh, replies.toSpliced(index, 1)) };
+      const at = now() + Math.min(DELIVERY.firstMs * 2 ** (attempts - 1), DELIVERY.maxMs);
+      return { doc: withReplies(fresh, replies.with(index, { ...replies[index]!, failed: { attempts, at, since } })) };
+    });
+    return CONTINUE;
   }
 
   /**
@@ -932,7 +1006,9 @@ class DurableEngine<Ports> implements DurableRuntime {
     return {
       id: ref.sessionId,
       submit: async (input: SubmitInput) => {
-        if (input.replyTo !== undefined) throw new InvalidRequestError("The durable runtime takes no asks yet");
+        const { replyTo } = input;
+        const refused = replyTo === undefined ? undefined : refusedAsk(input, this.#options.deliverReply !== undefined);
+        if (refused !== undefined) throw new InvalidRequestError(refused);
         return this.#mutate<SubmitResult>(ref, ({ stored: { doc } }) => {
           // A requestId such as `constructor` names a property every object inherits, so only an own one counts.
           const known = Object.hasOwn(doc.submissions, input.requestId) ? doc.submissions[input.requestId] : undefined;
@@ -940,22 +1016,36 @@ class DurableEngine<Ports> implements DurableRuntime {
           if (doc.run !== undefined && input.whenBusy === "reject") throw new SessionBusyError(ref.sessionId);
           const at = now();
           const submissionId = crypto.randomUUID();
-          const firstMessage = doc.firstMessage ?? titleOf(input.text);
-          const title = doc.title ?? firstMessage;
-          const result = { submissionId, ...(title !== undefined && { title }) };
           const queued: QueuedInput = {
             submissionId,
             text: input.text,
             whenBusy: input.whenBusy === "steer" ? "steer" : "queue",
             at,
             ...(input.metadata !== undefined && { metadata: input.metadata }),
+            ...(replyTo !== undefined && { ask: true }),
           };
-          const admitted = {
-            ...doc,
-            updatedAt: at,
-            ...(firstMessage !== undefined && { firstMessage }),
-            submissions: { ...doc.submissions, [input.requestId]: result },
-          };
+          let admitted: SessionDoc;
+          let result: SubmitResult;
+          if (replyTo !== undefined) {
+            // An ask leaves the session's title and update time, and records where its answer goes, in this commit.
+            result = { submissionId };
+            const reply: PendingReply = { requestId: input.requestId, submissionId, to: replyTo };
+            admitted = {
+              ...doc,
+              replies: [...(doc.replies ?? []), reply],
+              submissions: { ...doc.submissions, [input.requestId]: result },
+            };
+          } else {
+            const firstMessage = doc.firstMessage ?? titleOf(input.text);
+            const title = doc.title ?? firstMessage;
+            result = { submissionId, ...(title !== undefined && { title }) };
+            admitted = {
+              ...doc,
+              updatedAt: at,
+              ...(firstMessage !== undefined && { firstMessage }),
+              submissions: { ...doc.submissions, [input.requestId]: result },
+            };
+          }
           // An input waits while a run is going. Otherwise it starts a run, behind the inputs a failed run left.
           if (doc.run !== undefined) return { result, change: { doc: { ...admitted, queue: [...doc.queue, queued] } } };
           const { entries, queue } = takeInputs([...doc.queue, queued], "start");
@@ -992,6 +1082,11 @@ class DurableEngine<Ports> implements DurableRuntime {
       },
       withdraw: (submissionId: string) =>
         this.#mutate<WithdrawResult>(ref, async ({ stored: { doc }, log }) => {
+          const asked = (input: { readonly submissionId: string; readonly ask?: true }) =>
+            input.submissionId === submissionId && input.ask === true;
+          if (doc.queue.some(asked) || (await log()).some(({ entry }) => entry.type === "user" && asked(entry))) {
+            throw new InvalidRequestError(`Input ${submissionId} is an ask: its asker waits for its answer`);
+          }
           if (doc.queue.some((input) => input.submissionId === submissionId)) {
             return {
               result: { outcome: "withdrawn" },
@@ -1296,10 +1391,38 @@ function takeInputs(queue: readonly QueuedInput[], at: "start" | "round"): { ent
       submissionId: input.submissionId,
       ...(joined !== undefined && { joined }),
       ...(input.metadata !== undefined && { metadata: input.metadata }),
+      ...(input.ask === true && { ask: true }),
     };
   });
   return { entries, queue: queue.filter((_, index) => !taken.includes(index)) };
 }
+
+/**
+ * The first ask whose run ended and whose delivery is due, with its answer, or else when the next delivery is due.
+ * Undefined when no answer waits to be delivered.
+ */
+function nextReply(
+  doc: SessionDoc,
+  log: readonly LoggedEntry[],
+):
+  | { readonly pending: PendingReply; readonly answer: { readonly text: string; readonly isError: boolean } }
+  | { readonly at: number }
+  | undefined {
+  let next: number | undefined;
+  for (const pending of doc.replies ?? []) {
+    const answer = answerOf(log, pending.submissionId);
+    if (answer === undefined) continue;
+    const at = pending.failed?.at ?? 0;
+    if (at <= now()) return { pending, answer };
+    next = Math.min(next ?? at, at);
+  }
+  return next === undefined ? undefined : { at: next };
+}
+
+const withReplies = (doc: SessionDoc, replies: readonly PendingReply[]): SessionDoc => {
+  const { replies: _replies, ...rest } = doc;
+  return replies.length === 0 ? rest : { ...rest, replies };
+};
 
 /**
  * Ends the run going on after `before`. A run that answered, or that an abort stopped, hands its place to the inputs
