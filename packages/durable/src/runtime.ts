@@ -976,6 +976,8 @@ function takeInputs(queue: readonly QueuedInput[], at: "start" | "round"): { ent
  * `continue`, as pi-durable's `afterFailedRun: "keep"` does.
  */
 function ended(doc: SessionDoc, ending: Ending, before: readonly Entry[] = []): Change {
+  // An abort that landed after the step read the session marks the run, so the run ends as aborted whatever ended it.
+  if (doc.abort !== undefined && doc.abort === doc.run) ending = { reason: "aborted", code: "aborted" };
   const end: Entry = { type: "end", ...ending, at: now() };
   if (ending.reason !== "done" && ending.reason !== "aborted") return { doc, entries: [...before, end] };
   const { entries, queue } = takeInputs(doc.queue, "start");

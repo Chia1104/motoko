@@ -61,7 +61,8 @@ workflow never has to replay a conversation-long run.
 
 `abort` marks the run in the store. A step that runs the model or a tool for that run learns of it
 through the live channel and stops. The next step ends the run as `aborted`, and ends its open calls
-as `aborted` too. The engine never has to cancel a step that is running.
+as `aborted` too. A step that commits the run's end after the abort landed ends it as `aborted` as
+well, so no abort is lost to a step that read the session before it. The engine never has to cancel a step that is running.
 
 ## Testing a driver
 

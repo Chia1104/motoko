@@ -10,6 +10,56 @@ import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { SessionStore } from "../src/index.ts";
 
 describe("the durable runtime", () => {
+  it("ends a run as aborted when the abort lands while the model's answer commits", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    const faux = fauxProvider();
+    faux.setResponses([fauxAssistantMessage("Hello there.")]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const memory = memorySessionStore();
+    let release: (() => void) | undefined;
+    let reached!: () => void;
+    const atEnd = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const store: SessionStore = {
+      ...memory,
+      async commit(scope, id, change) {
+        // The answer's commit waits until the test aborts, so it lands on a session the abort changed.
+        if (release === undefined && change.entries.some(({ entry }) => entry.type === "end")) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+            reached();
+          });
+        }
+        return memory.commit(scope, id, change);
+      },
+    };
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      await session.submit({ text: "Hi", requestId: "m1" });
+      await atEnd;
+      await session.abort();
+      release!();
+      const events: AgentWireEvent[] = [];
+      for await (const { event } of session.events()) {
+        events.push(event);
+        if (event.type === "run:end") break;
+      }
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("ends an unsafe call cut off after it started as aborted, without running it again", async () => {
     const ran: string[] = [];
     const agent = defineAgent({
