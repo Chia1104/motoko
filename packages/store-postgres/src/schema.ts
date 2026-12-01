@@ -222,8 +222,9 @@ export const documentRevisions = runtimeSchema.table(
 /**
  * One row per session of `@chia1104/motoko-durable`'s runtime, which holds no lease and keeps no row in `scopes`.
  * `position` orders a scope's sessions by creation. `id` and `request_id` hold the JSON encoding of the session's ID
- * and of the `requestId` that created it. `version` changes with every commit, and `doc` is the session's document as
- * JSON.
+ * and of the `requestId` that created it. `request_hash` is the SHA-256 of `request_id` in hex, which the unique index
+ * holds, since a long `request_id` does not fit in an index entry. `version` changes with every commit, and `doc` is
+ * the session's document as JSON.
  */
 export const durableSessions = runtimeSchema.table(
   "durable_sessions",
@@ -233,12 +234,13 @@ export const durableSessions = runtimeSchema.table(
     scopeName: textC("scope_name").notNull(),
     id: textC("id").notNull(),
     requestId: textC("request_id"),
+    requestHash: textC("request_hash"),
     version: int8("version").notNull(),
     doc: text("doc").notNull(),
   },
   (t) => [
     unique("durable_sessions_id").on(t.scopeKind, t.scopeName, t.id),
-    unique("durable_sessions_request").on(t.scopeKind, t.scopeName, t.requestId),
+    unique("durable_sessions_request").on(t.scopeKind, t.scopeName, t.requestHash),
   ],
 );
 

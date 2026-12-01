@@ -11,10 +11,11 @@ CREATE TABLE "agent_runtime"."durable_sessions" (
 	"scope_name" text COLLATE "C" NOT NULL,
 	"id" text COLLATE "C" NOT NULL,
 	"request_id" text COLLATE "C",
+	"request_hash" text COLLATE "C",
 	"version" bigint NOT NULL,
 	"doc" text NOT NULL,
 	CONSTRAINT "durable_sessions_id" UNIQUE("scope_kind","scope_name","id"),
-	CONSTRAINT "durable_sessions_request" UNIQUE("scope_kind","scope_name","request_id")
+	CONSTRAINT "durable_sessions_request" UNIQUE("scope_kind","scope_name","request_hash")
 );
 --> statement-breakpoint
 ALTER TABLE "agent_runtime"."durable_entries" ADD CONSTRAINT "durable_entries_session_durable_sessions_position_fkey" FOREIGN KEY ("session") REFERENCES "agent_runtime"."durable_sessions"("position") ON DELETE CASCADE;

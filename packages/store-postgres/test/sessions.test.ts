@@ -84,6 +84,27 @@ for (const backend of backends) {
     }
   });
 
+  describe(`the session store's request IDs on ${backend.name}`, () => {
+    it("creates a session for a long requestId that does not compress, and returns it for that requestId", async () => {
+      const opened = await backend.open();
+      try {
+        const scope = { kind: "agent", name: "long" };
+        const doc = { createdAt: 1, updatedAt: 1, model: { provider: "p", modelId: "m" }, head: 0, active: false };
+        // 6,000 random bytes in base64: past Postgres's largest index entry, about 2.7 KB, even once compressed.
+        const bytes = crypto.getRandomValues(new Uint8Array(6_000));
+        const requestId = btoa(String.fromCharCode(...bytes));
+        const session = { id: "s-1", doc: { ...doc, queue: [], submissions: {} }, requestId };
+        expect((await opened.store.create(scope, session)).id).toBe("s-1");
+        expect((await opened.store.create(scope, { ...session, id: "s-2" })).id).toBe("s-1");
+        expect((await opened.store.create(scope, { ...session, id: "s-3", requestId: `${requestId}.` })).id).toBe(
+          "s-3",
+        );
+      } finally {
+        await opened.close();
+      }
+    });
+  });
+
   describe(`the session store's round trips on ${backend.name}`, () => {
     it("costs one statement for each read and write, and two for a create whose requestId was used", async () => {
       const opened = await backend.open();

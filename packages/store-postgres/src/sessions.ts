@@ -46,6 +46,12 @@ async function checkedWrite<Row extends Record<string, unknown>>(
 }
 
 /**
+ * A `requestId`'s key in the unique index: its SHA-256 in hex, which fits an index entry however long the `requestId`
+ * is. A read compares the `requestId` itself too.
+ */
+const hashOf = (request: string) => sql`encode(sha256(convert_to(${request}::text, 'UTF8')), 'hex')`;
+
+/**
  * The durable runtime's sessions in the runtime's tables of `db`. Every write is one statement that checks the
  * migrations journal, so a commit costs one round trip, and so does a create unless its `requestId` was already used.
  */
@@ -61,17 +67,18 @@ export function createSessionStore(db: Database): SessionStore {
         db,
         (current) => sql`, created AS (
           INSERT INTO ${t} (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.id)}, ${name(t.requestId)},
-              ${name(t.version)}, ${name(t.doc)})
-            SELECT ${scope.kind}::text, ${scope.name}::text, ${key(id)}::text, ${request}::text, 1, ${text}::text
+              ${name(t.requestHash)}, ${name(t.version)}, ${name(t.doc)})
+            SELECT ${scope.kind}::text, ${scope.name}::text, ${key(id)}::text, ${request}::text,
+                ${request === null ? null : hashOf(request)}, 1, ${text}::text
               WHERE ${current}
-            ON CONFLICT (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.requestId)}) DO NOTHING
+            ON CONFLICT (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.requestHash)}) DO NOTHING
             RETURNING ${name(t.version)}
         )
         SELECT journal.applied, created.version FROM journal LEFT JOIN created ON true`,
       );
       if (version !== null || request === null) return { id, version: 1, doc: JSON.parse(text) as SessionDoc };
       // Another create took the requestId. ON CONFLICT waited for it to commit, so this statement sees its row.
-      const [known] = await read(and(inScope(scope), eq(t.requestId, request)));
+      const [known] = await read(and(inScope(scope), eq(t.requestHash, hashOf(request)), eq(t.requestId, request)));
       if (known === undefined) throw new Error(`The session created with requestId ${request} is gone`);
       return storedOf(known);
     },

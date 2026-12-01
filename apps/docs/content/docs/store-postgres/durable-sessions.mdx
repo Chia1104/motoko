@@ -23,7 +23,9 @@ creates and upgrades every table of the package.
 
 - `agent_runtime.durable_sessions` holds a row per session: its scope's kind and name, its ID, the
   `requestId` that created it, its version, and its document as JSON. The ID and the `requestId`
-  are held as their JSON encoding, so a NUL or a lone surrogate is kept and compared as it is.
+  are held as their JSON encoding, so a NUL or a lone surrogate is kept and compared as it is. The
+  unique index holds the `requestId`'s SHA-256, so a `requestId` of any length fits, and a create
+  compares the `requestId` itself as well.
 - `agent_runtime.durable_entries` holds the sessions' logs, each entry as JSON at its seq. Deleting
   a session deletes its log.
 

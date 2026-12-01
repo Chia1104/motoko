@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "483bc4e3-e018-41cc-a5e3-b3e013119815",
+  "id": "b2264d31-e6ea-478c-a002-4b35927d7989",
   "prevIds": [
     "e8852baf-7cd8-48e9-8c81-2041cad6c648"
   ],
@@ -232,6 +232,22 @@
       "row": {
         "schema": "agent_runtime",
         "table": "durable_sessions",
+        "name": "request_hash",
+        "type": "text COLLATE \"C\"",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
         "name": "version",
         "type": "bigint",
         "typeSchema": null,
@@ -332,7 +348,7 @@
         "columns": [
           "scope_kind",
           "scope_name",
-          "request_id"
+          "request_hash"
         ],
         "nullsNotDistinct": false,
         "entityType": "uniques"
