@@ -1,6 +1,6 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
@@ -225,6 +225,40 @@ describe("the durable runtime", () => {
     });
   });
 
+  it("stops a summary request when the run it holds up is aborted, and ends both", async () => {
+    const summary = hangingUntilAborted();
+    await withNotes([noted, summary.reply], 50_000, async ({ session }) => {
+      await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await read(session, runEnds(1)).done;
+      const reading = read(session, (events) => runEnds(2)(events) && events.at(-1)?.type === "compaction:end");
+      await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      await summary.requested;
+      await session.abort();
+      await reading.done;
+      expect(reading.events.findLast((event) => event.type === "run:end")).toEqual({
+        type: "run:end",
+        reason: "aborted",
+        code: "aborted",
+      });
+      expect(compactionOf(reading.events)).toEqual([
+        { type: "compaction:start", reason: "threshold" },
+        { type: "compaction:end" },
+      ]);
+    });
+  });
+
+  it("closes the runtime without waiting for a summary request", async () => {
+    const summary = hangingUntilAborted();
+    await withNotes([noted, noted, summary.reply], 128_000, async ({ session }) => {
+      await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      await read(session, runEnds(2)).done;
+      await session.compact();
+      await summary.requested;
+      // withNotes closes the runtime once this returns, which must not wait for the provider.
+    });
+  });
+
   it("compacts once after a request overflows the model's window, then sends it again", async () => {
     await withNotes(
       [noted, overflowed, fauxAssistantMessage("SUMMARY: the first note."), noted],
@@ -276,7 +310,7 @@ type Session = ReturnType<ReturnType<DurableRuntime["get"]>["session"]>;
 
 /** Runs `body` on a new session of a note-taking agent, on a faux model with `contextWindow` that sends `replies`. */
 async function withNotes(
-  replies: readonly AssistantMessage[],
+  replies: readonly FauxResponseStep[],
   contextWindow: number,
   body: (notes: { session: Session; requests: string[] }) => Promise<void>,
 ): Promise<void> {
@@ -284,9 +318,9 @@ async function withNotes(
   const faux = fauxProvider({ models: [{ id: "notes", contextWindow }] });
   const requests: string[] = [];
   faux.setResponses(
-    replies.map((reply) => (context) => {
+    replies.map((reply): FauxResponseStep => (context, options, state, model) => {
       requests.push(JSON.stringify(context.messages));
-      return reply;
+      return typeof reply === "function" ? reply(context, options, state, model) : reply;
     }),
   );
   const models = createModels();
@@ -324,3 +358,20 @@ const runEnds = (count: number) => (events: readonly AgentWireEvent[]) =>
 
 const compactionOf = (events: readonly AgentWireEvent[]) =>
   events.filter((event) => event.type.startsWith("compaction:") || event.type === "session:compacted");
+
+/** A model reply that comes only once its request is aborted, and a promise of the request. */
+function hangingUntilAborted(): { reply: FauxResponseStep; requested: Promise<void> } {
+  let requested!: () => void;
+  return {
+    requested: new Promise((resolve) => {
+      requested = resolve;
+    }),
+    reply: (_context, options) =>
+      new Promise((resolve) => {
+        requested();
+        const stop = () => resolve(fauxAssistantMessage("", { stopReason: "aborted", errorMessage: "aborted" }));
+        if (options?.signal?.aborted === true) stop();
+        else options?.signal?.addEventListener("abort", stop, { once: true });
+      }),
+  };
+}

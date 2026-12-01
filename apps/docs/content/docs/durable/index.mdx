@@ -83,7 +83,10 @@ pi-durable's prompts, and the summary becomes a user message before the kept mes
 every entry: a `compaction` entry records the summary and the first entry the model still reads.
 
 The session's next step waits for the summary, so a run goes on once it lands or fails. A summary
-request that fails for a passing reason goes again after the same backoff as a model request.
+request that fails for a passing reason goes again after the same backoff as a model request. An
+abort of the run going on, the session's deletion and the runtime's `close` stop a summary request
+the way they stop a model request, so none of them waits for the provider. An abort also ends a
+compaction that holds its run up.
 
 It compacts on its own before a model request whose context passes the model's `contextWindow` less
 16,384 tokens (`reason: "threshold"`). It counts the context as pi-durable does: what the provider

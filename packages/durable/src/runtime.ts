@@ -298,7 +298,9 @@ class DurableEngine<Ports> implements DurableRuntime {
           return { doc: rest };
         }
         const stopped = open.map(({ call }) => this.#result(call.id, call.name, "aborted", STOPPED));
-        return ended(fresh, { reason: "aborted", code: "aborted" }, stopped);
+        // A compaction that holds the run up goes with it, as a child of the run's request.
+        const held = fresh.compaction?.status === "running" && fresh.compaction.holds?.run === fresh.run;
+        return ended(held ? withCompaction(fresh, undefined) : fresh, { reason: "aborted", code: "aborted" }, stopped);
       });
       return CONTINUE;
     }
@@ -480,16 +482,28 @@ class DurableEngine<Ports> implements DurableRuntime {
     const model = models.getModel(doc.model.provider, doc.model.modelId);
     if (model === undefined) return fail(`Model ${doc.model.provider}/${doc.model.modelId} is not available`);
     const level = doc.thinkingLevel ?? this.#options.thinkingLevel ?? "off";
-    const message = await models.completeSimple(
-      model,
-      { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages: [summaryPrompt(plan.messages, compaction.instructions)] },
-      {
-        maxTokens: Math.min(Math.floor(0.8 * RESERVE_TOKENS), model.maxTokens > 0 ? model.maxTokens : Infinity),
-        cacheRetention: "none",
-        ...(level !== "off" && { reasoning: level as ThinkingLevel }),
-      },
-    );
+    // An abort of the run going on, the session's deletion or the runtime's close stops the request, as it stops a
+    // model request, so none of them waits for the provider.
+    const controller = new AbortController();
+    const unwatch = this.#watch(ref, doc.run, controller);
+    let message: AssistantMessage;
+    try {
+      message = await models.completeSimple(
+        model,
+        { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages: [summaryPrompt(plan.messages, compaction.instructions)] },
+        {
+          signal: controller.signal,
+          maxTokens: Math.min(Math.floor(0.8 * RESERVE_TOKENS), model.maxTokens > 0 ? model.maxTokens : Infinity),
+          cacheRetention: "none",
+          ...(level !== "off" && { reasoning: level as ThinkingLevel }),
+        },
+      );
+    } finally {
+      unwatch();
+    }
     this.#checkOpen(ref.scope);
+    // The abort's step, or the deletion, decides what becomes of the compaction.
+    if (controller.signal.aborted) return CONTINUE;
     const outcome = summaryOf(message);
     if ("summary" in outcome) {
       const { summary } = outcome;
@@ -643,12 +657,12 @@ class DurableEngine<Ports> implements DurableRuntime {
     return typeof source === "function" ? source() : source;
   }
 
-  /** Aborts `controller` once the run is aborted, the session deleted, or the runtime closed. */
-  #watch(ref: SessionRef, run: number, controller: AbortController): () => void {
+  /** Aborts `controller` once the run, when there is one, is aborted, the session deleted, or the runtime closed. */
+  #watch(ref: SessionRef, run: number | undefined, controller: AbortController): () => void {
     const check = async () => {
       try {
         const stored = await this.#store.read(ref.scope, ref.sessionId);
-        if (stored === undefined || stored.doc.abort === run) controller.abort();
+        if (stored === undefined || (run !== undefined && stored.doc.abort === run)) controller.abort();
       } catch {
         // A read that failed decides nothing; the next notice reads again.
       }
