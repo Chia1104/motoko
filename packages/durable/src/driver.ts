@@ -50,7 +50,7 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
 export function memoryDriver(advance: Advance, failed?: (ref: SessionRef, error: unknown) => void): MemoryDriver {
   const closing = new AbortController();
   const loops = new Map<string, { again: boolean; done: Promise<void> }>();
-  const run = async (ref: SessionRef, state: { again: boolean }) => {
+  const run = async (ref: SessionRef, key: string, state: { again: boolean }) => {
     let failures = 0;
     while (!closing.signal.aborted) {
       let next: AdvanceResult;
@@ -68,7 +68,11 @@ export function memoryDriver(advance: Advance, failed?: (ref: SessionRef, error:
         await delay(next.ms, closing.signal);
         continue;
       }
-      if (!state.again) return;
+      // The loop leaves in the same synchronous step as its last look at `again`, so a start after it begins a new loop.
+      if (!state.again) {
+        loops.delete(key);
+        return;
+      }
       state.again = false;
     }
   };
@@ -83,7 +87,9 @@ export function memoryDriver(advance: Advance, failed?: (ref: SessionRef, error:
       }
       const state = { again: false, done: Promise.resolve() };
       loops.set(key, state);
-      state.done = run(ref, state).finally(() => loops.delete(key));
+      state.done = run(ref, key, state).finally(() => {
+        if (loops.get(key) === state) loops.delete(key);
+      });
     },
     async close() {
       closing.abort();
