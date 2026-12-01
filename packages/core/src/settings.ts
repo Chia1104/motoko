@@ -1,7 +1,7 @@
-import { MAX_TITLE_LENGTH, titleOf } from "@chia1104/motoko-wire";
+import { MAX_TITLE_LENGTH, replyAddressSchema, titleOf } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "./agent.ts";
-import type { ApprovalRule, ToolSelection } from "./session.ts";
+import type { ApprovalRule, SubmitInput, ToolSelection } from "./session.ts";
 
 // The checks every runtime applies to what a session runs with, so the runtimes refuse the same settings alike.
 
@@ -84,4 +84,17 @@ export function isGated(
   const { add, remove } = rule as Exclude<ApprovalRule, readonly string[]>;
   if (remove?.includes(tier)) return false;
   return add?.includes(tier) === true || agent.policy.requiresApproval(tier, name);
+}
+
+/**
+ * Why `submit` refuses an ask (`replyTo`), or `undefined` for one it takes. `canReply` says the runtime has a
+ * `deliverReply`. An ask always queues, since its answer is the answer of a run of its own, and takes no `metadata`.
+ */
+export function refusedAsk(input: SubmitInput, canReply: boolean): string | undefined {
+  if (input.metadata !== undefined) return "An ask takes no `metadata`";
+  if (!canReply) return "This runtime cannot reply to an ask: it has no `deliverReply`";
+  if (input.whenBusy === "reject") return 'An ask always queues: `replyTo` takes no `whenBusy: "reject"`';
+  if (input.whenBusy === "steer") return 'An ask always queues: `replyTo` takes no `whenBusy: "steer"`';
+  if (!replyAddressSchema.safeParse(input.replyTo).success) return "`replyTo` is not a reply address";
+  return undefined;
 }

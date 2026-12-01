@@ -45,7 +45,7 @@ export type {
   ToolSelection,
   WithdrawResult,
 } from "./session.ts";
-export { isGated, refusedTitle, selectedTools, storedRule } from "./settings.ts";
+export { isGated, refusedAsk, refusedTitle, selectedTools, storedRule } from "./settings.ts";
 export type { StoredApprovalRule } from "./settings.ts";
 export { defineDeferredTool, defineDelegate, defineTool } from "./tool.ts";
 export type {

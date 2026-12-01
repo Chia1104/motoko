@@ -29,6 +29,7 @@ import {
   SessionOwnedError,
   assertScope,
   isGated,
+  refusedAsk,
   refusedTitle,
   scopeKey,
   selectedTools,
@@ -63,7 +64,7 @@ import type {
   PortsResolver,
   PortsTarget,
 } from "@chia1104/motoko-core";
-import { replyAddressSchema, titleOf, UNKNOWN_TIER } from "@chia1104/motoko-wire";
+import { titleOf, UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { decide, ruleOf } from "./engine/approvals.ts";
@@ -359,9 +360,8 @@ const ignore = (_error: unknown): void => undefined;
 
 const toollessAgent = (kind: string): AgentDefinition => defineAgent({ kind, instructions: "", tools: [] });
 
-function refusedMetadata({ metadata, replyTo }: SubmitInput): string | undefined {
+function refusedMetadata({ metadata }: SubmitInput): string | undefined {
   if (metadata === undefined) return undefined;
-  if (replyTo !== undefined) return "An ask takes no `metadata`";
   return isJsonObject(metadata) ? undefined : "`metadata` is not a JSON object";
 }
 
@@ -943,7 +943,8 @@ class Instance implements PiAgentInstance {
 
   submit(sessionId: string, input: SubmitInput): Promise<SubmitResult> {
     const { replyTo } = input;
-    const refused = refusedMetadata(input) ?? (replyTo === undefined ? undefined : this.#refusedAsk(input));
+    const refused =
+      replyTo === undefined ? refusedMetadata(input) : refusedAsk(input, this.#options.deliverReply !== undefined);
     if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
     return this.#lifecycle.run(async (opened) => {
       const { harness } = opened;
@@ -1014,15 +1015,6 @@ class Instance implements PiAgentInstance {
         });
       });
     });
-  }
-
-  #refusedAsk(input: SubmitInput): string | undefined {
-    if (this.#options.deliverReply === undefined)
-      return "This runtime cannot reply to an ask: it has no `deliverReply`";
-    if (input.whenBusy === "reject") return 'An ask always queues: `replyTo` takes no `whenBusy: "reject"`';
-    if (input.whenBusy === "steer") return 'An ask always queues: `replyTo` takes no `whenBusy: "steer"`';
-    if (!replyAddressSchema.safeParse(input.replyTo).success) return "`replyTo` is not a reply address";
-    return undefined;
   }
 
   events(sessionId: string, options: EventsOptions | undefined): AsyncGenerator<StreamItem, void, undefined> {
