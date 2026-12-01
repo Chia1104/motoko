@@ -37,6 +37,9 @@ The call runs in this order:
 5. Woken, it returns the reply's `text` as its result, an error result if the reply says `isError`,
    or `No reply came in time.` once the deadline passed.
 
+The records above are motoko-pi's. [The durable runtime](/docs/durable#deferred-tools) keeps them,
+in the same order, in the session's log.
+
 `start` may run again: a crash before the park reruns the call, with the same `requestId` and the
 same reply address. So the work it starts must be idempotent by `requestId`, as `submit` is. The
 `requestId` is made of the scope, the session and the call, so it is unique across instances.

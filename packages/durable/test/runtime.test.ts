@@ -4,12 +4,13 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineTool } from "@chia1104/motoko-core";
+import { defineAgent, defineDeferredTool, defineTool } from "@chia1104/motoko-core";
+import type { DeferredContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
-import type { DurableRuntime, DurableRuntimeOptions, SessionStore } from "../src/index.ts";
+import type { DurableReport, DurableRuntime, DurableRuntimeOptions, SessionStore } from "../src/index.ts";
 
 describe("the durable runtime", () => {
   it("ends a run as aborted when the abort lands while the model's answer commits", async () => {
@@ -171,6 +172,51 @@ describe("the durable runtime", () => {
       await runtime.close();
     }
   });
+  it("starts a deferred call's work again with the same address after a crash before the call waits", async () => {
+    const memory = memorySessionStore();
+    let cut = false;
+    const store: SessionStore = {
+      ...memory,
+      async commit(scope, id, change) {
+        if (!cut && change.entries.some(({ entry }) => entry.type === "wait")) {
+          cut = true;
+          throw new Error("the process stopped");
+        }
+        return memory.commit(scope, id, change);
+      },
+    };
+    await withAsker({ store }, async ({ session, started, events }) => {
+      await session.submit({ text: "Ask Bob why", requestId: "m1" });
+      await events((read) => read.at(-1)?.type === "reply:wait");
+      expect(cut).toBe(true);
+      expect(started).toHaveLength(2);
+      expect(started[1]).toEqual(started[0]);
+      const { replyTo } = started[0]!;
+      expect(await session.reply({ toolCallId: replyTo.toolCallId, token: replyTo.token, text: "Because." })).toEqual({
+        outcome: "applied",
+      });
+      const read = await events((all) => all.at(-1)?.type === "run:end");
+      expect(read.find((event) => event.type === "tool:end")).toMatchObject({ status: "ok" });
+    });
+  });
+
+  it("reports a deferred call's cancel that throws, and ends the aborted run all the same", async () => {
+    const reports: DurableReport[] = [];
+    const cancel = async () => {
+      throw new Error("Bob cannot be told.");
+    };
+    await withAsker({ cancel, onReport: (report) => reports.push(report) }, async ({ session, events }) => {
+      await session.submit({ text: "Ask Bob why", requestId: "m1" });
+      await events((read) => read.at(-1)?.type === "reply:wait");
+      await session.abort();
+      const read = await events((all) => all.at(-1)?.type === "run:end");
+      expect(read.at(-1)).toMatchObject({ reason: "aborted" });
+      expect(reports).toEqual([
+        expect.objectContaining({ kind: "cancel_failed", toolCallId: "q-1", error: new Error("Bob cannot be told.") }),
+      ]);
+    });
+  });
+
   it("shows a compaction's start, then its summary, then its end", async () => {
     await withNotes([noted, noted, fauxAssistantMessage("SUMMARY: a note.")], {}, async ({ session }) => {
       const reading = read(session, (events) => events.at(-1)?.type === "compaction:end");
@@ -393,4 +439,64 @@ function hangingUntilAborted(): { reply: FauxResponseStep; requested: Promise<vo
         else options?.signal?.addEventListener("abort", stop, { once: true });
       }),
   };
+}
+
+/** What a deferred call's `start` got: its request ID and its reply address. */
+type Started = Pick<DeferredContext, "requestId" | "replyTo">;
+
+/**
+ * Runs `body` on a new session of an agent with one deferred tool, `ask`, whose `start` records what it got. The model
+ * calls it once as `q-1`, then answers.
+ */
+async function withAsker(
+  options: {
+    store?: SessionStore;
+    cancel?: () => Promise<void>;
+    onReport?: (report: DurableReport) => void;
+  },
+  body: (asker: {
+    session: Session;
+    started: Started[];
+    events: (until: (events: readonly AgentWireEvent[]) => boolean) => Promise<readonly AgentWireEvent[]>;
+  }) => Promise<void>,
+): Promise<void> {
+  const started: Started[] = [];
+  const ask = defineDeferredTool({
+    name: "ask",
+    description: "Ask someone; the answer comes later",
+    tier: "read",
+    parameters: z.object({ question: z.string() }),
+    async start(_args, { requestId, replyTo }) {
+      started.push({ requestId, replyTo });
+    },
+    ...(options.cancel !== undefined && { cancel: options.cancel }),
+  });
+  const agent = defineAgent({ kind: "asker", instructions: "You ask others.", tools: [ask] });
+  const faux = fauxProvider();
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("ask", { question: "Why?" }, { id: "q-1" }), { stopReason: "toolUse" }),
+    fauxAssistantMessage("Bob says: because."),
+  ]);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = createDurableRuntime({
+    agents: [agent],
+    store: options.store ?? memorySessionStore(),
+    models,
+    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+    ports: {},
+    ...(options.onReport !== undefined && { onReport: options.onReport }),
+  });
+  try {
+    const instance = runtime.get(agent, "a");
+    const session = instance.session((await instance.createSession()).id);
+    const events = async (until: (events: readonly AgentWireEvent[]) => boolean) => {
+      const reading = read(session, until);
+      await reading.done;
+      return reading.events;
+    };
+    await body({ session, started, events });
+  } finally {
+    await runtime.close();
+  }
 }
