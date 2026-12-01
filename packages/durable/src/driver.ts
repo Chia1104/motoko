@@ -23,7 +23,7 @@ export type Advance = (ref: SessionRef) => Promise<AdvanceResult>;
 
 /** The driver the runtime runs when the app gives it none: loops in the app's own process, which keep nothing across a restart. */
 export interface MemoryDriver {
-  /** Starts the session's loop, or sends a running one round once more when it would stop. */
+  /** Starts the session's loop, or wakes a sleeping one, or sends a running one round once more when it would stop. */
   start(ref: SessionRef): void;
   /** Stops every loop and resolves once they stopped. */
   close(): Promise<void>;
@@ -32,30 +32,35 @@ export interface MemoryDriver {
 /** setTimeout's longest delay. A longer sleep wakes early, and the step after it sleeps again for what is left. */
 const MAX_DELAY = 2 ** 31 - 1;
 
-function delay(ms: number, signal: AbortSignal): Promise<void> {
+/** Resolves after `ms`, once `signal` aborts, or once `wake` is called, which it sets while it waits. */
+function delay(ms: number, signal: AbortSignal, waker?: { wake?: () => void }): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
     const done = () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", done);
+      if (waker !== undefined) delete waker.wake;
       resolve();
     };
     const timer = setTimeout(done, Math.min(ms, MAX_DELAY));
     signal.addEventListener("abort", done, { once: true });
+    if (waker !== undefined) waker.wake = done;
   });
 }
 
 /**
  * A driver within this process: one loop per session, which calls `advance` until it returns `park` or `done`, waits as
- * `sleep` says, and calls it again after a throw, which it hands to `failed`, with a backoff from 10 ms to 5 s. A
+ * `sleep` says unless a start comes first, and calls it again after a throw, which it hands to `failed`, with a backoff from 10 ms to 5 s. A
  * process that stops loses its loops, so it keeps nothing across a restart.
  */
 export function memoryDriver(advance: Advance, failed?: (ref: SessionRef, error: unknown) => void): MemoryDriver {
   const closing = new AbortController();
-  const loops = new Map<string, { again: boolean; done: Promise<void> }>();
-  const run = async (ref: SessionRef, key: string, state: { again: boolean }) => {
+  const loops = new Map<string, { again: boolean; wake?: () => void; done: Promise<void> }>();
+  const run = async (ref: SessionRef, key: string, state: { again: boolean; wake?: () => void }) => {
     let failures = 0;
     while (!closing.signal.aborted) {
+      // A start from here on asks for a step after it, so it sets `again` anew.
+      state.again = false;
       let next: AdvanceResult;
       try {
         next = await advance(ref);
@@ -68,7 +73,8 @@ export function memoryDriver(advance: Advance, failed?: (ref: SessionRef, error:
       }
       if (next.kind === "continue") continue;
       if (next.kind === "sleep") {
-        await delay(next.ms, closing.signal);
+        // A start during the step or the sleep cuts the sleep short: it brings work that cannot wait, such as an abort.
+        if (!state.again) await delay(next.ms, closing.signal, state);
         continue;
       }
       // The loop leaves in the same synchronous step as its last look at `again`, so a start after it begins a new loop.
@@ -76,7 +82,6 @@ export function memoryDriver(advance: Advance, failed?: (ref: SessionRef, error:
         loops.delete(key);
         return;
       }
-      state.again = false;
     }
   };
   return {
@@ -86,6 +91,7 @@ export function memoryDriver(advance: Advance, failed?: (ref: SessionRef, error:
       const running = loops.get(key);
       if (running !== undefined) {
         running.again = true;
+        running.wake?.();
         return;
       }
       const state = { again: false, done: Promise.resolve() };

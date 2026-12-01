@@ -9,7 +9,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
-import type { DurableRuntime, SessionStore } from "../src/index.ts";
+import type { DurableRuntime, DurableRuntimeOptions, SessionStore } from "../src/index.ts";
 
 describe("the durable runtime", () => {
   it("ends a run as aborted when the abort lands while the model's answer commits", async () => {
@@ -172,7 +172,7 @@ describe("the durable runtime", () => {
     }
   });
   it("shows a compaction's start, then its summary, then its end", async () => {
-    await withNotes([noted, noted, fauxAssistantMessage("SUMMARY: a note.")], 128_000, async ({ session }) => {
+    await withNotes([noted, noted, fauxAssistantMessage("SUMMARY: a note.")], {}, async ({ session }) => {
       const reading = read(session, (events) => events.at(-1)?.type === "compaction:end");
       await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
       await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
@@ -187,29 +187,48 @@ describe("the durable runtime", () => {
     });
   });
 
-  it("compacts before a request whose context nears the model's window", async () => {
-    await withNotes([noted, fauxAssistantMessage("SUMMARY: the first note."), noted], 50_000, async (notes) => {
-      const reading = read(notes.session, runEnds(2));
-      await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
-      await read(notes.session, runEnds(1)).done;
-      await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+  it("runs a compaction asked for while a retry sleeps, without waiting the sleep out", async () => {
+    const unavailable = fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" });
+    const replies = [noted, unavailable, fauxAssistantMessage("SUMMARY: the first note.")];
+    await withNotes(replies, { retry: { baseDelayMs: 60 * 60_000 } }, async ({ session }) => {
+      await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await read(session, runEnds(1)).done;
+      await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      await read(session, (events) => events.at(-1)?.type === "retry:wait").done;
+      await session.compact();
+      const reading = read(session, (events) => events.at(-1)?.type === "session:compacted");
       await reading.done;
-      expect(compactionOf(reading.events)).toEqual([
-        { type: "compaction:start", reason: "threshold" },
-        expect.objectContaining({ type: "session:compacted", summary: "SUMMARY: the first note." }),
-        { type: "compaction:end" },
-      ]);
-      expect(reading.events.at(-1)).toEqual({ type: "run:end", reason: "done" });
-      expect(notes.requests).toHaveLength(3);
-      expect(notes.requests[2]).toContain("SUMMARY: the first note.");
-      expect(notes.requests[2]).toContain("SECOND-NOTE");
-      expect(notes.requests[2]).not.toContain("FIRST-NOTE");
+      expect(reading.events.at(-1)).toMatchObject({ summary: "SUMMARY: the first note." });
     });
+  });
+
+  it("compacts before a request whose context nears the model's window", async () => {
+    await withNotes(
+      [noted, fauxAssistantMessage("SUMMARY: the first note."), noted],
+      { contextWindow: 50_000 },
+      async (notes) => {
+        const reading = read(notes.session, runEnds(2));
+        await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+        await read(notes.session, runEnds(1)).done;
+        await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+        await reading.done;
+        expect(compactionOf(reading.events)).toEqual([
+          { type: "compaction:start", reason: "threshold" },
+          expect.objectContaining({ type: "session:compacted", summary: "SUMMARY: the first note." }),
+          { type: "compaction:end" },
+        ]);
+        expect(reading.events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+        expect(notes.requests).toHaveLength(3);
+        expect(notes.requests[2]).toContain("SUMMARY: the first note.");
+        expect(notes.requests[2]).toContain("SECOND-NOTE");
+        expect(notes.requests[2]).not.toContain("FIRST-NOTE");
+      },
+    );
   });
 
   it("ends the run when the compaction before its request fails", async () => {
     const refused = fauxAssistantMessage("", { stopReason: "error", errorMessage: "The summary was refused" });
-    await withNotes([noted, refused], 50_000, async (notes) => {
+    await withNotes([noted, refused], { contextWindow: 50_000 }, async (notes) => {
       await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
       await read(notes.session, runEnds(1)).done;
       await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
@@ -227,7 +246,7 @@ describe("the durable runtime", () => {
 
   it("stops a summary request when the run it holds up is aborted, and ends both", async () => {
     const summary = hangingUntilAborted();
-    await withNotes([noted, summary.reply], 50_000, async ({ session }) => {
+    await withNotes([noted, summary.reply], { contextWindow: 50_000 }, async ({ session }) => {
       await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
       await read(session, runEnds(1)).done;
       const reading = read(session, (events) => runEnds(2)(events) && events.at(-1)?.type === "compaction:end");
@@ -249,7 +268,7 @@ describe("the durable runtime", () => {
 
   it("closes the runtime without waiting for a summary request", async () => {
     const summary = hangingUntilAborted();
-    await withNotes([noted, noted, summary.reply], 128_000, async ({ session }) => {
+    await withNotes([noted, noted, summary.reply], {}, async ({ session }) => {
       await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
       await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
       await read(session, runEnds(2)).done;
@@ -260,28 +279,24 @@ describe("the durable runtime", () => {
   });
 
   it("compacts once after a request overflows the model's window, then sends it again", async () => {
-    await withNotes(
-      [noted, overflowed, fauxAssistantMessage("SUMMARY: the first note."), noted],
-      128_000,
-      async (notes) => {
-        const reading = read(notes.session, runEnds(2));
-        await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
-        await read(notes.session, runEnds(1)).done;
-        await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
-        await reading.done;
-        expect(compactionOf(reading.events)[0]).toEqual({ type: "compaction:start", reason: "overflow" });
-        expect(reading.events.at(-1)).toEqual({ type: "run:end", reason: "done" });
-        expect(notes.requests).toHaveLength(4);
-        expect(notes.requests[3]).toContain("SUMMARY: the first note.");
-        expect(notes.requests[3]).not.toContain("FIRST-NOTE");
-      },
-    );
+    await withNotes([noted, overflowed, fauxAssistantMessage("SUMMARY: the first note."), noted], {}, async (notes) => {
+      const reading = read(notes.session, runEnds(2));
+      await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await read(notes.session, runEnds(1)).done;
+      await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      await reading.done;
+      expect(compactionOf(reading.events)[0]).toEqual({ type: "compaction:start", reason: "overflow" });
+      expect(reading.events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+      expect(notes.requests).toHaveLength(4);
+      expect(notes.requests[3]).toContain("SUMMARY: the first note.");
+      expect(notes.requests[3]).not.toContain("FIRST-NOTE");
+    });
   });
 
   it("ends the run when its request overflows the window again after its compaction", async () => {
     await withNotes(
       [noted, overflowed, fauxAssistantMessage("SUMMARY: the first note."), overflowed],
-      128_000,
+      {},
       async (notes) => {
         await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
         await read(notes.session, runEnds(1)).done;
@@ -308,10 +323,13 @@ const overflowed = fauxAssistantMessage("", { stopReason: "error", errorMessage:
 
 type Session = ReturnType<ReturnType<DurableRuntime["get"]>["session"]>;
 
-/** Runs `body` on a new session of a note-taking agent, on a faux model with `contextWindow` that sends `replies`. */
+/**
+ * Runs `body` on a new session of a note-taking agent, on a faux model that sends `replies`. Its `contextWindow`
+ * defaults to 128,000 tokens.
+ */
 async function withNotes(
   replies: readonly FauxResponseStep[],
-  contextWindow: number,
+  { contextWindow = 128_000, retry }: { contextWindow?: number; retry?: DurableRuntimeOptions<object>["retry"] },
   body: (notes: { session: Session; requests: string[] }) => Promise<void>,
 ): Promise<void> {
   const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
@@ -331,6 +349,7 @@ async function withNotes(
     models,
     defaultModel: { provider: faux.provider.id, modelId: "notes" },
     ports: {},
+    ...(retry !== undefined && { retry }),
   });
   try {
     const instance = runtime.get(agent, "a");

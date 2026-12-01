@@ -38,8 +38,9 @@ The runtime calls the driver's `start(ref)` when a session gets work: an input t
 decision, an abort, or a `continue`. A start while the driver steps the session is harmless. The
 driver promises three things:
 
-1. After a `start`, something calls `advance(ref)` again, from after the start, until it returns
-   `park` or `done`.
+1. After a `start`, something calls `advance(ref)` again soon, from after the start, until it
+   returns `park` or `done`. A sleep that goes on does not hold this call back: an abort must not
+   wait out a retry's backoff.
 2. After `advance` throws, something calls it again.
 3. After `sleep`, something calls it again once `ms` has passed. A call before then is harmless: it
    returns `sleep` for the time left, so a driver whose timer has a longest delay waits in steps.
@@ -55,7 +56,8 @@ again with the same `requestId`, the same decisions, or `abort` again, and it st
 (`examples/queue-driver.ts`, which passes the driver conformance suite in the package's tests.)
 
 On Vercel Workflow the loop is a workflow function whose step calls `advance`, with the `sleep` of
-`workflow` for a sleep. Temporal, Inngest and Cloudflare Workflows take the same few lines. Each
+`workflow` for a sleep. A `start` that starts a new workflow run keeps promise 1 while an older run
+sleeps, since two runs that step one session converge. Temporal, Inngest and Cloudflare Workflows take the same few lines. Each
 engine run lasts until the next park, not the whole conversation, so a deploy that changes the
 workflow never has to replay a conversation-long run.
 
@@ -76,6 +78,7 @@ The suite runs one session on pi-ai's faux provider: a model request that fails 
 again after a sleep, a tool call, and a gated call that parks until it is approved. It runs the
 session clean, then with each commit throwing once before it lands, then with each commit throwing
 once after it lands, then with each start run twice at once. Each run must fold to the clean run's
-view. `memoryDriver` and the queue driver above pass it in the package's tests. A driver that drops
+view. A last case aborts a session whose retry sleeps for an hour, and the run must end within the
+suite's timeout. `memoryDriver` and the queue driver above pass it in the package's tests. A driver that drops
 a start arriving while its loop finishes breaks promise 1 and may still pass, because that window is
 a few microtasks wide.

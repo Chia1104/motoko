@@ -168,7 +168,8 @@ interface Change {
 
 /**
  * What a session call builds from the session it read: what it returns, and the change to commit, if any. `restart`
- * marks a retry of a call whose commit landed but whose driver start may not have run, which starts the driver again.
+ * starts the driver also for a session that is active already: for a retry of a call whose commit landed but whose
+ * driver start may not have run, and for a change that a sleeping step must see before its sleep ends.
  */
 interface Built<T> {
   readonly result: T;
@@ -699,11 +700,11 @@ class DurableEngine<Ports> implements DurableRuntime {
     }
   }
 
-  async #commit(ref: SessionRef, stored: StoredSession, change: Change): Promise<boolean> {
+  async #commit(ref: SessionRef, stored: StoredSession, change: Change, restart = false): Promise<boolean> {
     const { doc, entries } = applied(stored.doc, change);
     if (!(await this.#store.commit(ref.scope, ref.sessionId, { version: stored.version, doc, entries }))) return false;
     this.#publish(ref, { type: "changed" });
-    if (doc.active && !stored.doc.active) await this.#start(ref);
+    if (doc.active && (restart || !stored.doc.active)) await this.#start(ref);
     return true;
   }
 
@@ -722,7 +723,7 @@ class DurableEngine<Ports> implements DurableRuntime {
         if (restart === true && stored.doc.active) await this.#start(ref);
         return result;
       }
-      if (await this.#commit(ref, stored, change)) return result;
+      if (await this.#commit(ref, stored, change, restart)) return result;
     }
   }
 
@@ -925,7 +926,12 @@ class DurableEngine<Ports> implements DurableRuntime {
             return { result: undefined, ...(doc.queue.length > 0 && { change: { doc: { ...doc, queue: [] } } }) };
           }
           if (doc.abort === doc.run && doc.queue.length === 0) return { result: undefined, restart: true };
-          return { result: undefined, change: { doc: { ...doc, abort: doc.run, queue: [], active: true } } };
+          // A step may sleep toward a retry or a deadline, which the abort cuts short.
+          return {
+            result: undefined,
+            change: { doc: { ...doc, abort: doc.run, queue: [], active: true } },
+            restart: true,
+          };
         }),
       compact: (options: CompactOptions = {}) =>
         this.#mutate<void>(ref, ({ stored: { doc } }) => {
@@ -937,7 +943,12 @@ class DurableEngine<Ports> implements DurableRuntime {
             reason: "manual",
             ...(options.instructions !== undefined && { instructions: options.instructions }),
           };
-          return { result: undefined, change: { doc: { ...withCompaction(doc, compaction), active: true } } };
+          // A step may sleep toward a retry, and the compaction runs before the step after it.
+          return {
+            result: undefined,
+            change: { doc: { ...withCompaction(doc, compaction), active: true } },
+            restart: true,
+          };
         }),
       configure: (change: SessionChange) => {
         const tiers = new Set(agent.tools.map((tool) => tool.tier));
