@@ -6,7 +6,7 @@ import type { ConversationId, Harness, HookRegistration, JsonObject, TaskId } fr
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 
 import type { AgentDefinition, ApprovalDecision, ApprovalOutcome, ApprovalRule } from "@chia1104/motoko-core";
-import { ApprovalNotPendingError } from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, isGated } from "@chia1104/motoko-core";
 
 import { callsOf, startedCall } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
@@ -43,16 +43,6 @@ export const ApprovalsDoc = defineDoc<{ decisions: Record<string, StoredDecision
   initial: () => ({ decisions: {} }),
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 64,
 });
-
-export function isGated(agent: AgentDefinition, tool: GatedTool, rule?: ApprovalRule): boolean {
-  const { tier, name } = tool;
-  if (tier === undefined) return true;
-  if (rule === undefined) return agent.policy.requiresApproval(tier, name);
-  if (Array.isArray(rule)) return rule.includes(tier);
-  const { add, remove } = rule as Exclude<ApprovalRule, readonly string[]>;
-  if (remove?.includes(tier)) return false;
-  return add?.includes(tier) === true || agent.policy.requiresApproval(tier, name);
-}
 
 export function ruleOf(
   sessions: Readonly<{ sessions: Readonly<Record<string, { readonly requiresApproval?: ApprovalRule }>> }> | undefined,

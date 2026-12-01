@@ -1,0 +1,87 @@
+import { MAX_TITLE_LENGTH, titleOf } from "@chia1104/motoko-wire";
+
+import type { AgentDefinition } from "./agent.ts";
+import type { ApprovalRule, ToolSelection } from "./session.ts";
+
+// The checks every runtime applies to what a session runs with, so the runtimes refuse the same settings alike.
+
+/** An `ApprovalRule` as a runtime stores it: checked, and copied into plain JSON. */
+// A type alias, not an interface, so it fits JSON types that take an implicit index signature.
+// oxlint-disable-next-line typescript/consistent-type-definitions
+export type StoredApprovalRule = string[] | { add?: string[]; remove?: string[] };
+
+const isList = (value: unknown): value is readonly unknown[] => Array.isArray(value);
+
+function stringsOf(value: unknown, what: string): string[] {
+  if (!isList(value) || !value.every((item) => typeof item === "string")) {
+    throw new TypeError(`${what} must be a list of strings`);
+  }
+  return [...value];
+}
+
+/**
+ * Checks a session's approval rule against the tiers its agent's tools have, and copies it. Throws a `TypeError` for a
+ * rule that is not one, or that names a tier no tool has.
+ */
+export function storedRule(kind: string, tiers: ReadonlySet<string>, rule: ApprovalRule): StoredApprovalRule {
+  const known = (list: readonly string[], what: string) => {
+    for (const tier of list) {
+      if (!tiers.has(tier)) throw new TypeError(`${what} names tier \`${tier}\`, which no tool of \`${kind}\` has`);
+    }
+    return [...list];
+  };
+  if (isList(rule)) return known(stringsOf(rule, "`requiresApproval`"), "`requiresApproval`");
+  if (typeof rule !== "object" || rule === null) {
+    throw new TypeError("`requiresApproval` must be a list of tiers or `{ add?, remove? }`");
+  }
+  const { add, remove } = rule;
+  return {
+    ...(add !== undefined && { add: known(stringsOf(add, "`requiresApproval.add`"), "`requiresApproval.add`") }),
+    ...(remove !== undefined && {
+      remove: known(stringsOf(remove, "`requiresApproval.remove`"), "`requiresApproval.remove`"),
+    }),
+  };
+}
+
+/** The agent's tools a selection leaves, in the agent's order. Throws a `TypeError` for a name the agent lacks. */
+export function selectedTools(agent: AgentDefinition, selection: ToolSelection): string[] {
+  const names = isList(selection)
+    ? stringsOf(selection, "`tools`")
+    : typeof selection === "object" && selection !== null && "remove" in selection
+      ? stringsOf(selection.remove, "`tools.remove`")
+      : undefined;
+  if (names === undefined) throw new TypeError("`tools` must be a list of tool names or `{ remove }`");
+  for (const name of names) {
+    if (agent.tool(name) === undefined) throw new TypeError(`Agent \`${agent.kind}\` has no tool \`${name}\``);
+  }
+  const named = new Set(names);
+  return agent.tools.map((tool) => tool.name).filter((name) => named.has(name) === isList(selection));
+}
+
+/** Why `rename` refuses a title, or `undefined` for a title it takes. */
+export function refusedTitle(title: unknown): string | undefined {
+  if (typeof title !== "string" || !title.isWellFormed()) return "A title is a string of well-formed Unicode";
+  const named = titleOf(title);
+  if (named === undefined) return "A title is not blank";
+  return [...title.replace(/\s+/g, " ").trim()].length > MAX_TITLE_LENGTH
+    ? `A title is at most ${MAX_TITLE_LENGTH} characters`
+    : undefined;
+}
+
+/**
+ * Whether a call of `tool` waits for an operator's decision under a session's rule, or else the agent's policy. A tool
+ * of no known tier always waits.
+ */
+export function isGated(
+  agent: AgentDefinition,
+  tool: { readonly name: string; readonly tier?: string | undefined },
+  rule?: ApprovalRule,
+): boolean {
+  const { tier, name } = tool;
+  if (tier === undefined) return true;
+  if (rule === undefined) return agent.policy.requiresApproval(tier, name);
+  if (isList(rule)) return rule.includes(tier);
+  const { add, remove } = rule as Exclude<ApprovalRule, readonly string[]>;
+  if (remove?.includes(tier)) return false;
+  return add?.includes(tier) === true || agent.policy.requiresApproval(tier, name);
+}

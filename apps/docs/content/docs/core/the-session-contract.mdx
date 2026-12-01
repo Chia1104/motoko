@@ -53,3 +53,12 @@ runs offline. A new session that names no model runs on `defaultModel`, and the 
 ports. Each case works on an instance of its own name, so cases never share data, even on a shared
 database. A runtime's own lifecycle, such as how it closes or recovers, stays in its own tests:
 `@chia1104/motoko-pi` runs the suite on its in-memory hosts.
+
+## Checks every runtime shares
+
+A runtime refuses the same settings as every other one, with the checks core exports:
+`selectedTools(agent, selection)` resolves a `tools` selection to the agent's tool names in its
+order, `storedRule(kind, tiers, rule)` checks a `requiresApproval` rule against the tiers the agent's
+tools have, `refusedTitle(title)` says why `rename` refuses a title, and `isGated(agent, tool, rule)`
+says whether a call waits for a decision under the session's rule, else the agent's policy. Each
+throws a `TypeError`, or returns the reason, that the runtime passes on as it is.

@@ -1,15 +1,12 @@
 import { defineDoc } from "@earendil-works/pi-durable";
 import type { JsonObject } from "@earendil-works/pi-durable";
 
-import type { AgentDefinition, ApprovalRule, ToolSelection } from "@chia1104/motoko-core";
-import { MAX_TITLE_LENGTH, titleOf } from "@chia1104/motoko-wire";
+import type { StoredApprovalRule } from "@chia1104/motoko-core";
 
 import type { EpochMs } from "./calls.ts";
 
 // These are type aliases, not interfaces, because the document must be a pi `JsonObject`, and only an alias has the
 // implicit index signature that `JsonObject` takes.
-// oxlint-disable-next-line typescript/consistent-type-definitions
-type StoredRule = string[] | { add?: string[]; remove?: string[] };
 // oxlint-disable-next-line typescript/consistent-type-definitions
 export type SessionRecord = {
   createdAt: EpochMs;
@@ -17,7 +14,7 @@ export type SessionRecord = {
   title?: string;
   firstMessage?: string;
   metadata?: JsonObject;
-  requiresApproval?: StoredRule;
+  requiresApproval?: StoredApprovalRule;
   requestId?: string;
   agent?: string;
   parent?: { sessionId: string; toolCallId: string };
@@ -49,56 +46,4 @@ export function withChildren(sessions: Readonly<Record<string, SessionRecord>>, 
     for (const child of children.get(parent) ?? []) breadthFirst.push(child);
   }
   return breadthFirst;
-}
-
-const isList = (value: unknown): value is readonly unknown[] => Array.isArray(value);
-
-function stringsOf(value: unknown, what: string): string[] {
-  if (!isList(value) || !value.every((item) => typeof item === "string")) {
-    throw new TypeError(`${what} must be a list of strings`);
-  }
-  return [...value];
-}
-
-export function storedRule(kind: string, tiers: ReadonlySet<string>, rule: ApprovalRule): StoredRule {
-  const known = (list: readonly string[], what: string) => {
-    for (const tier of list) {
-      if (!tiers.has(tier)) throw new TypeError(`${what} names tier \`${tier}\`, which no tool of \`${kind}\` has`);
-    }
-    return [...list];
-  };
-  if (isList(rule)) return known(stringsOf(rule, "`requiresApproval`"), "`requiresApproval`");
-  if (typeof rule !== "object" || rule === null) {
-    throw new TypeError("`requiresApproval` must be a list of tiers or `{ add?, remove? }`");
-  }
-  const { add, remove } = rule;
-  return {
-    ...(add !== undefined && { add: known(stringsOf(add, "`requiresApproval.add`"), "`requiresApproval.add`") }),
-    ...(remove !== undefined && {
-      remove: known(stringsOf(remove, "`requiresApproval.remove`"), "`requiresApproval.remove`"),
-    }),
-  };
-}
-
-export function selectedTools(agent: AgentDefinition, selection: ToolSelection): string[] {
-  const names = isList(selection)
-    ? stringsOf(selection, "`tools`")
-    : typeof selection === "object" && selection !== null && "remove" in selection
-      ? stringsOf(selection.remove, "`tools.remove`")
-      : undefined;
-  if (names === undefined) throw new TypeError("`tools` must be a list of tool names or `{ remove }`");
-  for (const name of names) {
-    if (agent.tool(name) === undefined) throw new TypeError(`Agent \`${agent.kind}\` has no tool \`${name}\``);
-  }
-  const named = new Set(names);
-  return agent.tools.map((tool) => tool.name).filter((name) => named.has(name) === isList(selection));
-}
-
-export function refusedTitle(title: unknown): string | undefined {
-  if (typeof title !== "string" || !title.isWellFormed()) return "A title is a string of well-formed Unicode";
-  const named = titleOf(title);
-  if (named === undefined) return "A title is not blank";
-  return [...title.replace(/\s+/g, " ").trim()].length > MAX_TITLE_LENGTH
-    ? `A title is at most ${MAX_TITLE_LENGTH} characters`
-    : undefined;
 }
