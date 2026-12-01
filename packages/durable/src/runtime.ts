@@ -1,4 +1,4 @@
-import { isRetryableAssistantError, retryDelayMs } from "@earendil-works/pi-ai";
+import { isContextOverflow, isRetryableAssistantError, retryDelayMs } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ModelThinkingLevel, ThinkingLevel, Tool } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 import * as z from "zod";
@@ -49,7 +49,14 @@ import type {
 import { decodeCursor, encodeCursor, titleOf } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, AgentWireEventOf, StreamItem } from "@chia1104/motoko-wire";
 
-import { planCompaction, RESERVE_TOKENS, SUMMARY_SYSTEM_PROMPT, summaryOf, summaryPrompt } from "./compaction.ts";
+import {
+  contextTokens,
+  planCompaction,
+  RESERVE_TOKENS,
+  SUMMARY_SYSTEM_PROMPT,
+  summaryOf,
+  summaryPrompt,
+} from "./compaction.ts";
 import { memoryDriver } from "./driver.ts";
 import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
 import { clip, endOf, eventsOf, messagesOf, nextStep, startsRun } from "./log.ts";
@@ -360,6 +367,15 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (model === undefined) {
       return end({ reason: "error", code: "no_model", error: `No model ${doc.model.provider}/${doc.model.modelId}` });
     }
+    // A request whose context nears the model's window waits for a compaction first. A compaction always summarizes
+    // entries the last one kept, so a log that has not grown since finds nothing to cut and the request goes.
+    if (
+      model.contextWindow > 0 &&
+      contextTokens(log) > model.contextWindow - RESERVE_TOKENS &&
+      planCompaction(log) !== undefined
+    ) {
+      return this.#startCompaction(ref, doc.head, { reason: "threshold", holds: { run: step.run } });
+    }
     const level = doc.thinkingLevel ?? this.#options.thinkingLevel ?? "off";
     const tools: Tool[] = this.#toolsOf(agent, doc).map((tool) => ({
       name: tool.name,
@@ -389,9 +405,24 @@ class DurableEngine<Ports> implements DurableRuntime {
       unwatch();
     }
     this.#checkOpen(ref.scope);
+    // Only a compaction makes a request the window overflowed fit, so it is never sent again as it was.
+    const overflow = message.stopReason === "error" && isContextOverflow(message);
+    if (overflow && planCompaction(log) !== undefined) {
+      return this.#startCompaction(
+        ref,
+        doc.head,
+        { reason: "overflow", holds: { run: step.run, overflow: clip(message.errorMessage ?? "Context overflow") } },
+        [{ type: "assistant", message }],
+      );
+    }
     const attempt = (doc.retry?.attempt ?? 0) + 1;
     const retry = this.#options.retry;
-    if (message.stopReason === "error" && attempt <= (retry?.maxRetries ?? 3) && isRetryableAssistantError(message)) {
+    if (
+      message.stopReason === "error" &&
+      !overflow &&
+      attempt <= (retry?.maxRetries ?? 3) &&
+      isRetryableAssistantError(message)
+    ) {
       const ms = retryDelayMs({ baseDelayMs: retry?.baseDelayMs ?? 2000 }, attempt);
       const error = clip(message.errorMessage ?? "The model request failed");
       await this.#commitAt(ref, doc.head, (fresh) => ({
@@ -419,17 +450,23 @@ class DurableEngine<Ports> implements DurableRuntime {
     log: readonly LoggedEntry[],
     compaction: RunningCompaction,
   ): Promise<AdvanceResult> {
-    const settle = async (state: CompactionState | undefined, entries: Entry[] = []) => {
-      await this.#commitWith(ref, (fresh) =>
-        fresh.compaction?.status === "running" && fresh.compaction.id === compaction.id
-          ? { doc: withCompaction(fresh, state), entries }
-          : undefined,
-      );
+    const { holds } = compaction;
+    const settle = async (state: CompactionState | undefined, entries: Entry[] = [], held?: string) => {
+      await this.#commitWith(ref, (fresh) => {
+        if (fresh.compaction?.status !== "running" || fresh.compaction.id !== compaction.id) return undefined;
+        const doc = withCompaction(fresh, state);
+        // The run it held up ends, unless it ended meanwhile.
+        return held !== undefined && fresh.run === holds?.run
+          ? ended(doc, { reason: "error", code: "model_error", error: clip(held) })
+          : { doc, entries };
+      });
       return CONTINUE;
     };
-    const fail = (error: string) => settle({ status: "failed", error: clip(error) });
+    const fail = (error: string) =>
+      settle({ status: "failed", error: clip(error) }, [], holds && (holds.overflow ?? `Compaction failed: ${error}`));
     const plan = planCompaction(log);
-    if (plan === undefined) return settle(undefined);
+    // Nothing to cut: a threshold's request may still fit, an overflowed one does not.
+    if (plan === undefined) return settle(undefined, [], holds?.overflow);
     if (compaction.retry !== undefined && compaction.retry.at > now()) {
       return { kind: "sleep", ms: compaction.retry.at - now() };
     }
@@ -466,6 +503,20 @@ class DurableEngine<Ports> implements DurableRuntime {
     const ms = retryDelayMs({ baseDelayMs: retry?.baseDelayMs ?? 2000 }, attempt);
     await settle({ ...compaction, retry: { attempt, at: now() + ms } });
     return { kind: "sleep", ms };
+  }
+
+  /** Starts a compaction of the runtime's own, with `entries`, as long as the session is still at `head`. */
+  async #startCompaction(
+    ref: SessionRef,
+    head: number,
+    { reason, holds }: { reason: "threshold" | "overflow"; holds: NonNullable<RunningCompaction["holds"]> },
+    entries: Entry[] = [],
+  ): Promise<AdvanceResult> {
+    await this.#commitAt(ref, head, (fresh) => ({
+      doc: withCompaction(fresh, { status: "running", id: crypto.randomUUID(), reason, holds }),
+      entries,
+    }));
+    return CONTINUE;
   }
 
   async #tools(

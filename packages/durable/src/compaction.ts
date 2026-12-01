@@ -1,9 +1,9 @@
 import { isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message, UserMessage } from "@earendil-works/pi-ai";
-import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 
 import type { Entry, LoggedEntry } from "./log.ts";
-import { contextOf, messagesOfEntry, summaryMessage } from "./log.ts";
+import { contextOf, messagesOf, messagesOfEntry, summaryMessage } from "./log.ts";
 
 // Compaction as pi-durable's harness does it, so a session reads the same on either runtime: the same prompts and the
 // same cut. `log.ts` places the summary as the same user message.
@@ -63,6 +63,26 @@ function startsContext(entries: readonly LoggedEntry[], index: number): boolean 
   const next = entries.findIndex((logged, at) => at > index && logged.entry.type === "assistant");
   const until = next === -1 ? entries.length : next;
   return !entries.slice(index + 1, until).some(({ entry: later }) => later.type === "result");
+}
+
+/**
+ * The tokens of what the model reads of `log`, as pi-durable counts them: what the provider reported for the newest
+ * reply since the newest compaction, plus an estimate of every message after it.
+ */
+export function contextTokens(log: readonly LoggedEntry[]): number {
+  const since = log.findLastIndex(({ entry }) => entry.type === "compaction");
+  const messages = messagesOf(log);
+  const measured = log
+    .slice(since + 1)
+    .flatMap(({ entry }) => messagesOfEntry(entry))
+    .findLast((message) => message.role === "assistant" && calculateContextTokens(message.usage) > 0);
+  const from = measured === undefined ? 0 : messages.lastIndexOf(measured) + 1;
+  return messages
+    .slice(from)
+    .reduce(
+      (total, message) => total + estimateMessageTokens(message),
+      measured?.role === "assistant" ? calculateContextTokens(measured.usage) : 0,
+    );
 }
 
 const tokensOf = (entry: Entry) =>

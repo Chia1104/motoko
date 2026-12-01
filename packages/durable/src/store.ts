@@ -9,7 +9,8 @@ import type { LoggedEntry } from "./log.ts";
 /**
  * A compaction that waits for its summary, which the driver's next step asks for, or why the newest one failed. `id`
  * tells one compaction from the next, and `retry` is when a summary request that failed for a passing reason goes
- * again.
+ * again. `holds` is the run whose model request waits for it, which ends with `model_error` when no summary lands:
+ * with `overflow`, the provider's error that started it, or else with the compaction's.
  */
 export type CompactionState =
   | {
@@ -18,6 +19,7 @@ export type CompactionState =
       readonly reason: CompactionReason;
       readonly instructions?: string;
       readonly retry?: { readonly attempt: number; readonly at: number };
+      readonly holds?: { readonly run: number; readonly overflow?: string };
     }
   | { readonly status: "failed"; readonly error: string };
 

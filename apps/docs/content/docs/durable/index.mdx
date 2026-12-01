@@ -64,7 +64,7 @@ decides it, one call at a time, after the round's calls that need no decision. I
 `maxTurns`, carries a run on with `continue`, sends a model request that failed for a passing
 reason again after a backoff, and stops on `abort`. A failed run leaves its waiting inputs for the
 next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"` does. It compacts a session
-when asked ([Compaction](#compaction)). Its stream sends [wire's events](/docs/wire/events), which
+when asked and when its context nears the model's window ([Compaction](#compaction)). Its stream sends [wire's events](/docs/wire/events), which
 fold into the same view live, replayed or resumed.
 
 It refuses what it does not run yet:
@@ -84,3 +84,17 @@ every entry: a `compaction` entry records the summary and the first entry the mo
 
 The session's next step waits for the summary, so a run goes on once it lands or fails. A summary
 request that fails for a passing reason goes again after the same backoff as a model request.
+
+It compacts on its own before a model request whose context passes the model's `contextWindow` less
+16,384 tokens (`reason: "threshold"`). It counts the context as pi-durable does: what the provider
+reported for the newest reply since the last compaction, plus an estimate of every message after it.
+It also compacts after a request the provider refused as too long for the window (`overflow`), and
+then sends the request again; a refused request is never sent again as it was. Such a compaction
+holds its run up: when no summary lands, the run ends with `model_error`, and its error is
+`Compaction failed: ` and the compaction's error for a threshold, or the provider's error for an
+overflow. A threshold with nothing to cut lets the request go as it is. A compaction always
+summarizes entries the one before it kept, so it never repeats on a log that has not grown.
+
+pi-durable also starts a compaction in the background 32,768 tokens before the threshold, while the
+run goes on. This runtime does not: its steps run one at a time, so such a compaction would hold the
+session up all the same.

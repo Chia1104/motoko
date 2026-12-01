@@ -1,3 +1,4 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
@@ -8,7 +9,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
-import type { SessionStore } from "../src/index.ts";
+import type { DurableRuntime, SessionStore } from "../src/index.ts";
 
 describe("the durable runtime", () => {
   it("ends a run as aborted when the abort lands while the model's answer commits", async () => {
@@ -171,48 +172,155 @@ describe("the durable runtime", () => {
     }
   });
   it("shows a compaction's start, then its summary, then its end", async () => {
-    const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
-    const faux = fauxProvider();
-    faux.setResponses([
-      fauxAssistantMessage("Noted the first."),
-      fauxAssistantMessage("Noted the second."),
-      fauxAssistantMessage("SUMMARY: a note."),
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store: memorySessionStore(),
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-    });
-    try {
-      const instance = runtime.get(agent, "a");
-      const { id } = await instance.createSession();
-      const session = instance.session(id);
-      const long = (marker: string) => `${marker} ${"apples and pears ".repeat(4_700)}`;
-      const events: AgentWireEvent[] = [];
-      const reading = (async () => {
-        for await (const { event } of session.events()) {
-          events.push(event);
-          if (event.type === "compaction:end") break;
-        }
-      })();
-      await session.submit({ text: long("FIRST"), requestId: "m1" });
-      await session.submit({ text: long("SECOND"), requestId: "m2" });
-      while (events.filter((event) => event.type === "run:end").length < 2) await new Promise((r) => setTimeout(r, 5));
+    await withNotes([noted, noted, fauxAssistantMessage("SUMMARY: a note.")], 128_000, async ({ session }) => {
+      const reading = read(session, (events) => events.at(-1)?.type === "compaction:end");
+      await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      await read(session, runEnds(2)).done;
       await session.compact();
-      await reading;
-      expect(
-        events.filter((event) => event.type.startsWith("compaction:") || event.type === "session:compacted"),
-      ).toEqual([
+      await reading.done;
+      expect(compactionOf(reading.events)).toEqual([
         { type: "compaction:start", reason: "manual" },
         expect.objectContaining({ type: "session:compacted", summary: "SUMMARY: a note." }),
         { type: "compaction:end" },
       ]);
-    } finally {
-      await runtime.close();
-    }
+    });
+  });
+
+  it("compacts before a request whose context nears the model's window", async () => {
+    await withNotes([noted, fauxAssistantMessage("SUMMARY: the first note."), noted], 50_000, async (notes) => {
+      const reading = read(notes.session, runEnds(2));
+      await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await read(notes.session, runEnds(1)).done;
+      await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      await reading.done;
+      expect(compactionOf(reading.events)).toEqual([
+        { type: "compaction:start", reason: "threshold" },
+        expect.objectContaining({ type: "session:compacted", summary: "SUMMARY: the first note." }),
+        { type: "compaction:end" },
+      ]);
+      expect(reading.events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+      expect(notes.requests).toHaveLength(3);
+      expect(notes.requests[2]).toContain("SUMMARY: the first note.");
+      expect(notes.requests[2]).toContain("SECOND-NOTE");
+      expect(notes.requests[2]).not.toContain("FIRST-NOTE");
+    });
+  });
+
+  it("ends the run when the compaction before its request fails", async () => {
+    const refused = fauxAssistantMessage("", { stopReason: "error", errorMessage: "The summary was refused" });
+    await withNotes([noted, refused], 50_000, async (notes) => {
+      await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await read(notes.session, runEnds(1)).done;
+      await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      const { events, done } = read(notes.session, runEnds(2));
+      await done;
+      expect(events.at(-1)).toEqual({
+        type: "run:end",
+        reason: "error",
+        code: "model_error",
+        error: "Compaction failed: Summarization failed: The summary was refused",
+      });
+      expect(notes.requests).toHaveLength(2);
+    });
+  });
+
+  it("compacts once after a request overflows the model's window, then sends it again", async () => {
+    await withNotes(
+      [noted, overflowed, fauxAssistantMessage("SUMMARY: the first note."), noted],
+      128_000,
+      async (notes) => {
+        const reading = read(notes.session, runEnds(2));
+        await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+        await read(notes.session, runEnds(1)).done;
+        await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+        await reading.done;
+        expect(compactionOf(reading.events)[0]).toEqual({ type: "compaction:start", reason: "overflow" });
+        expect(reading.events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+        expect(notes.requests).toHaveLength(4);
+        expect(notes.requests[3]).toContain("SUMMARY: the first note.");
+        expect(notes.requests[3]).not.toContain("FIRST-NOTE");
+      },
+    );
+  });
+
+  it("ends the run when its request overflows the window again after its compaction", async () => {
+    await withNotes(
+      [noted, overflowed, fauxAssistantMessage("SUMMARY: the first note."), overflowed],
+      128_000,
+      async (notes) => {
+        await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+        await read(notes.session, runEnds(1)).done;
+        await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+        const { events, done } = read(notes.session, runEnds(2));
+        await done;
+        expect(events.at(-1)).toEqual({
+          type: "run:end",
+          reason: "error",
+          code: "model_error",
+          error: OVERFLOW,
+        });
+        expect(notes.requests).toHaveLength(4);
+      },
+    );
   });
 });
+
+/** 22,832 estimated tokens: enough that a compaction keeps the newest such message and summarizes the one before. */
+const long = (marker: string) => `${marker} ${"apples and pears ".repeat(4_700)}`;
+const noted = fauxAssistantMessage("Noted.");
+const OVERFLOW = "prompt is too long: 213462 tokens > 200000 maximum";
+const overflowed = fauxAssistantMessage("", { stopReason: "error", errorMessage: OVERFLOW });
+
+type Session = ReturnType<ReturnType<DurableRuntime["get"]>["session"]>;
+
+/** Runs `body` on a new session of a note-taking agent, on a faux model with `contextWindow` that sends `replies`. */
+async function withNotes(
+  replies: readonly AssistantMessage[],
+  contextWindow: number,
+  body: (notes: { session: Session; requests: string[] }) => Promise<void>,
+): Promise<void> {
+  const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
+  const faux = fauxProvider({ models: [{ id: "notes", contextWindow }] });
+  const requests: string[] = [];
+  faux.setResponses(
+    replies.map((reply) => (context) => {
+      requests.push(JSON.stringify(context.messages));
+      return reply;
+    }),
+  );
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = createDurableRuntime({
+    agents: [agent],
+    store: memorySessionStore(),
+    models,
+    defaultModel: { provider: faux.provider.id, modelId: "notes" },
+    ports: {},
+  });
+  try {
+    const instance = runtime.get(agent, "a");
+    const { id } = await instance.createSession();
+    await body({ session: instance.session(id), requests });
+  } finally {
+    await runtime.close();
+  }
+}
+
+/** Reads the session's events from its start until `until` holds of those read. */
+function read(session: Session, until: (events: readonly AgentWireEvent[]) => boolean) {
+  const events: AgentWireEvent[] = [];
+  const done = (async () => {
+    for await (const { event } of session.events()) {
+      events.push(event);
+      if (until(events)) return;
+    }
+  })();
+  return { events, done };
+}
+
+const runEnds = (count: number) => (events: readonly AgentWireEvent[]) =>
+  events.filter((event) => event.type === "run:end").length >= count;
+
+const compactionOf = (events: readonly AgentWireEvent[]) =>
+  events.filter((event) => event.type.startsWith("compaction:") || event.type === "session:compacted");
