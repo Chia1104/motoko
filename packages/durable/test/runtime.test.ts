@@ -170,4 +170,49 @@ describe("the durable runtime", () => {
       await runtime.close();
     }
   });
+  it("shows a compaction's start, then its summary, then its end", async () => {
+    const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage("Noted the first."),
+      fauxAssistantMessage("Noted the second."),
+      fauxAssistantMessage("SUMMARY: a note."),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      const session = instance.session(id);
+      const long = (marker: string) => `${marker} ${"apples and pears ".repeat(4_700)}`;
+      const events: AgentWireEvent[] = [];
+      const reading = (async () => {
+        for await (const { event } of session.events()) {
+          events.push(event);
+          if (event.type === "compaction:end") break;
+        }
+      })();
+      await session.submit({ text: long("FIRST"), requestId: "m1" });
+      await session.submit({ text: long("SECOND"), requestId: "m2" });
+      while (events.filter((event) => event.type === "run:end").length < 2) await new Promise((r) => setTimeout(r, 5));
+      await session.compact();
+      await reading;
+      expect(
+        events.filter((event) => event.type.startsWith("compaction:") || event.type === "session:compacted"),
+      ).toEqual([
+        { type: "compaction:start", reason: "manual" },
+        expect.objectContaining({ type: "session:compacted", summary: "SUMMARY: a note." }),
+        { type: "compaction:end" },
+      ]);
+    } finally {
+      await runtime.close();
+    }
+  });
 });

@@ -63,12 +63,24 @@ A session takes inputs with `submit`, whose `whenBusy` queues, steers or rejects
 decides it, one call at a time, after the round's calls that need no decision. It stops a run at
 `maxTurns`, carries a run on with `continue`, sends a model request that failed for a passing
 reason again after a backoff, and stops on `abort`. A failed run leaves its waiting inputs for the
-next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"` does. Its stream sends
-[wire's events](/docs/wire/events), which fold into the same view live, replayed or resumed.
+next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"` does. It compacts a session
+when asked ([Compaction](#compaction)). Its stream sends [wire's events](/docs/wire/events), which
+fold into the same view live, replayed or resumed.
 
 It refuses what it does not run yet:
 
 - An agent with a delegate or a deferred tool, for which `createDurableRuntime` throws a `TypeError`.
 - An ask, for which `submit` with `replyTo` rejects with `InvalidRequestError` and `reply` rejects
   with `ReplyNotPendingError`.
-- A compaction, for which `compact` rejects with `InvalidRequestError`. Nothing compacts on its own.
+
+## Compaction
+
+A compaction works as pi-durable's harness does, so a session reads the same on either runtime. It
+keeps the newest 20,000 estimated tokens of the context and summarizes what comes before them,
+cutting where no tool call parts from its result. A context too small to cut ends the compaction
+without a summary. The summary request goes to the session's model at its thinking level, with
+pi-durable's prompts, and the summary becomes a user message before the kept messages. The log keeps
+every entry: a `compaction` entry records the summary and the first entry the model still reads.
+
+The session's next step waits for the summary, so a run goes on once it lands or fails. A summary
+request that fails for a passing reason goes again after the same backoff as a model request.

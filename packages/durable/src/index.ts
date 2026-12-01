@@ -10,6 +10,7 @@ export type {
 } from "./runtime.ts";
 export { memoryLiveChannel, memorySessionStore, topicOf } from "./store.ts";
 export type {
+  CompactionState,
   LiveChannel,
   LiveNotice,
   QueuedInput,
@@ -22,6 +23,7 @@ export type {
   AskEntry,
   AssistantEntry,
   ClaimEntry,
+  CompactionEntry,
   ContinueEntry,
   DecisionEntry,
   EndEntry,
