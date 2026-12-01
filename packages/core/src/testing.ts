@@ -264,6 +264,21 @@ const cases: Record<string, RuntimeCase> = {
     assertEqual(runEndsOf(items).length, 3, "the runs");
   },
 
+  async "ends a call of a tool the session removed with an error, without running it"({ instance, script, ran }) {
+    script([callTool("remove", { key: "a" }, "call-1"), fauxAssistantMessage("I may not delete it.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Delete a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    // Removed while its call waits: the call is of a tool the session no longer has, approved or not.
+    await session.configure({ tools: { remove: ["remove"] } });
+    await session.approve([{ toolCallId: "call-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
+    assertEqual(ran, [], "what the tools ran");
+    assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
+  },
+
   async "runs a tool call and hands its result to the model"({ instance, script, ran, sent }) {
     script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
     const { id } = await instance.createSession();
