@@ -21,6 +21,7 @@ import {
   selectedTools,
   SessionBusyError,
   SessionNotFoundError,
+  SessionOwnedError,
   storedRule,
 } from "@chia1104/motoko-core";
 import type {
@@ -28,7 +29,6 @@ import type {
   AgentInstance,
   AgentRuntime,
   AgentSession,
-  AppToolDefinition,
   ApprovalDecision,
   ApprovalOutcome,
   CompactOptions,
@@ -36,6 +36,7 @@ import type {
   DeferredContext,
   DeliverReply,
   DeferredDefinition,
+  DelegateDefinition,
   EventsOptions,
   ModelRef,
   ModelsResolver,
@@ -51,6 +52,7 @@ import type {
   StorageScope,
   SubmitInput,
   SubmitResult,
+  ToolDefinition,
   WithdrawResult,
 } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor, titleOf } from "@chia1104/motoko-wire";
@@ -151,8 +153,9 @@ export type DurableRuntimeOptions<Ports> = DurableRuntimeCommonOptions<Ports> &
 /** The session API on a `SessionStore`, and the step a driver takes. */
 export interface DurableRuntime extends AgentRuntime {
   /**
-   * Takes the session's next step and commits it: it takes an input, asks the model once, ends one tool call, delivers
-   * an ask's answer, parks the run at a gated call, or ends the run. Calling it again, at once or after a throw, is safe: it reads what is
+   * Takes the session's next step and commits it: it takes an input, asks the model once, ends one tool call, makes or
+   * submits to a delegate's child session, delivers an ask's answer, parks the run at a gated call or a delegate's call,
+   * or ends the run. Calling it again, at once or after a throw, is safe: it reads what is
    * committed and does what comes next, and a step another call committed first is not committed twice.
    */
   advance(ref: SessionRef): Promise<AdvanceResult>;
@@ -174,9 +177,6 @@ const NO_REPLY = "No reply came in time.";
 const NEVER_ANSWERED = { text: "The asked agent never answered.", isError: true };
 
 const now = () => Date.now();
-
-/** The tools a session runs itself: an app's tools and deferred tools. */
-type RunnableTool = AppToolDefinition | DeferredDefinition;
 
 /** A deferred call's reply token: 24 random bytes in hex, as motoko-pi makes it. */
 const newToken = () =>
@@ -269,6 +269,9 @@ function applied(before: SessionDoc, change: Change): { doc: SessionDoc; entries
 
 class DurableEngine<Ports> implements DurableRuntime {
   readonly #options: DurableRuntimeOptions<Ports>;
+  /** The agents that have instances, by kind. */
+  readonly #roots: ReadonlyMap<string, AgentDefinition>;
+  /** Those and the sub-agents their delegates reach, by kind. */
   readonly #agents: ReadonlyMap<string, AgentDefinition>;
   readonly #store: SessionStore;
   readonly #live: LiveChannel;
@@ -278,14 +281,7 @@ class DurableEngine<Ports> implements DurableRuntime {
   constructor(options: DurableRuntimeOptions<Ports>) {
     this.#options = options;
     this.#agents = agentsOf(options.agents);
-    for (const agent of this.#agents.values()) {
-      for (const tool of agent.tools) {
-        if (tool.kind !== "delegate") continue;
-        throw new TypeError(
-          `Tool \`${tool.name}\` of \`${agent.kind}\` is a delegate, which the durable runtime does not run yet`,
-        );
-      }
-    }
+    this.#roots = new Map(options.agents.map((agent) => [agent.kind, agent]));
     this.#store = options.store;
     this.#live = options.live ?? memoryLiveChannel();
     this.#driver =
@@ -299,7 +295,7 @@ class DurableEngine<Ports> implements DurableRuntime {
 
   get(agent: AgentDefinition | string, name: string): AgentInstance {
     const kind = typeof agent === "string" ? agent : agent.kind;
-    const known = this.#agents.get(kind);
+    const known = this.#roots.get(kind);
     if (known === undefined || (typeof agent !== "string" && agent !== known)) {
       throw new TypeError(`The runtime serves no agent of kind \`${kind}\``);
     }
@@ -311,7 +307,8 @@ class DurableEngine<Ports> implements DurableRuntime {
       createSession: (options) => this.#createSession(scope, known, options),
       listSessions: async () => {
         this.#checkOpen(scope);
-        return (await this.#store.list(scope)).map(infoOf);
+        // A child session belongs to its delegate's call, not to the list.
+        return (await this.#store.list(scope)).filter(({ doc }) => doc.parent === undefined).map(infoOf);
       },
       session: (id) => this.#session({ scope, sessionId: id }, known),
     };
@@ -336,15 +333,16 @@ class DurableEngine<Ports> implements DurableRuntime {
   /** The session's next step, and when a delivery that backs off is due, if one is. */
   async #step(ref: SessionRef): Promise<{ readonly next: AdvanceResult; readonly delivery?: number | undefined }> {
     this.#checkOpen(ref.scope);
-    const agent = this.#agentOf(ref.scope);
     const stored = await this.#store.read(ref.scope, ref.sessionId);
     if (stored === undefined) return { next: DONE };
     const { doc } = stored;
+    const agent = this.#agentOf(ref.scope, doc);
     const log = (await this.#store.entries(ref.scope, ref.sessionId, 0)).filter(({ seq }) => seq <= doc.head);
     const step = nextStep(log);
     if (doc.abort !== undefined) {
       const open = step.kind === "tools" ? step.calls : [];
-      // The work of a deferred call stops before the call ends. A step that runs again runs `cancel` again.
+      // The work of a deferred call and a delegate's child session stop before the call ends. A step that runs again
+      // stops them again.
       if (doc.abort === doc.run) await this.#cancel(ref, agent, open);
       await this.#commitAt(ref, doc.head, (fresh) => {
         if (fresh.abort !== fresh.run) {
@@ -428,6 +426,9 @@ class DurableEngine<Ports> implements DurableRuntime {
    */
   async #idle(ref: SessionRef, doc: SessionDoc): Promise<AdvanceResult> {
     if (!doc.active) return DONE;
+    // A child's run ended, so its delegate's call has its answer, which the parent's next step takes. A crash before
+    // this session goes inactive starts the parent again.
+    if (doc.parent !== undefined) await this.#start({ scope: ref.scope, sessionId: doc.parent.sessionId });
     const parked = await this.#commitAt(ref, doc.head, (fresh) =>
       compacting(fresh) ? undefined : { doc: { ...fresh, active: false } },
     );
@@ -647,11 +648,14 @@ class DurableEngine<Ports> implements DurableRuntime {
     calls: readonly OpenCall[],
   ): Promise<AdvanceResult> {
     const offered = new Map(this.#toolsOf(agent, doc).map((tool) => [tool.name, tool]));
-    // A call asked about keeps waiting for its decision, even after the session's rule changed, and a deferred call
-    // that went past the gate is never gated again.
-    const gated = ({ call, asked, defer }: OpenCall) =>
+    // A call asked about keeps waiting for its decision, even after the session's rule changed, and a deferred or
+    // delegate's call that went past the gate is never gated again.
+    const gated = ({ call, asked, defer, delegate }: OpenCall) =>
       asked ||
-      (defer === undefined && offered.has(call.name) && isGated(agent, offered.get(call.name)!, doc.requiresApproval));
+      (defer === undefined &&
+        delegate === undefined &&
+        offered.has(call.name) &&
+        isGated(agent, offered.get(call.name)!, doc.requiresApproval));
     // The calls no one has to decide run first, then the gated ones, one decision at a time, in the model's order.
     const next = calls.find((call) => !gated(call)) ?? calls[0]!;
     const { call } = next;
@@ -697,6 +701,12 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (tool.kind === "deferred") {
       return this.#deferred(ref, run, next, tool, parsed.data, doc.head, (status, text) =>
         finish(doc.head, status, text),
+      );
+    }
+    if (tool.kind === "delegate") {
+      const { task } = tool.parameters.parse(parsed.data);
+      return this.#delegate(ref, doc, next, tool, task, (status, text, details) =>
+        finish(doc.head, status, text, details),
       );
     }
     let at = doc.head;
@@ -788,6 +798,60 @@ class DurableEngine<Ports> implements DurableRuntime {
     return CONTINUE;
   }
 
+  /**
+   * Steps a delegate's call: makes its child session, owned by the call, then submits the task to it, then parks until
+   * the child's run ends, whose idle step starts this session's driver again. The child is made with a request ID of
+   * the call's, so a step that runs again finds the same child, and the submission has one too.
+   */
+  async #delegate(
+    ref: SessionRef,
+    doc: SessionDoc,
+    { call, delegate }: OpenCall,
+    tool: DelegateDefinition,
+    task: string,
+    finish: (status: ResultEntry["status"], text: string, details: ResultEntry["details"]) => Promise<AdvanceResult>,
+  ): Promise<AdvanceResult> {
+    const { agent } = tool;
+    if (delegate === undefined) {
+      const at = now();
+      const child = await this.#store.create(ref.scope, {
+        id: crypto.randomUUID(),
+        doc: {
+          createdAt: at,
+          updatedAt: at,
+          agent: agent.kind,
+          parent: { sessionId: ref.sessionId, toolCallId: call.id },
+          model: agent.model ?? doc.model,
+          head: 0,
+          active: false,
+          queue: [],
+          submissions: {},
+        },
+        requestId: `delegate:${ref.sessionId}:${call.id}`,
+      });
+      await this.#commitAt(ref, doc.head, (fresh) => ({
+        doc: fresh,
+        entries: [{ type: "delegate", toolCallId: call.id, sessionId: child.id, agent: agent.kind }],
+      }));
+      return CONTINUE;
+    }
+    const child: SessionRef = { scope: ref.scope, sessionId: delegate.sessionId };
+    const details = { sessionId: delegate.sessionId, agent: delegate.agent };
+    const stored = await this.#store.read(child.scope, child.sessionId);
+    if (stored === undefined) return finish("error", `The child session ${delegate.sessionId} is gone`, details);
+    const requestId = `delegate:${call.id}`;
+    const { submissions, head } = stored.doc;
+    const submitted = Object.hasOwn(submissions, requestId) ? submissions[requestId] : undefined;
+    if (submitted === undefined) {
+      await this.#submit(child, { text: task, requestId }, true);
+      return CONTINUE;
+    }
+    const log = (await this.#store.entries(child.scope, child.sessionId, 0)).filter(({ seq }) => seq <= head);
+    const answer = answerOf(log, submitted.submissionId, "The sub-agent");
+    if (answer === undefined) return PARK;
+    return finish(answer.isError ? "error" : "ok", answer.text, details);
+  }
+
   /** What a deferred call's `start` and `cancel` get, or the error that ends the call when its ports fail. */
   async #deferredContext(
     ref: SessionRef,
@@ -809,8 +873,19 @@ class DurableEngine<Ports> implements DurableRuntime {
     };
   }
 
-  /** Runs `cancel` for each deferred call in `open` whose address may have gone out. A throw is reported. */
+  /**
+   * Aborts the child session of each delegate's call in `open`, and runs `cancel` for each deferred call whose address
+   * may have gone out. A throw of `cancel` is reported.
+   */
   async #cancel(ref: SessionRef, agent: AgentDefinition, open: readonly OpenCall[]): Promise<void> {
+    for (const { delegate } of open) {
+      if (delegate === undefined) continue;
+      try {
+        await this.#abort({ scope: ref.scope, sessionId: delegate.sessionId });
+      } catch (error) {
+        if (!(error instanceof SessionNotFoundError)) throw error;
+      }
+    }
     for (const { call, defer } of open) {
       const tool = agent.tool(call.name);
       if (defer === undefined || tool?.kind !== "deferred" || tool.cancel === undefined) continue;
@@ -849,9 +924,9 @@ class DurableEngine<Ports> implements DurableRuntime {
     return { type: "result", toolCallId, toolName, status, text, ...(details !== undefined && { details }), at: now() };
   }
 
-  #toolsOf(agent: AgentDefinition, doc: SessionDoc): RunnableTool[] {
+  #toolsOf(agent: AgentDefinition, doc: SessionDoc): ToolDefinition[] {
     const names = new Set(doc.tools ?? agent.tools.map((tool) => tool.name));
-    return agent.tools.filter((tool): tool is RunnableTool => tool.kind !== "delegate" && names.has(tool.name));
+    return agent.tools.filter((tool) => names.has(tool.name));
   }
 
   async #models(scope: StorageScope): Promise<Models> {
@@ -955,9 +1030,11 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (this.#closing.signal.aborted) throw new InstanceClosedError(scope, "closed");
   }
 
-  #agentOf(scope: StorageScope): AgentDefinition {
-    const agent = this.#agents.get(scope.kind);
-    if (agent === undefined) throw new TypeError(`The runtime serves no agent of kind \`${scope.kind}\``);
+  /** The agent a session runs: its instance's, or a child session's sub-agent. */
+  #agentOf(scope: StorageScope, doc: SessionDoc): AgentDefinition {
+    const kind = doc.agent ?? scope.kind;
+    const agent = this.#agents.get(kind);
+    if (agent === undefined) throw new TypeError(`The runtime serves no agent of kind \`${kind}\``);
     return agent;
   }
 
@@ -1013,55 +1090,10 @@ class DurableEngine<Ports> implements DurableRuntime {
     };
     return {
       id: ref.sessionId,
-      submit: async (input: SubmitInput) => {
-        const { replyTo } = input;
-        const refused = replyTo === undefined ? undefined : refusedAsk(input, this.#options.deliverReply !== undefined);
-        if (refused !== undefined) throw new InvalidRequestError(refused);
-        return this.#mutate<SubmitResult>(ref, ({ stored: { doc } }) => {
-          // A requestId such as `constructor` names a property every object inherits, so only an own one counts.
-          const known = Object.hasOwn(doc.submissions, input.requestId) ? doc.submissions[input.requestId] : undefined;
-          if (known !== undefined) return { result: known, restart: true };
-          if (doc.run !== undefined && input.whenBusy === "reject") throw new SessionBusyError(ref.sessionId);
-          const at = now();
-          const submissionId = crypto.randomUUID();
-          const queued: QueuedInput = {
-            submissionId,
-            text: input.text,
-            whenBusy: input.whenBusy === "steer" ? "steer" : "queue",
-            at,
-            ...(input.metadata !== undefined && { metadata: input.metadata }),
-            ...(replyTo !== undefined && { ask: true }),
-          };
-          let admitted: SessionDoc;
-          let result: SubmitResult;
-          if (replyTo !== undefined) {
-            // An ask leaves the session's title and update time, and records where its answer goes, in this commit.
-            result = { submissionId };
-            const reply: PendingReply = { requestId: input.requestId, submissionId, to: replyTo };
-            admitted = {
-              ...doc,
-              replies: [...(doc.replies ?? []), reply],
-              submissions: { ...doc.submissions, [input.requestId]: result },
-            };
-          } else {
-            const firstMessage = doc.firstMessage ?? titleOf(input.text);
-            const title = doc.title ?? firstMessage;
-            result = { submissionId, ...(title !== undefined && { title }) };
-            admitted = {
-              ...doc,
-              updatedAt: at,
-              ...(firstMessage !== undefined && { firstMessage }),
-              submissions: { ...doc.submissions, [input.requestId]: result },
-            };
-          }
-          // An input waits while a run is going. Otherwise it starts a run, behind the inputs a failed run left.
-          if (doc.run !== undefined) return { result, change: { doc: { ...admitted, queue: [...doc.queue, queued] } } };
-          const { entries, queue } = takeInputs([...doc.queue, queued], "start");
-          return { result, change: { doc: { ...admitted, queue, active: true }, entries } };
-        });
-      },
+      submit: (input: SubmitInput) => this.#submit(ref, input),
       continue: async (input: ContinueInput) => {
         return this.#mutate<SubmitResult>(ref, ({ stored: { doc } }) => {
+          if (doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
           // A requestId such as `constructor` names a property every object inherits, so only an own one counts.
           const known = Object.hasOwn(doc.submissions, input.requestId) ? doc.submissions[input.requestId] : undefined;
           if (known !== undefined) return { result: known, restart: true };
@@ -1114,7 +1146,7 @@ class DurableEngine<Ports> implements DurableRuntime {
           }
           throw new InvalidRequestError(`Submission ${submissionId} is not one of session ${ref.sessionId}'s`);
         }),
-      events: (options?: EventsOptions) => this.#events(ref, agent, options),
+      events: (options?: EventsOptions) => this.#events(ref, options),
       approve: (decisions: readonly ApprovalDecision[]) =>
         this.#mutate<ApprovalOutcome[]>(ref, async ({ stored: { doc }, log }) => {
           const asked = new Set<string>();
@@ -1162,25 +1194,10 @@ class DurableEngine<Ports> implements DurableRuntime {
             restart: true,
           };
         }),
-      abort: () =>
-        this.#mutate<void>(ref, ({ stored: { doc } }) => {
-          // The driver delivers the answers of the asks the abort drops.
-          const asks = doc.queue.some((input) => input.ask === true);
-          if (doc.run === undefined) {
-            if (doc.queue.length === 0) return { result: undefined };
-            const change = { doc: { ...withoutQueue(doc), ...(asks && { active: true }) } };
-            return { result: undefined, change, restart: asks };
-          }
-          if (doc.abort === doc.run && doc.queue.length === 0) return { result: undefined, restart: true };
-          // A step may sleep toward a retry or a deadline, which the abort cuts short.
-          return {
-            result: undefined,
-            change: { doc: { ...withoutQueue(doc), abort: doc.run, active: true } },
-            restart: true,
-          };
-        }),
+      abort: () => this.#abort(ref),
       compact: (options: CompactOptions = {}) =>
         this.#mutate<void>(ref, ({ stored: { doc } }) => {
+          if (doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
           // A compaction asked for while one waits is that one.
           if (compacting(doc)) return { result: undefined, restart: true };
           const compaction: CompactionState = {
@@ -1207,6 +1224,7 @@ class DurableEngine<Ports> implements DurableRuntime {
             : storedRule(agent.kind, tiers, change.requiresApproval);
         const model = change.model === undefined ? undefined : this.#modelOf(agent, change.model);
         return this.#mutate<void>(ref, ({ stored: { doc } }) => {
+          if (doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
           const { thinkingLevel, maxTurns, tools: current, requiresApproval, metadata, ...rest } = doc;
           // A field left out keeps its value, and null takes it away.
           const pick = <T>(value: T | null | undefined, kept: T | undefined) =>
@@ -1240,7 +1258,7 @@ class DurableEngine<Ports> implements DurableRuntime {
           model: doc.model,
           thinkingLevel: doc.thinkingLevel ?? this.#options.thinkingLevel ?? "off",
           ...(doc.maxTurns !== undefined && { maxTurns: doc.maxTurns }),
-          tools: this.#toolsOf(agent, doc).map((tool) => tool.name),
+          tools: this.#toolsOf(this.#agentOf(ref.scope, doc), doc).map((tool) => tool.name),
           ...(doc.requiresApproval !== undefined && { requiresApproval: doc.requiresApproval }),
           ...(doc.metadata !== undefined && { metadata: doc.metadata }),
         };
@@ -1256,18 +1274,101 @@ class DurableEngine<Ports> implements DurableRuntime {
         });
       },
       delete: async () => {
-        await read();
-        await this.#store.delete(ref.scope, ref.sessionId);
-        this.#publish(ref, { type: "changed" });
+        const { doc } = await read();
+        if (doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
+        await this.#delete(ref);
       },
     };
+  }
+
+  /** `submit`, which a child session takes only from its delegate's call, as `delegated`. */
+  async #submit(ref: SessionRef, input: SubmitInput, delegated = false): Promise<SubmitResult> {
+    const { replyTo } = input;
+    const refused = replyTo === undefined ? undefined : refusedAsk(input, this.#options.deliverReply !== undefined);
+    if (refused !== undefined) throw new InvalidRequestError(refused);
+    return this.#mutate<SubmitResult>(ref, ({ stored: { doc } }) => {
+      if (doc.parent !== undefined && !delegated) throw new SessionOwnedError(ref.sessionId);
+      // A requestId such as `constructor` names a property every object inherits, so only an own one counts.
+      const known = Object.hasOwn(doc.submissions, input.requestId) ? doc.submissions[input.requestId] : undefined;
+      if (known !== undefined) return { result: known, restart: true };
+      if (doc.run !== undefined && input.whenBusy === "reject") throw new SessionBusyError(ref.sessionId);
+      const at = now();
+      const submissionId = crypto.randomUUID();
+      const queued: QueuedInput = {
+        submissionId,
+        text: input.text,
+        whenBusy: input.whenBusy === "steer" ? "steer" : "queue",
+        at,
+        ...(input.metadata !== undefined && { metadata: input.metadata }),
+        ...(replyTo !== undefined && { ask: true }),
+      };
+      let admitted: SessionDoc;
+      let result: SubmitResult;
+      if (replyTo !== undefined) {
+        // An ask leaves the session's title and update time, and records where its answer goes, in this commit.
+        result = { submissionId };
+        const reply: PendingReply = { requestId: input.requestId, submissionId, to: replyTo };
+        admitted = {
+          ...doc,
+          replies: [...(doc.replies ?? []), reply],
+          submissions: { ...doc.submissions, [input.requestId]: result },
+        };
+      } else {
+        const firstMessage = doc.firstMessage ?? titleOf(input.text);
+        const title = doc.title ?? firstMessage;
+        result = { submissionId, ...(title !== undefined && { title }) };
+        admitted = {
+          ...doc,
+          updatedAt: at,
+          ...(firstMessage !== undefined && { firstMessage }),
+          submissions: { ...doc.submissions, [input.requestId]: result },
+        };
+      }
+      // An input waits while a run is going. Otherwise it starts a run, behind the inputs a failed run left.
+      if (doc.run !== undefined) return { result, change: { doc: { ...admitted, queue: [...doc.queue, queued] } } };
+      const { entries, queue } = takeInputs([...doc.queue, queued], "start");
+      return { result, change: { doc: { ...admitted, queue, active: true }, entries } };
+    });
+  }
+
+  /**
+   * Deletes the session and, before it, the child sessions of its delegates' calls, theirs first. A crash on the way
+   * leaves the session, so deleting it again deletes the rest.
+   */
+  async #delete(ref: SessionRef): Promise<void> {
+    const sessions = await this.#store.list(ref.scope);
+    const remove = async (sessionId: string) => {
+      for (const { id, doc } of sessions) if (doc.parent?.sessionId === sessionId) await remove(id);
+      await this.#store.delete(ref.scope, sessionId);
+      this.#publish({ scope: ref.scope, sessionId }, { type: "changed" });
+    };
+    await remove(ref.sessionId);
+  }
+
+  async #abort(ref: SessionRef): Promise<void> {
+    return this.#mutate<void>(ref, ({ stored: { doc } }) => {
+      // The driver delivers the answers of the asks the abort drops.
+      const asks = doc.queue.some((input) => input.ask === true);
+      if (doc.run === undefined) {
+        if (doc.queue.length === 0) return { result: undefined };
+        const change = { doc: { ...withoutQueue(doc), ...(asks && { active: true }) } };
+        return { result: undefined, change, restart: asks };
+      }
+      if (doc.abort === doc.run && doc.queue.length === 0) return { result: undefined, restart: true };
+      // A step may sleep toward a retry or a deadline, which the abort cuts short.
+      return {
+        result: undefined,
+        change: { doc: { ...withoutQueue(doc), abort: doc.run, active: true } },
+        restart: true,
+      };
+    });
   }
 
   /**
    * The session's events from committed entries, then live. Each read starts with the state the document holds, the
    * queue and a retry wait, then the entries the reader has not had, then the live events made on the newest of them.
    */
-  async *#events(ref: SessionRef, agent: AgentDefinition, options: EventsOptions = {}): AsyncGenerator<StreamItem> {
+  async *#events(ref: SessionRef, options: EventsOptions = {}): AsyncGenerator<StreamItem> {
     this.#checkOpen(ref.scope);
     const from = options.from === undefined ? undefined : decodeCursor(String(options.from));
     if (options.from !== undefined && from?.session !== ref.sessionId)
@@ -1310,6 +1411,7 @@ class DurableEngine<Ports> implements DurableRuntime {
           }
           first = false;
           const { doc } = stored;
+          const agent = this.#agentOf(ref.scope, doc);
           if (delivered > doc.head) {
             delivered = 0;
             run = undefined;
@@ -1422,7 +1524,7 @@ function nextReply(
   | undefined {
   let next: number | undefined;
   for (const pending of doc.replies ?? []) {
-    const answer = pending.answer ?? answerOf(log, pending.submissionId);
+    const answer = pending.answer ?? answerOf(log, pending.submissionId, "The asked agent");
     if (answer === undefined) continue;
     const at = pending.failed?.at ?? 0;
     if (at <= now()) return { pending, answer };

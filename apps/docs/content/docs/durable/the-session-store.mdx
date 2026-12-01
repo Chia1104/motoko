@@ -26,8 +26,9 @@ registerSessionStoreConformance(runner, name, (use) => ...)  // from @chia1104/m
 A session is one JSON document and one append-only log of entries, numbered from 1. The document
 holds the session's settings, its waiting inputs, the idempotency keys of `submit` and `continue`, the
 log's head, the open run, an abort, a retry's wait, and `active`, which says whether a driver steps
-it. The entries record what happened: inputs, a `continue`, replies, approval questions and
-decisions, claims, results, and the end of each run. What the model reads and what the stream sends
+it. A child session's document also names its sub-agent and the delegate's call that owns it. The
+entries record what happened: inputs, a `continue`, replies, approval questions and decisions,
+claims, a delegate's child, results, and the end of each run. What the model reads and what the stream sends
 both derive from the log. A reader that replays it and a reader that followed it live fold the same
 view.
 

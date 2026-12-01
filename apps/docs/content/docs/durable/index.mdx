@@ -67,13 +67,10 @@ decides it, one call at a time, after the round's calls that need no decision. I
 `maxTurns`, carries a run on with `continue`, sends a model request that failed for a passing
 reason again after a backoff, and stops on `abort`. A failed run leaves its waiting inputs for the
 next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"` does. It runs
-[deferred tools](#deferred-tools), answers [asks](#asks), and compacts a session when asked and when
-its context nears the model's window ([Compaction](#compaction)). Its stream sends [wire's events](/docs/wire/events),
-which fold into the same view live, replayed or resumed.
-
-It refuses what it does not run yet:
-
-- An agent with a delegate, for which `createDurableRuntime` throws a `TypeError`.
+[deferred tools](#deferred-tools) and [delegates](#delegates), answers [asks](#asks), and compacts a
+session when asked and when its context nears the model's window ([Compaction](#compaction)). Its
+stream sends [wire's events](/docs/wire/events), which fold into the same view live, replayed or
+resumed.
 
 ## Deferred tools
 
@@ -90,6 +87,33 @@ text. A reply that lands while `start` still runs is kept, and the call ends wit
 waiting. An `abort` runs the tool's `cancel` before it ends the call, and runs it again when its
 step runs again. A call that went past the gate is never gated again, whatever the session's rule
 says by then.
+
+## Delegates
+
+A [delegate's](/docs/core/delegates) call runs its sub-agent in a child session of the caller's, in
+the same scope. Its `agent` and `parent` fields name the sub-agent and the session and call that own
+it. `get` serves only the agents the runtime was given, so a sub-agent has no instances of its own.
+
+The call takes three kinds of step after the gate:
+
+1. It makes the child with `create` and the request ID `delegate:<session>:<call>`, then commits a
+   `delegate` entry with the child's ID and sub-agent. The stream shows the entry as the call's
+   `tool:update` with `{ sessionId, agent }` in its details. A step that runs again, after a crash or
+   on a second worker, gets the same child from `create`, and only one entry lands.
+2. It submits the task to the child with the request ID `delegate:<call>`, so the child takes it
+   once.
+3. Until the child's run ends, it returns `park` and commits nothing. The parent stays active,
+   since its driver is still responsible for it. The child's next step after the run ends starts
+   the parent's driver before the child goes inactive. A crash between the two starts it again.
+   The parent's next step reads the answer from the child's log, as an ask does, and ends the call
+   with it. A child that ends without an answer gives an error result, such as
+   `The sub-agent ended without an answer (aborted).`
+
+A call that went past the gate is never gated again, whatever the session's rule says by then.
+Aborting the parent aborts the children of its open calls in the abort's step, which runs again if
+the step does. Deleting the parent deletes its children and theirs first, then the parent. A crash on
+the way leaves the parent, so deleting it again deletes the rest. The child's `submit`, `continue`,
+`configure`, `compact` and `delete` reject with `SessionOwnedError`, and `listSessions` leaves it out.
 
 ## Asks
 

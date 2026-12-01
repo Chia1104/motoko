@@ -91,6 +91,17 @@ export interface WaitEntry {
   readonly until: number;
 }
 
+/**
+ * A delegate's call made its child session, owned by the call, which runs `agent`. The call's later steps find the
+ * child through it.
+ */
+export interface DelegateEntry {
+  readonly type: "delegate";
+  readonly toolCallId: string;
+  readonly sessionId: string;
+  readonly agent: string;
+}
+
 /** A reply reached a deferred call, which returns it. */
 export interface ReplyEntry {
   readonly type: "reply";
@@ -140,6 +151,7 @@ export type Entry =
   | DecisionEntry
   | ClaimEntry
   | DeferEntry
+  | DelegateEntry
   | WaitEntry
   | ReplyEntry
   | ResultEntry
@@ -166,6 +178,8 @@ export interface OpenCall {
   readonly waiting: boolean;
   /** The reply that reached a deferred call. */
   readonly reply?: ReplyEntry;
+  /** A delegate's call's child session, once made. */
+  readonly delegate?: DelegateEntry;
 }
 
 /** What a session does next, as its log says. */
@@ -222,6 +236,7 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
       const decision = of("decision") as DecisionEntry | undefined;
       const defer = of("defer") as DeferEntry | undefined;
       const reply = of("reply") as ReplyEntry | undefined;
+      const delegate = of("delegate") as DelegateEntry | undefined;
       return {
         call,
         asked: of("ask") !== undefined,
@@ -230,6 +245,7 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
         ...(defer !== undefined && { defer }),
         waiting: of("wait") !== undefined,
         ...(reply !== undefined && { reply }),
+        ...(delegate !== undefined && { delegate }),
       };
     });
   if (calls.length > 0) return { kind: "tools", run, calls };
@@ -321,11 +337,12 @@ export function replyText(message: AssistantMessage): { text: string; thinking: 
 
 /**
  * What the run that took the input `submissionId` answered, once it ended: its last reply's text, or why it has none,
- * as an error. Undefined while the input waits or its run goes on.
+ * as an error that names the agent as `who`. Undefined while the input waits or its run goes on.
  */
 export function answerOf(
   log: readonly LoggedEntry[],
   submissionId: string,
+  who: string,
 ): { readonly text: string; readonly isError: boolean } | undefined {
   const taken = log.findIndex(({ entry }) => entry.type === "user" && entry.submissionId === submissionId);
   if (taken === -1) return undefined;
@@ -336,7 +353,7 @@ export function answerOf(
   const reply = run.slice(0, end).findLast((entry): entry is AssistantEntry => entry.type === "assistant");
   if (ending.reason === "done" && reply !== undefined) return { text: replyText(reply.message).text, isError: false };
   const detail = ending.error === undefined ? "" : `: ${ending.error}`;
-  return { text: `The asked agent ended without an answer (${ending.reason}${detail}).`, isError: true };
+  return { text: `${who} ended without an answer (${ending.reason}${detail}).`, isError: true };
 }
 
 function assistantEnd(seq: number, message: AssistantMessage): AgentWireEventOf<"assistant:end"> {
@@ -410,6 +427,14 @@ export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): A
       return [];
     case "wait":
       return [{ type: "reply:wait", toolCallId: entry.toolCallId, until: entry.until }];
+    case "delegate":
+      return [
+        {
+          type: "tool:update",
+          toolCallId: entry.toolCallId,
+          details: { sessionId: entry.sessionId, agent: entry.agent },
+        },
+      ];
     case "compaction":
       return [{ type: "session:compacted", messageId: String(seq), summary: entry.summary, at: entry.at }];
     case "result":

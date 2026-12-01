@@ -10,14 +10,16 @@ registerDriverConformance(runner, name, (advance, use) => ...)  // from @chia110
 ```
 
 `advance` takes a session's next step and commits it. A step asks the model once, ends one tool
-call, starts a deferred call's work, takes a steer after a tool round, delivers an ask's answer,
-parks the run at a gated call, ends the run, or marks the session inactive. The result says what the
+call, starts a deferred call's work, makes or submits to a delegate's child session, takes a steer
+after a tool round, delivers an ask's answer, parks the run at a gated call or a delegate's call,
+ends the run, or marks the session inactive. The result says what the
 driver does next:
 
 - `continue`: call `advance` again now.
 - `sleep`: call it again after `ms`, as after a model request that failed for a passing reason,
   while a deferred call waits for its reply, or before an ask's answer is delivered again.
-- `park`: stop. The run waits for an operator's decision.
+- `park`: stop. The run waits for an operator's decision, or for a delegate's child session to
+  answer, whose end starts the driver again.
 - `done`: stop. The session has nothing left to do.
 
 ## Calling it again is safe
