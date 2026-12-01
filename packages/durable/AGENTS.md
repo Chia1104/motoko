@@ -17,6 +17,7 @@ The runtime on the app's own durable engine: `createDurableRuntime`, which imple
 
 ## Tests
 
-`test/session-conformance.test.ts` runs core's `registerRuntimeConformance`, and `test/driver-conformance.test.ts` runs
-this package's `registerDriverConformance` (`/testing`) on `memoryDriver` and the example queue driver. After changing
-the runtime, run core's suite against motoko-pi too, since a case added for one runtime holds both.
+`test/session-conformance.test.ts` runs core's `registerRuntimeConformance`, `test/driver-conformance.test.ts` runs
+this package's `registerDriverConformance` (`/testing`) on `memoryDriver` and the example queue driver, and
+`test/store-conformance.test.ts` runs `registerSessionStoreConformance` on `memorySessionStore`. After changing the
+runtime, run core's suite against motoko-pi too, since a case added for one runtime holds both.

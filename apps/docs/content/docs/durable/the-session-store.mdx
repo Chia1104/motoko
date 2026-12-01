@@ -20,6 +20,7 @@ type LiveNotice = { type: "changed" } | { type: "live"; head: number; event: Age
 memorySessionStore(): SessionStore
 memoryLiveChannel(): LiveChannel
 topicOf(scope, sessionId): string
+registerSessionStoreConformance(runner, name, (use) => ...)  // from @chia1104/motoko-durable/testing
 ```
 
 A session is one JSON document and one append-only log of entries, numbered from 1. The document
@@ -35,6 +36,40 @@ them. Every write is a `commit`, which replaces the document and appends the ent
 write while the session is still at `version`. So the store needs no lock and no lease.
 `memorySessionStore` keeps its sessions in memory, for tests and for a process that keeps nothing
 across a restart.
+
+## Testing a store
+
+```ts
+import { registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
+
+registerSessionStoreConformance({ describe, it }, "my store", async (use) => {
+  const store = makeStore(); // the store under test
+  try {
+    await use(store);
+  } finally {
+    await store.close();
+  }
+});
+```
+
+The suite checks what the runtime relies on:
+
+- A `create` with a `requestId` the scope already knows returns that session as it is now. Of
+  creates that race with one `requestId`, all return one session. Two `requestId`s that differ in
+  any code unit, a lone surrogate or a NUL included, are two requests.
+- A `commit` lands only while the session is at the version it read, and a new version never
+  repeats an earlier one. Of commits that race at one version, exactly one lands. A refused commit
+  writes neither its document nor its entries.
+- `list` returns a scope's sessions oldest first. Two scopes are kept apart, even for one session
+  id.
+- `delete` takes the session's log with it, and a commit to a deleted session is refused.
+- A session id the store never created, whatever its code units, reads as no session instead of an
+  error.
+- Documents and entries come back as the JSON they were: strings with NUL, lone surrogates and
+  astral characters, numbers, and a string of 100,000 characters.
+
+Each case makes its own scopes, so the store may hold other sessions. `memorySessionStore` passes
+it in the package's tests.
 
 ## The live channel
 
