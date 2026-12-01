@@ -896,6 +896,20 @@ class DurableEngine<Ports> implements DurableRuntime {
             shownQueue = shownRetry = undefined;
             yield at(0, { type: "stream:reset" });
           }
+          const entries = await this.#store.entries(ref.scope, ref.sessionId, delivered);
+          for (const logged of entries) {
+            if (logged.seq > doc.head) break;
+            if (startsRun(logged.entry)) run = logged.seq;
+            if (logged.entry.type === "end") run = undefined;
+            const events = eventsOf(agent, logged);
+            delivered = logged.seq;
+            // Each event but an entry's last leaves the entry's events unfinished, so its cursor names the entry before.
+            for (const [index, event] of events.entries())
+              yield at(index === events.length - 1 ? delivered : delivered - 1, event);
+          }
+          delivered = Math.max(delivered, doc.head);
+          // The queue and the retry are the document's at its head, so they follow the entries up to it, whose run ends
+          // would otherwise clear them in the view.
           const items = doc.queue.map(({ submissionId, text, whenBusy }) => ({ submissionId, text, whenBusy }));
           const queue = JSON.stringify(items);
           if (queue !== shownQueue) {
@@ -912,18 +926,6 @@ class DurableEngine<Ports> implements DurableRuntime {
                 : { type: "retry:wait", error: doc.retry.error, at: doc.retry.at },
             );
           }
-          const entries = await this.#store.entries(ref.scope, ref.sessionId, delivered);
-          for (const logged of entries) {
-            if (logged.seq > doc.head) break;
-            if (startsRun(logged.entry)) run = logged.seq;
-            if (logged.entry.type === "end") run = undefined;
-            const events = eventsOf(agent, logged);
-            delivered = logged.seq;
-            // Each event but an entry's last leaves the entry's events unfinished, so its cursor names the entry before.
-            for (const [index, event] of events.entries())
-              yield at(index === events.length - 1 ? delivered : delivered - 1, event);
-          }
-          delivered = Math.max(delivered, doc.head);
         }
         while (pending.length > 0 && !dirty) {
           const notice = pending[0]!;

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
+import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
@@ -55,6 +56,47 @@ describe("the durable runtime", () => {
         if (event.type === "run:end") break;
       }
       expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("shows a reader who comes during a later run's retry that it waits, as a reader there all along sees", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage("Hello there."),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" }),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      retry: { baseDelayMs: 60 * 60_000 },
+    });
+    const readUntilRetry = async (session: { events(): AsyncIterable<{ event: AgentWireEvent }> }) => {
+      const events: AgentWireEvent[] = [];
+      for await (const { event } of session.events()) {
+        events.push(event);
+        const asked = events.some((seen) => seen.type === "user" && seen.text === "Again");
+        if (asked && events.some((seen) => seen.type === "retry:wait")) return events;
+      }
+      return events;
+    };
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      const along = readUntilRetry(session);
+      await session.submit({ text: "Hi", requestId: "m1" });
+      for await (const { event } of session.events()) if (event.type === "run:end") break;
+      await session.submit({ text: "Again", requestId: "m2" });
+      const live = foldEvents(await along);
+      expect(live.retrying?.error).toContain("503");
+      expect(foldEvents(await readUntilRetry(session)).retrying).toEqual(live.retrying);
     } finally {
       await runtime.close();
     }
