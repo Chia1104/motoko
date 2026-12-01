@@ -41,7 +41,9 @@ driver promises three things:
 1. After a `start`, something calls `advance(ref)` again, from after the start, until it returns
    `park` or `done`.
 2. After `advance` throws, something calls it again.
-3. After `sleep`, something calls it again once `ms` has passed.
+3. After `sleep`, something calls it again once `ms` has passed. A call before then is harmless: it
+   returns `sleep` for the time left, so a driver whose timer has a longest delay waits in steps.
+   `memoryDriver` waits at most `setTimeout`'s longest delay, about 24.8 days, at a time.
 
 A session call can throw after its commit landed, such as a `submit` whose `start` failed. Call it
 again with the same `requestId`, the same decisions, or `abort` again, and it starts the driver again.

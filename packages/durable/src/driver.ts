@@ -29,6 +29,9 @@ export interface MemoryDriver {
   close(): Promise<void>;
 }
 
+/** setTimeout's longest delay. A longer sleep wakes early, and the step after it sleeps again for what is left. */
+const MAX_DELAY = 2 ** 31 - 1;
+
 function delay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -37,7 +40,7 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
       signal.removeEventListener("abort", done);
       resolve();
     };
-    const timer = setTimeout(done, ms);
+    const timer = setTimeout(done, Math.min(ms, MAX_DELAY));
     signal.addEventListener("abort", done, { once: true });
   });
 }

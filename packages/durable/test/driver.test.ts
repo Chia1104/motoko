@@ -26,4 +26,17 @@ describe("memoryDriver", () => {
       expect({ ticks, calls }).toEqual({ ticks, calls: 2 });
     }
   });
+
+  it("does not step a session again early when it sleeps past setTimeout's longest delay", async () => {
+    const ref = { scope: { kind: "agent", name: "one" }, sessionId: "s-1" };
+    let calls = 0;
+    const driver = memoryDriver(async () => {
+      calls += 1;
+      return { kind: "sleep", ms: 30 * 24 * 60 * 60_000 };
+    });
+    driver.start(ref);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await driver.close();
+    expect(calls).toBe(1);
+  });
 });
