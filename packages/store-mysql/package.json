@@ -1,7 +1,7 @@
 {
   "name": "@chia1104/motoko-store-mysql",
   "version": "0.1.0",
-  "description": "Motoko's MySQL storage and lease on Drizzle: many agent instances in one database, on pi-durable's Storage contract.",
+  "description": "Motoko's MySQL storage and lease on Drizzle: many agent instances in one database, on pi-durable's Storage contract, and motoko-durable's SessionStore.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -26,6 +26,11 @@
       "types": "./dist/schema.d.mts",
       "default": "./dist/schema.mjs"
     },
+    "./durable": {
+      "@chia1104/motoko-source": "./src/durable.ts",
+      "types": "./dist/durable.d.mts",
+      "default": "./dist/durable.mjs"
+    },
     "./migrations/*": "./migrations/*",
     "./package.json": "./package.json"
   },
@@ -37,6 +42,7 @@
   },
   "dependencies": {
     "@chia1104/motoko-core": "workspace:*",
+    "@chia1104/motoko-durable": "workspace:*",
     "@chia1104/motoko-pi": "workspace:*",
     "drizzle-orm": "catalog:drizzle"
   },

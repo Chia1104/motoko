@@ -1,0 +1,58 @@
+---
+title: "Durable sessions"
+---
+
+`@chia1104/motoko-store-mysql/durable` is the [`SessionStore`](/docs/durable/the-session-store) of
+[`@chia1104/motoko-durable`](/docs/durable)'s runtime, in this package's tables. The entry loads
+neither motoko-pi nor pi-durable. It takes a pool of its own created with
+`multipleStatements: true`, as the lease store does (see
+[A pool of its own](/docs/store-mysql/a-pool-of-its-own)), and throws a `TypeError` without it.
+
+```bash
+pnpm add @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-mysql mysql2 @earendil-works/pi-ai@~1.6.0
+```
+
+<include>../../../../../packages/store-mysql/examples/durable-sessions.ts</include>
+
+(`examples/durable-sessions.ts`, typechecked with the package.)
+
+The entry also exports the root entry's `migrate`, `checkSchema`, `SchemaVersionError`,
+`supportedMigrations`, `isTransientError` and `INDEXED_LENGTHS`, so a server on the durable runtime
+imports nothing else of this package. [Migrations](/docs/store-mysql/migrations) are the same: one
+journal creates and upgrades every table of the package.
+
+## Tables
+
+- `agent_runtime_durable_sessions` holds a row per session: its scope's kind and name and their
+  `scope_key`, its ID, the `requestId` that created it, its version, its document as JSON, and the
+  nonce of its last commit. The ID and the `requestId` are held as their JSON encoding, at most 760
+  characters each (`INDEXED_LENGTHS.durableSessionId` and `INDEXED_LENGTHS.requestId`). A `create`
+  with a longer one rejects before it writes. The runtime's session IDs are UUIDs.
+- `agent_runtime_durable_entries` holds the sessions' logs, each entry as JSON at its seq. Deleting
+  a session deletes its log.
+
+They keep no row in `agent_runtime_scopes`, so the lease store's `unfinished()` and `deleteScope`
+never touch them.
+
+## Writes
+
+Every write is one transaction in one round trip that also checks the migrations journal, and
+rejects with `SchemaVersionError` when the tables are missing, older, or migrated by a newer
+release. A read of a database never migrated rejects with it too.
+
+- `create` inserts the row, unless the scope already has a session created with its `requestId`,
+  and reads back the session the `requestId` names. Of creates that race with one `requestId`, the
+  later ones wait for the first to commit, then read its session.
+- `commit` updates the row at the version it read and stamps a nonce of its own on it. MySQL reads
+  the row's latest version under its lock, so of commits that race at one version, one updates it.
+  The entries go in only where the row holds the commit's nonce, and the commit lands exactly then.
+
+| Operation                 | Round trips |
+| ------------------------- | ----------- |
+| `create`                  | 1           |
+| `read`, `list`, `entries` | 1           |
+| `commit`                  | 1           |
+| `delete`                  | 1           |
+
+The package's tests run the [store conformance suite](/docs/durable/the-session-store#testing-a-store)
+and the session contract's conformance suite on this store.

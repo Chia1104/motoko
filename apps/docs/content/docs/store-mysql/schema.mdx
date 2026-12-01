@@ -7,9 +7,9 @@ title: "Schema"
 - Indexed strings hold the JSON encoding of the string in `utf8mb4_0900_bin` columns, which compare
   and order by the bytes of their UTF-8 encoding and pad nothing (`'a'` and `'a '` differ). An InnoDB
   index key holds at most 3072 bytes, 4 per character, so each has the length its indexes leave it,
-  in characters of its JSON encoding (`INDEXED_LENGTHS`): a task's kind and a submission's request ID
-  760, a document's kind 256 and its key 500. A commit that holds a longer one rejects before it
-  writes anything.
+  in characters of its JSON encoding (`INDEXED_LENGTHS`): a task's kind, a submission's request ID,
+  a durable session's ID and its request ID 760, a document's kind 256 and its key 500. A write that
+  holds a longer one rejects before it writes anything.
 - A scope's kind and name hold up to 1024 characters each, which no index key fits: their unique key
   is a generated `scope_key`, the SHA-256 of the kind, a NUL and the name.
 - The lease's expiry and every time are `DATETIME(3)` in UTC by the database clock

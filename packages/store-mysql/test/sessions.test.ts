@@ -1,0 +1,146 @@
+import mysql from "mysql2/promise";
+import { describe, expect, it } from "vite-plus/test";
+
+import { registerRuntimeConformance } from "@chia1104/motoko-core/testing";
+import { createDurableRuntime } from "@chia1104/motoko-durable";
+import type { SessionStore } from "@chia1104/motoko-durable";
+import { registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
+
+import { createMysqlSessionStore, migrate, SchemaVersionError } from "../src/durable.ts";
+
+import { MYSQL_URL, newPool, Recording, statementsOf, temporaryDatabase } from "./helpers.ts";
+
+async function open(): Promise<{ store: SessionStore; recording: () => Recording; close(): Promise<void> }> {
+  const database = await temporaryDatabase(MYSQL_URL as string);
+  const pool = newPool(database.url, 8);
+  await migrate(pool);
+  return {
+    store: createMysqlSessionStore(pool),
+    recording: () => new Recording(pool),
+    async close() {
+      try {
+        await pool.end();
+      } finally {
+        await database.drop();
+      }
+    },
+  };
+}
+
+const doc = {
+  createdAt: 1,
+  updatedAt: 1,
+  model: { provider: "p", modelId: "m" },
+  head: 0,
+  active: false,
+  queue: [],
+  submissions: {},
+};
+
+describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
+  registerSessionStoreConformance({ describe, it }, "conformance", async (use) => {
+    const opened = await open();
+    try {
+      await use(opened.store);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  registerRuntimeConformance({ describe, it }, "the durable runtime", async (setup, use) => {
+    const opened = await open();
+    const runtime = createDurableRuntime({ ...setup, store: opened.store, ports: {} });
+    try {
+      await use(runtime);
+    } finally {
+      await runtime.close();
+      await opened.close();
+    }
+  });
+
+  it("costs one round trip for each read and write, a transaction for each write", async () => {
+    const opened = await open();
+    try {
+      const recording = opened.recording();
+      const store = createMysqlSessionStore(recording.client);
+      const scope = { kind: "agent", name: "trips" };
+      const counted = async (call: () => Promise<unknown>) => {
+        recording.reset();
+        await call();
+        return recording.statements.length;
+      };
+      const session = { id: "s-1", doc, requestId: "r-1" };
+      expect({
+        create: await counted(() => store.create(scope, session)),
+        createAgain: await counted(() => store.create(scope, { ...session, id: "s-2" })),
+        read: await counted(() => store.read(scope, "s-1")),
+        list: await counted(() => store.list(scope)),
+        entries: await counted(() => store.entries(scope, "s-1", 0)),
+        commit: await counted(() =>
+          store.commit(scope, "s-1", {
+            version: 1,
+            doc: { ...doc, head: 1 },
+            entries: [{ seq: 1, entry: { type: "continue", at: 1, submissionId: "x" } }],
+          }),
+        ),
+        delete: await counted(() => store.delete(scope, "s-1")),
+      }).toEqual({ create: 1, createAgain: 1, read: 1, list: 1, entries: 1, commit: 1, delete: 1 });
+      recording.reset();
+      await store.commit(scope, "s-2", { version: 1, doc, entries: [] });
+      expect(statementsOf(recording.statements[0])).toEqual([
+        "START TRANSACTION",
+        expect.stringMatching(/^UPDATE `agent_runtime_durable_sessions`[^]*agent_runtime_migrations/),
+        expect.stringMatching(/^SELECT \(SELECT JSON_ARRAYAGG/),
+        "COMMIT",
+      ]);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  it("refuses an ID or a requestId too long for its index before writing", async () => {
+    const opened = await open();
+    try {
+      const scope = { kind: "agent", name: "long" };
+      await expect(opened.store.create(scope, { id: "x".repeat(800), doc })).rejects.toThrow(/too long/);
+      await expect(opened.store.create(scope, { id: "s-1", doc, requestId: "é".repeat(800) })).rejects.toThrow(
+        /too long/,
+      );
+      expect(await opened.store.list(scope)).toEqual([]);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  it("refuses every call on an unmigrated database with a SchemaVersionError", async () => {
+    const database = await temporaryDatabase(MYSQL_URL as string);
+    const pool = newPool(database.url);
+    try {
+      const store = createMysqlSessionStore(pool);
+      const scope = { kind: "agent", name: "bare" };
+      const calls: (() => Promise<unknown>)[] = [
+        () => store.create(scope, { id: "s-1", doc }),
+        () => store.list(scope),
+        () => store.read(scope, "s-1"),
+        () => store.entries(scope, "s-1", 0),
+        () => store.commit(scope, "s-1", { version: 1, doc, entries: [] }),
+        () => store.delete(scope, "s-1"),
+      ];
+      for (const call of calls) await expect(call()).rejects.toBeInstanceOf(SchemaVersionError);
+    } finally {
+      await pool.end();
+      await database.drop();
+    }
+  });
+});
+
+describe("createMysqlSessionStore", () => {
+  it("refuses a pool without multipleStatements", async () => {
+    const pool = mysql.createPool({ uri: "mysql://root@127.0.0.1:1/none" });
+    try {
+      expect(() => createMysqlSessionStore(pool)).toThrow(TypeError);
+    } finally {
+      await pool.end();
+    }
+  });
+});

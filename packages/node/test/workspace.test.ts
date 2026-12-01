@@ -91,7 +91,7 @@ describe("package boundaries", () => {
   });
 
   it("the stores' /durable entries load neither motoko-pi nor pi-durable, so a server on motoko-durable needs neither", async () => {
-    for (const pkg of ["store-postgres"]) {
+    for (const pkg of ["store-postgres", "store-mysql"]) {
       const imports = await importsOf(pkg);
       const seen = new Set<string>();
       const external = new Set<string>();

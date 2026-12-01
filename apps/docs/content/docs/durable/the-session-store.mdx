@@ -35,8 +35,9 @@ The store saves the document and the entries as JSON and returns them unchanged.
 them. Every write is a `commit`, which replaces the document and appends the entries in one atomic
 write while the session is still at `version`. So the store needs no lock and no lease.
 `memorySessionStore` keeps its sessions in memory, for tests and for a process that keeps nothing
-across a restart. [store-postgres's `/durable` entry](/docs/store-postgres/durable-sessions) keeps
-them in Postgres.
+across a restart. [store-postgres's](/docs/store-postgres/durable-sessions) and
+[store-mysql's](/docs/store-mysql/durable-sessions) `/durable` entries keep them in Postgres and
+MySQL.
 
 ## Testing a store
 

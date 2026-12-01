@@ -2,7 +2,7 @@
 
 import mysql from "mysql2/promise";
 
-import { checkSchema, migrate } from "./index.ts";
+import { checkSchema, migrate } from "./pool.ts";
 
 const USAGE = "Usage: motoko-store-mysql [migrate|check]   (connection: AGENT_RUNTIME_DATABASE_URL or DATABASE_URL)";
 

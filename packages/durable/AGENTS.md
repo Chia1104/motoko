@@ -19,5 +19,7 @@ The runtime on the app's own durable engine: `createDurableRuntime`, which imple
 
 `test/session-conformance.test.ts` runs core's `registerRuntimeConformance`, `test/driver-conformance.test.ts` runs
 this package's `registerDriverConformance` (`/testing`) on `memoryDriver` and the example queue driver, and
-`test/store-conformance.test.ts` runs `registerSessionStoreConformance` on `memorySessionStore`. After changing the
-runtime, run core's suite against motoko-pi too, since a case added for one runtime holds both.
+`test/store-conformance.test.ts` runs `registerSessionStoreConformance` on `memorySessionStore`. store-postgres and
+store-mysql run the store suite and core's suite on their session stores, so after changing either suite or the
+runtime, run their tests too, with both databases. After changing the runtime, run core's suite against motoko-pi too,
+since a case added for one runtime holds both.

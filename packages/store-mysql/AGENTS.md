@@ -1,6 +1,8 @@
 # @chia1104/motoko-store-mysql
 
 A MySQL 8.0.24+ store on Drizzle, the twin of store-postgres with MySQL's statements. `/schema` loads no driver.
+`/durable` is motoko-durable's `SessionStore` (`src/sessions.ts`) in the same database, and loads neither motoko-pi nor
+pi-durable: `scripts/check-package.mjs` and `packages/node/test/workspace.test.ts` check it.
 
 A change to one store's behaviour needs the same change in store-postgres, in its own dialect.
 
@@ -25,6 +27,6 @@ drizzle-kit writes `migrations/`. To change the schema:
 
 Without `TEST_MYSQL_URL`, `vp run test` checks only the migration files and the CLI's usage. With a server, they run
 pi-durable's storage conformance suite unmodified, Motoko's host suite, and the shared-database store suite of
-`@chia1104/motoko-pi/store/testing`, with its other-process case; each test file creates and drops a database of its
-own. `test/round-trips.test.ts` pins the round trips the table on the docs' index page states, so a changed statement
+`@chia1104/motoko-pi/store/testing`, with its other-process case, and `test/sessions.test.ts` runs motoko-durable's
+store suite and core's runtime suite on the session store; each test file creates and drops a database of its own. `test/round-trips.test.ts` pins the round trips the table on the docs' index page states, so a changed statement
 updates both. After `vp run build`, `vp run check:package` checks the built package as an app sees it.

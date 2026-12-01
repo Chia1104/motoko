@@ -16,7 +16,7 @@ export default mergeConfig(
       },
     },
     pack: {
-      entry: { index: "src/index.ts", schema: "src/schema.ts", cli: "src/cli.ts" },
+      entry: { index: "src/index.ts", schema: "src/schema.ts", durable: "src/durable.ts", cli: "src/cli.ts" },
       format: "esm",
       platform: "node",
       target: "node22.19",

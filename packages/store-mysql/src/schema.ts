@@ -44,6 +44,7 @@ export const INDEXED_LENGTHS = {
   requestId: 760,
   documentKind: 256,
   documentKey: 500,
+  durableSessionId: 760,
 } as const;
 
 const exact = (name: string, length: number) =>
@@ -251,5 +252,51 @@ export const documentRevisions = runtimeTable(
     ownedBy("document_revisions", t.scopeId),
     check("document_revisions_kind", sql`${t.kind} IN ('base', 'delta')`),
     index("document_revisions_by_kind").on(t.scopeId, t.documentId, t.kind, t.seq),
+  ],
+);
+
+/**
+ * One row per session of `@chia1104/motoko-durable`'s runtime, which holds no lease and keeps no row in `scopes`.
+ * `position` orders a scope's sessions by creation, and `scope_key` is the SHA-256 of its scope, as in `scopes`. `id`
+ * and `request_id` hold the JSON encoding of the session's ID and of the `requestId` that created it. `version` changes
+ * with every commit, and `doc` is the session's document as JSON. `commit_nonce` is the random value the last commit
+ * stamped on the row, so the statements after its update append its entries only when the update landed.
+ */
+export const durableSessions = runtimeTable(
+  "durable_sessions",
+  {
+    position: int8("position").autoincrement().primaryKey(),
+    scopeKind: exact("scope_kind", 1024).notNull(),
+    scopeName: exact("scope_name", 1024).notNull(),
+    scopeKey: binary("scope_key", { length: 32 })
+      .notNull()
+      .generatedAlwaysAs(scopeKeyOf(sql.identifier("scope_kind"), sql.identifier("scope_name")), { mode: "stored" }),
+    id: exact("id", INDEXED_LENGTHS.durableSessionId).notNull(),
+    requestId: exact("request_id", INDEXED_LENGTHS.requestId),
+    version: int8("version").notNull(),
+    doc: json("doc").notNull(),
+    commitNonce: binary("commit_nonce", { length: 16 }),
+  },
+  (t) => [
+    uniqueIndex("durable_sessions_id").on(t.scopeKey, t.id),
+    uniqueIndex("durable_sessions_request").on(t.scopeKey, t.requestId),
+  ],
+);
+
+/** A durable session's log: each entry as JSON, at its `seq` from 1. */
+export const durableEntries = runtimeTable(
+  "durable_entries",
+  {
+    session: int8("session").notNull(),
+    seq: int8("seq").notNull(),
+    entry: json("entry").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.session, t.seq] }),
+    foreignKey({
+      name: "durable_entries_session",
+      columns: [t.session],
+      foreignColumns: [durableSessions.position],
+    }).onDelete("cascade"),
   ],
 );
