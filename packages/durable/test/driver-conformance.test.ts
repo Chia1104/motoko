@@ -1,19 +1,11 @@
 import { describe, it } from "vite-plus/test";
 
+// The docs' example of a driver's test, which runs the suite on memoryDriver.
+import "../examples/driver-conformance.ts";
 import { handleJob, startOn } from "../examples/queue-driver.ts";
 import type { JobQueue } from "../examples/queue-driver.ts";
-import { memoryDriver } from "../src/index.ts";
 import type { SessionRef } from "../src/index.ts";
 import { registerDriverConformance } from "../src/testing.ts";
-
-registerDriverConformance({ describe, it }, "memoryDriver", async (advance, use) => {
-  const driver = memoryDriver(advance);
-  try {
-    await use((ref) => driver.start(ref));
-  } finally {
-    await driver.close();
-  }
-});
 
 // The docs' queue driver, on a queue that runs a job again 10 ms after its handler throws.
 registerDriverConformance({ describe, it }, "the queue driver of examples/queue-driver.ts", async (advance, use) => {

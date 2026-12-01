@@ -65,23 +65,14 @@ as `aborted` too. The engine never has to cancel a step that is running.
 
 ## Testing a driver
 
-```ts
-import { registerDriverConformance } from "@chia1104/motoko-durable/testing";
+<include>../../../../../packages/durable/examples/driver-conformance.ts</include>
 
-registerDriverConformance({ describe, it }, "my driver", async (advance, use) => {
-  const driver = makeDriver(advance); // what calls `advance` for a session
-  try {
-    await use((ref) => driver.start(ref));
-  } finally {
-    await driver.stop();
-  }
-});
-```
+(`examples/driver-conformance.ts`, which the package's tests run.)
 
 The suite runs one session on pi-ai's faux provider: a model request that fails once and is sent
 again after a sleep, a tool call, and a gated call that parks until it is approved. It runs the
 session clean, then with each commit throwing once before it lands, then with each commit throwing
 once after it lands, then with each start run twice at once. Each run must fold to the clean run's
 view. `memoryDriver` and the queue driver above pass it in the package's tests. A driver that drops
-a start arriving while its loop finishes breaks promise 1 and still passes, because that window is a
-few microtasks wide.
+a start arriving while its loop finishes breaks promise 1 and may still pass, because that window is
+a few microtasks wide.
