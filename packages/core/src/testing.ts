@@ -243,6 +243,27 @@ const cases: Record<string, RuntimeCase> = {
     );
   },
 
+  async "takes any string as a requestId, also one an object inherits"({ instance, script }) {
+    script([fauxAssistantMessage("One."), fauxAssistantMessage("Two."), fauxAssistantMessage("Three.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const first = await session.submit({ text: "Hi", requestId: "constructor" });
+    if (typeof first.submissionId !== "string") fail(`the submit returned ${show(first)}`);
+    await readUntil(session, runEnds(1));
+    const again = await session.continue({ requestId: "toString" });
+    if (typeof again.submissionId !== "string") fail(`the continue returned ${show(again)}`);
+    await readUntil(session, runEnds(2));
+    const third = await session.submit({ text: "Next", requestId: "__proto__" });
+    assertEqual(await session.submit({ text: "Next", requestId: "__proto__" }), third, "a retried submit");
+    const items = await readUntil(session, runEnds(3));
+    assertEqual(
+      settled(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      ["Hi", "Next"],
+      "the inputs the runs took",
+    );
+    assertEqual(runEndsOf(items).length, 3, "the runs");
+  },
+
   async "runs a tool call and hands its result to the model"({ instance, script, ran, sent }) {
     script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
     const { id } = await instance.createSession();

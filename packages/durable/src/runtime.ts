@@ -659,7 +659,8 @@ class DurableEngine<Ports> implements DurableRuntime {
       submit: async (input: SubmitInput) => {
         if (input.replyTo !== undefined) throw new InvalidRequestError("The durable runtime takes no asks yet");
         return this.#mutate<SubmitResult>(ref, ({ stored: { doc } }) => {
-          const known = doc.submissions[input.requestId];
+          // A requestId such as `constructor` names a property every object inherits, so only an own one counts.
+          const known = Object.hasOwn(doc.submissions, input.requestId) ? doc.submissions[input.requestId] : undefined;
           if (known !== undefined) return { result: known, restart: true };
           if (doc.run !== undefined && input.whenBusy === "reject") throw new SessionBusyError(ref.sessionId);
           const at = now();
@@ -688,7 +689,8 @@ class DurableEngine<Ports> implements DurableRuntime {
       },
       continue: async (input: ContinueInput) => {
         return this.#mutate<SubmitResult>(ref, ({ stored: { doc } }) => {
-          const known = doc.submissions[input.requestId];
+          // A requestId such as `constructor` names a property every object inherits, so only an own one counts.
+          const known = Object.hasOwn(doc.submissions, input.requestId) ? doc.submissions[input.requestId] : undefined;
           if (known !== undefined) return { result: known, restart: true };
           if (doc.run !== undefined) throw new SessionBusyError(ref.sessionId);
           const at = now();
