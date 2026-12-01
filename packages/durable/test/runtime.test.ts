@@ -21,6 +21,7 @@ import type {
   DurableRuntime,
   DurableRuntimeOptions,
   SessionDoc,
+  DurableUsage,
   SessionRef,
   SessionStore,
 } from "../src/index.ts";
@@ -243,6 +244,32 @@ describe("the durable runtime", () => {
         expect.objectContaining({ type: "session:compacted", summary: "SUMMARY: a note." }),
         { type: "compaction:end" },
       ]);
+    });
+  });
+
+  it("reports each model request's usage, a failed request's and a compaction's summary's too", async () => {
+    const usages: DurableUsage[] = [];
+    const unavailable = fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" });
+    const replies = [unavailable, noted, noted, fauxAssistantMessage("SUMMARY: a note.")];
+    const options = { retry: { baseDelayMs: 1 }, onUsage: (usage: DurableUsage) => void usages.push(usage) };
+    await withNotes(replies, options, async ({ session }) => {
+      await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      const { events, done } = read(session, runEnds(2));
+      await done;
+      await session.compact();
+      await read(session, (read) => read.at(-1)?.type === "compaction:end").done;
+      expect(usages.map(({ scope, sessionId, purpose, model }) => [scope, sessionId, purpose, model.modelId])).toEqual(
+        ["reply", "reply", "reply", "compaction"].map((purpose) => [
+          { kind: "notes", name: "a" },
+          session.id,
+          purpose,
+          "notes",
+        ]),
+      );
+      // The failed request committed nothing, so only the two replies show their usage.
+      const shown = events.flatMap((event) => (event.type === "assistant:end" ? [event.usage] : []));
+      expect(usages.slice(1, 3).map(({ usage }) => usage)).toEqual(shown);
     });
   });
 
@@ -560,7 +587,15 @@ type Session = ReturnType<ReturnType<DurableRuntime["get"]>["session"]>;
  */
 async function withNotes(
   replies: readonly FauxResponseStep[],
-  { contextWindow = 128_000, retry }: { contextWindow?: number; retry?: DurableRuntimeOptions<object>["retry"] },
+  {
+    contextWindow = 128_000,
+    retry,
+    onUsage,
+  }: {
+    contextWindow?: number;
+    retry?: DurableRuntimeOptions<object>["retry"];
+    onUsage?: DurableRuntimeOptions<object>["onUsage"];
+  },
   body: (notes: { session: Session; requests: string[] }) => Promise<void>,
 ): Promise<void> {
   const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
@@ -581,6 +616,7 @@ async function withNotes(
     defaultModel: { provider: faux.provider.id, modelId: "notes" },
     ports: {},
     ...(retry !== undefined && { retry }),
+    ...(onUsage !== undefined && { onUsage }),
   });
   try {
     const instance = runtime.get(agent, "a");

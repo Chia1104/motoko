@@ -7,6 +7,7 @@ export type {
   DurableReport,
   DurableRuntime,
   DurableRuntimeOptions,
+  DurableUsage,
 } from "./runtime.ts";
 export { memoryLiveChannel, memorySessionStore, topicOf } from "./store.ts";
 export type {
