@@ -1,5 +1,5 @@
-import { assertScope } from "../host.ts";
-import type { StorageScope } from "../host.ts";
+import { assertScope } from "../scope.ts";
+import type { StorageScope } from "../scope.ts";
 
 export function validateScope(scope: StorageScope): StorageScope {
   assertScope(scope);

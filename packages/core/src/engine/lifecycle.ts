@@ -1,7 +1,7 @@
 import type { Wake } from "@earendil-works/pi-durable";
 
 import { InstanceClosedError, LeaseHeldError } from "../errors.ts";
-import type { StorageScope } from "../host.ts";
+import type { StorageScope } from "../scope.ts";
 
 /**
  * Where an instance is. A `dormant` instance holds nothing, because it has not opened yet or closed for idleness, and

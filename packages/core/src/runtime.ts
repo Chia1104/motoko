@@ -53,9 +53,10 @@ import {
   SessionNotFoundError,
   SessionOwnedError,
 } from "./errors.ts";
-import { assertScope, scopeKey } from "./host.ts";
-import type { AgentHost, HostWake, Lease, StorageScope } from "./host.ts";
+import type { AgentHost, HostWake, Lease } from "./host.ts";
 import { idFromNumber } from "./ids.ts";
+import { assertScope, scopeKey } from "./scope.ts";
+import type { StorageScope } from "./scope.ts";
 import { serialPulls } from "./serial-pulls.ts";
 import type { PortsResolver, PortsTarget } from "./tool.ts";
 

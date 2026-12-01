@@ -1,5 +1,5 @@
 import { LeaseHeldError as RuntimeLeaseHeldError } from "../errors.ts";
-import type { StorageScope } from "../host.ts";
+import type { StorageScope } from "../scope.ts";
 
 import { describeScope } from "./scope.ts";
 

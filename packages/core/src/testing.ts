@@ -6,9 +6,10 @@ import type { StorageConformanceRunner } from "@earendil-works/pi-durable/testin
 
 import { defineAgent } from "./agent.ts";
 import { LeaseHeldError } from "./errors.ts";
-import type { AgentHost, StorageScope } from "./host.ts";
+import type { AgentHost } from "./host.ts";
 import { createAgentRuntime } from "./runtime.ts";
 import type { InstanceReport } from "./runtime.ts";
+import type { StorageScope } from "./scope.ts";
 
 /** Calls `use` once with a host, then cleans up whatever the host holds, such as a directory or a database. */
 export type HostConformanceProvider = (use: (host: AgentHost) => Promise<void>) => Promise<void>;

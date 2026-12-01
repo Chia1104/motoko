@@ -1,6 +1,7 @@
 import type { ConversationId, Storage } from "@earendil-works/pi-durable";
 
-import type { AgentStore, Lease, StorageScope } from "../host.ts";
+import type { AgentStore, Lease } from "../host.ts";
+import type { StorageScope } from "../scope.ts";
 
 import { LeaseHeldError, LeaseLostError } from "./errors.ts";
 import { acquireLease, FencedLease, LeaseRenewer, resolveLeaseOptions } from "./lease.ts";

@@ -12,7 +12,7 @@ import type {
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "../agent.ts";
-import type { StorageScope } from "../host.ts";
+import type { StorageScope } from "../scope.ts";
 
 import { CallsDoc, startedCall } from "./calls.ts";
 

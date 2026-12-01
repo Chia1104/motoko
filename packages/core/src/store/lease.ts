@@ -1,6 +1,7 @@
 import type { Wake } from "@earendil-works/pi-durable";
 
-import type { Lease, StorageScope } from "../host.ts";
+import type { Lease } from "../host.ts";
+import type { StorageScope } from "../scope.ts";
 
 import { LeaseHeldError, LeaseLostError } from "./errors.ts";
 import type { LeaseLossReason } from "./errors.ts";

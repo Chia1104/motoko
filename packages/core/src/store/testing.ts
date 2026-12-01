@@ -19,9 +19,10 @@ import * as z from "zod";
 
 import { defineAgent } from "../agent.ts";
 import { LeaseHeldError as RuntimeLeaseHeldError } from "../errors.ts";
-import type { AgentHost, StorageScope } from "../host.ts";
+import type { AgentHost } from "../host.ts";
 import { createAgentRuntime } from "../runtime.ts";
 import type { InstanceReport } from "../runtime.ts";
+import type { StorageScope } from "../scope.ts";
 import { defineTool } from "../tool.ts";
 
 import { ConcurrentCommitError, LeaseHeldError, LeaseLostError, ScopeDeletedError } from "./errors.ts";

@@ -1,4 +1,4 @@
-import type { StorageScope } from "./host.ts";
+import type { StorageScope } from "./scope.ts";
 
 /** Base class of the errors the runtime throws on purpose. */
 export class AgentRuntimeError extends Error {

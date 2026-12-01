@@ -13,9 +13,9 @@ import * as z from "zod";
 
 import type { AgentDefinition } from "../agent.ts";
 import { PortsUnavailableError } from "../errors.ts";
-import { scopeKey } from "../host.ts";
-import type { StorageScope } from "../host.ts";
 import { omitOfferedNulls } from "../json-schema.ts";
+import { scopeKey } from "../scope.ts";
+import type { StorageScope } from "../scope.ts";
 import type {
   AppToolDefinition,
   DeferredContext,

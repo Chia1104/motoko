@@ -2,7 +2,7 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import type { HarnessOptions } from "@earendil-works/pi-durable";
 
 import { ModelsUnavailableError } from "../errors.ts";
-import type { StorageScope } from "../host.ts";
+import type { StorageScope } from "../scope.ts";
 
 /** What `modelsFor` resolves for a scope. It is what `models` would be for a runtime of that one instance. */
 export type ModelsResolver = (scope: StorageScope) => HarnessOptions["models"] | Promise<HarnessOptions["models"]>;
