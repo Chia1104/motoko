@@ -321,18 +321,22 @@ class DurableEngine<Ports> implements DurableRuntime {
   }
 
   async advance(ref: SessionRef): Promise<AdvanceResult> {
-    const next = await this.#step(ref);
+    const { next, delivery } = await this.#step(ref);
     // A step that commits nothing may follow one whose commit landed but whose notice was lost with its process, so a
     // reader waiting on the session is told to read it again.
     if (next.kind === "park" || next.kind === "done") this.#publish(ref, { type: "changed" });
-    return next;
+    // A delivery that backs off wakes the driver once it is due, whatever the step waits for, such as an approval.
+    if (delivery === undefined || next.kind === "continue") return next;
+    const ms = Math.max(delivery - now(), 0);
+    return next.kind === "sleep" && next.ms <= ms ? next : { kind: "sleep", ms };
   }
 
-  async #step(ref: SessionRef): Promise<AdvanceResult> {
+  /** The session's next step, and when a delivery that backs off is due, if one is. */
+  async #step(ref: SessionRef): Promise<{ readonly next: AdvanceResult; readonly delivery?: number | undefined }> {
     this.#checkOpen(ref.scope);
     const agent = this.#agentOf(ref.scope);
     const stored = await this.#store.read(ref.scope, ref.sessionId);
-    if (stored === undefined) return DONE;
+    if (stored === undefined) return { next: DONE };
     const { doc } = stored;
     const log = (await this.#store.entries(ref.scope, ref.sessionId, 0)).filter(({ seq }) => seq <= doc.head);
     const step = nextStep(log);
@@ -351,21 +355,23 @@ class DurableEngine<Ports> implements DurableRuntime {
         const held = fresh.compaction?.status === "running" && fresh.compaction.holds?.run === fresh.run;
         return ended(held ? withCompaction(fresh, undefined) : fresh, { reason: "aborted", code: "aborted" }, stopped);
       });
-      return CONTINUE;
+      return { next: CONTINUE };
     }
     const reply = nextReply(doc, log);
-    if (reply !== undefined && "answer" in reply) return this.#deliver(ref, reply.pending, reply.answer);
+    if (reply !== undefined && "answer" in reply)
+      return { next: await this.#deliver(ref, reply.pending, reply.answer) };
+    const delivery = reply?.at;
     // A compaction lands between two steps, which are a run's boundaries here, so its summary keeps every open call.
-    if (doc.compaction?.status === "running") return this.#compact(ref, doc, log, doc.compaction);
+    if (doc.compaction?.status === "running")
+      return { next: await this.#compact(ref, doc, log, doc.compaction), delivery };
     switch (step.kind) {
       case "idle":
-        // A failed delivery goes again later, and the driver stays responsible for the session until then.
-        if (reply !== undefined) return { kind: "sleep", ms: reply.at - now() };
-        return this.#idle(ref, doc);
+        // The driver stays responsible for a session whose delivery backs off, so it does not go inactive.
+        return { next: delivery === undefined ? await this.#idle(ref, doc) : DONE, delivery };
       case "model":
-        return this.#ask(ref, agent, doc, log, step);
+        return { next: await this.#ask(ref, agent, doc, log, step), delivery };
       case "tools":
-        return this.#tools(ref, agent, doc, step.run, step.calls);
+        return { next: await this.#tools(ref, agent, doc, step.run, step.calls), delivery };
     }
   }
 

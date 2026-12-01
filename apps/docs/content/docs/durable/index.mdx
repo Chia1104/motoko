@@ -102,8 +102,9 @@ with the answer: the run's last reply, or why it has none, such as
 `The asked agent ended without an answer (aborted).` A delivery that resolves takes the answer off
 the pending list. One that rejects is reported as `reply_failed` with its attempt from 1, and goes
 again 1 second later, then after twice the wait each time, at most 5 minutes. A delivery a day or more
-after the first is the last, and its report says `gaveUp`. Meanwhile an idle session's step returns
-`sleep` until the next delivery is due, so the driver stays responsible for it.
+after the first is the last, and its report says `gaveUp`. Until the next delivery is due, `advance`
+returns `sleep` for at most the time left, also when the session's run parks at an approval or
+sleeps longer, and an idle session stays active, so the driver stays responsible for it.
 
 A delivery is a step like any other: the session's next step waits for it. A crash after a delivery,
 or two workers that take one at once, can send it twice, so `deliverReply` must take a reply that

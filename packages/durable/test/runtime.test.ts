@@ -346,7 +346,7 @@ describe("the durable runtime", () => {
       deliveries.push({ reply, at: Date.now() });
       if (failures-- > 0) throw new Error("Alice's home cannot be reached");
     };
-    await withAsked(deliverReply, async ({ session, reports, pending }) => {
+    await withAsked({ deliverReply }, async ({ session, reports, pending }) => {
       await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
       await until(() => deliveries.length === 2);
       expect(deliveries[1]!.at - deliveries[0]!.at).toBeGreaterThanOrEqual(1_000);
@@ -382,7 +382,7 @@ describe("the durable runtime", () => {
       throw new Error("Alice's home cannot be reached");
     };
     try {
-      await withAsked(deliverReply, async ({ session, reports, pending }) => {
+      await withAsked({ deliverReply }, async ({ session, reports, pending }) => {
         await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
         await until(() => reports.length === 2);
         expect(reports.map((report) => report.kind === "reply_failed" && [report.attempt, report.gaveUp])).toEqual([
@@ -396,8 +396,27 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("delivers an ask's answer again when it is due while the next run waits for an approval", async () => {
+    const deliveries: number[] = [];
+    const deliverReply: DeliverReply = async () => {
+      deliveries.push(Date.now());
+      if (deliveries.length === 1) throw new Error("Alice's home cannot be reached");
+    };
+    const replies = [
+      fauxAssistantMessage("Because."),
+      fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "remove-1" }), { stopReason: "toolUse" }),
+    ];
+    await withAsked({ deliverReply, replies }, async ({ session, pending }) => {
+      await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+      await session.submit({ text: "Remove a", requestId: "m2" });
+      await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
+      await until(async () => (await pending()) === undefined);
+      expect(deliveries).toHaveLength(2);
+    });
+  });
+
   it("refuses an ask without deliverReply, as an invalid request", async () => {
-    await withAsked(undefined, async ({ session }) => {
+    await withAsked({}, async ({ session }) => {
       await expect(session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE })).rejects.toThrow(
         new InvalidRequestError("This runtime cannot reply to an ask: it has no `deliverReply`"),
       );
@@ -416,7 +435,7 @@ describe("the durable runtime", () => {
         signal.addEventListener("abort", () => (stopped(), reject(signal.reason)), { once: true });
       });
     };
-    await withAsked(deliverReply, async ({ session }) => {
+    await withAsked({ deliverReply }, async ({ session }) => {
       await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
       await until(() => calls === 1);
       await session.delete();
@@ -606,20 +625,39 @@ async function until(check: () => boolean | Promise<boolean>): Promise<void> {
 }
 
 /**
- * Runs `body` on a new session of bob, an agent that answers "Because.", on a runtime with `deliverReply`. `pending`
- * reads the session's answers that wait to be delivered.
+ * Runs `body` on a new session of bob, an agent with a `remove` tool that waits for approval, whose model gives
+ * `replies`, by default "Because.", on a runtime with `deliverReply`. `pending` reads the session's answers that wait
+ * to be delivered.
  */
 async function withAsked(
-  deliverReply: DeliverReply | undefined,
+  {
+    deliverReply,
+    replies = [fauxAssistantMessage("Because.")],
+  }: {
+    deliverReply?: DeliverReply;
+    replies?: FauxResponseStep[];
+  },
   body: (asked: {
     session: Session;
     reports: DurableReport[];
     pending: () => Promise<SessionDoc["replies"]>;
   }) => Promise<void>,
 ): Promise<void> {
-  const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+  const remove = defineTool({
+    name: "remove",
+    description: "Delete a note",
+    tier: "write",
+    parameters: z.object({ key: z.string() }),
+    execute: async ({ key }) => ({ text: `deleted ${key}` }),
+  });
+  const agent = defineAgent({
+    kind: "answers",
+    instructions: "You answer.",
+    tools: [remove],
+    policy: { requiresApproval: ["write"] },
+  });
   const faux = fauxProvider();
-  faux.setResponses([fauxAssistantMessage("Because.")]);
+  faux.setResponses(replies);
   const models = createModels();
   models.setProvider(faux.provider);
   const store = memorySessionStore();
