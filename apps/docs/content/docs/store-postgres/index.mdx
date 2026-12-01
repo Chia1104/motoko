@@ -8,7 +8,7 @@ share one fixed set of tables in the `agent_runtime` schema; each instance (a sc
 its own pi-durable `Storage`, and opening a new one is a row, never DDL.
 
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-store-postgres pg
+pnpm add @chia1104/motoko-core@beta @chia1104/motoko-store-postgres@beta pg
 ```
 
 `drizzle-orm` is this package's own dependency, so it works whatever Drizzle version the app uses. The

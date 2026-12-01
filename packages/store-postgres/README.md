@@ -5,7 +5,7 @@ share one fixed set of tables in the `agent_runtime` schema; each instance gets 
 `Storage`, and opening a new one is a row, never DDL.
 
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-store-postgres pg
+pnpm add @chia1104/motoko-core@beta @chia1104/motoko-store-postgres@beta pg
 ```
 
 Read the [store-postgres docs](https://motoko.chia1104.dev/docs/store-postgres) for usage and migrations.

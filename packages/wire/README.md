@@ -6,7 +6,7 @@ events into a session view, and the call protocol every transport carries to an 
 imports nothing but zod: no pi, no provider SDK, no Node, so a browser bundle can use it.
 
 ```bash
-pnpm add @chia1104/motoko-wire
+pnpm add @chia1104/motoko-wire@beta
 ```
 
 Read the [wire docs](https://motoko.chia1104.dev/docs/wire) for the events, the view and the protocols.
