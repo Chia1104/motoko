@@ -317,6 +317,33 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     }
   },
 
+  async "keeps the sessions of a scope whose kind and name are as long as a scope allows"(store) {
+    // Random ideographs do not compress: about 6 KB of scope, past what an index entry holds on some databases.
+    const ideographs = () =>
+      String.fromCodePoint(...crypto.getRandomValues(new Uint16Array(1_024)).map((value) => 0x4e00 + (value % 0x5000)));
+    const scope = { kind: ideographs(), name: ideographs() };
+    const other = { kind: scope.kind, name: `${scope.name.slice(0, -1)}.` };
+    const created = await store.create(scope, { id: "s-1", doc: docWith(), requestId: "r-1" });
+    expectJson(await store.create(scope, { id: "s-2", doc: docWith(), requestId: "r-1" }), created, "a retried create");
+    const committed = await store.commit(scope, "s-1", {
+      version: created.version,
+      doc: docWith({ head: 1 }),
+      entries: [userEntry(1, "hi")],
+    });
+    if (!committed) throw new Error("The commit was refused");
+    expectJson(await store.entries(scope, "s-1", 0), [userEntry(1, "hi")], "the log");
+    expectJson(
+      (await store.create(other, { id: "s-1", doc: docWith(), requestId: "r-1" })).version,
+      1,
+      "another scope",
+    );
+    expectJson(
+      (await store.list(scope)).map(({ id, version }) => [id, version]),
+      [["s-1", 2]],
+      "the scope's sessions",
+    );
+  },
+
   async "lists a scope's sessions oldest first and keeps scopes apart"(store) {
     const scope = freshScope("list");
     const other = freshScope("list");

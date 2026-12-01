@@ -14,8 +14,19 @@ const name = (column: { name: string }): SQL => sql`${sql.identifier(column.name
 /** An indexed string is its JSON encoding, so a NUL or a lone surrogate is kept and compared as it is. */
 const key = (value: string) => JSON.stringify(value);
 
+/**
+ * A scope's key in the unique indexes: the SHA-256 in hex of its kind's UTF-8, a NUL, and its name's UTF-8, which fits
+ * an index entry however long the scope is. Neither part holds a NUL. A read compares the kind and the name too.
+ */
+const scopeKeyOf = ({ kind, name }: StorageScope) =>
+  sql`encode(sha256(convert_to(${kind}::text, 'UTF8') || decode('00', 'hex') || convert_to(${name}::text, 'UTF8')), 'hex')`;
+
 const inScope = (scope: StorageScope) =>
-  and(eq(durableSessions.scopeKind, scope.kind), eq(durableSessions.scopeName, scope.name));
+  and(
+    eq(durableSessions.scopeKey, scopeKeyOf(scope)),
+    eq(durableSessions.scopeKind, scope.kind),
+    eq(durableSessions.scopeName, scope.name),
+  );
 
 const theSession = (scope: StorageScope, id: string) => and(inScope(scope), eq(durableSessions.id, key(id)));
 
@@ -66,12 +77,12 @@ export function createSessionStore(db: Database): SessionStore {
       const { version } = await checkedWrite<{ version: unknown }>(
         db,
         (current) => sql`, created AS (
-          INSERT INTO ${t} (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.id)}, ${name(t.requestId)},
-              ${name(t.requestHash)}, ${name(t.version)}, ${name(t.doc)})
-            SELECT ${scope.kind}::text, ${scope.name}::text, ${key(id)}::text, ${request}::text,
+          INSERT INTO ${t} (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.scopeKey)}, ${name(t.id)},
+              ${name(t.requestId)}, ${name(t.requestHash)}, ${name(t.version)}, ${name(t.doc)})
+            SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, ${key(id)}::text, ${request}::text,
                 ${request === null ? null : hashOf(request)}, 1, ${text}::text
               WHERE ${current}
-            ON CONFLICT (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.requestHash)}) DO NOTHING
+            ON CONFLICT (${name(t.scopeKey)}, ${name(t.requestHash)}) DO NOTHING
             RETURNING ${name(t.version)}
         )
         SELECT journal.applied, created.version FROM journal LEFT JOIN created ON true`,

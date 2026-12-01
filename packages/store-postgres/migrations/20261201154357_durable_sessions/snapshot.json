@@ -2,7 +2,7 @@
   "type": "diff",
   "version": "10",
   "dialect": "postgres",
-  "id": "b2264d31-e6ea-478c-a002-4b35927d7989",
+  "id": "c3ca5100-c505-47bd-a952-da5b5a4f3dfb",
   "prevIds": [
     "e8852baf-7cd8-48e9-8c81-2041cad6c648"
   ],
@@ -200,6 +200,22 @@
       "row": {
         "schema": "agent_runtime",
         "table": "durable_sessions",
+        "name": "scope_key",
+        "type": "text COLLATE \"C\"",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
         "name": "id",
         "type": "text COLLATE \"C\"",
         "typeSchema": null,
@@ -330,8 +346,7 @@
         "name": "durable_sessions_id",
         "nameExplicit": true,
         "columns": [
-          "scope_kind",
-          "scope_name",
+          "scope_key",
           "id"
         ],
         "nullsNotDistinct": false,
@@ -346,8 +361,7 @@
         "name": "durable_sessions_request",
         "nameExplicit": true,
         "columns": [
-          "scope_kind",
-          "scope_name",
+          "scope_key",
           "request_hash"
         ],
         "nullsNotDistinct": false,

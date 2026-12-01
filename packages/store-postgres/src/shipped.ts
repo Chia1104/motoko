@@ -2,4 +2,4 @@
  * The version check at every lease and open compares the database's journal with this list, so it reads no file. An app
  * that bundles this package, or whose deploy traces only imported modules, still ships the check.
  */
-export const SHIPPED_MIGRATIONS: readonly string[] = ["20261123143004_init", "20261201152303_durable_sessions"];
+export const SHIPPED_MIGRATIONS: readonly string[] = ["20261123143004_init", "20261201154357_durable_sessions"];
