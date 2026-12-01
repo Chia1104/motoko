@@ -1,0 +1,478 @@
+import type { Models } from "@earendil-works/pi-ai/models";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
+import * as z from "zod";
+
+import { foldEvents } from "@chia1104/motoko-wire";
+import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+
+import { defineAgent } from "./agent.ts";
+import type { AgentDefinition, ModelRef } from "./agent.ts";
+import { ApprovalNotPendingError, SessionBusyError, SessionNotFoundError } from "./errors.ts";
+import type { AgentInstance, AgentRuntime, AgentSession } from "./session.ts";
+import { defineTool } from "./tool.ts";
+
+/** The test runner's `describe` and `it`, such as Vitest's. */
+export interface ConformanceRunner {
+  readonly describe: (name: string, body: () => void) => void;
+  readonly it: (name: string, body: () => Promise<void>) => void;
+}
+
+/**
+ * What a runtime under test serves: the suite's agents, and pi-ai model access whose replies the suite scripts. Give
+ * a new session `defaultModel` when neither it nor its agent names one. The suite's tools use no ports.
+ */
+export interface RuntimeConformanceSetup {
+  readonly agents: readonly AgentDefinition[];
+  readonly models: Models;
+  readonly defaultModel: ModelRef;
+}
+
+/** Calls `use` once with a runtime made from `setup`, then closes it and cleans up whatever it holds. */
+export type RuntimeConformanceProvider = (
+  setup: RuntimeConformanceSetup,
+  use: (runtime: AgentRuntime) => Promise<void>,
+) => Promise<void>;
+
+const TIMEOUT_MS = 10_000;
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+const show = (value: unknown) => JSON.stringify(value) ?? String(value);
+
+/** Structural equality of JSON-like values, where a property set to `undefined` counts as absent. */
+function same(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const entries = (value: object) => Object.entries(value).filter(([, item]) => item !== undefined);
+  const left = entries(a);
+  const right = new Map(entries(b));
+  return left.length === right.size && left.every(([key, item]) => right.has(key) && same(item, right.get(key)));
+}
+
+function assertEqual(actual: unknown, expected: unknown, what: string): void {
+  if (!same(actual, expected)) fail(`${what}: expected ${show(expected)}, got ${show(actual)}`);
+}
+
+async function assertRejects(
+  operation: () => Promise<unknown>,
+  type: abstract new (...args: never[]) => Error,
+  what: string,
+): Promise<void> {
+  try {
+    await operation();
+  } catch (error) {
+    if (error instanceof type) return;
+    fail(`${what}: expected a ${type.name}, got ${String(error)}`);
+  }
+  fail(`${what}: expected a ${type.name}, but it resolved`);
+}
+
+/** The session's stream from `from`, read until `until` holds for an event. */
+async function readUntil(
+  session: AgentSession,
+  until: (event: AgentWireEvent) => boolean,
+  from?: string,
+): Promise<StreamItem[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const items: StreamItem[] = [];
+  try {
+    for await (const item of session.events({ ...(from !== undefined && { from }), signal: controller.signal })) {
+      items.push(item);
+      if (until(item.event)) return items;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  return fail(`The stream ended first; read ${show(items.map((item) => item.event.type))}`);
+}
+
+const isRunEnd = (event: AgentWireEvent) => event.type === "run:end";
+const runEnds = (count: number) => {
+  let seen = 0;
+  return (event: AgentWireEvent) => isRunEnd(event) && ++seen === count;
+};
+
+/** The events that a replay shows too: what streams live only is left out. */
+const settled = (items: readonly StreamItem[]) =>
+  items
+    .map((item) => item.event)
+    .filter(
+      (event) =>
+        event.type !== "assistant:start" &&
+        event.type !== "assistant:delta" &&
+        event.type !== "tool:draft" &&
+        event.type !== "tool:update" &&
+        event.type !== "queue",
+    );
+
+const typesOf = (items: readonly StreamItem[]) => settled(items).map((event) => event.type);
+
+const eventOf = <T extends AgentWireEvent["type"]>(items: readonly StreamItem[], type: T) =>
+  items.map((item) => item.event).find((event): event is Extract<AgentWireEvent, { type: T }> => event.type === type);
+
+/** What one case works with: a fresh instance of the suite's agent, the tools' log, and the model's script. */
+interface Case {
+  readonly instance: AgentInstance;
+  readonly agent: AgentDefinition;
+  /** What the tools ran, as `name key`. */
+  readonly ran: string[];
+  /** Each reply the model gives, in order. A function reads what the model was sent. */
+  script(steps: readonly FauxResponseStep[]): void;
+  /** The text of the last message of each request the model was sent, in order. */
+  readonly sent: string[];
+  readonly defaultModel: ModelRef;
+}
+
+function caseAgent(ran: string[]): AgentDefinition {
+  const lookup = defineTool({
+    name: "lookup",
+    description: "Look up a note",
+    tier: "read",
+    parameters: z.object({ key: z.string() }),
+    async execute({ key }) {
+      ran.push(`lookup ${key}`);
+      return { text: `note ${key}: apples` };
+    },
+  });
+  const remove = defineTool({
+    name: "remove",
+    description: "Delete a note",
+    tier: "write",
+    parameters: z.object({ key: z.string() }),
+    async execute({ key }) {
+      ran.push(`remove ${key}`);
+      return { text: `deleted ${key}` };
+    },
+  });
+  const wait = defineTool({
+    name: "wait",
+    description: "Wait until stopped",
+    tier: "read",
+    parameters: z.object({}),
+    async execute(_args, { signal }) {
+      ran.push("wait");
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      throw new Error("stopped");
+    },
+  });
+  return defineAgent({
+    kind: "conformance",
+    instructions: "You keep notes.",
+    tools: [lookup, remove, wait],
+    policy: { requiresApproval: ["write"] },
+  });
+}
+
+const callTool = (name: string, args: Record<string, string>, id: string): FauxResponseStep =>
+  fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
+
+type RuntimeCase = (test: Case) => Promise<void>;
+
+const cases: Record<string, RuntimeCase> = {
+  async "answers a message with run:start, user, assistant:end and run:end done"({ instance, script }) {
+    script([fauxAssistantMessage("Hello there.")]);
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Hi", requestId: "m1" });
+    const items = await readUntil(instance.session(id), isRunEnd);
+    assertEqual(typesOf(items), ["run:start", "user", "assistant:end", "run:end"], "the run's events");
+    assertEqual(eventOf(items, "user")?.text, "Hi", "the user event's text");
+    assertEqual(eventOf(items, "assistant:end")?.text, "Hello there.", "the answer");
+    assertEqual(eventOf(items, "run:end"), { type: "run:end", reason: "done" }, "the run's end");
+  },
+
+  async "creates one session per requestId, and lists sessions oldest first, titled by their first message"({
+    instance,
+    script,
+  }) {
+    script([fauxAssistantMessage("Noted.")]);
+    const first = await instance.createSession({ requestId: "create-1" });
+    assertEqual(await instance.createSession({ requestId: "create-1" }), first, "a retried createSession");
+    const second = await instance.createSession({ metadata: { project: "p" } });
+    if (second.id === first.id) fail("two createSession calls without a requestId made one session");
+    await instance.session(first.id).submit({ text: "Buy apples", requestId: "m1" });
+    await readUntil(instance.session(first.id), isRunEnd);
+    const listed = await instance.listSessions();
+    assertEqual(
+      listed.map(({ id, title, metadata }) => ({ id, title, metadata })),
+      [
+        { id: first.id, title: "Buy apples" },
+        { id: second.id, metadata: { project: "p" } },
+      ],
+      "the listed sessions",
+    );
+  },
+
+  async "admits one submission per requestId, so a retry starts no second run"({ instance, script }) {
+    script([fauxAssistantMessage("One."), fauxAssistantMessage("Two.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const submitted = await session.submit({ text: "Hi", requestId: "m1" });
+    assertEqual(await session.submit({ text: "Hi", requestId: "m1" }), submitted, "a retried submit");
+    await readUntil(session, isRunEnd);
+    await session.submit({ text: "Next", requestId: "m2" });
+    const items = await readUntil(session, runEnds(2));
+    assertEqual(
+      settled(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      ["Hi", "Next"],
+      "the inputs the runs took",
+    );
+  },
+
+  async "runs a tool call and hands its result to the model"({ instance, script, ran, sent }) {
+    script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "What is a?", requestId: "m1" });
+    const items = await readUntil(instance.session(id), isRunEnd);
+    assertEqual(
+      typesOf(items),
+      ["run:start", "user", "assistant:end", "tool:start", "tool:end", "assistant:end", "run:end"],
+      "the run's events",
+    );
+    assertEqual(eventOf(items, "tool:start")?.args, { key: "a" }, "the call's arguments");
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+    assertEqual(ran, ["lookup a"], "what the tools ran");
+    if (!sent.at(-1)?.includes("note a: apples")) fail(`the model never read the result; it read ${show(sent)}`);
+  },
+
+  async "parks a gated call until it is approved, then runs it once"({ instance, script, ran }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    const asked = await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(
+      eventOf(asked, "approval:request"),
+      { type: "approval:request", toolCallId: "rm-1", toolName: "remove", tier: "write", args: { key: "a" } },
+      "the question",
+    );
+    assertEqual(ran, [], "what ran before the decision");
+    assertEqual(
+      await session.approve([{ toolCallId: "rm-1", approved: true }]),
+      [{ toolCallId: "rm-1", outcome: "applied" }],
+      "the decision",
+    );
+    assertEqual(
+      await session.approve([{ toolCallId: "rm-1", approved: false }]),
+      [{ toolCallId: "rm-1", outcome: "already_decided" }],
+      "a second decision",
+    );
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "approval:resolved")?.approved, true, "the resolved question");
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "keeps a declined call from running and hands the model the operator's comment"({
+    instance,
+    script,
+    ran,
+    sent,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Kept it.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.approve([{ toolCallId: "rm-1", approved: false, comment: "Keep the apples." }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(
+      eventOf(items, "approval:resolved"),
+      { type: "approval:resolved", toolCallId: "rm-1", approved: false, comment: "Keep the apples." },
+      "the resolved question",
+    );
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    assertEqual(ran, [], "what the tools ran");
+    if (!sent.at(-1)?.includes("Keep the apples.")) fail(`the model never read the comment; it read ${show(sent)}`);
+  },
+
+  async "refuses a batch with a call that is not waiting with ApprovalNotPendingError, and decides none of it"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await assertRejects(
+      () =>
+        session.approve([
+          { toolCallId: "rm-1", approved: false },
+          { toolCallId: "no-such-call", approved: true },
+        ]),
+      ApprovalNotPendingError,
+      "a batch with a call that is not waiting",
+    );
+    assertEqual(
+      await session.approve([{ toolCallId: "rm-1", approved: true }]),
+      [{ toolCallId: "rm-1", outcome: "applied" }],
+      "the call the refused batch left waiting",
+    );
+    await readUntil(session, isRunEnd);
+    assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "refuses an input with whenBusy reject during a run, withdraws a queued one, and abort ends the run"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([callTool("wait", {}, "w-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Wait", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await assertRejects(
+      () => session.submit({ text: "Now", requestId: "m2", whenBusy: "reject" }),
+      SessionBusyError,
+      "an input with whenBusy reject",
+    );
+    const queued = await session.submit({ text: "Later", requestId: "m3" });
+    assertEqual(await session.withdraw(queued.submissionId), { outcome: "withdrawn" }, "the withdrawn input");
+    await session.abort();
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "run:end")?.reason, "aborted", "the run's end");
+    assertEqual(
+      settled(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      ["Wait"],
+      "the inputs a run took",
+    );
+    assertEqual(ran, ["wait"], "what the tools ran");
+  },
+
+  async "resumes from any cursor of its stream without replaying it, into the view a reader there all along folds"({
+    instance,
+    script,
+  }) {
+    script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "What is a?", requestId: "m1" });
+    const live = await readUntil(session, isRunEnd);
+    const view = foldEvents(live.map((item) => item.event));
+    const asked = live.findIndex((item) => item.event.type === "user");
+    for (const [index, { cursor, event }] of live.slice(0, -1).entries()) {
+      const back = await readUntil(session, isRunEnd, cursor);
+      // A fold forgives an event sent twice, and a resumed stream need not send the events a reader there all along got.
+      // It sends what was committed after the cursor, though, never the session again from its start.
+      if (index >= asked && back.some((item) => item.event.type === "user")) {
+        fail(`resuming after ${event.type} sent the input again`);
+      }
+      assertEqual(
+        foldEvents([...live.slice(0, index + 1), ...back].map((item) => item.event)),
+        view,
+        `the view resumed after ${event.type}`,
+      );
+    }
+  },
+
+  async "configures what a session runs with, and null puts back the defaults"({ instance, agent, defaultModel }) {
+    const { id } = await instance.createSession({ maxTurns: 3, tools: ["lookup"], metadata: { project: "p" } });
+    const session = instance.session(id);
+    const before = await session.settings();
+    assertEqual(
+      { model: before.model, maxTurns: before.maxTurns, tools: before.tools, metadata: before.metadata },
+      { model: defaultModel, maxTurns: 3, tools: ["lookup"], metadata: { project: "p" } },
+      "the settings it was created with",
+    );
+    await session.configure({ maxTurns: null, tools: null, metadata: null });
+    const after = await session.settings();
+    assertEqual(
+      { maxTurns: after.maxTurns, tools: after.tools, metadata: after.metadata },
+      { tools: agent.tools.map((tool) => tool.name) },
+      "the settings after null",
+    );
+  },
+
+  async "renames a session, and null puts back its first message as the title"({ instance, script }) {
+    script([fauxAssistantMessage("Noted.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Buy apples", requestId: "m1" });
+    await readUntil(session, isRunEnd);
+    assertEqual((await session.rename("Groceries")).title, "Groceries", "the renamed session");
+    assertEqual(
+      (await instance.listSessions()).map((info) => info.title),
+      ["Groceries"],
+      "the listed title",
+    );
+    assertEqual((await session.rename(null)).title, "Buy apples", "the title after null");
+  },
+
+  async "deletes a session, so it leaves the list and its calls reject with SessionNotFoundError"({ instance }) {
+    const kept = await instance.createSession();
+    const doomed = await instance.createSession();
+    await instance.session(doomed.id).delete();
+    assertEqual(
+      (await instance.listSessions()).map((info) => info.id),
+      [kept.id],
+      "the sessions listed after the delete",
+    );
+    await assertRejects(
+      () => instance.session(doomed.id).submit({ text: "Hi", requestId: "m1" }),
+      SessionNotFoundError,
+      "a submit to the deleted session",
+    );
+    await assertRejects(() => instance.session(doomed.id).settings(), SessionNotFoundError, "its settings");
+  },
+
+  async "rejects calls on a session the instance does not hold with SessionNotFoundError"({ instance }) {
+    await assertRejects(
+      () => instance.session("999").submit({ text: "Hi", requestId: "m1" }),
+      SessionNotFoundError,
+      "a submit",
+    );
+    await assertRejects(() => instance.session("999").abort(), SessionNotFoundError, "an abort");
+    await assertRejects(
+      () => instance.session("999").approve([{ toolCallId: "x", approved: true }]),
+      SessionNotFoundError,
+      "a decision",
+    );
+  },
+};
+
+/**
+ * Registers the cases of the session contract under `name`. The contract is `AgentRuntime`, `AgentInstance` and
+ * `AgentSession` in `session.ts`. Each case makes a fresh runtime with `withRuntime` and works on an instance whose
+ * name no other case uses, so cases never share data, even on a shared database. The model is pi-ai's faux provider,
+ * so the cases run offline. They test only what every runtime must do; a runtime's own lifecycle stays in its own
+ * tests.
+ */
+export function registerRuntimeConformance(
+  runner: ConformanceRunner,
+  name: string,
+  withRuntime: RuntimeConformanceProvider,
+): void {
+  runner.describe(name, () => {
+    for (const [title, run] of Object.entries(cases)) {
+      runner.it(title, async () => {
+        const faux = fauxProvider();
+        const models = createModels();
+        models.setProvider(faux.provider);
+        const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
+        const sent: string[] = [];
+        const ran: string[] = [];
+        const agent = caseAgent(ran);
+        const script = (steps: readonly FauxResponseStep[]) =>
+          faux.setResponses(
+            steps.map((step): FauxResponseStep => async (context, options, state, model) => {
+              sent.push(show(context.messages.at(-1)));
+              return typeof step === "function" ? step(context, options, state, model) : step;
+            }),
+          );
+        await withRuntime({ agents: [agent], models, defaultModel }, async (runtime) => {
+          const instance = runtime.get(agent, crypto.randomUUID());
+          await run({ instance, agent, ran, script, sent, defaultModel });
+        });
+      });
+    }
+  });
+}

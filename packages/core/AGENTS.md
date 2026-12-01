@@ -11,3 +11,9 @@ Motoko's contract: `defineAgent`, `defineTool` and the other definitions, the se
 - motoko-pi's `PiAgentRuntime` and `PiAgentInstance` extend the session API, so a change to it typechecks only once
   motoko-pi follows it. Its pages in `apps/docs/content/docs/pi` change with it.
 - A new `exports` entry also goes in `pack.entry` in `vite.config.ts` and in `packages/node/test/workspace.test.ts`.
+
+## Tests
+
+`/testing` holds the session contract's conformance suite, `registerRuntimeConformance`, which `packages/pi` runs
+against its runtime. It is the one module of core that loads pi-ai at runtime, for the faux provider. After changing
+it or the contract, run pi's tests too.

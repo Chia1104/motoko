@@ -13,7 +13,7 @@ export default mergeConfig(
       },
     },
     pack: {
-      entry: { index: "src/index.ts" },
+      entry: { index: "src/index.ts", testing: "src/testing.ts" },
       format: "esm",
       platform: "neutral",
       // Dependencies and peers are never bundled: the app installs pi, and its package manager resolves one instance.
