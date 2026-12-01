@@ -1,6 +1,2 @@
-import { describe, it } from "vite-plus/test";
-
-import { memorySessionStore } from "../src/index.ts";
-import { registerSessionStoreConformance } from "../src/testing.ts";
-
-registerSessionStoreConformance({ describe, it }, "memorySessionStore", (use) => use(memorySessionStore()));
+// The docs' example of a store's test, which runs the suite on memorySessionStore.
+import "../examples/store-conformance.ts";

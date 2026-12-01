@@ -41,18 +41,7 @@ MySQL.
 
 ## Testing a store
 
-```ts
-import { registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
-
-registerSessionStoreConformance({ describe, it }, "my store", async (use) => {
-  const store = makeStore(); // the store under test
-  try {
-    await use(store);
-  } finally {
-    await store.close();
-  }
-});
-```
+<include>../../../../../packages/durable/examples/store-conformance.ts</include>
 
 The suite checks what the runtime relies on:
 
