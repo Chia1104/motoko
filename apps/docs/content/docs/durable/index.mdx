@@ -50,6 +50,7 @@ createDurableRuntime({
   deliverReply?,                        // delivers an ask's answer; without it, submit refuses replyTo
   onReport?,                            // { scope, sessionId, kind, error, ... }
   onUsage?,                             // { scope, sessionId, purpose, model, usage } of each model request
+  maxRunMs?,                            // ({ scope, agent }) => how long a run may work, or undefined for no limit
 }): DurableRuntime                      // the session contract's AgentRuntime, plus advance(ref)
 ```
 
@@ -79,6 +80,14 @@ next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"` does. It r
 session when asked and when its context nears the model's window ([Compaction](#compaction)). Its
 stream sends [wire's events](/docs/wire/events), which fold into the same view live, replayed or
 resumed.
+
+With `maxRunMs`, a run may spend that many milliseconds in model requests and app tool calls, summed
+over the run in its session's document. The request or call going on when the time runs out is
+stopped, the round's calls that have not ended end as `aborted`, and the run ends as `error` with the
+code `time_limit`. Waits for an operator's decision, a deferred call's reply, a child session or a
+retry do not count, and neither do a compaction's summary request and a deferred call's `start`. A
+call that ignores its signal and returns late keeps its result, and the run ends before its next
+request or call. A child session's runs take the limit of its sub-agent.
 
 ## Deferred tools
 

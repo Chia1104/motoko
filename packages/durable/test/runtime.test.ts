@@ -521,6 +521,66 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("ends a run with time_limit once its requests and tool calls worked longer than its limit, stopping the call going on", async () => {
+    const replies = [
+      fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-2" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Done."),
+    ];
+    await withLimit(200, replies, async ({ session, requests }) => {
+      await session.submit({ text: "Go slow", requestId: "m1" });
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+        ["s-1", "ok"],
+        ["s-2", "aborted"],
+      ]);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "error", code: "time_limit", error: "200 ms" });
+      expect(requests()).toBe(2);
+    });
+  });
+
+  it("starts no call and sends no request once a run's time is spent by a call that ignored its stop", async () => {
+    const stubborn = (id: string) => fauxToolCall("stubborn", {}, { id });
+    const replies = [
+      fauxAssistantMessage([stubborn("t-1"), stubborn("t-2")], { stopReason: "toolUse" }),
+      fauxAssistantMessage(stubborn("t-3"), { stopReason: "toolUse" }),
+    ];
+    await withLimit(100, replies, async ({ session, requests, ran }) => {
+      await session.submit({ text: "Go", requestId: "m1" });
+      await read(session, runEnds(1)).done;
+      await session.submit({ text: "Go again", requestId: "m2" });
+      const { events, done } = read(session, runEnds(2));
+      await done;
+      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+        ["t-1", "ok"],
+        ["t-2", "aborted"],
+        ["t-3", "ok"],
+      ]);
+      expect(
+        events.filter((event) => event.type === "run:end").map((event) => event.type === "run:end" && event.code),
+      ).toEqual(["time_limit", "time_limit"]);
+      expect(ran).toEqual(["t-1", "t-3"]);
+      expect(requests()).toBe(2);
+    });
+  });
+
+  it("does not count a run's wait for an approval toward its time limit", async () => {
+    const replies = [
+      fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "r-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Removed a."),
+    ];
+    await withLimit(100, replies, async ({ session }) => {
+      await session.submit({ text: "Remove a", requestId: "m1" });
+      await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await session.approve([{ toolCallId: "r-1", approved: true }]);
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+    });
+  });
+
   it("refuses an ask without deliverReply, as an invalid request", async () => {
     await withAsked({}, async ({ session }) => {
       await expect(session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE })).rejects.toThrow(
@@ -717,6 +777,73 @@ async function withAsker(
       return reading.events;
     };
     await body({ session, started, events });
+  } finally {
+    await runtime.close();
+  }
+}
+
+/**
+ * Runs `body` on a new session of an agent whose runs may work `maxRunMs`, with a `slow` tool that takes 150 ms unless
+ * stopped, a `stubborn` one that takes 150 ms whatever, whose calls `ran` lists, and a `remove` tool that waits for
+ * approval. `requests` counts the model requests.
+ */
+async function withLimit(
+  maxRunMs: number,
+  replies: FauxResponseStep[],
+  body: (limited: { session: Session; requests: () => number; ran: string[] }) => Promise<void>,
+): Promise<void> {
+  const ran: string[] = [];
+  const stubborn = defineTool({
+    name: "stubborn",
+    description: "Take 150 ms, stopped or not",
+    tier: "read",
+    parameters: z.object({}),
+    execute: async (_args, { toolCallId }) => {
+      ran.push(toolCallId);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return { text: "done" };
+    },
+  });
+  const slow = defineTool({
+    name: "slow",
+    description: "Take 150 ms",
+    tier: "read",
+    parameters: z.object({}),
+    execute: (_args, { signal }) =>
+      new Promise<{ text: string }>((resolve, reject) => {
+        const timer = setTimeout(() => resolve({ text: "done" }), 150);
+        signal.addEventListener("abort", () => (clearTimeout(timer), reject(new Error("stopped"))), { once: true });
+      }),
+  });
+  const remove = defineTool({
+    name: "remove",
+    description: "Delete a note",
+    tier: "write",
+    parameters: z.object({ key: z.string() }),
+    execute: async ({ key }) => ({ text: `deleted ${key}` }),
+  });
+  const agent = defineAgent({
+    kind: "limited",
+    instructions: "You work.",
+    tools: [slow, stubborn, remove],
+    policy: { requiresApproval: ["write"] },
+  });
+  const faux = fauxProvider();
+  faux.setResponses(replies);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = createDurableRuntime({
+    agents: [agent],
+    store: memorySessionStore(),
+    models,
+    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+    ports: {},
+    maxRunMs: ({ agent: kind }) => (kind === "limited" ? maxRunMs : undefined),
+  });
+  try {
+    const instance = runtime.get(agent, "a");
+    const session = instance.session((await instance.createSession()).id);
+    await body({ session, requests: () => faux.state.callCount, ran });
   } finally {
     await runtime.close();
   }

@@ -150,6 +150,12 @@ interface DurableRuntimeCommonOptions<Ports> {
   readonly onReport?: (report: DurableReport) => void;
   /** Gets the usage of each model request, to meter it. A throw is ignored. */
   readonly onUsage?: (usage: DurableUsage) => void;
+  /**
+   * How many milliseconds a run may spend in model requests and tool calls, summed, before it ends with `time_limit`,
+   * by the session's scope and the kind of the agent it runs. Waits for an operator, a reply or a child session do not
+   * count. Undefined: no limit.
+   */
+  readonly maxRunMs?: (session: { readonly scope: StorageScope; readonly agent: string }) => number | undefined;
 }
 
 /** Model access, either one `models` for every instance or `modelsFor`, resolved for each model request. */
@@ -187,6 +193,9 @@ const DONE: AdvanceResult = { kind: "done" };
 const INTERRUPTED =
   "The call was cut off before it returned, so it may or may not have taken effect. Check before calling it again.";
 const STOPPED = "The run was stopped before this call ended.";
+const TIMED_OUT = "The run reached its time limit before this call ended.";
+/** setTimeout's longest delay. A time limit with more left than this is checked at the run's next step instead. */
+const MAX_DELAY = 2 ** 31 - 1;
 const DECLINED = "The operator declined this call.";
 const NO_REPLY = "No reply came in time.";
 /** The answer to an ask whose input an abort dropped, as motoko-pi's courier gives it. */
@@ -262,14 +271,15 @@ const infoOf = ({ id, doc }: StoredSession): SessionInfo => {
 /** Applies a change's entries to the session's document: its head, its open run, and the state a run holds. */
 function applied(before: SessionDoc, change: Change): { doc: SessionDoc; entries: LoggedEntry[] } {
   const entries = (change.entries ?? []).map((entry, index) => ({ seq: before.head + index + 1, entry }));
-  const { run: _run, abort: changedAbort, retry: changedRetry, ...doc } = change.doc;
+  const { run: _run, abort: changedAbort, retry: changedRetry, worked: changedWorked, ...doc } = change.doc;
   let run = before.run;
   let abort = changedAbort;
   let retry = changedRetry;
+  let worked = changedWorked;
   for (const { seq, entry } of entries) {
     if (startsRun(entry)) run = seq;
     if (entry.type === "assistant" || entry.type === "end") retry = undefined;
-    if (entry.type === "end") run = abort = undefined;
+    if (entry.type === "end") run = abort = worked = undefined;
   }
   return {
     doc: {
@@ -278,9 +288,29 @@ function applied(before: SessionDoc, change: Change): { doc: SessionDoc; entries
       ...(run !== undefined && { run }),
       ...(abort !== undefined && { abort }),
       ...(retry !== undefined && { retry }),
+      ...(worked !== undefined && { worked }),
     },
     entries,
   };
+}
+
+/** The document with `ms` more of work in its run. */
+const spend = (doc: SessionDoc, ms: number): SessionDoc =>
+  ms === 0 ? doc : { ...doc, worked: (doc.worked ?? 0) + ms };
+
+const timeLimit = (limit: number): Ending => ({ reason: "error", code: "time_limit", error: `${limit} ms` });
+
+/** Aborts `controller` once `ms` pass, unless `clear` comes first, and says whether it did. */
+function timeout(ms: number | undefined, controller: AbortController) {
+  let fired = false;
+  const timer =
+    ms === undefined || ms > MAX_DELAY
+      ? undefined
+      : setTimeout(() => {
+          fired = true;
+          controller.abort();
+        }, ms);
+  return { fired: () => fired, clear: () => clearTimeout(timer) };
 }
 
 class DurableEngine<Ports> implements DurableRuntime {
@@ -477,6 +507,8 @@ class DurableEngine<Ports> implements DurableRuntime {
       return end({ reason: "error", code: "nothing_to_answer" });
     }
     if (doc.retry !== undefined && doc.retry.at > now()) return { kind: "sleep", ms: doc.retry.at - now() };
+    const time = this.#timeLeft(ref, doc);
+    if (time !== undefined && time.left <= 0) return end(timeLimit(time.limit));
     let models: Models;
     try {
       models = await this.#models(ref.scope);
@@ -509,6 +541,8 @@ class DurableEngine<Ports> implements DurableRuntime {
     }));
     const controller = new AbortController();
     const unwatch = this.#watch(ref, step.run, controller);
+    const timer = timeout(time?.left, controller);
+    const started = now();
     let message: AssistantMessage;
     try {
       const stream = models.streamSimple(
@@ -528,9 +562,17 @@ class DurableEngine<Ports> implements DurableRuntime {
       message = await stream.result();
     } finally {
       unwatch();
+      timer.clear();
     }
+    const spent = time === undefined ? 0 : now() - started;
     this.#meter(ref, "reply", message);
     this.#checkOpen(ref.scope);
+    if (time !== undefined && timer.fired()) {
+      await this.#commitAt(ref, doc.head, (fresh) =>
+        ended(fresh, timeLimit(time.limit), [{ type: "assistant", message }]),
+      );
+      return CONTINUE;
+    }
     // Only a compaction makes a request the window overflowed fit, so it is never sent again as it was.
     const overflow = message.stopReason === "error" && isContextOverflow(message);
     if (overflow && planCompaction(log) !== undefined) {
@@ -539,6 +581,7 @@ class DurableEngine<Ports> implements DurableRuntime {
         doc.head,
         { reason: "overflow", holds: { run: step.run, overflow: clip(message.errorMessage ?? "Context overflow") } },
         [{ type: "assistant", message }],
+        spent,
       );
     }
     const attempt = (doc.retry?.attempt ?? 0) + 1;
@@ -552,14 +595,14 @@ class DurableEngine<Ports> implements DurableRuntime {
       const ms = retryDelayMs({ baseDelayMs: retry?.baseDelayMs ?? 2000 }, attempt);
       const error = clip(message.errorMessage ?? "The model request failed");
       await this.#commitAt(ref, doc.head, (fresh) => ({
-        doc: { ...fresh, retry: { attempt, at: now() + ms, error } },
+        doc: { ...spend(fresh, spent), retry: { attempt, at: now() + ms, error } },
       }));
       return { kind: "sleep", ms };
     }
     const ending = endOf(message);
     await this.#commitAt(ref, doc.head, (fresh) =>
       ending === undefined
-        ? { doc: fresh, entries: [{ type: "assistant", message }] }
+        ? { doc: spend(fresh, spent), entries: [{ type: "assistant", message }] }
         : ended(fresh, ending, [{ type: "assistant", message }]),
     );
     return CONTINUE;
@@ -650,9 +693,10 @@ class DurableEngine<Ports> implements DurableRuntime {
     head: number,
     { reason, holds }: { reason: "threshold" | "overflow"; holds: NonNullable<RunningCompaction["holds"]> },
     entries: Entry[] = [],
+    spent = 0,
   ): Promise<AdvanceResult> {
     await this.#commitAt(ref, head, (fresh) => ({
-      doc: withCompaction(fresh, { status: "running", id: crypto.randomUUID(), reason, holds }),
+      doc: withCompaction(spend(fresh, spent), { status: "running", id: crypto.randomUUID(), reason, holds }),
       entries,
     }));
     return CONTINUE;
@@ -682,9 +726,10 @@ class DurableEngine<Ports> implements DurableRuntime {
       status: ResultEntry["status"],
       text: string,
       details?: ResultEntry["details"],
+      spent = 0,
     ) => {
       await this.#commitAt(ref, at, (fresh) => ({
-        doc: fresh,
+        doc: spend(fresh, spent),
         entries: [this.#result(call.id, call.name, status, text, details)],
       }));
       return CONTINUE;
@@ -727,6 +772,8 @@ class DurableEngine<Ports> implements DurableRuntime {
         finish(doc.head, status, text, details),
       );
     }
+    const time = this.#timeLeft(ref, doc);
+    if (time !== undefined && time.left <= 0) return this.#timeUp(ref, doc.head, calls, time.limit);
     let at = doc.head;
     if (tool.replay === "unsafe") {
       if (next.claimed) return finish(at, "aborted", INTERRUPTED);
@@ -739,9 +786,12 @@ class DurableEngine<Ports> implements DurableRuntime {
     }
     const controller = new AbortController();
     const unwatch = this.#watch(ref, run, controller);
+    const timer = timeout(time?.left, controller);
+    const started = now();
+    const elapsed = () => (time === undefined ? 0 : now() - started);
     try {
       const ports = await this.#portsOf(ref, call, controller.signal);
-      if (ports instanceof PortsUnavailableError) return finish(at, "error", ports.message);
+      if (ports instanceof PortsUnavailableError) return finish(at, "error", ports.message, undefined, elapsed());
       let output = "";
       const update = (event: Omit<AgentWireEventOf<"tool:update">, "type" | "toolCallId">) =>
         this.#publish(ref, { type: "live", head: at, event: { type: "tool:update", toolCallId: call.id, ...event } });
@@ -758,16 +808,36 @@ class DurableEngine<Ports> implements DurableRuntime {
           },
           update: async (details) => update({ details }),
         });
-        return finish(at, "ok", result.text, result.details);
+        return finish(at, "ok", result.text, result.details, elapsed());
       } catch (error) {
+        if (time !== undefined && timer.fired()) return this.#timeUp(ref, at, calls, time.limit);
         // A call the abort or the close stopped is ended by the abort's step, or by the next worker to step the session.
         if (controller.signal.aborted) return CONTINUE;
-        return finish(at, "error", messageOf(error));
+        return finish(at, "error", messageOf(error), undefined, elapsed());
       }
     } finally {
       unwatch();
+      timer.clear();
       this.#checkOpen(ref.scope);
     }
+  }
+
+  /** What is left of the run's time limit, or undefined when its agent has none. */
+  #timeLeft(ref: SessionRef, doc: SessionDoc): { readonly limit: number; readonly left: number } | undefined {
+    const limit = this.#options.maxRunMs?.({ scope: ref.scope, agent: doc.agent ?? ref.scope.kind });
+    return limit === undefined ? undefined : { limit, left: limit - (doc.worked ?? 0) };
+  }
+
+  /** Ends the run at its time limit, with the calls of its round that have not ended. */
+  async #timeUp(ref: SessionRef, at: number, open: readonly OpenCall[], limit: number): Promise<AdvanceResult> {
+    await this.#commitAt(ref, at, (fresh) =>
+      ended(
+        fresh,
+        timeLimit(limit),
+        open.map(({ call }) => this.#result(call.id, call.name, "aborted", TIMED_OUT)),
+      ),
+    );
+    return CONTINUE;
   }
 
   /**
