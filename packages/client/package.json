@@ -1,6 +1,6 @@
 {
   "name": "@chia1104/motoko-client",
-  "version": "0.0.0",
+  "version": "0.1.0-beta.0",
   "description": "Motoko from the browser: a session's view folded from its events and resumed by cursor, and the calls, over a WebSocket to a Durable Object or HTTP and server-sent events to a Node server.",
   "license": "MIT",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "@chia1104/motoko-wire",
-  "version": "0.0.0",
+  "version": "0.1.0-beta.0",
   "description": "Motoko's client contract: wire events, cursors, the session view reducer, the call protocol and the socket protocol's frames.",
   "license": "MIT",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "@chia1104/motoko-cloudflare",
-  "version": "0.0.0",
+  "version": "0.1.0-beta.0",
   "description": "Motoko in a Cloudflare Durable Object: an Agents SDK capability on the object's SQLite and alarm, serving its WebSockets.",
   "license": "MIT",
   "repository": {
