@@ -30,7 +30,7 @@ await instance.session(id).configure({
   call included. `null` takes the limit away.
 - `tools` is a list of the agent's tool names, exactly those, or `{ remove }`: every one but those. The
   model is offered only the session's tools, and a call of another one ends with an error result
-  without running. It chooses among the agent's own tools: the tools of [app extensions](/docs/core/app-extensions)
+  without running. It chooses among the agent's own tools: the tools of [app extensions](/docs/pi/app-extensions)
   stay on whatever it says. It is pi-durable's per-conversation tool selection, which the runtime
   stores as the agent's tools to remove; a change applies from the run's next model request.
 - `requiresApproval` is a list of tiers, exactly the calls of those wait, or `{ add, remove }`: the

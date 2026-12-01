@@ -1,8 +1,8 @@
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 
-import { toNumber } from "@chia1104/motoko-core/store";
-import type { LeaseRow } from "@chia1104/motoko-core/store";
+import { toNumber } from "@chia1104/motoko-pi/store";
+import type { LeaseRow } from "@chia1104/motoko-pi/store";
 
 import { fencedTransaction, now, rowsOf, UNBOUNDED } from "./database.ts";
 import type { PoolDatabase } from "./database.ts";

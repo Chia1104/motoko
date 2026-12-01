@@ -1,7 +1,7 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 
-import { createAgentRuntime, processHost } from "@chia1104/motoko-core";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { sqliteStorage } from "../../src/index.ts";

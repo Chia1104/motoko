@@ -8,8 +8,7 @@ import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { LeaseHeldError } from "../src/index.ts";
-import type { LeaseLostError } from "../src/index.ts";
-import type { MysqlLease } from "../src/index.ts";
+import type { LeaseLostError, MysqlLease } from "../src/index.ts";
 
 import { backendFactories, forceExpire, sleep, statementsOf, uniqueName, until } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";

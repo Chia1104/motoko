@@ -2,9 +2,10 @@ import type { Wake } from "@earendil-works/pi-durable";
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome, WSMessage } from "agents/lifecycle";
 
-import { createAgentRuntime, scopeKey } from "@chia1104/motoko-core";
+import { scopeKey } from "@chia1104/motoko-core";
+import type { AgentDefinition, StorageScope } from "@chia1104/motoko-core";
+import { createAgentRuntime } from "@chia1104/motoko-pi";
 import type {
-  AgentDefinition,
   AgentHost,
   PiAgentInstance,
   PiAgentRuntime,
@@ -12,8 +13,7 @@ import type {
   AgentRuntimeOptions,
   AgentRuntimePortsOption,
   AgentStore,
-  StorageScope,
-} from "@chia1104/motoko-core";
+} from "@chia1104/motoko-pi";
 
 import { MotokoSockets } from "./socket.ts";
 import type { MotokoAuthorize, MotokoConnections, MotokoSessionOptions } from "./socket.ts";

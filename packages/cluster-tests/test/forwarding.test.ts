@@ -4,8 +4,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { httpTransport, motokoClient, MotokoError } from "@chia1104/motoko-client";
 import type { MotokoTransport } from "@chia1104/motoko-client";
 import { scopeKey } from "@chia1104/motoko-core";
-import type { PiAgentRuntime } from "@chia1104/motoko-core";
 import { FORWARDED_BY } from "@chia1104/motoko-node";
+import type { PiAgentRuntime } from "@chia1104/motoko-pi";
 import { decodeCursor, foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 

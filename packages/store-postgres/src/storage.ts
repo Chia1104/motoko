@@ -43,8 +43,8 @@ import {
   seqFromNumber,
   StorageShell,
   toNumber,
-} from "@chia1104/motoko-core/store";
-import type { DocumentRows, FencedLease } from "@chia1104/motoko-core/store";
+} from "@chia1104/motoko-pi/store";
+import type { DocumentRows, FencedLease } from "@chia1104/motoko-pi/store";
 
 import { commitPort } from "./commit.ts";
 import { rowsOf } from "./database.ts";

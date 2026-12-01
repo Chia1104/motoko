@@ -3,12 +3,8 @@
   "pages": [
     "index",
     "definitions",
-    "the-host-contract",
-    "the-runtime",
+    "the-session-contract",
     "calls",
-    "models-and-ports-per-caller",
-    "closing-idle-instances",
-    "recovering-after-a-restart",
     "creating-a-session-again",
     "listing-and-naming-sessions",
     "what-a-session-runs-with",
@@ -16,10 +12,6 @@
     "compacting-a-session",
     "delegates",
     "deferred-tools",
-    "app-extensions",
-    "deleting-a-session",
-    "events-from-committed-state",
-    "durable-approval",
-    "what-motoko-owns-and-what-is-pis"
+    "deleting-a-session"
   ]
 }

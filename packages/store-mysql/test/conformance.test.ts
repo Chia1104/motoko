@@ -3,10 +3,10 @@ import { registerStorageConformance } from "@earendil-works/pi-durable/testing";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { processHost } from "@chia1104/motoko-core";
-import { registerStoreConformance } from "@chia1104/motoko-core/store/testing";
-import type { StoreConformanceTarget } from "@chia1104/motoko-core/store/testing";
-import { registerHostConformance } from "@chia1104/motoko-core/testing";
+import { processHost } from "@chia1104/motoko-pi";
+import { registerStoreConformance } from "@chia1104/motoko-pi/store/testing";
+import type { StoreConformanceTarget } from "@chia1104/motoko-pi/store/testing";
+import { registerHostConformance } from "@chia1104/motoko-pi/testing";
 
 import { createMysqlStore } from "../src/index.ts";
 import type { MysqlLease, MysqlStorage } from "../src/index.ts";

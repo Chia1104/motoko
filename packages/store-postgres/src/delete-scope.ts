@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { StorageScope } from "@chia1104/motoko-core";
-import type { LeaseHolder, LeaseRow } from "@chia1104/motoko-core/store";
+import type { LeaseHolder, LeaseRow } from "@chia1104/motoko-pi/store";
 
 import { rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";

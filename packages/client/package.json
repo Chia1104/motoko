@@ -37,6 +37,7 @@
   },
   "devDependencies": {
     "@chia1104/motoko-core": "workspace:*",
+    "@chia1104/motoko-pi": "workspace:*",
     "@chia1104/motoko-node": "workspace:*",
     "@earendil-works/chord": "catalog:pi",
     "@earendil-works/pi-ai": "catalog:pi",

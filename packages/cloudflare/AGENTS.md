@@ -10,7 +10,7 @@ the store, its alarm the wake, and its WebSockets serve the socket protocol.
 
 ## Tests
 
-- The objects of `test/worker.ts` run core's `registerSingleScopeHostConformance` against the capability's host,
+- The objects of `test/worker.ts` run motoko-pi's `registerSingleScopeHostConformance` against the capability's host,
   pi-durable's `registerStorageConformance` against the default store, an `Agent` that takes a submission over RPC and
   finishes the run on pi-ai's faux provider, runs and sleeps carried on by the alarm alone after
   `abortAllDurableObjects()`, the SDK's scheduler and state beside it, and an ask between two objects whose failed

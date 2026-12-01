@@ -100,7 +100,7 @@ refused again.
 A follow streams through: every event, heartbeat and `ended` comes from the home. When the client
 goes away, the forwarding node ends its request to the home, and the home stops its reader. When the
 home's stream ends without `ended` (the home shut down, or lost the lease), the forwarded stream ends
-too. The client reconnects with `Last-Event-ID`, and the [cursor rules](/docs/core/events-from-committed-state#cursors) resume it
+too. The client reconnects with `Last-Event-ID`, and the [cursor rules](/docs/pi/events-from-committed-state#cursors) resume it
 exactly, on whichever node is the home by then.
 
 ## What a forward costs

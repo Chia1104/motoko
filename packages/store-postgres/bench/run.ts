@@ -6,9 +6,10 @@ import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import type { Storage } from "@earendil-works/pi-durable";
 import pg from "pg";
 
-import { createAgentRuntime, inProcessLeases, processHost } from "@chia1104/motoko-core";
-import type { AgentHost, PiAgentRuntime, AgentSession } from "@chia1104/motoko-core";
+import type { AgentSession } from "@chia1104/motoko-core";
 import { sqliteStorage } from "@chia1104/motoko-node";
+import { createAgentRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
+import type { AgentHost, PiAgentRuntime } from "@chia1104/motoko-pi";
 
 import { createPostgresStore, migrate } from "../src/index.ts";
 

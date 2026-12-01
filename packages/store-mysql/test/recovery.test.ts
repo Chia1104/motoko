@@ -3,8 +3,10 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
-import type { PiAgentRuntime, StorageScope } from "@chia1104/motoko-core";
+import { defineAgent, defineTool } from "@chia1104/motoko-core";
+import type { StorageScope } from "@chia1104/motoko-core";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import type { PiAgentRuntime } from "@chia1104/motoko-pi";
 
 import { backendFactories, uniqueName, until } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";

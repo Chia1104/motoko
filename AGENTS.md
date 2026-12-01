@@ -42,8 +42,8 @@ TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:5432/postgres TEST_MYSQL_URL=
 ## Rules across packages
 
 - pi (`@earendil-works/*`) is the app's own dependency: every package takes it as a `peerDependency` at `~1.6.0`, and
-  core re-exports none of it.
-- `wire` and `core` run in a browser, Electron or a Durable Object, and `client` in a browser: their `src/` uses no
+  core and pi re-export none of it. Core takes only pi-ai, for its types, so the contract installs without pi-durable.
+- `wire`, `core` and `pi` run in a browser, Electron or a Durable Object, and `client` in a browser: their `src/` uses no
   `node:*` import and no Node global.
 - A library reports through the app's `onReport`. `console` is for CLIs, examples, benches and scripts only.
 - `packages/node/test/workspace.test.ts` enforces the import rules above for every package.

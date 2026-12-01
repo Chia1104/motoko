@@ -9,7 +9,7 @@ connects to; each instance (a scope of `{ kind, name }`) gets its own pi-durable
 opening a new one is a row, never DDL.
 
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-store-mysql mysql2
+pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-mysql mysql2
 ```
 
 `drizzle-orm` is this package's own dependency, so it works whatever Drizzle version the app uses. The
@@ -18,16 +18,16 @@ alone with `multipleStatements: true` (see [A pool of its own](/docs/store-mysql
 connection character set, mysql2's default.
 
 It is a shared-database store of
-[`@chia1104/motoko-core/store`](/docs/core/the-host-contract#shared-database-stores), like
+[`@chia1104/motoko-pi/store`](/docs/pi/the-host-contract#shared-database-stores), like
 [`@chia1104/motoko-store-postgres`](/docs/store-postgres): the lease, the commit protocol and the
-store's rules are the core's, and this package writes their MySQL statements, the storage's reads,
-the schema and the migrations. Its error classes are the core's, so `instanceof` holds across every
+store's rules are motoko-pi's, and this package writes their MySQL statements, the storage's reads,
+the schema and the migrations. Its error classes are motoko-pi's, so `instanceof` holds across every
 such store.
 
 ## Use
 
 ```ts
-import { createAgentRuntime, processHost } from "@chia1104/motoko-core";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
 import { createMysqlStore } from "@chia1104/motoko-store-mysql";
 import mysql from "mysql2/promise";
 

@@ -21,7 +21,7 @@ export {
   LeaseLostError,
   type LeaseOptions,
   ScopeDeletedError,
-} from "@chia1104/motoko-core/store";
+} from "@chia1104/motoko-pi/store";
 export { INDEXED_LENGTHS } from "./schema.ts";
 export type { MysqlStorage } from "./storage.ts";
 export type { MysqlLease, MysqlStore, MysqlStoreOptions } from "./store.ts";

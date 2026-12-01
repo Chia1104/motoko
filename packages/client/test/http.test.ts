@@ -9,11 +9,13 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { callErrorOf, createAgentRuntime, defineAgent, defineTool, processHost, runCall } from "@chia1104/motoko-core";
-import type { PiAgentRuntime, AgentSession } from "@chia1104/motoko-core";
+import { callErrorOf, defineAgent, defineTool, runCall } from "@chia1104/motoko-core";
+import type { AgentSession } from "@chia1104/motoko-core";
 import { nodeListener, sqliteStorage } from "@chia1104/motoko-node";
 import { motokoHandler, sessionEventStream, statusOf } from "@chia1104/motoko-node/http";
 import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node/http";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import type { PiAgentRuntime } from "@chia1104/motoko-pi";
 import { callSchemas, encodeCursor, foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, Call, CallMethod, StreamItem } from "@chia1104/motoko-wire";
 

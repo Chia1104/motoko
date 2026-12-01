@@ -45,15 +45,33 @@ describe("package boundaries", () => {
     }
   });
 
-  it("core uses no Node built-ins", async () => {
-    for (const [file, specifiers] of await importsOf("core")) {
-      for (const specifier of specifiers) {
-        expect(specifier.startsWith("node:") || specifier.includes("/node"), `${file} imports ${specifier}`).toBe(
-          false,
-        );
+  it("core and pi use no Node built-ins", async () => {
+    for (const pkg of ["core", "pi"]) {
+      for (const [file, specifiers] of await importsOf(pkg)) {
+        for (const specifier of specifiers) {
+          expect(specifier.startsWith("node:") || specifier.includes("/node"), `${file} imports ${specifier}`).toBe(
+            false,
+          );
+        }
+        const text = await readFile(file, "utf8");
+        expect(/\b(process|Buffer|__dirname|require)\b[.(]/.test(text), `${file} uses a Node global`).toBe(false);
       }
+    }
+  });
+
+  it("core is the contract alone: it imports wire, zod, pi-ai's types and its own modules", async () => {
+    for (const [file, specifiers] of await importsOf("core")) {
+      const allowed = (specifier: string) =>
+        specifier === "@chia1104/motoko-wire" ||
+        specifier === "zod" ||
+        specifier.startsWith("./") ||
+        specifier === "@earendil-works/pi-ai" ||
+        specifier === "@earendil-works/pi-ai/models";
+      for (const specifier of specifiers) expect(allowed(specifier), `${file} imports ${specifier}`).toBe(true);
       const text = await readFile(file, "utf8");
-      expect(/\b(process|Buffer|__dirname|require)\b[.(]/.test(text), `${file} uses a Node global`).toBe(false);
+      expect(/^import\s+(?!type\b)[^;]*from\s+"@earendil-works\//m.test(text), `${file} imports pi at runtime`).toBe(
+        false,
+      );
     }
   });
 
@@ -76,19 +94,29 @@ describe("package boundaries", () => {
     }
   });
 
-  it("core re-exports nothing of pi: the app imports pi itself", async () => {
-    const manifest = JSON.parse(await readFile(join(packages, "core", "package.json"), "utf8")) as {
-      exports: Record<string, unknown>;
+  it("core and pi re-export nothing of pi: the app imports pi itself", async () => {
+    const entries = {
+      core: ["."],
+      pi: [".", "./testing", "./store", "./store/testing", "./sqlite"],
     };
-    expect(Object.keys(manifest.exports)).toEqual([".", "./testing", "./store", "./store/testing", "./sqlite"]);
-    for (const [file] of await importsOf("core")) {
-      const text = await readFile(file, "utf8");
-      expect(/^export\s[^;]*from\s+"@earendil-works\//m.test(text), `${file} re-exports pi`).toBe(false);
+    for (const [pkg, exports] of Object.entries(entries)) {
+      const manifest = JSON.parse(await readFile(join(packages, pkg, "package.json"), "utf8")) as {
+        exports: Record<string, unknown>;
+      };
+      expect(Object.keys(manifest.exports), `${pkg} exports`).toEqual(exports);
+      for (const [file] of await importsOf(pkg)) {
+        const text = await readFile(file, "utf8");
+        expect(/^export\s[^;]*from\s+"@earendil-works\//m.test(text), `${file} re-exports pi`).toBe(false);
+      }
     }
   });
 
   it("every package using pi takes it as a peer at ~1.6.0", async () => {
-    for (const pkg of ["core", "node"]) {
+    const core = JSON.parse(await readFile(join(packages, "core", "package.json"), "utf8")) as {
+      peerDependencies?: Record<string, string>;
+    };
+    expect(core.peerDependencies, "core's peers").toEqual({ "@earendil-works/pi-ai": "~1.6.0" });
+    for (const pkg of ["pi", "node"]) {
       const manifest = JSON.parse(await readFile(join(packages, pkg, "package.json"), "utf8")) as {
         dependencies?: Record<string, string>;
         peerDependencies?: Record<string, string>;

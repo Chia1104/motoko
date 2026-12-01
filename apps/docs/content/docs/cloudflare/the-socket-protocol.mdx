@@ -47,7 +47,7 @@ one it replaced. Each event goes out as `motoko:event` with its cursor. A follow
 
 Across reconnects the client's cursor is the one that counts. A new connection follows nothing, so on
 every `open` the client subscribes again from the cursor of the last event it folded, and gets what
-core's stream gives for it: exactly the events after it while the object instance still holds that
+motoko-pi's stream gives for it: exactly the events after it while the object instance still holds that
 place in its log (a reconnect during the run), or else the events committed after it and the current
 in-flight state, which fold into the same view.
 

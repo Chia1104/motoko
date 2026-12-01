@@ -1,0 +1,27 @@
+---
+title: "The session contract"
+---
+
+```ts
+runtime.get(agent, name): AgentInstance         // the instance `name` of `agent`
+runtime.close()                                 // lets go of what it holds; calls on its instances reject afterwards
+instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, metadata?, requestId? })
+instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }], oldest first
+session.submit({ text, requestId, whenBusy?, replyTo?, metadata? })  // idempotent on requestId; replyTo makes an ask
+session.continue({ requestId })                 // carries on a run that ended without an answer; idempotent
+session.withdraw(submissionId)                  // { outcome: "withdrawn" | "already_placed" | "settled" }
+session.events({ from?, signal? })              // AsyncIterable<{ cursor, event }>
+session.approve([{ toolCallId, approved, comment? }])  // one commit: all of the batch, or none
+session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
+session.abort()
+session.compact({ instructions? })              // resolves once admitted; the stream shows it go
+session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, metadata? })  // one commit; null puts back the agent's
+session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, metadata? }
+session.rename(title | null)                    // its title; null puts back its first message's
+session.delete()                                // with its child sessions
+```
+
+The types are `AgentRuntime`, `AgentInstance` and `AgentSession`, with their inputs and results. A
+runtime package implements them, today [`@chia1104/motoko-pi`](/docs/pi/the-runtime). Code that only
+drives sessions takes these types, as `runCall` and node's `motokoHandler` do, so it works with any
+runtime that implements them.

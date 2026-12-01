@@ -4,7 +4,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vite-plus/test";
 
-import { registerSingleScopeHostConformance } from "@chia1104/motoko-core/testing";
+import { registerSingleScopeHostConformance } from "@chia1104/motoko-pi/testing";
 
 import type { MotokoConformanceObject } from "./worker.ts";
 

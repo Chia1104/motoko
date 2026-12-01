@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 
 import type { StorageScope } from "@chia1104/motoko-core";
-import { toNumber } from "@chia1104/motoko-core/store";
+import { toNumber } from "@chia1104/motoko-pi/store";
 
 import { rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";

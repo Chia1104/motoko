@@ -416,6 +416,9 @@ importers:
       '@chia1104/motoko-node':
         specifier: workspace:*
         version: link:../node
+      '@chia1104/motoko-pi':
+        specifier: workspace:*
+        version: link:../pi
       '@earendil-works/chord':
         specifier: catalog:pi
         version: 1.6.0(esbuild@0.28.2)(react@19.3.1)(ws@8.23.0)
@@ -458,6 +461,9 @@ importers:
       '@chia1104/motoko-core':
         specifier: workspace:*
         version: link:../core
+      '@chia1104/motoko-pi':
+        specifier: workspace:*
+        version: link:../pi
       '@chia1104/motoko-wire':
         specifier: workspace:*
         version: link:../wire
@@ -516,6 +522,9 @@ importers:
       '@chia1104/motoko-node':
         specifier: workspace:*
         version: link:../node
+      '@chia1104/motoko-pi':
+        specifier: workspace:*
+        version: link:../pi
       '@chia1104/motoko-store-postgres':
         specifier: workspace:*
         version: link:../store-postgres
@@ -565,21 +574,9 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
-      '@earendil-works/chord':
-        specifier: catalog:pi
-        version: 1.6.0(esbuild@0.28.2)(react@19.3.1)(ws@8.23.0)
       '@earendil-works/pi-ai':
         specifier: catalog:pi
         version: 1.6.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@10.2.2))(supports-color@10.2.2)(undici@7.30.2)(ws@8.23.0)(zod@4.6.7)
-      '@earendil-works/pi-codemode':
-        specifier: catalog:pi
-        version: 1.6.0
-      '@earendil-works/pi-durable':
-        specifier: catalog:pi
-        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(esbuild@0.28.2)(google-auth-library@10.9.1(supports-color@10.2.2))(react@19.3.1)(supports-color@10.2.2)(undici@7.30.2)(ws@8.23.0)(zod@4.6.7)
-      '@earendil-works/pi-schema':
-        specifier: catalog:pi
-        version: 1.6.0
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -592,6 +589,9 @@ importers:
       '@chia1104/motoko-core':
         specifier: workspace:*
         version: link:../core
+      '@chia1104/motoko-pi':
+        specifier: workspace:*
+        version: link:../pi
       '@chia1104/motoko-wire':
         specifier: workspace:*
         version: link:../wire
@@ -621,11 +621,48 @@ importers:
         specifier: 'catalog:'
         version: 1.7.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/ui@5.1.0)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1)
 
+  packages/pi:
+    dependencies:
+      '@chia1104/motoko-core':
+        specifier: workspace:*
+        version: link:../core
+      '@chia1104/motoko-wire':
+        specifier: workspace:*
+        version: link:../wire
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@earendil-works/chord':
+        specifier: catalog:pi
+        version: 1.6.0(esbuild@0.28.2)(react@19.3.1)(ws@8.23.0)
+      '@earendil-works/pi-ai':
+        specifier: catalog:pi
+        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@10.2.2))(supports-color@10.2.2)(undici@7.30.2)(ws@8.23.0)(zod@4.6.7)
+      '@earendil-works/pi-codemode':
+        specifier: catalog:pi
+        version: 1.6.0
+      '@earendil-works/pi-durable':
+        specifier: catalog:pi
+        version: 1.6.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(esbuild@0.28.2)(google-auth-library@10.9.1(supports-color@10.2.2))(react@19.3.1)(supports-color@10.2.2)(undici@7.30.2)(ws@8.23.0)(zod@4.6.7)
+      '@earendil-works/pi-schema':
+        specifier: catalog:pi
+        version: 1.6.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.7.0(@opentelemetry/api@1.10.0)(@types/node@26.6.6)(@vitest/ui@5.1.0)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1)
+
   packages/store-mysql:
     dependencies:
       '@chia1104/motoko-core':
         specifier: workspace:*
         version: link:../core
+      '@chia1104/motoko-pi':
+        specifier: workspace:*
+        version: link:../pi
       drizzle-orm:
         specifier: catalog:drizzle
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261121.1)(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(arktype@2.2.10)(better-sqlite3@13.2.0)(mysql2@3.24.6(@types/node@26.6.6))(pg@8.23.1)(valibot@1.5.0(typescript@7.0.2))(zod@4.6.7)
@@ -666,6 +703,9 @@ importers:
       '@chia1104/motoko-core':
         specifier: workspace:*
         version: link:../core
+      '@chia1104/motoko-pi':
+        specifier: workspace:*
+        version: link:../pi
       drizzle-orm:
         specifier: catalog:drizzle
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261121.1)(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(arktype@2.2.10)(better-sqlite3@13.2.0)(mysql2@3.24.6(@types/node@26.6.6))(pg@8.23.1)(valibot@1.5.0(typescript@7.0.2))(zod@4.6.7)

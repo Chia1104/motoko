@@ -4,9 +4,10 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
+import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import { nodeListener, sqliteStore } from "@chia1104/motoko-node";
 import { motokoHandler } from "@chia1104/motoko-node/http";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
 
 const clock = defineTool({
   name: "clock",

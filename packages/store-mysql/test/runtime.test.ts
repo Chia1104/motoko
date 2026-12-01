@@ -3,14 +3,9 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import {
-  createAgentRuntime,
-  defineAgent,
-  defineTool,
-  LeaseHeldError as CoreLeaseHeldError,
-  processHost,
-} from "@chia1104/motoko-core";
+import { defineAgent, defineTool, LeaseHeldError as CoreLeaseHeldError } from "@chia1104/motoko-core";
 import type { AgentSession } from "@chia1104/motoko-core";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 

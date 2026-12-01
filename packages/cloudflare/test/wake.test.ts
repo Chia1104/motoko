@@ -4,7 +4,7 @@
 import type { Wake } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { PiAgentInstance, PiAgentRuntime } from "@chia1104/motoko-core";
+import type { PiAgentInstance, PiAgentRuntime } from "@chia1104/motoko-pi";
 
 import { WakeLoop } from "../src/wake.ts";
 import type { WakeTarget } from "../src/wake.ts";

@@ -6,7 +6,7 @@ import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { MySqlColumn, MySqlTable } from "drizzle-orm/mysql-core";
 
-import { addressParts, encodeIndexedString, encodeJson, parseJson, toNumber } from "@chia1104/motoko-core/store";
+import { addressParts, encodeIndexedString, encodeJson, parseJson, toNumber } from "@chia1104/motoko-pi/store";
 import type {
   AddressParts,
   CheckQuery,
@@ -17,7 +17,7 @@ import type {
   RecordTable,
   ScopeKind,
   WriteOutcome,
-} from "@chia1104/motoko-core/store";
+} from "@chia1104/motoko-pi/store";
 
 import { fencedTransaction, isTransientError, now, rowsOf } from "./database.ts";
 import type { Database, PoolDatabase } from "./database.ts";

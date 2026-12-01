@@ -17,7 +17,8 @@ import {
   ReplyNotPendingError,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
-import type { PiAgentInstance, AgentStore, OutgoingReply, ReplyAddress, ReplyInput } from "@chia1104/motoko-core";
+import type { OutgoingReply, ReplyAddress, ReplyInput } from "@chia1104/motoko-core";
+import type { PiAgentInstance, AgentStore } from "@chia1104/motoko-pi";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
 import { setWakeTimingForTests } from "../src/capability.ts";

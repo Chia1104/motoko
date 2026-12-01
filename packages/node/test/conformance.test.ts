@@ -4,8 +4,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { processHost } from "@chia1104/motoko-core";
-import { registerHostConformance } from "@chia1104/motoko-core/testing";
+import { processHost } from "@chia1104/motoko-pi";
+import { registerHostConformance } from "@chia1104/motoko-pi/testing";
 
 import { sqliteStorage, sqliteStore } from "../src/index.ts";
 

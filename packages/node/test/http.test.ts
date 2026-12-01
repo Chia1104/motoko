@@ -11,17 +11,15 @@ import * as z from "zod";
 
 import {
   callErrorOf,
-  createAgentRuntime,
   defineAgent,
   defineDelegate,
   defineTool,
-  inProcessLeases,
   InvalidCursorError,
   InvalidRequestError,
-  processHost,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
-import type { PiAgentRuntime } from "@chia1104/motoko-core";
+import { createAgentRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
+import type { PiAgentRuntime } from "@chia1104/motoko-pi";
 import { delegateOf, encodeCursor, foldEvents, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 

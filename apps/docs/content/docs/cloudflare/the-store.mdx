@@ -9,7 +9,7 @@ app's. It serves `scope` alone and refuses every other with a `TypeError`. Its l
 object's memory: the platform runs one instance of an object at a time, so the one writer it admits is
 the only one.
 
-Its `erase` runs `eraseConversations` of `@chia1104/motoko-core/sqlite` in one transaction on the
+Its `erase` runs `eraseConversations` of `@chia1104/motoko-pi/sqlite` in one transaction on the
 object's database. The object's SQL API refuses `PRAGMA secure_delete` and `PRAGMA wal_checkpoint`
 (`SQLITE_AUTH`), so the erased rows are deleted but not overwritten: their bytes may stay in free pages
 until SQLite reuses them, which the object can neither check nor change. The runtime erases deleted

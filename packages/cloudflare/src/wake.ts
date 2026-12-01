@@ -1,7 +1,7 @@
 import type { Wake } from "@earendil-works/pi-durable";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
 
-import type { PiAgentInstance, PiAgentRuntime } from "@chia1104/motoko-core";
+import type { PiAgentInstance, PiAgentRuntime } from "@chia1104/motoko-pi";
 
 export interface WakeTiming {
   /** The longest one wake waits inside an alarm, which may run 15 minutes. Longer work is waited on across alarms. */
