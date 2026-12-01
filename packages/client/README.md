@@ -7,7 +7,7 @@ server-sent events to a server that mounts `motokoHandler` (`httpTransport`). `/
 session and the session list.
 
 ```bash
-pnpm add @chia1104/motoko-client
+pnpm add @chia1104/motoko-client@beta
 ```
 
 Read the [client docs](https://motoko.chia1104.dev/docs/client) for usage, the API and the transports.

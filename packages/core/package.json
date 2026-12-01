@@ -1,8 +1,13 @@
 {
   "name": "@chia1104/motoko-core",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "description": "Motoko's runtime: agent definitions, the host contract and createAgentRuntime, on pi-durable.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Chia1104/motoko.git",
+    "directory": "packages/core"
+  },
   "type": "module",
   "sideEffects": false,
   "files": [

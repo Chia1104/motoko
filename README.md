@@ -55,8 +55,11 @@ The docs are at [motoko.chia1104.dev](https://motoko.chia1104.dev), built from
 
 ## Install
 
+Motoko is in beta: every package is published to npm under the `beta` dist-tag, all at the same version, so install
+each as `@beta`.
+
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-node \
+pnpm add @chia1104/motoko-core@beta @chia1104/motoko-node@beta \
   @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 \
   @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
 ```

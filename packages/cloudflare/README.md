@@ -9,11 +9,11 @@ The Agents SDK and pi are peers: `agents` within one minor, `>=0.34.0 <0.35.0`, 
 `@earendil-works/*` packages at `~1.6.0`.
 
 ```bash
-pnpm add @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.34.0 \
+pnpm add @chia1104/motoko-cloudflare@beta @chia1104/motoko-core@beta agents@~0.34.0 \
   @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 \
   @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
 # the browser's side
-pnpm add @chia1104/motoko-client
+pnpm add @chia1104/motoko-client@beta
 ```
 
 Read the [cloudflare docs](https://motoko.chia1104.dev/docs/cloudflare) for usage, the socket protocol, authorization and the wake.
