@@ -764,6 +764,45 @@ const cases: Record<string, RuntimeCase> = {
     assertEqual(delivered.length, 1, "the deliveries");
   },
 
+  async "delivers an error to an ask whose input an abort drops before its run"({
+    runtime,
+    agent,
+    instance,
+    script,
+    whenAsked,
+    delivered,
+  }) {
+    script([
+      callTool("wait", {}, "w-1"),
+      callTool("ask", { question: "Why?" }, "q-1"),
+      fauxAssistantMessage("Bob did not answer."),
+    ]);
+    const bob = runtime.get(agent, crypto.randomUUID());
+    const asked = bob.session((await bob.createSession()).id);
+    await asked.submit({ text: "Wait", requestId: "b1" });
+    await readUntil(asked, (event) => event.type === "tool:start");
+    whenAsked(async ({ question, requestId, replyTo }) => {
+      await asked.submit({ text: question, requestId, replyTo });
+    });
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "reply:wait");
+    await asked.abort();
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "error", "the asking call's end");
+    assertEqual(
+      delivered.map(({ isError }) => isError),
+      [true],
+      "the deliveries",
+    );
+    assertEqual(
+      runEndsOf(await readUntil(asked, isRunEnd)).map((end) => end.reason),
+      ["aborted"],
+      "the asked runs' ends",
+    );
+  },
+
   async "refuses an ask that steers, rejects or takes metadata, and refuses to withdraw one"({ instance, script }) {
     script([fauxAssistantMessage("Hello.")]);
     const { id } = await instance.createSession();

@@ -415,6 +415,28 @@ describe("the durable runtime", () => {
     });
   });
 
+  it("delivers an error to an ask that waits behind a failed run once an abort drops it", async () => {
+    const deliveries: OutgoingReply[] = [];
+    const deliverReply: DeliverReply = async (reply) => {
+      deliveries.push(reply);
+    };
+    let fail!: () => void;
+    const failing = new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    const refused = fauxAssistantMessage("", { stopReason: "error", errorMessage: "The request was refused" });
+    await withAsked({ deliverReply, replies: [async () => (await failing, refused)] }, async ({ session, pending }) => {
+      await session.submit({ text: "Hi", requestId: "m1" });
+      await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+      fail();
+      await read(session, runEnds(1)).done;
+      expect(deliveries).toEqual([]);
+      await session.abort();
+      await until(async () => (await pending()) === undefined);
+      expect(deliveries).toEqual([{ to: ALICE, text: "The asked agent never answered.", isError: true }]);
+    });
+  });
+
   it("refuses an ask without deliverReply, as an invalid request", async () => {
     await withAsked({}, async ({ session }) => {
       await expect(session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE })).rejects.toThrow(

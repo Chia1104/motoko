@@ -72,6 +72,8 @@ session:
   between the two commits of `submit` loses nothing: the courier makes the submission.
 - Once the run ends, the courier reads its answer as a delegate's call does (the last reply's text,
   or why there is none, such as `aborted`), and calls `deliverReply({ to, text, isError }, signal)`.
+  An abort that drops the ask's input before its run settles the submission with no run, and the
+  courier delivers `The asked agent never answered.` as an error.
 - `deliverReply` resolving means done: the reply was delivered, or refused for good. Map
   `reply_not_pending` and `session_not_found` to resolving. A rejection is reported as
   `reply_failed`, and the courier sleeps before it tries again: 1 second, doubling, at most 5

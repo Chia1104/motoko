@@ -24,13 +24,15 @@ export type CompactionState =
   | { readonly status: "failed"; readonly error: string };
 
 /**
- * An ask whose answer is not delivered yet: its `requestId`, the input it submitted, and where the answer goes. `failed`
- * counts the deliveries that failed, and says when the next one goes and when the first one went.
+ * An ask whose answer is not delivered yet: its `requestId`, the input it submitted, and where the answer goes. `answer`
+ * is set for an ask whose input an abort dropped, which no run answers. `failed` counts the deliveries that failed, and
+ * says when the next one goes and when the first one went.
  */
 export interface PendingReply {
   readonly requestId: string;
   readonly submissionId: string;
   readonly to: ReplyAddress;
+  readonly answer?: { readonly text: string; readonly isError: boolean };
   readonly failed?: { readonly attempts: number; readonly at: number; readonly since: number };
 }
 

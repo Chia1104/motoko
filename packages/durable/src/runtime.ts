@@ -170,6 +170,8 @@ const INTERRUPTED =
 const STOPPED = "The run was stopped before this call ended.";
 const DECLINED = "The operator declined this call.";
 const NO_REPLY = "No reply came in time.";
+/** The answer to an ask whose input an abort dropped, as motoko-pi's courier gives it. */
+const NEVER_ANSWERED = { text: "The asked agent never answered.", isError: true };
 
 const now = () => Date.now();
 
@@ -1162,14 +1164,18 @@ class DurableEngine<Ports> implements DurableRuntime {
         }),
       abort: () =>
         this.#mutate<void>(ref, ({ stored: { doc } }) => {
+          // The driver delivers the answers of the asks the abort drops.
+          const asks = doc.queue.some((input) => input.ask === true);
           if (doc.run === undefined) {
-            return { result: undefined, ...(doc.queue.length > 0 && { change: { doc: { ...doc, queue: [] } } }) };
+            if (doc.queue.length === 0) return { result: undefined };
+            const change = { doc: { ...withoutQueue(doc), ...(asks && { active: true }) } };
+            return { result: undefined, change, restart: asks };
           }
           if (doc.abort === doc.run && doc.queue.length === 0) return { result: undefined, restart: true };
           // A step may sleep toward a retry or a deadline, which the abort cuts short.
           return {
             result: undefined,
-            change: { doc: { ...doc, abort: doc.run, queue: [], active: true } },
+            change: { doc: { ...withoutQueue(doc), abort: doc.run, active: true } },
             restart: true,
           };
         }),
@@ -1416,7 +1422,7 @@ function nextReply(
   | undefined {
   let next: number | undefined;
   for (const pending of doc.replies ?? []) {
-    const answer = answerOf(log, pending.submissionId);
+    const answer = pending.answer ?? answerOf(log, pending.submissionId);
     if (answer === undefined) continue;
     const at = pending.failed?.at ?? 0;
     if (at <= now()) return { pending, answer };
@@ -1429,6 +1435,15 @@ const withReplies = (doc: SessionDoc, replies: readonly PendingReply[]): Session
   const { replies: _replies, ...rest } = doc;
   return replies.length === 0 ? rest : { ...rest, replies };
 };
+
+/** The session with its queue dropped, and the asks it held answered as never answered. */
+function withoutQueue(doc: SessionDoc): SessionDoc {
+  const dropped = new Set(doc.queue.flatMap((input) => (input.ask === true ? [input.submissionId] : [])));
+  const replies = (doc.replies ?? []).map((pending) =>
+    dropped.has(pending.submissionId) ? { ...pending, answer: NEVER_ANSWERED } : pending,
+  );
+  return { ...withReplies(doc, replies), queue: [] };
+}
 
 /**
  * Ends the run going on after `before`. A run that answered, or that an abort stopped, hands its place to the inputs
