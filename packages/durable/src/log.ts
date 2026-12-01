@@ -114,14 +114,15 @@ export type Step =
   /** No run is going. */
   | { readonly kind: "idle" }
   /**
-   * The run asks the model. `rounds` is how many tool rounds it ran, `afterTools` says one just ended, and `continued`
-   * says a `continue` started the run.
+   * The run asks the model. `rounds` is how many tool rounds it ran, `afterTools` says one just ended, `steered` says a
+   * steer joined since, and `continued` says a `continue` started the run.
    */
   | {
       readonly kind: "model";
       readonly run: number;
       readonly rounds: number;
       readonly afterTools: boolean;
+      readonly steered: boolean;
       readonly continued: boolean;
     }
   /** The calls of the run's newest reply that have not ended, in the order the model made them. */
@@ -151,7 +152,7 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
   const continued = entries[0]?.type === "continue";
   const replies = entries.filter((entry): entry is AssistantEntry => entry.type === "assistant");
   const reply = replies.at(-1);
-  if (reply === undefined) return { kind: "model", run, rounds: 0, afterTools: false, continued };
+  if (reply === undefined) return { kind: "model", run, rounds: 0, afterTools: false, steered: false, continued };
   const after = entries.slice(entries.lastIndexOf(reply) + 1);
   const ended = new Set(after.flatMap((entry) => (entry.type === "result" ? [entry.toolCallId] : [])));
   const calls = callsOf(reply.message)
@@ -169,7 +170,9 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
     });
   if (calls.length > 0) return { kind: "tools", run, calls };
   const rounds = replies.filter((entry) => callsOf(entry.message).length > 0).length;
-  return { kind: "model", run, rounds, afterTools: true, continued };
+  // A tool round takes one steer, which its next request reads before the round after it takes another.
+  const steered = after.some((entry) => entry.type === "user" && entry.joined === "round");
+  return { kind: "model", run, rounds, afterTools: true, steered, continued };
 }
 
 /** What the model reads of a session: its messages, in order. */

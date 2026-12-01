@@ -491,6 +491,40 @@ const cases: Record<string, RuntimeCase> = {
     if (!sent[2]?.includes("And note it")) fail(`the second run never read its input; it read ${show(sent)}`);
   },
 
+  async "joins one waiting steer after each tool round, each before a model request of its own"({
+    instance,
+    script,
+    sent,
+    release,
+  }) {
+    script([
+      callTool("hold", {}, "hold-1"),
+      callTool("lookup", { key: "a" }, "lookup-1"),
+      fauxAssistantMessage("Both ways."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Do it", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await session.submit({ text: "Go left", requestId: "m2", whenBusy: "steer" });
+    await session.submit({ text: "Then right", requestId: "m3", whenBusy: "steer" });
+    release();
+    const items = await readUntil(session, runEnds(1));
+    assertEqual(
+      inputsOf(items),
+      [
+        { text: "Do it", steer: undefined },
+        { text: "Go left", steer: true },
+        { text: "Then right", steer: true },
+      ],
+      "the inputs the run took",
+    );
+    assertEqual(sent.length, 3, "the model requests");
+    if (!sent[1]?.includes("Go left")) fail(`the second request did not end at the first steer; it read ${show(sent)}`);
+    if (!sent[2]?.includes("Then right"))
+      fail(`the third request did not end at the second steer; it read ${show(sent)}`);
+  },
+
   async "keeps the inputs a failed run left waiting, until a continue whose run starts at them"({
     instance,
     script,

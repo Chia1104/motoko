@@ -51,7 +51,7 @@ import type { AgentWireEvent, AgentWireEventOf, StreamItem } from "@chia1104/mot
 import { memoryDriver } from "./driver.ts";
 import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
 import { clip, endOf, eventsOf, messagesOf, nextStep, startsRun } from "./log.ts";
-import type { EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry } from "./log.ts";
+import type { EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry, Step } from "./log.ts";
 import { memoryLiveChannel, topicOf } from "./store.ts";
 import type { LiveChannel, LiveNotice, QueuedInput, SessionDoc, SessionStore, StoredSession } from "./store.ts";
 
@@ -300,7 +300,7 @@ class DurableEngine<Ports> implements DurableRuntime {
     agent: AgentDefinition,
     doc: SessionDoc,
     log: readonly LoggedEntry[],
-    step: { readonly run: number; readonly rounds: number; readonly afterTools: boolean; readonly continued: boolean },
+    step: Extract<Step, { kind: "model" }>,
   ): Promise<AdvanceResult> {
     const end = async (ending: Ending) => {
       await this.#commitAt(ref, doc.head, (fresh) => ended(fresh, ending));
@@ -309,7 +309,7 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (step.afterTools && doc.maxTurns !== undefined && step.rounds >= doc.maxTurns) {
       return end({ reason: "error", code: "turn_limit", error: turns(doc.maxTurns) });
     }
-    if (step.afterTools && doc.queue.some((input) => input.whenBusy === "steer")) {
+    if (step.afterTools && !step.steered && doc.queue.some((input) => input.whenBusy === "steer")) {
       await this.#commitAt(ref, doc.head, (fresh) => {
         const { entries, queue } = takeInputs(fresh.queue, "round");
         return entries.length === 0 ? undefined : { doc: { ...fresh, queue }, entries };

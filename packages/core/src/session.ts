@@ -137,7 +137,8 @@ export interface SubmitInput {
   readonly requestId: string;
   /**
    * What the input does while a run is going. `queue`, the default, waits for the run's answer and starts the next run.
-   * `steer` joins the run going on, which reads it after its current tool round. `reject` throws `SessionBusyError`.
+   * `steer` joins the run going on, which reads it after its current tool round; steers join one per round, in the order
+   * submitted. `reject` throws `SessionBusyError`.
    * With no run going, each starts a run.
    */
   readonly whenBusy?: "queue" | "steer" | "reject";
