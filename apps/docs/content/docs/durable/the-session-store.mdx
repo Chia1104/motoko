@@ -1,0 +1,58 @@
+---
+title: "The session store and the live channel"
+---
+
+```ts
+interface SessionStore {
+  create(scope, { id, doc, requestId? }): Promise<StoredSession>  // version 1; a known requestId returns its session
+  list(scope): Promise<StoredSession[]>                           // oldest first
+  read(scope, id): Promise<StoredSession | undefined>
+  entries(scope, id, after): Promise<LoggedEntry[]>               // the log after seq `after`, in order
+  commit(scope, id, { version, doc, entries }): Promise<boolean>  // atomic; false when the version moved on
+  delete(scope, id): Promise<void>
+}
+interface StoredSession { id: string; version: number; doc: SessionDoc }
+interface LiveChannel {
+  publish(topic, notice: LiveNotice): void | Promise<void>
+  subscribe(topic, listener): () => void                         // returns the unsubscribe
+}
+type LiveNotice = { type: "changed" } | { type: "live"; head: number; event: AgentWireEvent }
+memorySessionStore(): SessionStore
+memoryLiveChannel(): LiveChannel
+topicOf(scope, sessionId): string
+```
+
+A session is one JSON document and one append-only log of entries, numbered from 1. The document
+holds the session's settings, its waiting inputs, the idempotency keys of `submit` and `continue`, the
+log's head, the open run, an abort, a retry's wait, and `active`, which says whether a driver steps
+it. The entries record what happened: inputs, a `continue`, replies, approval questions and
+decisions, claims, results, and the end of each run. What the model reads and what the stream sends
+both derive from the log. A reader that replays it and a reader that followed it live fold the same
+view.
+
+The store saves the document and the entries as JSON and returns them unchanged. It never reads into
+them. Every write is a `commit`, which replaces the document and appends the entries in one atomic
+write while the session is still at `version`. So the store needs no lock and no lease.
+`memorySessionStore` keeps its sessions in memory, for tests and for a process that keeps nothing
+across a restart.
+
+## The live channel
+
+A step publishes `changed` after each commit, and `live` for what streams before the step commits: a
+reply's text and thinking, and a tool call's progress. A reader reads the store again on `changed`.
+It shows a `live` event only while it has read exactly up to the head the event names, and drops one
+whose commit it has read already.
+
+The channel carries notices from the worker whose step streams to every reader of the session.
+`memoryLiveChannel` reaches only the readers in its own process. Across processes, back it with the
+app's own pub/sub, such as Redis or Postgres `LISTEN`. A lost notice costs a reader at most a reply's
+streamed text, because the next commit publishes `changed`, and so does a step that returns `park` or
+`done`.
+
+## Cursors
+
+A cursor names the session, the newest entry the reader has folded, and the run it is in, as
+[wire's cursor](/docs/wire/events) does, without a log position. Resuming from a cursor sends the
+waiting inputs and a retry's wait as they are now, then the events of the entries after it. A cursor
+past the log's head, as after a restore from an older backup, gets `stream:reset` and a replay from
+the start.

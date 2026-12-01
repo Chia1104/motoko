@@ -22,7 +22,8 @@ session.delete()                                // with its child sessions
 ```
 
 The types are `AgentRuntime`, `AgentInstance` and `AgentSession`, with their inputs and results. A
-runtime package implements them, today [`@chia1104/motoko-pi`](/docs/pi/the-runtime). Code that only
+runtime package implements them: [`@chia1104/motoko-pi`](/docs/pi/the-runtime) on pi-durable, and
+[`@chia1104/motoko-durable`](/docs/durable) on a server's own durable engine. Code that only
 drives sessions takes these types, as `runCall` and node's `motokoHandler` do, so it works with any
 runtime that implements them.
 
@@ -54,7 +55,8 @@ the suite's agents and pi-ai model access, whose replies it scripts on pi-ai's f
 runs offline. A new session that names no model runs on `defaultModel`, and the suite's tools take no
 ports. Each case works on an instance of its own name, so cases never share data, even on a shared
 database. A runtime's own lifecycle, such as how it closes or recovers, stays in its own tests:
-`@chia1104/motoko-pi` runs the suite on its in-memory hosts.
+`@chia1104/motoko-pi` runs the suite on its in-memory hosts, and `@chia1104/motoko-durable` on its
+in-memory store.
 
 ## Checks every runtime shares
 

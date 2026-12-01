@@ -1,0 +1,74 @@
+---
+title: "@chia1104/motoko-durable"
+description: "Motoko's runtime for a server's own durable engine: the session API on a SessionStore, stepped by the app's driver."
+---
+
+Motoko's runtime for a server that already has a durable engine, such as Vercel Workflow, Temporal,
+Inngest or a job queue. `createDurableRuntime` implements [`@chia1104/motoko-core`](/docs/core)'s
+[session contract](/docs/core/the-session-contract) on a
+[`SessionStore`](/docs/durable/the-session-store), and holds no state between calls: each call reads
+the store, and each change is a compare-and-set on it. The agent's work goes one step at a time
+through [`advance`](/docs/durable/advance-and-the-driver), which the app's driver calls from its
+engine. Motoko ships no adapter for any engine. A driver is a few lines of the app's own code.
+
+It needs pi-ai, not pi-durable, and uses no Node built-ins, so it runs wherever the engine's workers
+run.
+
+```bash
+pnpm add @chia1104/motoko-core @chia1104/motoko-durable @earendil-works/pi-ai@~1.6.0
+```
+
+## Choosing a runtime
+
+Use [`@chia1104/motoko-pi`](/docs/pi) where one process owns an instance's state: Electron, a single
+Node process, or a Durable Object. Use this runtime on stateless servers whose durability comes from
+their engine and a shared database. Both pass the session contract's conformance suite, so code that
+drives sessions, such as `runCall` and node's `motokoHandler`, works with either.
+
+## Usage
+
+Without `start`, the runtime steps each session with `memoryDriver`, in the same process, which keeps
+nothing across a restart.
+
+<include>../../../../../packages/durable/examples/in-process.ts</include>
+
+(`examples/in-process.ts`, typechecked with the package.)
+
+## Options
+
+```ts
+createDurableRuntime({
+  agents,                               // the agents it serves
+  store,                                // a SessionStore
+  models | modelsFor,                   // pi-ai model access, or a function of the scope, resolved per request
+  ports | portsFor,                     // what tools get, or a function of the call, resolved right before it runs
+  defaultModel?,                        // a new session's model when neither it nor its agent names one
+  thinkingLevel?,                       // default "off"
+  retry?: { maxRetries?, baseDelayMs? },  // default 3 times, from 2000 ms, doubling up to 60 s
+  live?,                                // a LiveChannel; default memoryLiveChannel()
+  start?,                               // the app's driver; default memoryDriver in this process
+  onReport?,                            // { scope, sessionId, kind, error, toolCallId? }
+}): DurableRuntime                      // the session contract's AgentRuntime, plus advance(ref)
+```
+
+`onReport` gets the failures that fail no call of the app's: `advance_failed` for a throw of
+`advance` that `memoryDriver` calls again, `live_failed` for a notice the live channel refused,
+`models_failed` for a `modelsFor` that threw, which ends the run as `model_error`, and
+`ports_failed` for a `portsFor` that threw, which ends that call with an error result.
+
+## What it runs
+
+A session takes inputs with `submit`, whose `whenBusy` queues, steers or rejects them as
+[pi's](/docs/pi/the-runtime) does. It runs tool calls, and parks a gated call until an operator
+decides it, one call at a time, after the round's calls that need no decision. It stops a run at
+`maxTurns`, carries a run on with `continue`, sends a model request that failed for a passing
+reason again after a backoff, and stops on `abort`. A failed run leaves its waiting inputs for the
+next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"` does. Its stream sends
+[wire's events](/docs/wire/events), which fold into the same view live, replayed or resumed.
+
+It refuses what it does not run yet:
+
+- An agent with a delegate or a deferred tool, for which `createDurableRuntime` throws a `TypeError`.
+- An ask, for which `submit` with `replyTo` rejects with `InvalidRequestError` and `reply` rejects
+  with `ReplyNotPendingError`.
+- A compaction, for which `compact` rejects with `InvalidRequestError`. Nothing compacts on its own.

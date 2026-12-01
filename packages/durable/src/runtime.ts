@@ -1,0 +1,990 @@
+import { isRetryableAssistantError, retryDelayMs } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ModelThinkingLevel, ThinkingLevel, Tool } from "@earendil-works/pi-ai";
+import type { Models } from "@earendil-works/pi-ai/models";
+import * as z from "zod";
+
+import {
+  agentsOf,
+  ApprovalNotPendingError,
+  assertScope,
+  InstanceClosedError,
+  InvalidCursorError,
+  InvalidRequestError,
+  isGated,
+  ModelsUnavailableError,
+  omitOfferedNulls,
+  PortsUnavailableError,
+  refusedTitle,
+  ReplyNotPendingError,
+  selectedTools,
+  SessionBusyError,
+  SessionNotFoundError,
+  storedRule,
+} from "@chia1104/motoko-core";
+import type {
+  AgentDefinition,
+  AgentInstance,
+  AgentRuntime,
+  AgentSession,
+  AppToolDefinition,
+  ApprovalDecision,
+  ApprovalOutcome,
+  ContinueInput,
+  EventsOptions,
+  ModelRef,
+  ModelsResolver,
+  ModelsSource,
+  PortsResolver,
+  PortsTarget,
+  SessionChange,
+  SessionInfo,
+  SessionOptions,
+  SessionSettings,
+  StorageScope,
+  SubmitInput,
+  SubmitResult,
+  WithdrawResult,
+} from "@chia1104/motoko-core";
+import { decodeCursor, encodeCursor, titleOf } from "@chia1104/motoko-wire";
+import type { AgentWireEvent, AgentWireEventOf, StreamItem } from "@chia1104/motoko-wire";
+
+import { memoryDriver } from "./driver.ts";
+import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
+import { clip, endOf, eventsOf, messagesOf, nextStep, startsRun } from "./log.ts";
+import type { EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry } from "./log.ts";
+import { memoryLiveChannel, topicOf } from "./store.ts";
+import type { LiveChannel, LiveNotice, QueuedInput, SessionDoc, SessionStore, StoredSession } from "./store.ts";
+
+/**
+ * A failure that fails no call of the app's. `advance_failed` is a throw of `advance` that the in-process loop will
+ * call again. `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
+ */
+export interface DurableReport {
+  readonly scope: StorageScope;
+  readonly sessionId: string;
+  readonly kind: "advance_failed" | "live_failed" | "models_failed" | "ports_failed";
+  readonly error: unknown;
+  readonly toolCallId?: string;
+}
+
+interface DurableRuntimeCommonOptions<Ports> {
+  readonly agents: readonly AgentDefinition<Ports>[];
+  readonly store: SessionStore;
+  /** Carries live events and changes between the processes that serve a session. It defaults to this process's. */
+  readonly live?: LiveChannel;
+  /**
+   * Starts the app's driver for a session that got work: something that calls `advance(ref)` until it returns `park`
+   * or `done`, calls it again when it throws, and waits as `sleep` says. A start while one runs is harmless. When it is
+   * left out, the runtime runs that loop itself, in this process, with `memoryDriver`.
+   */
+  readonly start?: (ref: SessionRef) => void | Promise<void>;
+  /** The model of a new session that names none and whose agent names none. */
+  readonly defaultModel?: ModelRef;
+  /** How hard the model thinks in a session that does not say. Default: `"off"`. */
+  readonly thinkingLevel?: ModelThinkingLevel;
+  /**
+   * How often a model request that failed for a passing reason, such as an overloaded provider, is sent again, and
+   * the wait before the first resend, which doubles each time. Default: 3 times, from 2000 ms.
+   */
+  readonly retry?: { readonly maxRetries?: number; readonly baseDelayMs?: number };
+  readonly onReport?: (report: DurableReport) => void;
+}
+
+/** Model access, either one `models` for every instance or `modelsFor`, resolved for each model request. */
+export type DurableModelsOption =
+  | { readonly models: ModelsSource; readonly modelsFor?: never }
+  | { readonly modelsFor: ModelsResolver; readonly models?: never };
+
+/** Ports, either one object for every tool call or `portsFor`, resolved for each call right before it runs. */
+export type DurablePortsOption<Ports> =
+  | { readonly ports: Ports; readonly portsFor?: never }
+  | { readonly portsFor: PortsResolver<Ports>; readonly ports?: never };
+
+export type DurableRuntimeOptions<Ports> = DurableRuntimeCommonOptions<Ports> &
+  DurableModelsOption &
+  DurablePortsOption<Ports>;
+
+/** The session API on a `SessionStore`, and the step a driver takes. */
+export interface DurableRuntime extends AgentRuntime {
+  /**
+   * Takes the session's next step and commits it: it takes an input, asks the model once, ends one tool call, parks
+   * the run at a gated call, or ends the run. Calling it again, at once or after a throw, is safe: it reads what is
+   * committed and does what comes next, and a step another call committed first is not committed twice.
+   */
+  advance(ref: SessionRef): Promise<AdvanceResult>;
+}
+
+const CONTINUE: AdvanceResult = { kind: "continue" };
+const PARK: AdvanceResult = { kind: "park" };
+const DONE: AdvanceResult = { kind: "done" };
+
+const INTERRUPTED =
+  "The call was cut off before it returned, so it may or may not have taken effect. Check before calling it again.";
+const STOPPED = "The run was stopped before this call ended.";
+const DECLINED = "The operator declined this call.";
+
+const now = () => Date.now();
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const turns = (count: number) => `${count} turn${count === 1 ? "" : "s"}`;
+
+function checkMaxTurns(value: unknown): asserts value is number {
+  if (!(Number.isInteger(value) && (value as number) >= 1)) {
+    throw new RangeError(`\`maxTurns\` must be an integer of 1 or more, got ${String(value)}`);
+  }
+}
+
+/** A change to one session, built from the session as it was read. */
+interface Change {
+  readonly doc: SessionDoc;
+  readonly entries?: readonly Entry[];
+}
+
+/**
+ * What a session call builds from the session it read: what it returns, and the change to commit, if any. `restart`
+ * marks a retry of a call whose commit landed but whose driver start may not have run, which starts the driver again.
+ */
+interface Built<T> {
+  readonly result: T;
+  readonly change?: Change;
+  readonly restart?: boolean;
+}
+
+interface Read {
+  readonly stored: StoredSession;
+  /** The session's whole log, read once per attempt. */
+  log(): Promise<LoggedEntry[]>;
+}
+
+const infoOf = ({ id, doc }: StoredSession): SessionInfo => {
+  const title = doc.title ?? doc.firstMessage;
+  return {
+    id,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+    ...(title !== undefined && { title }),
+    ...(doc.metadata !== undefined && { metadata: doc.metadata }),
+  };
+};
+
+/** Applies a change's entries to the session's document: its head, its open run, and the state a run holds. */
+function applied(before: SessionDoc, change: Change): { doc: SessionDoc; entries: LoggedEntry[] } {
+  const entries = (change.entries ?? []).map((entry, index) => ({ seq: before.head + index + 1, entry }));
+  const { run: _run, abort: changedAbort, retry: changedRetry, ...doc } = change.doc;
+  let run = before.run;
+  let abort = changedAbort;
+  let retry = changedRetry;
+  for (const { seq, entry } of entries) {
+    if (startsRun(entry)) run = seq;
+    if (entry.type === "assistant" || entry.type === "end") retry = undefined;
+    if (entry.type === "end") run = abort = undefined;
+  }
+  return {
+    doc: {
+      ...doc,
+      head: before.head + entries.length,
+      ...(run !== undefined && { run }),
+      ...(abort !== undefined && { abort }),
+      ...(retry !== undefined && { retry }),
+    },
+    entries,
+  };
+}
+
+class DurableEngine<Ports> implements DurableRuntime {
+  readonly #options: DurableRuntimeOptions<Ports>;
+  readonly #agents: ReadonlyMap<string, AgentDefinition>;
+  readonly #store: SessionStore;
+  readonly #live: LiveChannel;
+  readonly #closing = new AbortController();
+  readonly #driver: MemoryDriver | undefined;
+
+  constructor(options: DurableRuntimeOptions<Ports>) {
+    this.#options = options;
+    this.#agents = agentsOf(options.agents);
+    for (const agent of this.#agents.values()) {
+      for (const tool of agent.tools) {
+        if (tool.kind === "app") continue;
+        const what = tool.kind === "delegate" ? "a delegate" : "a deferred tool";
+        throw new TypeError(
+          `Tool \`${tool.name}\` of \`${agent.kind}\` is ${what}, which the durable runtime does not run yet`,
+        );
+      }
+    }
+    this.#store = options.store;
+    this.#live = options.live ?? memoryLiveChannel();
+    this.#driver =
+      options.start === undefined
+        ? memoryDriver(
+            (ref) => this.advance(ref),
+            (ref, error) => this.#report({ ...ref, kind: "advance_failed", error }),
+          )
+        : undefined;
+  }
+
+  get(agent: AgentDefinition | string, name: string): AgentInstance {
+    const kind = typeof agent === "string" ? agent : agent.kind;
+    const known = this.#agents.get(kind);
+    if (known === undefined || (typeof agent !== "string" && agent !== known)) {
+      throw new TypeError(`The runtime serves no agent of kind \`${kind}\``);
+    }
+    const scope = { kind, name };
+    assertScope(scope);
+    return {
+      scope,
+      agent: known,
+      createSession: (options) => this.#createSession(scope, known, options),
+      listSessions: async () => {
+        this.#checkOpen(scope);
+        return (await this.#store.list(scope)).map(infoOf);
+      },
+      session: (id) => this.#session({ scope, sessionId: id }, known),
+    };
+  }
+
+  async close(): Promise<void> {
+    this.#closing.abort();
+    await this.#driver?.close();
+  }
+
+  async advance(ref: SessionRef): Promise<AdvanceResult> {
+    const next = await this.#step(ref);
+    // A step that commits nothing may follow one whose commit landed but whose notice was lost with its process, so a
+    // reader waiting on the session is told to read it again.
+    if (next.kind === "park" || next.kind === "done") this.#publish(ref, { type: "changed" });
+    return next;
+  }
+
+  async #step(ref: SessionRef): Promise<AdvanceResult> {
+    this.#checkOpen(ref.scope);
+    const agent = this.#agentOf(ref.scope);
+    const stored = await this.#store.read(ref.scope, ref.sessionId);
+    if (stored === undefined) return DONE;
+    const { doc } = stored;
+    const log = (await this.#store.entries(ref.scope, ref.sessionId, 0)).filter(({ seq }) => seq <= doc.head);
+    const step = nextStep(log);
+    if (doc.abort !== undefined) {
+      const open = step.kind === "tools" ? step.calls : [];
+      await this.#commitAt(ref, doc.head, (fresh) => {
+        if (fresh.abort !== fresh.run) {
+          // The run it stopped has ended already.
+          const { abort: _abort, ...rest } = fresh;
+          return { doc: rest };
+        }
+        const stopped = open.map(({ call }) => this.#result(call.id, call.name, "aborted", STOPPED));
+        return ended(fresh, { reason: "aborted", code: "aborted" }, stopped);
+      });
+      return CONTINUE;
+    }
+    switch (step.kind) {
+      case "idle":
+        return this.#idle(ref, doc);
+      case "model":
+        return this.#ask(ref, agent, doc, log, step);
+      case "tools":
+        return this.#tools(ref, agent, doc, step.run, step.calls);
+    }
+  }
+
+  /**
+   * No run is going, so the driver has nothing to do. A call that gives the session work starts a run in its own
+   * commit, which moves the head, so the session goes inactive only when none did meanwhile.
+   */
+  async #idle(ref: SessionRef, doc: SessionDoc): Promise<AdvanceResult> {
+    if (!doc.active) return DONE;
+    const parked = await this.#commitAt(ref, doc.head, (fresh) => ({ doc: { ...fresh, active: false } }));
+    return parked ? DONE : CONTINUE;
+  }
+
+  async #ask(
+    ref: SessionRef,
+    agent: AgentDefinition,
+    doc: SessionDoc,
+    log: readonly LoggedEntry[],
+    step: { readonly run: number; readonly rounds: number; readonly afterTools: boolean; readonly continued: boolean },
+  ): Promise<AdvanceResult> {
+    const end = async (ending: Ending) => {
+      await this.#commitAt(ref, doc.head, (fresh) => ended(fresh, ending));
+      return CONTINUE;
+    };
+    if (step.afterTools && doc.maxTurns !== undefined && step.rounds >= doc.maxTurns) {
+      return end({ reason: "error", code: "turn_limit", error: turns(doc.maxTurns) });
+    }
+    if (step.afterTools && doc.queue.some((input) => input.whenBusy === "steer")) {
+      await this.#commitAt(ref, doc.head, (fresh) => {
+        const { entries, queue } = takeInputs(fresh.queue, "round");
+        return entries.length === 0 ? undefined : { doc: { ...fresh, queue }, entries };
+      });
+      return CONTINUE;
+    }
+    const messages = messagesOf(log);
+    if (step.continued && !step.afterTools && (messages.at(-1)?.role ?? "assistant") === "assistant") {
+      return end({ reason: "error", code: "nothing_to_answer" });
+    }
+    if (doc.retry !== undefined && doc.retry.at > now()) return { kind: "sleep", ms: doc.retry.at - now() };
+    let models: Models;
+    try {
+      models = await this.#models(ref.scope);
+    } catch (error) {
+      this.#report({ ...ref, kind: "models_failed", error });
+      return end({
+        reason: "error",
+        code: "model_error",
+        error: clip(new ModelsUnavailableError(ref.scope, error).message),
+      });
+    }
+    const model = models.getModel(doc.model.provider, doc.model.modelId);
+    if (model === undefined) {
+      return end({ reason: "error", code: "no_model", error: `No model ${doc.model.provider}/${doc.model.modelId}` });
+    }
+    const level = doc.thinkingLevel ?? this.#options.thinkingLevel ?? "off";
+    const tools: Tool[] = this.#toolsOf(agent, doc).map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.jsonSchema.offered,
+    }));
+    const controller = new AbortController();
+    const unwatch = this.#watch(ref, step.run, controller);
+    let message: AssistantMessage;
+    try {
+      const stream = models.streamSimple(
+        model,
+        { systemPrompt: agent.instructions, messages, tools },
+        { signal: controller.signal, ...(level !== "off" && { reasoning: level as ThinkingLevel }) },
+      );
+      const messageId = `stream-${doc.head + 1}`;
+      const live = (event: AgentWireEvent) => this.#publish(ref, { type: "live", head: doc.head, event });
+      for await (const event of stream) {
+        if (event.type === "start") live({ type: "assistant:start", messageId });
+        else if (event.type === "text_delta" || event.type === "thinking_delta") {
+          const channel = event.type === "text_delta" ? "text" : "thinking";
+          live({ type: "assistant:delta", messageId, channel, delta: event.delta });
+        }
+      }
+      message = await stream.result();
+    } finally {
+      unwatch();
+    }
+    this.#checkOpen(ref.scope);
+    const attempt = (doc.retry?.attempt ?? 0) + 1;
+    const retry = this.#options.retry;
+    if (message.stopReason === "error" && attempt <= (retry?.maxRetries ?? 3) && isRetryableAssistantError(message)) {
+      const ms = retryDelayMs({ baseDelayMs: retry?.baseDelayMs ?? 2000 }, attempt);
+      const error = clip(message.errorMessage ?? "The model request failed");
+      await this.#commitAt(ref, doc.head, (fresh) => ({
+        doc: { ...fresh, retry: { attempt, at: now() + ms, error } },
+      }));
+      return { kind: "sleep", ms };
+    }
+    const ending = endOf(message);
+    await this.#commitAt(ref, doc.head, (fresh) =>
+      ending === undefined
+        ? { doc: fresh, entries: [{ type: "assistant", message }] }
+        : ended(fresh, ending, [{ type: "assistant", message }]),
+    );
+    return CONTINUE;
+  }
+
+  async #tools(
+    ref: SessionRef,
+    agent: AgentDefinition,
+    doc: SessionDoc,
+    run: number,
+    calls: readonly OpenCall[],
+  ): Promise<AdvanceResult> {
+    const offered = new Map(this.#toolsOf(agent, doc).map((tool) => [tool.name, tool]));
+    // A call asked about keeps waiting for its decision, even after the session's rule changed.
+    const gated = ({ call, asked }: OpenCall) =>
+      asked || (offered.has(call.name) && isGated(agent, offered.get(call.name)!, doc.requiresApproval));
+    // The calls no one has to decide run first, then the gated ones, one decision at a time, in the model's order.
+    const next = calls.find((call) => !gated(call)) ?? calls[0]!;
+    const { call } = next;
+    const finish = async (
+      at: number,
+      status: ResultEntry["status"],
+      text: string,
+      details?: ResultEntry["details"],
+    ) => {
+      await this.#commitAt(ref, at, (fresh) => ({
+        doc: fresh,
+        entries: [this.#result(call.id, call.name, status, text, details)],
+      }));
+      return CONTINUE;
+    };
+    const tool = offered.get(call.name);
+    if (tool === undefined) return finish(doc.head, "error", `Tool \`${call.name}\` is not available in this session`);
+    if (gated(next)) {
+      if (next.decision === undefined) {
+        if (!next.asked) {
+          const parked = await this.#commitAt(ref, doc.head, (fresh) =>
+            fresh.abort === undefined
+              ? {
+                  doc: { ...fresh, active: false },
+                  entries: [
+                    { type: "ask", toolCallId: call.id, toolName: call.name, tier: tool.tier, args: call.arguments },
+                  ],
+                }
+              : undefined,
+          );
+          return parked ? PARK : CONTINUE;
+        }
+        if (!doc.active) return PARK;
+        const parked = await this.#commitAt(ref, doc.head, (fresh) =>
+          fresh.abort === undefined ? { doc: { ...fresh, active: false } } : undefined,
+        );
+        return parked ? PARK : CONTINUE;
+      }
+      if (!next.decision.approved) return finish(doc.head, "error", next.decision.comment ?? DECLINED);
+    }
+    const parsed = tool.parameters.safeParse(omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
+    if (!parsed.success) return finish(doc.head, "error", z.prettifyError(parsed.error));
+    let at = doc.head;
+    if (tool.replay === "unsafe") {
+      if (next.claimed) return finish(at, "aborted", INTERRUPTED);
+      const claimed = await this.#commitAt(ref, at, (fresh) => ({
+        doc: fresh,
+        entries: [{ type: "claim", toolCallId: call.id }],
+      }));
+      if (!claimed) return CONTINUE;
+      at += 1;
+    }
+    const controller = new AbortController();
+    const unwatch = this.#watch(ref, run, controller);
+    try {
+      const target: PortsTarget = { ...ref, toolCallId: call.id, toolName: call.name, signal: controller.signal };
+      const options = this.#options;
+      let ports: Ports;
+      try {
+        ports = options.portsFor === undefined ? options.ports : await options.portsFor(target);
+      } catch (error) {
+        this.#report({ ...ref, kind: "ports_failed", toolCallId: call.id, error });
+        return finish(at, "error", new PortsUnavailableError(call.name, error).message);
+      }
+      let output = "";
+      const update = (event: Omit<AgentWireEventOf<"tool:update">, "type" | "toolCallId">) =>
+        this.#publish(ref, { type: "live", head: at, event: { type: "tool:update", toolCallId: call.id, ...event } });
+      try {
+        const result = await tool.execute(parsed.data, {
+          ports,
+          signal: controller.signal,
+          scope: ref.scope,
+          sessionId: ref.sessionId,
+          toolCallId: call.id,
+          output(text) {
+            output += text;
+            void update({ output });
+          },
+          update: async (details) => update({ details }),
+        });
+        return finish(at, "ok", result.text, result.details);
+      } catch (error) {
+        // A call the abort or the close stopped is ended by the abort's step, or by the next worker to step the session.
+        if (controller.signal.aborted) return CONTINUE;
+        return finish(at, "error", messageOf(error));
+      }
+    } finally {
+      unwatch();
+      this.#checkOpen(ref.scope);
+    }
+  }
+
+  #result(
+    toolCallId: string,
+    toolName: string,
+    status: ResultEntry["status"],
+    text: string,
+    details?: ResultEntry["details"],
+  ): ResultEntry {
+    return { type: "result", toolCallId, toolName, status, text, ...(details !== undefined && { details }), at: now() };
+  }
+
+  #toolsOf(agent: AgentDefinition, doc: SessionDoc): AppToolDefinition[] {
+    const names = new Set(doc.tools ?? agent.tools.map((tool) => tool.name));
+    return agent.tools.filter((tool): tool is AppToolDefinition => tool.kind === "app" && names.has(tool.name));
+  }
+
+  async #models(scope: StorageScope): Promise<Models> {
+    const options = this.#options;
+    const source = options.modelsFor === undefined ? options.models : await options.modelsFor(scope);
+    return typeof source === "function" ? source() : source;
+  }
+
+  /** Aborts `controller` once the run is aborted, the session deleted, or the runtime closed. */
+  #watch(ref: SessionRef, run: number, controller: AbortController): () => void {
+    const check = async () => {
+      try {
+        const stored = await this.#store.read(ref.scope, ref.sessionId);
+        if (stored === undefined || stored.doc.abort === run) controller.abort();
+      } catch {
+        // A read that failed decides nothing; the next notice reads again.
+      }
+    };
+    const unsubscribe = this.#live.subscribe(topicOf(ref.scope, ref.sessionId), (notice) => {
+      if (notice.type === "changed") void check();
+    });
+    const closed = () => controller.abort();
+    this.#closing.signal.addEventListener("abort", closed, { once: true });
+    void check();
+    return () => {
+      unsubscribe();
+      this.#closing.signal.removeEventListener("abort", closed);
+    };
+  }
+
+  /**
+   * Commits `build`'s change if the session's log still ends at `head`, which is what the step was taken on. A change
+   * of the document alone, such as an input queued meanwhile, is read again and built on. Resolves false when the log
+   * moved on, the session is gone, or `build` declines.
+   */
+  async #commitAt(ref: SessionRef, head: number, build: (doc: SessionDoc) => Change | undefined): Promise<boolean> {
+    for (;;) {
+      const stored = await this.#store.read(ref.scope, ref.sessionId);
+      if (stored === undefined || stored.doc.head !== head) return false;
+      const change = build(stored.doc);
+      if (change === undefined) return false;
+      if (await this.#commit(ref, stored, change)) return true;
+    }
+  }
+
+  async #commit(ref: SessionRef, stored: StoredSession, change: Change): Promise<boolean> {
+    const { doc, entries } = applied(stored.doc, change);
+    if (!(await this.#store.commit(ref.scope, ref.sessionId, { version: stored.version, doc, entries }))) return false;
+    this.#publish(ref, { type: "changed" });
+    if (doc.active && !stored.doc.active) await this.#start(ref);
+    return true;
+  }
+
+  /** Runs `build` on the session as it is, and commits its change, again on a fresh read until the commit lands. */
+  async #mutate<T>(ref: SessionRef, build: (read: Read) => Built<T> | Promise<Built<T>>): Promise<T> {
+    for (;;) {
+      this.#checkOpen(ref.scope);
+      const stored = await this.#store.read(ref.scope, ref.sessionId);
+      if (stored === undefined) throw new SessionNotFoundError(ref.sessionId);
+      let log: Promise<LoggedEntry[]> | undefined;
+      const { result, change, restart } = await build({
+        stored,
+        log: () => (log ??= this.#store.entries(ref.scope, ref.sessionId, 0)),
+      });
+      if (change === undefined) {
+        if (restart === true && stored.doc.active) await this.#start(ref);
+        return result;
+      }
+      if (await this.#commit(ref, stored, change)) return result;
+    }
+  }
+
+  async #start(ref: SessionRef): Promise<void> {
+    if (this.#options.start !== undefined) await this.#options.start(ref);
+    else this.#driver?.start(ref);
+  }
+
+  #publish(ref: SessionRef, notice: LiveNotice): void {
+    const failed = (error: unknown) => this.#report({ ...ref, kind: "live_failed", error });
+    try {
+      void Promise.resolve(this.#live.publish(topicOf(ref.scope, ref.sessionId), notice)).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
+  }
+
+  #report(report: DurableReport): void {
+    try {
+      this.#options.onReport?.(report);
+    } catch {
+      // The app's reporter failing reports nothing more.
+    }
+  }
+
+  #checkOpen(scope: StorageScope): void {
+    if (this.#closing.signal.aborted) throw new InstanceClosedError(scope, "closed");
+  }
+
+  #agentOf(scope: StorageScope): AgentDefinition {
+    const agent = this.#agents.get(scope.kind);
+    if (agent === undefined) throw new TypeError(`The runtime serves no agent of kind \`${scope.kind}\``);
+    return agent;
+  }
+
+  #modelOf(agent: AgentDefinition, model: ModelRef | null | undefined): ModelRef {
+    const resolved = model ?? agent.model ?? this.#options.defaultModel;
+    if (resolved === undefined) {
+      throw new TypeError(
+        `A session of \`${agent.kind}\` needs a model: name one, or give the agent or the runtime one`,
+      );
+    }
+    return resolved;
+  }
+
+  async #createSession(
+    scope: StorageScope,
+    agent: AgentDefinition,
+    options: SessionOptions = {},
+  ): Promise<SessionInfo> {
+    this.#checkOpen(scope);
+    if (options.maxTurns !== undefined) checkMaxTurns(options.maxTurns);
+    const tiers = new Set(agent.tools.map((tool) => tool.tier));
+    const at = now();
+    const doc: SessionDoc = {
+      createdAt: at,
+      updatedAt: at,
+      model: this.#modelOf(agent, options.model),
+      ...(options.thinkingLevel !== undefined && { thinkingLevel: options.thinkingLevel }),
+      ...(options.maxTurns !== undefined && { maxTurns: options.maxTurns }),
+      ...(options.tools !== undefined && { tools: selectedTools(agent, options.tools) }),
+      ...(options.requiresApproval !== undefined && {
+        requiresApproval: storedRule(agent.kind, tiers, options.requiresApproval),
+      }),
+      ...(options.metadata !== undefined && { metadata: options.metadata }),
+      head: 0,
+      active: false,
+      queue: [],
+      submissions: {},
+    };
+    const stored = await this.#store.create(scope, {
+      id: crypto.randomUUID(),
+      doc,
+      ...(options.requestId !== undefined && { requestId: options.requestId }),
+    });
+    return infoOf(stored);
+  }
+
+  #session(ref: SessionRef, agent: AgentDefinition): AgentSession {
+    const read = async () => {
+      this.#checkOpen(ref.scope);
+      const stored = await this.#store.read(ref.scope, ref.sessionId);
+      if (stored === undefined) throw new SessionNotFoundError(ref.sessionId);
+      return stored;
+    };
+    return {
+      id: ref.sessionId,
+      submit: async (input: SubmitInput) => {
+        if (input.replyTo !== undefined) throw new InvalidRequestError("The durable runtime takes no asks yet");
+        return this.#mutate<SubmitResult>(ref, ({ stored: { doc } }) => {
+          const known = doc.submissions[input.requestId];
+          if (known !== undefined) return { result: known, restart: true };
+          if (doc.run !== undefined && input.whenBusy === "reject") throw new SessionBusyError(ref.sessionId);
+          const at = now();
+          const submissionId = crypto.randomUUID();
+          const firstMessage = doc.firstMessage ?? titleOf(input.text);
+          const title = doc.title ?? firstMessage;
+          const result = { submissionId, ...(title !== undefined && { title }) };
+          const queued: QueuedInput = {
+            submissionId,
+            text: input.text,
+            whenBusy: input.whenBusy === "steer" ? "steer" : "queue",
+            at,
+            ...(input.metadata !== undefined && { metadata: input.metadata }),
+          };
+          const admitted = {
+            ...doc,
+            updatedAt: at,
+            ...(firstMessage !== undefined && { firstMessage }),
+            submissions: { ...doc.submissions, [input.requestId]: result },
+          };
+          // An input waits while a run is going. Otherwise it starts a run, behind the inputs a failed run left.
+          if (doc.run !== undefined) return { result, change: { doc: { ...admitted, queue: [...doc.queue, queued] } } };
+          const { entries, queue } = takeInputs([...doc.queue, queued], "start");
+          return { result, change: { doc: { ...admitted, queue, active: true }, entries } };
+        });
+      },
+      continue: async (input: ContinueInput) => {
+        return this.#mutate<SubmitResult>(ref, ({ stored: { doc } }) => {
+          const known = doc.submissions[input.requestId];
+          if (known !== undefined) return { result: known, restart: true };
+          if (doc.run !== undefined) throw new SessionBusyError(ref.sessionId);
+          const at = now();
+          const result = { submissionId: crypto.randomUUID() };
+          // The run starts at the inputs a failed run left waiting, or else on the context as it is.
+          const taken = takeInputs(doc.queue, "start");
+          return {
+            result,
+            change: {
+              doc: {
+                ...doc,
+                updatedAt: at,
+                queue: taken.queue,
+                active: true,
+                submissions: { ...doc.submissions, [input.requestId]: result },
+              },
+              entries:
+                taken.entries.length > 0
+                  ? taken.entries
+                  : [{ type: "continue", at, submissionId: result.submissionId }],
+            },
+          };
+        });
+      },
+      withdraw: (submissionId: string) =>
+        this.#mutate<WithdrawResult>(ref, async ({ stored: { doc }, log }) => {
+          if (doc.queue.some((input) => input.submissionId === submissionId)) {
+            return {
+              result: { outcome: "withdrawn" },
+              change: { doc: { ...doc, queue: doc.queue.filter((input) => input.submissionId !== submissionId) } },
+            };
+          }
+          const placed = (await log()).find(
+            ({ entry }) => (entry.type === "user" || entry.type === "continue") && entry.submissionId === submissionId,
+          );
+          if (placed !== undefined) {
+            return {
+              result: { outcome: doc.run !== undefined && placed.seq >= doc.run ? "already_placed" : "settled" },
+            };
+          }
+          if (Object.values(doc.submissions).some((known) => known.submissionId === submissionId)) {
+            return { result: { outcome: "settled" } };
+          }
+          throw new InvalidRequestError(`Submission ${submissionId} is not one of session ${ref.sessionId}'s`);
+        }),
+      events: (options?: EventsOptions) => this.#events(ref, agent, options),
+      approve: (decisions: readonly ApprovalDecision[]) =>
+        this.#mutate<ApprovalOutcome[]>(ref, async ({ stored: { doc }, log }) => {
+          const asked = new Set<string>();
+          const decided = new Set<string>();
+          for (const { seq, entry } of await log()) {
+            if (entry.type === "ask" && doc.run !== undefined && seq > doc.run) asked.add(entry.toolCallId);
+            if (entry.type === "decision") decided.add(entry.toolCallId);
+          }
+          const outcomes: ApprovalOutcome[] = [];
+          const entries: Entry[] = [];
+          for (const { toolCallId, approved, comment } of decisions) {
+            if (decided.has(toolCallId)) {
+              outcomes.push({ toolCallId, outcome: "already_decided" });
+              continue;
+            }
+            if (!asked.has(toolCallId)) throw new ApprovalNotPendingError(toolCallId);
+            decided.add(toolCallId);
+            outcomes.push({ toolCallId, outcome: "applied" });
+            entries.push({ type: "decision", toolCallId, approved, ...(comment !== undefined && { comment }) });
+          }
+          return entries.length > 0
+            ? { result: outcomes, change: { doc: { ...doc, active: true }, entries } }
+            : { result: outcomes, restart: true };
+        }),
+      reply: async (input) => {
+        await read();
+        throw new ReplyNotPendingError(input.toolCallId);
+      },
+      abort: () =>
+        this.#mutate<void>(ref, ({ stored: { doc } }) => {
+          if (doc.run === undefined) {
+            return { result: undefined, ...(doc.queue.length > 0 && { change: { doc: { ...doc, queue: [] } } }) };
+          }
+          if (doc.abort === doc.run && doc.queue.length === 0) return { result: undefined, restart: true };
+          return { result: undefined, change: { doc: { ...doc, abort: doc.run, queue: [], active: true } } };
+        }),
+      compact: async () => {
+        await read();
+        throw new InvalidRequestError("The durable runtime does not compact sessions yet");
+      },
+      configure: (change: SessionChange) => {
+        const tiers = new Set(agent.tools.map((tool) => tool.tier));
+        if (change.maxTurns !== undefined && change.maxTurns !== null) checkMaxTurns(change.maxTurns);
+        const tools =
+          change.tools === undefined || change.tools === null ? change.tools : selectedTools(agent, change.tools);
+        const rule =
+          change.requiresApproval === undefined || change.requiresApproval === null
+            ? change.requiresApproval
+            : storedRule(agent.kind, tiers, change.requiresApproval);
+        const model = change.model === undefined ? undefined : this.#modelOf(agent, change.model);
+        return this.#mutate<void>(ref, ({ stored: { doc } }) => {
+          const { thinkingLevel, maxTurns, tools: current, requiresApproval, metadata, ...rest } = doc;
+          // A field left out keeps its value, and null takes it away.
+          const pick = <T>(value: T | null | undefined, kept: T | undefined) =>
+            value === null ? undefined : (value ?? kept);
+          const next = {
+            thinkingLevel: pick(change.thinkingLevel, thinkingLevel),
+            maxTurns: pick(change.maxTurns, maxTurns),
+            tools: pick(tools, current),
+            requiresApproval: pick(rule, requiresApproval),
+            metadata: pick(change.metadata, metadata),
+          };
+          return {
+            result: undefined,
+            change: {
+              doc: {
+                ...rest,
+                ...(model !== undefined && { model }),
+                ...(next.thinkingLevel !== undefined && { thinkingLevel: next.thinkingLevel }),
+                ...(next.maxTurns !== undefined && { maxTurns: next.maxTurns }),
+                ...(next.tools !== undefined && { tools: next.tools }),
+                ...(next.requiresApproval !== undefined && { requiresApproval: next.requiresApproval }),
+                ...(next.metadata !== undefined && { metadata: next.metadata }),
+              },
+            },
+          };
+        });
+      },
+      settings: async (): Promise<SessionSettings> => {
+        const { doc } = await read();
+        return {
+          model: doc.model,
+          thinkingLevel: doc.thinkingLevel ?? this.#options.thinkingLevel ?? "off",
+          ...(doc.maxTurns !== undefined && { maxTurns: doc.maxTurns }),
+          tools: this.#toolsOf(agent, doc).map((tool) => tool.name),
+          ...(doc.requiresApproval !== undefined && { requiresApproval: doc.requiresApproval }),
+          ...(doc.metadata !== undefined && { metadata: doc.metadata }),
+        };
+      },
+      rename: (title: string | null) => {
+        const refused = title === null ? undefined : refusedTitle(title);
+        if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
+        return this.#mutate<SessionInfo>(ref, ({ stored }) => {
+          const { title: _title, ...rest } = stored.doc;
+          const named = title === null ? undefined : titleOf(title);
+          const doc = { ...rest, ...(named !== undefined && { title: named }) };
+          return { result: infoOf({ ...stored, doc }), change: { doc } };
+        });
+      },
+      delete: async () => {
+        await read();
+        await this.#store.delete(ref.scope, ref.sessionId);
+        this.#publish(ref, { type: "changed" });
+      },
+    };
+  }
+
+  /**
+   * The session's events from committed entries, then live. Each read starts with the state the document holds, the
+   * queue and a retry wait, then the entries the reader has not had, then the live events made on the newest of them.
+   */
+  async *#events(ref: SessionRef, agent: AgentDefinition, options: EventsOptions = {}): AsyncGenerator<StreamItem> {
+    this.#checkOpen(ref.scope);
+    const from = options.from === undefined ? undefined : decodeCursor(String(options.from));
+    if (options.from !== undefined && from?.session !== ref.sessionId)
+      throw new InvalidCursorError(String(options.from));
+    let delivered = from?.entry ?? 0;
+    let run = typeof from?.run === "number" ? from.run : undefined;
+    // A resumed reader's client holds state the server does not know, so its first read sends the state again.
+    let shownQueue = from === undefined ? "[]" : undefined;
+    let shownRetry = from === undefined ? "" : undefined;
+    let dirty = true;
+    let first = true;
+    const pending: (LiveNotice & { type: "live" })[] = [];
+    let wake: (() => void) | undefined;
+    const notify = () => {
+      const resolve = wake;
+      wake = undefined;
+      resolve?.();
+    };
+    const unsubscribe = this.#live.subscribe(topicOf(ref.scope, ref.sessionId), (notice) => {
+      if (notice.type === "changed") dirty = true;
+      else pending.push(notice);
+      notify();
+    });
+    const signals = [options.signal, this.#closing.signal].filter((signal) => signal !== undefined);
+    for (const signal of signals) signal.addEventListener("abort", notify);
+    const stopped = () => signals.some((signal) => signal.aborted);
+    const at = (entry: number, event: AgentWireEvent): StreamItem => ({
+      cursor: encodeCursor({ session: ref.sessionId, entry, ...(run !== undefined && { run }) }),
+      event,
+    });
+    try {
+      while (!stopped()) {
+        if (dirty) {
+          dirty = false;
+          const stored = await this.#store.read(ref.scope, ref.sessionId);
+          if (stored === undefined) {
+            if (first) throw new SessionNotFoundError(ref.sessionId);
+            return;
+          }
+          first = false;
+          const { doc } = stored;
+          if (delivered > doc.head) {
+            delivered = 0;
+            run = undefined;
+            shownQueue = shownRetry = undefined;
+            yield at(0, { type: "stream:reset" });
+          }
+          const items = doc.queue.map(({ submissionId, text, whenBusy }) => ({ submissionId, text, whenBusy }));
+          const queue = JSON.stringify(items);
+          if (queue !== shownQueue) {
+            shownQueue = queue;
+            yield at(delivered, { type: "queue", items });
+          }
+          const retry = doc.retry === undefined ? "" : String(doc.retry.at);
+          if (retry !== shownRetry) {
+            shownRetry = retry;
+            yield at(
+              delivered,
+              doc.retry === undefined
+                ? { type: "retry:end" }
+                : { type: "retry:wait", error: doc.retry.error, at: doc.retry.at },
+            );
+          }
+          const entries = await this.#store.entries(ref.scope, ref.sessionId, delivered);
+          for (const logged of entries) {
+            if (logged.seq > doc.head) break;
+            if (startsRun(logged.entry)) run = logged.seq;
+            if (logged.entry.type === "end") run = undefined;
+            const events = eventsOf(agent, logged);
+            delivered = logged.seq;
+            // Each event but an entry's last leaves the entry's events unfinished, so its cursor names the entry before.
+            for (const [index, event] of events.entries())
+              yield at(index === events.length - 1 ? delivered : delivered - 1, event);
+          }
+          delivered = Math.max(delivered, doc.head);
+        }
+        while (pending.length > 0 && !dirty) {
+          const notice = pending[0]!;
+          if (notice.head > delivered) break;
+          pending.shift();
+          if (notice.head === delivered) yield at(delivered, notice.event);
+        }
+        if (!dirty && !stopped() && (pending.length === 0 || pending[0]!.head > delivered)) {
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+        }
+      }
+    } finally {
+      unsubscribe();
+      for (const signal of signals) signal.removeEventListener("abort", notify);
+    }
+  }
+}
+
+type Ending = Omit<EndEntry, "type" | "at">;
+
+/**
+ * The inputs a run takes at a boundary, as pi-durable's one-at-a-time modes take them: the first steer, and, where a
+ * run starts, the first queued input too, in the order they were submitted. Where a run starts, the first of them starts
+ * it and the others join it. After a tool round, a steer joins the run going on.
+ */
+function takeInputs(queue: readonly QueuedInput[], at: "start" | "round"): { entries: Entry[]; queue: QueuedInput[] } {
+  const steer = queue.findIndex((input) => input.whenBusy === "steer");
+  const next = at === "start" ? queue.findIndex((input) => input.whenBusy === "queue") : -1;
+  const taken = [steer, next].filter((index) => index !== -1).toSorted((a, b) => a - b);
+  const entries = taken.map((index, order): Entry => {
+    const input = queue[index]!;
+    const joined = at === "round" ? "round" : order === 0 ? undefined : "start";
+    return {
+      type: "user",
+      text: input.text,
+      at: input.at,
+      submissionId: input.submissionId,
+      ...(joined !== undefined && { joined }),
+      ...(input.metadata !== undefined && { metadata: input.metadata }),
+    };
+  });
+  return { entries, queue: queue.filter((_, index) => !taken.includes(index)) };
+}
+
+/**
+ * Ends the run going on after `before`. A run that answered, or that an abort stopped, hands its place to the inputs
+ * waiting, which start the next run in the same commit; a failed run leaves them waiting for the next `submit` or
+ * `continue`, as pi-durable's `afterFailedRun: "keep"` does.
+ */
+function ended(doc: SessionDoc, ending: Ending, before: readonly Entry[] = []): Change {
+  const end: Entry = { type: "end", ...ending, at: now() };
+  if (ending.reason !== "done" && ending.reason !== "aborted") return { doc, entries: [...before, end] };
+  const { entries, queue } = takeInputs(doc.queue, "start");
+  return { doc: { ...doc, queue }, entries: [...before, end, ...entries] };
+}
+
+/**
+ * The session API on a `SessionStore`, for a server that runs its agents on its own durable engine. Each session's
+ * work goes one step at a time through `advance`, which the app's driver calls, or the runtime's own loop in this
+ * process when `start` is left out.
+ */
+export function createDurableRuntime<Ports>(options: DurableRuntimeOptions<Ports>): DurableRuntime {
+  return new DurableEngine(options);
+}

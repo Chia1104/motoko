@@ -45,8 +45,8 @@ describe("package boundaries", () => {
     }
   });
 
-  it("core and pi use no Node built-ins", async () => {
-    for (const pkg of ["core", "pi"]) {
+  it("core, pi and durable use no Node built-ins", async () => {
+    for (const pkg of ["core", "pi", "durable"]) {
       for (const [file, specifiers] of await importsOf(pkg)) {
         for (const specifier of specifiers) {
           expect(specifier.startsWith("node:") || specifier.includes("/node"), `${file} imports ${specifier}`).toBe(
@@ -76,6 +76,20 @@ describe("package boundaries", () => {
     }
   });
 
+  it("durable runs on pi-ai alone: it imports wire, core, zod, pi-ai and its own modules, never pi-durable", async () => {
+    for (const [file, specifiers] of await importsOf("durable")) {
+      const allowed = (specifier: string) =>
+        specifier === "@chia1104/motoko-wire" ||
+        specifier === "@chia1104/motoko-core" ||
+        specifier === "@chia1104/motoko-core/testing" ||
+        specifier === "zod" ||
+        specifier.startsWith("./") ||
+        specifier === "@earendil-works/pi-ai" ||
+        specifier.startsWith("@earendil-works/pi-ai/");
+      for (const specifier of specifiers) expect(allowed(specifier), `${file} imports ${specifier}`).toBe(true);
+    }
+  });
+
   it("node's /http entry uses nothing of Node, so its handler runs on any Fetch runtime", async () => {
     const file = join(packages, "node", "src", "http.ts");
     for (const specifier of (await importsOf("node")).get(file)!) {
@@ -95,10 +109,11 @@ describe("package boundaries", () => {
     }
   });
 
-  it("core and pi re-export nothing of pi: the app imports pi itself", async () => {
+  it("core, pi and durable re-export nothing of pi: the app imports pi itself", async () => {
     const entries = {
       core: [".", "./testing"],
       pi: [".", "./testing", "./store", "./store/testing", "./sqlite"],
+      durable: [".", "./testing"],
     };
     for (const [pkg, exports] of Object.entries(entries)) {
       const manifest = JSON.parse(await readFile(join(packages, pkg, "package.json"), "utf8")) as {
@@ -113,10 +128,12 @@ describe("package boundaries", () => {
   });
 
   it("every package using pi takes it as a peer at ~1.6.0", async () => {
-    const core = JSON.parse(await readFile(join(packages, "core", "package.json"), "utf8")) as {
-      peerDependencies?: Record<string, string>;
-    };
-    expect(core.peerDependencies, "core's peers").toEqual({ "@earendil-works/pi-ai": "~1.6.0" });
+    for (const pkg of ["core", "durable"]) {
+      const manifest = JSON.parse(await readFile(join(packages, pkg, "package.json"), "utf8")) as {
+        peerDependencies?: Record<string, string>;
+      };
+      expect(manifest.peerDependencies, `${pkg}'s peers`).toEqual({ "@earendil-works/pi-ai": "~1.6.0" });
+    }
     for (const pkg of ["pi", "node"]) {
       const manifest = JSON.parse(await readFile(join(packages, pkg, "package.json"), "utf8")) as {
         dependencies?: Record<string, string>;
