@@ -12,7 +12,7 @@ import {
   ModelsUnavailableError,
   PortsUnavailableError,
 } from "../src/index.ts";
-import type { AgentRuntime, InstanceReport, PortsTarget, StorageScope, ToolContext } from "../src/index.ts";
+import type { PiAgentRuntime, InstanceReport, PortsTarget, StorageScope, ToolContext } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -58,7 +58,7 @@ const agent = defineAgent<UserPorts>({
   model: keyedModel,
 });
 
-const runtimes: AgentRuntime[] = [];
+const runtimes: PiAgentRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });

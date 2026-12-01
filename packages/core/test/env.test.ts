@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { createAgentRuntime, defineAgent } from "../src/index.ts";
-import type { AgentRuntime, StorageScope } from "../src/index.ts";
+import type { PiAgentRuntime, StorageScope } from "../src/index.ts";
 
 import { durableMemoryHost, fauxModels, isRunEnd, memoryPlace, readUntil } from "./helpers.ts";
 
@@ -31,7 +31,7 @@ const where = defineExtension({
 
 const envAt = (cwd: string) => ({ id: "test", cwd }) as Partial<ExecutionEnv> as ExecutionEnv;
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

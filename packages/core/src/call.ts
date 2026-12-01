@@ -11,7 +11,7 @@ import {
   SessionNotFoundError,
   SessionOwnedError,
 } from "./errors.ts";
-import type { AgentInstance, SessionOptions } from "./runtime.ts";
+import type { AgentInstance, SessionOptions } from "./session.ts";
 
 /** What the server, not the call, decides about a call it runs. */
 export interface RunCallOptions {

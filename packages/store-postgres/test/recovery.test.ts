@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
-import type { AgentRuntime, StorageScope } from "@chia1104/motoko-core";
+import type { PiAgentRuntime, StorageScope } from "@chia1104/motoko-core";
 
 import { backendFactories, uniqueName, until } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
@@ -53,7 +53,7 @@ for (const factory of backendFactories) {
       const faux = fauxProvider();
       const models = createModels();
       models.setProvider(faux.provider);
-      const runtime: AgentRuntime = createAgentRuntime({
+      const runtime: PiAgentRuntime = createAgentRuntime({
         agents: [agent],
         host: processHost(backend.store),
         models,

@@ -21,7 +21,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentSessionView, AgentWireEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
 import { ApprovalNotPendingError, createAgentRuntime, defineAgent, defineTool } from "../src/index.ts";
-import type { AgentRuntime, AppExtension, ExtensionsResolver, InstanceReport } from "../src/index.ts";
+import type { PiAgentRuntime, AppExtension, ExtensionsResolver, InstanceReport } from "../src/index.ts";
 
 import { eventually, fauxModels, isRunEnd, memoryHost, readUntil, runEnds } from "./helpers.ts";
 
@@ -96,7 +96,7 @@ function titles(progress: { napped: number; named: number }): AppExtension {
   };
 }
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

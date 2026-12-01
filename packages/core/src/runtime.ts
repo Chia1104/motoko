@@ -1,6 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { isJsonValue } from "@earendil-works/chord/json";
-import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { configure, ConversationBusy, createRegistry, Harness, LiveDoc } from "@earendil-works/pi-durable";
 import type {
   AgentChange,
@@ -9,8 +8,6 @@ import type {
   ConversationId,
   Extension,
   HarnessOptions,
-  JsonObject,
-  ModelRef,
   Registry,
   Report,
   Storage,
@@ -22,14 +19,13 @@ import type {
 } from "@earendil-works/pi-durable";
 
 import { replyAddressSchema, titleOf, UNKNOWN_TIER } from "@chia1104/motoko-wire";
-import type { Cursor, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
+import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { agentsOf, defineAgent } from "./agent.ts";
-import type { AgentDefinition } from "./agent.ts";
+import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { decide, isGated, ruleOf } from "./engine/approvals.ts";
-import type { ApprovalDecision, ApprovalOutcome } from "./engine/approvals.ts";
 import { ask, askCourier, COURIER_TIMING } from "./engine/asks.ts";
-import type { Courier, CourierTiming, DeliverReply, ReplyFailure } from "./engine/asks.ts";
+import type { Courier, CourierTiming, ReplyFailure } from "./engine/asks.ts";
 import { agentExtensions } from "./engine/bind.ts";
 import { appExtensions } from "./engine/extensions.ts";
 import type { AppExtensions, ExtensionsResolver } from "./engine/extensions.ts";
@@ -37,11 +33,9 @@ import { inputEntry } from "./engine/inputs.ts";
 import { InstanceLifecycle } from "./engine/lifecycle.ts";
 import type { Clock, InstanceInspection, InstanceState } from "./engine/lifecycle.ts";
 import { ModelAccess } from "./engine/models.ts";
-import type { ModelsResolver } from "./engine/models.ts";
 import { applyReply } from "./engine/replies.ts";
-import type { ReplyInput, ReplyResult } from "./engine/replies.ts";
 import { refusedTitle, selectedTools, SessionsDoc, storedRule, withChildren } from "./engine/sessions.ts";
-import type { ApprovalRule, SessionRecord, ToolSelection } from "./engine/sessions.ts";
+import type { SessionRecord } from "./engine/sessions.ts";
 import { ContinueEntry } from "./engine/transcriber.ts";
 import type { ToolInfo } from "./engine/transcriber.ts";
 import { SessionWatch } from "./engine/watch.ts";
@@ -55,9 +49,33 @@ import {
 } from "./errors.ts";
 import type { AgentHost, HostWake, Lease } from "./host.ts";
 import { idFromNumber } from "./ids.ts";
+import type { JsonObject } from "./json.ts";
 import { assertScope, scopeKey } from "./scope.ts";
 import type { StorageScope } from "./scope.ts";
 import { serialPulls } from "./serial-pulls.ts";
+import type {
+  AgentInstance,
+  AgentRuntime,
+  AgentSession,
+  ApprovalDecision,
+  ApprovalOutcome,
+  ApprovalRule,
+  CompactOptions,
+  ContinueInput,
+  DeliverReply,
+  EventsOptions,
+  ModelsResolver,
+  ModelsSource,
+  ReplyInput,
+  ReplyResult,
+  SessionChange,
+  SessionInfo,
+  SessionOptions,
+  SessionSettings,
+  SubmitInput,
+  SubmitResult,
+  WithdrawResult,
+} from "./session.ts";
 import type { PortsResolver, PortsTarget } from "./tool.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -186,7 +204,7 @@ interface AgentRuntimeCommonOptions<Ports> {
 export type AgentRuntimeModelsOption =
   | {
       /** pi-ai model access for every instance, passed to pi-durable's `HarnessOptions.models` as is. */
-      readonly models: HarnessOptions["models"];
+      readonly models: ModelsSource;
       readonly modelsFor?: never;
     }
   | {
@@ -222,217 +240,14 @@ export type AgentRuntimeOptions<Ports> = AgentRuntimeCommonOptions<Ports> &
   AgentRuntimeModelsOption &
   AgentRuntimePortsOption<Ports>;
 
-export interface SessionInfo {
-  readonly id: string;
-  /** Milliseconds since the epoch. */
-  readonly createdAt: number;
-  /** Milliseconds since the epoch of its creation or of the last `submit` or `continue` it admitted. An ask leaves it. */
-  readonly updatedAt: number;
-  /**
-   * The name `rename` gave it, or else the start of the first message submitted to it, on one line and up to 100
-   * characters. Absent before either.
-   */
-  readonly title?: string;
-  /** The app's, as `createSession` or `configure` set it, such as what a list of sessions files it under. */
-  readonly metadata?: JsonObject;
-}
-
-export interface SessionOptions {
-  /** It defaults to the agent's model, else the runtime's `defaultModel`. */
-  readonly model?: ModelRef;
-  /** How hard the model thinks. It defaults to pi-durable's level. */
-  readonly thinkingLevel?: ModelThinkingLevel;
-  /**
-   * The most tool rounds one run takes. The round that reaches it runs its tools, then the run ends without an answer
-   * as `turn_limit`. It is an integer of 1 or more. By default there is no limit.
-   */
-  readonly maxTurns?: number;
-  /** The agent's tools the session may use. By default it may use all of them. */
-  readonly tools?: ToolSelection;
-  /** Which of the session's calls wait for approval. By default the agent's policy decides. */
-  readonly requiresApproval?: ApprovalRule;
-  /**
-   * The app's JSON object, which `listSessions` hands back with the session, such as the project it belongs to.
-   * Every listing reads all of it, so keep it small.
-   */
-  readonly metadata?: JsonObject;
-  /**
-   * An idempotency key. Creating with the same one again returns the session it made, as it is, whatever the other
-   * options say, for as long as that session is not deleted.
-   */
-  readonly requestId?: string;
-}
-
-/**
- * A change to what a session runs with. A field left out keeps its value, and `null` puts back the agent's. For
- * `model`, `null` puts back the model a new session gets, which is the agent's or else the runtime's `defaultModel`.
- * For `thinkingLevel` and `maxTurns`, it puts back pi-durable's default.
- */
-export interface SessionChange {
-  readonly model?: ModelRef | null;
-  readonly thinkingLevel?: ModelThinkingLevel | null;
-  readonly maxTurns?: number | null;
-  readonly tools?: ToolSelection | null;
-  readonly requiresApproval?: ApprovalRule | null;
-  /** Replaces the app's metadata whole. `null` takes it away. */
-  readonly metadata?: JsonObject | null;
-}
-
-/** What a session runs with now. */
-export interface SessionSettings {
-  readonly model: ModelRef;
-  readonly thinkingLevel: ModelThinkingLevel;
-  /** The most tool rounds one run takes. When absent, there is no limit. */
-  readonly maxTurns?: number;
-  /** The agent's tools the session may use, in the agent's order. */
-  readonly tools: readonly string[];
-  /** The session's own approval rule. When absent, the agent's policy decides. */
-  readonly requiresApproval?: ApprovalRule;
-  readonly metadata?: JsonObject;
-}
-
-export interface SubmitInput {
-  readonly text: string;
-  /** An idempotency key. Submitting the same one again returns the first submission. */
-  readonly requestId: string;
-  /**
-   * What the input does while a run is going. `queue`, the default, waits for the run's answer and starts the next run.
-   * `steer` joins the run going on, which reads it after its current tool round. `reject` throws `SessionBusyError`.
-   * With no run going, each starts a run.
-   */
-  readonly whenBusy?: "queue" | "steer" | "reject";
-  /**
-   * Makes the submission an ask. Once the run it starts ends, the runtime's `deliverReply` delivers its answer to this
-   * address, and tries again until the delivery succeeds. An ask always queues.
-   */
-  readonly replyTo?: ReplyAddress;
-  /**
-   * Stored as it is on the input's entry, for the app's hooks to read back with `runInputs`. A `beforeRequest` hook may
-   * read it to put context after the input in each request. It is a JSON object, and an ask takes none.
-   */
-  readonly metadata?: JsonObject;
-}
-
-export interface SubmitResult {
-  readonly submissionId: string;
-  /**
-   * The session's title once `submit` admitted the input, as `listSessions` lists it then. Absent for an ask, for a
-   * `continue`, and for a session that still has none.
-   */
-  readonly title?: string;
-}
-
-export interface ContinueInput {
-  /** An idempotency key. Continuing with the same one again returns the first continue. */
-  readonly requestId: string;
-}
-
-/**
- * What `withdraw` did. `withdrawn` means the input was waiting and never reaches the agent. `already_placed` means a
- * run took it first. `settled` means it was answered, withdrawn already, or dropped with its run.
- */
-export interface WithdrawResult {
-  readonly outcome: "withdrawn" | "already_placed" | "settled";
-}
-
-export interface CompactOptions {
-  /** What the summary should keep, added to pi-durable's summarization prompt. */
-  readonly instructions?: string;
-}
-
-export interface EventsOptions {
-  /** Resume after this cursor. When omitted, the stream replays from its start. */
-  readonly from?: Cursor | string;
-  /** Ends the iteration. */
-  readonly signal?: AbortSignal;
-}
-
-/**
- * One session, a pi-durable conversation of an instance. A child session is the one a delegate's call runs its
- * sub-agent in. It is followed, decided in and aborted like any other, under its sub-agent's tools and policy. Only its
- * delegate submits to it, so `submit`, `continue`, `withdraw`, `configure`, `compact` and `delete` reject with
- * `SessionOwnedError`.
- */
-export interface AgentSession {
-  readonly id: string;
-  /** Admits the input durably and resolves once admitted. The run's progress arrives as events. */
-  submit(input: SubmitInput): Promise<SubmitResult>;
-  /**
-   * Starts a run on the session's context as it is, without a new message. It carries on a run that ended without an
-   * answer, such as one that reached its turn limit, from where it stopped. Inputs a failed run left waiting join it.
-   * It works only while no run is going, and a busy session rejects with `SessionBusyError`. A context that ends with
-   * an answer has nothing to answer, so the run ends at once as `nothing_to_answer`. It resolves once admitted, as
-   * `submit` does.
-   */
-  continue(input: ContinueInput): Promise<SubmitResult>;
-  /**
-   * Takes back an input still waiting for a run, by the `submissionId` its `submit` gave. Rejects with
-   * `InvalidRequestError` for a submission of another session, or for one of an ask, whose asker waits for its answer.
-   */
-  withdraw(submissionId: string): Promise<WithdrawResult>;
-  /**
-   * The session's events from `from`, or from the session's start by default, then live until the instance closes,
-   * `signal` aborts or the iteration ends. A reader keeps the session's stream open while it iterates.
-   */
-  events(options?: EventsOptions): AsyncIterable<StreamItem>;
-  /**
-   * Decides calls waiting for approval, all in one commit. Every decision is applied, or none is when any call is not
-   * waiting, and then it rejects with `ApprovalNotPendingError`. A call that a decision reached first is
-   * `already_decided`.
-   */
-  approve(decisions: readonly ApprovalDecision[]): Promise<ApprovalOutcome[]>;
-  /**
-   * Replies to a deferred call of the session with the token of its reply address. The call returns `text` as its
-   * result, or as an error result with `isError`. A closed instance reopens for it. A second reply to the same call is
-   * `already_replied`. Rejects with `ReplyNotPendingError`, changing nothing, for a call that waits for no reply, has
-   * ended or passed its deadline, or whose token is another.
-   */
-  reply(input: ReplyInput): Promise<ReplyResult>;
-  /** Stops the run. What it produced so far is kept, and the run ends as aborted. */
-  abort(): Promise<void>;
-  /**
-   * Summarizes the session's older messages into what the model reads from then on. The thread keeps them. Resolves
-   * once the compaction is admitted. It runs while the session keeps working, and its summary lands at once when the
-   * session is idle, else at the run's next boundary. The stream shows `compaction:start`, then `session:compacted`
-   * and `compaction:end`, or `compaction:end` with an `error`.
-   */
-  compact(options?: CompactOptions): Promise<void>;
-  /**
-   * Changes which tools the session may use and which of its calls wait for approval, in one commit. A tool change
-   * applies from the run's next model request. An approval change applies to calls that reach the gate after it, and
-   * a call already waiting keeps waiting for its decision.
-   */
-  configure(change: SessionChange): Promise<void>;
-  settings(): Promise<SessionSettings>;
-  /**
-   * Names the session. `title` is its title from now on, on one line, and `null` puts back its default, the start of
-   * its first message. Resolves the session as `listSessions` lists it now. Rejects with `InvalidRequestError` for a
-   * title that is blank or longer than 100 characters, and changes nothing.
-   */
-  rename(title: string | null): Promise<SessionInfo>;
-  /**
-   * Deletes the session and its child sessions. It stops its run, ends their readers and hides them at once, so their
-   * calls reject with `SessionNotFoundError`. The host erases their data once the instance's storage is closed by an
-   * idle close, by `close()`, or by the next close after a crash. A host without `erase` keeps it.
-   */
-  delete(): Promise<void>;
-}
-
-/** One named instance, which is one open Harness over its scope's storage. */
-export interface AgentInstance {
-  readonly scope: StorageScope;
-  readonly agent: AgentDefinition;
+/** One named instance of the pi runtime, which is one open Harness over its scope's storage. */
+export interface PiAgentInstance extends AgentInstance {
   readonly state: InstanceState;
   /**
    * Opens the instance now rather than at first use. Rejects with `LeaseHeldError`. With `closeIdleAfterMs` it may
    * close again once idle, and the next call reopens it.
    */
   open(): Promise<void>;
-  /** Idempotent with `requestId`. A retry, also after a restart or from another process, returns the first session. */
-  createSession(options?: SessionOptions): Promise<SessionInfo>;
-  /** Oldest first, in one read of the instance's sessions record. A child session is left out. Its parent names it. */
-  listSessions(): Promise<SessionInfo[]>;
-  session(id: string): AgentSession;
   /** For an `alarm` host whose alarm fired. Runs what is due and what a lost process left. */
   resume(): Promise<void>;
   /**
@@ -476,12 +291,12 @@ export interface RecoverResult {
   readonly failed: readonly { readonly scope: StorageScope; readonly error: unknown }[];
 }
 
-export interface AgentRuntime {
+export interface PiAgentRuntime extends AgentRuntime {
   /**
    * The instance `name` of `agent`, opened lazily. A runtime has one per scope. While the app holds a handle, `get`
    * returns that same handle, also after an idle close.
    */
-  get(agent: AgentDefinition | string, name: string): AgentInstance;
+  get(agent: AgentDefinition | string, name: string): PiAgentInstance;
   /**
    * Opens every instance the host's `unfinished()` lists, so the run, call or sleep that a crashed or closed process
    * left carries on without waiting for a call. With `closeIdleAfterMs`, those with nothing to do close again once
@@ -491,7 +306,6 @@ export interface AgentRuntime {
   recover(options?: RecoverOptions): Promise<RecoverResult>;
   /** What the runtime holds now. */
   inspect(): AgentRuntimeInspection;
-  close(): Promise<void>;
 }
 
 const SESSION_ID = /^[1-9]\d{0,15}$/;
@@ -577,7 +391,7 @@ function makeCurrentThenInstall(opened: Opened, app: AppExtensions): void {
   for (const extension of app.installed) opened.registry.install(extension);
 }
 
-class Instance implements AgentInstance {
+class Instance implements PiAgentInstance {
   readonly scope: StorageScope;
   readonly agent: AgentDefinition;
   readonly #agents: ReadonlyMap<string, AgentDefinition>;
@@ -1462,7 +1276,7 @@ function assertOneDefinitionPerKind(roots: readonly AgentDefinition[]): void {
  * is held under the host's single-writer lease until it closes. It closes on `close()`, a lost lease, a failed
  * storage, or once idle with `closeIdleAfterMs`, and its next call opens it again.
  */
-export function createAgentRuntime<Ports>(options: AgentRuntimeOptions<Ports>): AgentRuntime {
+export function createAgentRuntime<Ports>(options: AgentRuntimeOptions<Ports>): PiAgentRuntime {
   const agents = new Map<string, AgentDefinition>();
   for (const agent of options.agents) {
     if (agents.has(agent.kind)) throw new TypeError(`Two agents of kind \`${agent.kind}\``);
@@ -1497,7 +1311,7 @@ export function createAgentRuntime<Ports>(options: AgentRuntimeOptions<Ports>): 
     letGo: (instance) => void held.delete(instance),
   };
 
-  const runtime: AgentRuntime = {
+  const runtime: PiAgentRuntime = {
     get(agent, name) {
       if (closed) throw new TypeError("The runtime is closed");
       const kind = typeof agent === "string" ? agent : agent.kind;
@@ -1568,13 +1382,13 @@ export function createAgentRuntime<Ports>(options: AgentRuntimeOptions<Ports>): 
 
 const cores = new WeakMap<AgentRuntime, RuntimeCore>();
 
-export function setCourierTimingForTests(runtime: AgentRuntime, timing: Partial<CourierTiming>): void {
+export function setCourierTimingForTests(runtime: PiAgentRuntime, timing: Partial<CourierTiming>): void {
   const core = cores.get(runtime);
   if (core === undefined) throw new TypeError("Not a runtime made by createAgentRuntime");
   core.courier = { ...core.courier, ...timing };
 }
 
-export function heldStreams(instance: AgentInstance): ReturnType<Instance["heldStreams"]> {
+export function heldStreams(instance: PiAgentInstance): ReturnType<Instance["heldStreams"]> {
   if (!(instance instanceof Instance)) throw new TypeError("Not an instance made by createAgentRuntime");
   return instance.heldStreams();
 }

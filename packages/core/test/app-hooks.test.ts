@@ -10,7 +10,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
 import { createAgentRuntime, defineAgent } from "../src/index.ts";
-import type { AgentHost, AgentRuntime, AppExtension } from "../src/index.ts";
+import type { AgentHost, PiAgentRuntime, AppExtension } from "../src/index.ts";
 
 import { durableMemoryHost, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
 
@@ -47,7 +47,7 @@ const hooks = (name: string, handlers: Partial<ToolHooks>): AppExtension => ({
   extension: defineExtension({ name, hooks: [hook(ToolTask, handlers)] }),
 });
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

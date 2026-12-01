@@ -4,6 +4,7 @@ import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import { bool, obj, str } from "@earendil-works/pi-schema";
 
 import { ReplyNotPendingError } from "../errors.ts";
+import type { ReplyInput, ReplyResult } from "../session.ts";
 
 import { CallsDoc, startedCall } from "./calls.ts";
 
@@ -16,19 +17,6 @@ export const ReplySignal = defineSignal({
 });
 
 export const REPLY_KEY = "reply";
-
-export interface ReplyInput {
-  readonly toolCallId: string;
-  readonly token: string;
-  /** What the call returns, which the model reads. */
-  readonly text: string;
-  /** Whether the call returns an error result. Default: false. */
-  readonly isError?: boolean;
-}
-
-export interface ReplyResult {
-  readonly outcome: "applied" | "already_replied";
-}
 
 export function newToken(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) => byte.toString(16).padStart(2, "0")).join("");

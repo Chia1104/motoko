@@ -19,7 +19,7 @@ import {
   SessionNotFoundError,
   SessionOwnedError,
 } from "../src/index.ts";
-import type { AgentInstance, AgentRuntime, RunCallOptions, ToolContext } from "../src/index.ts";
+import type { PiAgentInstance, PiAgentRuntime, RunCallOptions, ToolContext } from "../src/index.ts";
 
 import { fauxModels, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
 
@@ -58,7 +58,7 @@ const notesAgent = defineAgent<Ports>({
   policy: { requiresApproval: ["write"] },
 });
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -72,7 +72,7 @@ function setup() {
 }
 
 async function call<M extends CallMethod>(
-  instance: AgentInstance,
+  instance: PiAgentInstance,
   method: M,
   params: CallParams<M>,
   options?: RunCallOptions,

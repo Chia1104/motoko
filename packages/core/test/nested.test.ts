@@ -10,7 +10,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, AgentWireEventOf, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
 import { ApprovalNotPendingError, createAgentRuntime, defineAgent, defineTool } from "../src/index.ts";
-import type { AgentHost, AgentRuntime, ToolContext } from "../src/index.ts";
+import type { AgentHost, PiAgentRuntime, ToolContext } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -63,7 +63,7 @@ afterAll(async () => {
   await sandbox.close();
 });
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

@@ -7,7 +7,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import { callErrorOf, createAgentRuntime, defineAgent, defineTool, runCall, SessionBusyError } from "../src/index.ts";
-import type { AgentRuntime } from "../src/index.ts";
+import type { PiAgentRuntime } from "../src/index.ts";
 
 import {
   deferred,
@@ -20,7 +20,7 @@ import {
   settledTypes,
 } from "./helpers.ts";
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

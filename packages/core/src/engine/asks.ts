@@ -17,19 +17,11 @@ import type {
 
 import type { ReplyAddress } from "@chia1104/motoko-wire";
 
+import type { DeliverReply } from "../session.ts";
+
 import { answerOf } from "./answers.ts";
 
 const context = BACKGROUND_CONTEXT;
-
-/** What the asked runtime hands `deliverReply`: where the reply goes, and the reply. */
-export interface OutgoingReply {
-  readonly to: ReplyAddress;
-  readonly text: string;
-  readonly isError: boolean;
-}
-
-/** Resolves once the reply landed or was refused for good; rejects to be called again later. */
-export type DeliverReply = (reply: OutgoingReply, signal: AbortSignal) => Promise<void>;
 
 export interface CourierTiming {
   readonly firstMs: number;

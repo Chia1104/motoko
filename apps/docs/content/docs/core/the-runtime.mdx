@@ -14,8 +14,8 @@ createAgentRuntime({
   telemetryFor?,           // (scope) => TelemetryContext: an instance's pi-telemetry; default pi's, which records nothing
   envFor?,                 // (scope) => pi-durable's env: builds an instance's ExecutionEnv; default none
   deliverReply?,           // (reply, signal) => Promise<void>: how an ask's answer reaches its asker
-}): AgentRuntime
-runtime.get(agent, name): AgentInstance       // lazily opened, one per scope per runtime
+}): PiAgentRuntime
+runtime.get(agent, name): PiAgentInstance     // lazily opened, one per scope per runtime
 runtime.recover({ concurrency? })             // open the scopes the host lists as unfinished
 runtime.inspect(): AgentRuntimeInspection     // what the runtime holds: { open, instances }
 runtime.close()
@@ -37,6 +37,12 @@ session.rename(title | null)                    // its title; null puts back its
 session.delete()                                // with its child sessions
 ```
 
+`PiAgentRuntime` and `PiAgentInstance` are the session contract's `AgentRuntime` and `AgentInstance`
+(`get` and `close`; `createSession`, `listSessions` and `session`) with pi-durable's lifecycle on top:
+`recover`, `inspect`, `state`, `open`, `resume`, `refreshModels`, `refreshExtensions` and `close`. Code
+that only drives sessions takes the contract types, as `runCall` and node's `motokoHandler` do, so it
+works with any runtime that implements them.
+
 A session is a pi-durable conversation. An input to a busy session waits, as `whenBusy` says:
 `queue` (the default, pi-durable's follow-up) waits for the run's answer and starts the next run;
 `steer` joins the run going on at the end of its current tool round, so the model reads it before
@@ -49,8 +55,8 @@ A steer is stored as a `motoko.steer` entry rather than `pi.user`, whichever run
 stream can tell an input that joined a run from one a failed run handed to the next. Any other input
 with `metadata` is stored as `motoko.input` (see [Input metadata](/docs/core/app-extensions#input-metadata)).
 pi-durable's `steeringMode` and `followUpMode` (in `settings`) say whether a boundary takes the first
-waiting steer or follow-up, or all of them. `models` is pi-durable's
-`HarnessOptions["models"]` (a `Models`, or a function returning the current one), passed as is.
+waiting steer or follow-up, or all of them. `models` is a `ModelsSource`
+(a pi-ai `Models`, or a function returning the current one), passed to pi-durable as is.
 The static and the resolved forms are told apart by their option's name, never by `typeof`: a
 `ports` object may itself be callable, and `models` may be pi's function.
 

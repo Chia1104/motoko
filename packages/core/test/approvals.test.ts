@@ -17,14 +17,14 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { decide, decisionsOf, isGated } from "../src/engine/approvals.ts";
-import type { ApprovalDecision } from "../src/engine/approvals.ts";
 import { agentExtensions } from "../src/engine/bind.ts";
 import { appExtensions } from "../src/engine/extensions.ts";
 import type { AppExtension } from "../src/engine/extensions.ts";
 import { SessionsDoc } from "../src/engine/sessions.ts";
-import type { ApprovalRule } from "../src/engine/sessions.ts";
 import { ApprovalNotPendingError, defineAgent, defineTool } from "../src/index.ts";
 import type { AgentDefinition, AgentDefinitionInput, ToolContext } from "../src/index.ts";
+import type { ApprovalDecision } from "../src/session.ts";
+import type { ApprovalRule } from "../src/session.ts";
 
 import { fauxModels } from "./helpers.ts";
 

@@ -19,7 +19,7 @@ import {
   runInputs,
   scopeKey,
 } from "../src/index.ts";
-import type { AgentRuntime, AgentSession, RunInput, SubmitInput } from "../src/index.ts";
+import type { PiAgentRuntime, AgentSession, RunInput, SubmitInput } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -80,7 +80,7 @@ const volatile = defineExtension({
   ],
 });
 
-const runtimes: AgentRuntime[] = [];
+const runtimes: PiAgentRuntime[] = [];
 afterEach(async () => {
   holding = true;
   seen = [];

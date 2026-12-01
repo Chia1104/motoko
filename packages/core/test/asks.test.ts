@@ -26,7 +26,7 @@ import {
 } from "../src/index.ts";
 import type {
   AgentHost,
-  AgentRuntime,
+  PiAgentRuntime,
   AgentRuntimeOptions,
   DeferredContext,
   DeliverReply,
@@ -90,7 +90,7 @@ const ask = defineDeferredTool(askSpec);
 
 const asker = defineAgent<Ports>({ kind: "asker", instructions: "You ask others.", tools: [ask] });
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -132,7 +132,7 @@ function setup(options: { host?: AgentHost; closeIdleAfterMs?: number; agents?: 
   return { faux: models.faux, ports, runtime, instance: runtime.get(options.agents?.[0] ?? asker, "alice") };
 }
 
-const replyTo = (instance: ReturnType<AgentRuntime["get"]>, started: Started, text: string, isError?: boolean) =>
+const replyTo = (instance: ReturnType<PiAgentRuntime["get"]>, started: Started, text: string, isError?: boolean) =>
   instance.session(started.replyTo.sessionId).reply({
     toolCallId: started.replyTo.toolCallId,
     token: started.replyTo.token,

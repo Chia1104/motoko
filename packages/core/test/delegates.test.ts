@@ -25,7 +25,7 @@ import {
 } from "../src/index.ts";
 import type {
   AgentHost,
-  AgentRuntime,
+  PiAgentRuntime,
   AgentRuntimeOptions,
   AgentSession,
   StorageScope,
@@ -102,7 +102,7 @@ const notes = defineAgent<Ports>({
   tools: [note, research],
 });
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

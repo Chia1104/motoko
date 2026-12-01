@@ -9,7 +9,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { createAgentRuntime, defineAgent, SessionBusyError } from "../src/index.ts";
-import type { AgentRuntime, AppExtension, InstanceReport } from "../src/index.ts";
+import type { PiAgentRuntime, AppExtension, InstanceReport } from "../src/index.ts";
 
 import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryPlace, readUntil, runEnds } from "./helpers.ts";
 import type { MemoryPlace } from "./helpers.ts";
@@ -59,7 +59,7 @@ const titlesWith = (task: typeof title): AppExtension => ({
 
 const titles = titlesWith(title);
 
-const runtimes: AgentRuntime[] = [];
+const runtimes: PiAgentRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
   napping = new Promise<void>((resolve) => (slept = resolve));

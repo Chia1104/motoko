@@ -21,7 +21,7 @@ import {
   processHost,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
-import type { AgentRuntime } from "@chia1104/motoko-core";
+import type { PiAgentRuntime } from "@chia1104/motoko-core";
 import { delegateOf, encodeCursor, foldEvents, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
@@ -55,7 +55,7 @@ const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id }
 
 let directory: string;
 let reported: unknown[];
-const runtimes: AgentRuntime[] = [];
+const runtimes: PiAgentRuntime[] = [];
 const servers: (() => Promise<void>)[] = [];
 
 beforeEach(async () => {
@@ -84,7 +84,7 @@ function runtimeOf(options: { closeIdleAfterMs?: number; leases?: ReturnType<typ
   return runtime;
 }
 
-function handlerOf(runtime: AgentRuntime, options: Partial<MotokoHandlerOptions<MotokoTarget>> = {}) {
+function handlerOf(runtime: PiAgentRuntime, options: Partial<MotokoHandlerOptions<MotokoTarget>> = {}) {
   return motokoHandler(runtime, {
     basePath: "/motoko",
     resolve: () => ({ agent, name: "a" }),
@@ -178,7 +178,8 @@ async function readUntil(frames: AsyncGenerator<Frame>, until: (event: AgentWire
 }
 
 const isRunEnd = (event: AgentWireEvent) => event.type === "run:end";
-const readersOf = (runtime: AgentRuntime) => runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
+const readersOf = (runtime: PiAgentRuntime) =>
+  runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
 const items = (received: readonly Received[]) => received.map(({ cursor, event }) => ({ cursor, event }));
 
 function gatedReply(text: string) {

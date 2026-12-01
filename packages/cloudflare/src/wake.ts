@@ -1,7 +1,7 @@
 import type { Wake } from "@earendil-works/pi-durable";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
 
-import type { AgentInstance, AgentRuntime } from "@chia1104/motoko-core";
+import type { PiAgentInstance, PiAgentRuntime } from "@chia1104/motoko-core";
 
 export interface WakeTiming {
   /** The longest one wake waits inside an alarm, which may run 15 minutes. Longer work is waited on across alarms. */
@@ -12,8 +12,8 @@ export interface WakeTiming {
 /** What the wake loop resumes, and how it keeps the wake job. */
 export interface WakeTarget {
   /** The runtime open now. A wait lasts while the runtime its step resumed the instance in is still this one. */
-  runtime(): AgentRuntime | undefined;
-  instance(): AgentInstance;
+  runtime(): PiAgentRuntime | undefined;
+  instance(): PiAgentInstance;
   /** Keeps the wake job at what `wake` says is due. */
   schedule(wake: Wake): Promise<void>;
   /** Counts `work` against the alarm's memory-limit breaker. False outside an alarm. */
@@ -59,8 +59,8 @@ export class WakeLoop {
     const heartbeat = { rescheduleAt: Date.now() + this.timing.heartbeatMs };
     if (this.#phase.kind === "waiting") return heartbeat;
     this.#phase = STEPPING;
-    let instance: AgentInstance;
-    let runtime: AgentRuntime | undefined;
+    let instance: PiAgentInstance;
+    let runtime: PiAgentRuntime | undefined;
     try {
       instance = this.#target.instance();
       runtime = this.#target.runtime();
@@ -76,7 +76,7 @@ export class WakeLoop {
     return wake?.at === undefined ? undefined : { rescheduleAt: wake.at };
   }
 
-  #waitPastTheStep(instance: AgentInstance, runtime: AgentRuntime | undefined): void {
+  #waitPastTheStep(instance: PiAgentInstance, runtime: PiAgentRuntime | undefined): void {
     const sameRuntime = () => this.#target.runtime() === runtime;
     const waiting: Waiting = { kind: "waiting", endSleep: undefined };
     this.#phase = waiting;
@@ -93,7 +93,7 @@ export class WakeLoop {
     if (!this.#target.trackAlarmWork(work)) work.catch(() => undefined);
   }
 
-  async #waitWhileActive(instance: AgentInstance, waiting: Waiting, sameRuntime: () => boolean): Promise<void> {
+  async #waitWhileActive(instance: PiAgentInstance, waiting: Waiting, sameRuntime: () => boolean): Promise<void> {
     const deadline = Date.now() + this.timing.waitBudgetMs;
     for (let wake = this.#wake; wake?.active === true && sameRuntime(); wake = this.#wake) {
       const now = Date.now();

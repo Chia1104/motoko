@@ -14,7 +14,7 @@ import {
   InvalidRequestError,
   runCall,
 } from "../src/index.ts";
-import type { AgentRuntime } from "../src/index.ts";
+import type { PiAgentRuntime } from "../src/index.ts";
 
 import {
   deferred,
@@ -31,7 +31,7 @@ import {
   settledTypes,
 } from "./helpers.ts";
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

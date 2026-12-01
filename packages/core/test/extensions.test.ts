@@ -28,7 +28,7 @@ import {
   defineTool,
   SessionBusyError,
 } from "../src/index.ts";
-import type { AgentHost, AgentRuntime, AppExtension, ExtensionsResolver } from "../src/index.ts";
+import type { AgentHost, PiAgentRuntime, AppExtension, ExtensionsResolver } from "../src/index.ts";
 
 import { durableMemoryHost, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil, runEnds } from "./helpers.ts";
 
@@ -95,7 +95,7 @@ const app: AppExtension[] = [
   { extension: shell },
 ];
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

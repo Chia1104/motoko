@@ -10,11 +10,11 @@ import {
   LeaseHeldError,
   processHost,
 } from "../src/index.ts";
-import type { AgentHost, AgentRuntime, InstanceReport, Lease, ProcessStore, StorageScope } from "../src/index.ts";
+import type { AgentHost, PiAgentRuntime, InstanceReport, Lease, ProcessStore, StorageScope } from "../src/index.ts";
 
 import { fauxModels, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

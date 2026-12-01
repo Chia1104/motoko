@@ -4,19 +4,9 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { MAX_TITLE_LENGTH, titleOf } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "../agent.ts";
+import type { ApprovalRule, ToolSelection } from "../session.ts";
 
 import type { EpochMs } from "./calls.ts";
-
-/** Which of the agent's tools a session may use: exactly these, by name, or every one but those in `remove`. */
-export type ToolSelection = readonly string[] | { readonly remove: readonly string[] };
-
-/**
- * Which calls of a session wait for an operator's decision: exactly the calls of tools whose tier is listed, or what
- * the agent's policy gates, with the tiers in `add` gated as well and those in `remove` not.
- */
-export type ApprovalRule =
-  | readonly string[]
-  | { readonly add?: readonly string[]; readonly remove?: readonly string[] };
 
 // These are type aliases, not interfaces, because the document must be a pi `JsonObject`, and only an alias has the
 // implicit index signature that `JsonObject` takes.

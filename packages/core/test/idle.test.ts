@@ -8,7 +8,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import { createAgentRuntime, defineAgent, defineTool, InstanceClosedError, LeaseHeldError } from "../src/index.ts";
 import type {
   AgentHost,
-  AgentRuntime,
+  PiAgentRuntime,
   AgentRuntimeOptions,
   InstanceReport,
   StorageScope,
@@ -68,7 +68,7 @@ const agent = defineAgent<Ports>({
   policy: { requiresApproval: ["write"] },
 });
 
-const runtimes: AgentRuntime[] = [];
+const runtimes: PiAgentRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });

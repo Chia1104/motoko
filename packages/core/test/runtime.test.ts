@@ -15,7 +15,7 @@ import {
   InvalidCursorError,
   SessionNotFoundError,
 } from "../src/index.ts";
-import type { AgentSession, AgentRuntime, AgentRuntimeOptions, StorageScope, ToolContext } from "../src/index.ts";
+import type { AgentSession, PiAgentRuntime, AgentRuntimeOptions, StorageScope, ToolContext } from "../src/index.ts";
 import { heldStreams } from "../src/runtime.ts";
 
 import {
@@ -81,7 +81,7 @@ const notesAgent = defineAgent<Ports>({
 
 const textOf = (message: unknown) => JSON.stringify((message as { content?: unknown } | undefined)?.content ?? message);
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

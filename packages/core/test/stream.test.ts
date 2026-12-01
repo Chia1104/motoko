@@ -13,14 +13,14 @@ import * as z from "zod";
 import { foldEvents } from "@chia1104/motoko-wire";
 
 import { createAgentRuntime, defineAgent, defineTool } from "../src/index.ts";
-import type { AgentHost, AgentRuntime } from "../src/index.ts";
+import type { AgentHost, PiAgentRuntime } from "../src/index.ts";
 import { toolJsonSchema, omitOfferedNulls } from "../src/json-schema.ts";
 
 import { eventually, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
 
 const chat = defineAgent({ kind: "chat", instructions: "Chat.", tools: [] });
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

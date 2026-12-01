@@ -9,7 +9,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { createAgentRuntime, defineAgent, SessionBusyError } from "../src/index.ts";
-import type { AgentHost, AgentRuntime } from "../src/index.ts";
+import type { AgentHost, PiAgentRuntime } from "../src/index.ts";
 
 import {
   committedOnly,
@@ -25,7 +25,7 @@ import {
 
 const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [] });
 
-const runtimes: AgentRuntime[] = [];
+const runtimes: PiAgentRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });

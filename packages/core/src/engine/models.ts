@@ -1,15 +1,10 @@
 import type { Models } from "@earendil-works/pi-ai/models";
-import type { HarnessOptions } from "@earendil-works/pi-durable";
 
 import { ModelsUnavailableError } from "../errors.ts";
 import type { StorageScope } from "../scope.ts";
+import type { ModelsResolver, ModelsSource } from "../session.ts";
 
-/** What `modelsFor` resolves for a scope. It is what `models` would be for a runtime of that one instance. */
-export type ModelsResolver = (scope: StorageScope) => HarnessOptions["models"] | Promise<HarnessOptions["models"]>;
-
-type Resolved =
-  | { readonly ok: true; readonly models: HarnessOptions["models"] }
-  | { readonly ok: false; readonly error: unknown };
+type Resolved = { readonly ok: true; readonly models: ModelsSource } | { readonly ok: false; readonly error: unknown };
 
 /**
  * pi-durable reads `HarnessOptions.models` synchronously at each use, so the async lookup runs beforehand, in

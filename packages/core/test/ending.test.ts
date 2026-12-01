@@ -2,13 +2,13 @@ import type { Storage, Wake } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { createAgentRuntime, defineAgent, InstanceClosedError } from "../src/index.ts";
-import type { AgentHost, AgentRuntime } from "../src/index.ts";
+import type { AgentHost, PiAgentRuntime } from "../src/index.ts";
 
 import { durableMemoryHost, eventually, fauxModels, memoryPlace } from "./helpers.ts";
 
 const agent = defineAgent({ kind: "notes", instructions: "You keep notes.", tools: [] });
 
-const runtimes: AgentRuntime[] = [];
+const runtimes: PiAgentRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });

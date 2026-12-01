@@ -17,7 +17,7 @@ import {
   processHost,
   scopeKey,
 } from "@chia1104/motoko-core";
-import type { AgentRuntime, DeferredContext, DeliverReply, StorageScope, ToolContext } from "@chia1104/motoko-core";
+import type { PiAgentRuntime, DeferredContext, DeliverReply, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { nodeCluster, nodeListener } from "@chia1104/motoko-node";
 import type { ClusterOptions } from "@chia1104/motoko-node";
 import { motokoHandler } from "@chia1104/motoko-node/http";
@@ -194,7 +194,7 @@ export interface NodeOptions {
 
 export interface ClusterNode {
   readonly url: string;
-  readonly runtime: AgentRuntime;
+  readonly runtime: PiAgentRuntime;
   readonly received: Received[];
   readonly opened: string[];
   readonly reported: unknown[];

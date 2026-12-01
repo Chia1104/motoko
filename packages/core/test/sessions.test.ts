@@ -16,11 +16,11 @@ import {
   InvalidRequestError,
   SessionNotFoundError,
 } from "../src/index.ts";
-import type { AgentHost, AgentRuntime, InstanceReport, StorageScope, ToolContext } from "../src/index.ts";
+import type { AgentHost, PiAgentRuntime, InstanceReport, StorageScope, ToolContext } from "../src/index.ts";
 
 import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

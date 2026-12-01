@@ -7,27 +7,15 @@ import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 
 import type { AgentDefinition } from "../agent.ts";
 import { ApprovalNotPendingError } from "../errors.ts";
+import type { ApprovalDecision, ApprovalOutcome, ApprovalRule } from "../session.ts";
 
 import { callsOf, startedCall } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
 import { MODEL_ARGS } from "./extensions.ts";
 import type { GatedTool } from "./extensions.ts";
 import { SessionsDoc } from "./sessions.ts";
-import type { ApprovalRule } from "./sessions.ts";
 
 const context = BACKGROUND_CONTEXT;
-
-export interface ApprovalDecision {
-  readonly toolCallId: string;
-  readonly approved: boolean;
-  /** When the operator declines the call, the model reads this as the call's result. */
-  readonly comment?: string;
-}
-
-export interface ApprovalOutcome {
-  readonly toolCallId: string;
-  readonly outcome: "applied" | "already_decided";
-}
 
 const ApprovalSignal = defineSignal({
   name: "runtime.approval",

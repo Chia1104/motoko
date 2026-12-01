@@ -6,7 +6,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import { createAgentRuntime, defineAgent, defineDelegate, SessionOwnedError } from "../src/index.ts";
-import type { AgentRuntime, AgentRuntimeOptions } from "../src/index.ts";
+import type { PiAgentRuntime, AgentRuntimeOptions } from "../src/index.ts";
 
 import {
   committedOnly,
@@ -18,7 +18,7 @@ import {
   readUntil,
 } from "./helpers.ts";
 
-let runtime: AgentRuntime | undefined;
+let runtime: PiAgentRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;

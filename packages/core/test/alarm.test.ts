@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { createAgentRuntime, defineAgent, defineTool } from "../src/index.ts";
-import type { AgentHost, AgentRuntime } from "../src/index.ts";
+import type { AgentHost, PiAgentRuntime } from "../src/index.ts";
 
 import { durableMemoryHost, eventually, fauxModels, isRunEnd, readUntil } from "./helpers.ts";
 
@@ -30,7 +30,7 @@ const hold = defineTool({
 
 const agent = defineAgent({ kind: "alarm", instructions: "You answer.", tools: [hold] });
 
-const runtimes: AgentRuntime[] = [];
+const runtimes: PiAgentRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });

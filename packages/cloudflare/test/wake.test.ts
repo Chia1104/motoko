@@ -4,7 +4,7 @@
 import type { Wake } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { AgentInstance, AgentRuntime } from "@chia1104/motoko-core";
+import type { PiAgentInstance, PiAgentRuntime } from "@chia1104/motoko-core";
 
 import { WakeLoop } from "../src/wake.ts";
 import type { WakeTarget } from "../src/wake.ts";
@@ -15,16 +15,16 @@ import { pause } from "./helpers.ts";
 class Capability implements WakeTarget {
   readonly scheduled: Wake[] = [];
   resumes = 0;
-  #runtime: AgentRuntime | undefined;
+  #runtime: PiAgentRuntime | undefined;
   #finishResume: () => void = () => undefined;
-  readonly #instance = { resume: () => this.#resume() } as AgentInstance;
+  readonly #instance = { resume: () => this.#resume() } as PiAgentInstance;
 
-  runtime(): AgentRuntime | undefined {
+  runtime(): PiAgentRuntime | undefined {
     return this.#runtime;
   }
 
-  instance(): AgentInstance {
-    this.#runtime ??= {} as AgentRuntime;
+  instance(): PiAgentInstance {
+    this.#runtime ??= {} as PiAgentRuntime;
     return this.#instance;
   }
 
