@@ -725,6 +725,9 @@ importers:
       '@chia1104/motoko-core':
         specifier: workspace:*
         version: link:../core
+      '@chia1104/motoko-durable':
+        specifier: workspace:*
+        version: link:../durable
       '@chia1104/motoko-pi':
         specifier: workspace:*
         version: link:../pi

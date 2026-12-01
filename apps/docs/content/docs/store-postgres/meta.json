@@ -1,4 +1,4 @@
 {
   "title": "Postgres store",
-  "pages": ["index", "migrations", "other-entries"]
+  "pages": ["index", "migrations", "durable-sessions", "other-entries"]
 }

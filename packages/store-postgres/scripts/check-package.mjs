@@ -7,6 +7,7 @@ const manifest = JSON.parse(readFileSync(new URL("package.json", root), "utf8"))
 const name = manifest.name;
 // A workspace link resolves to its real path, outside node_modules.
 const runtime = new URL("..", import.meta.resolve("@chia1104/motoko-core")).href;
+const pi = new URL("..", import.meta.resolve("@chia1104/motoko-pi")).href;
 
 function loaded(specifier) {
   const program = `
@@ -26,7 +27,7 @@ const check = (ok, message) => {
   if (!ok) failures.push(message);
 };
 
-for (const subpath of [".", "./schema", "./pglite"]) {
+for (const subpath of [".", "./schema", "./pglite", "./durable"]) {
   const specifier = subpath === "." ? name : `${name}${subpath.slice(1)}`;
   const { exports, seen } = loaded(specifier);
   const own = seen.filter((url) => url.startsWith(root.href) && !url.includes("/node_modules/"));
@@ -43,6 +44,10 @@ for (const subpath of [".", "./schema", "./pglite"]) {
       (url) => /\/node_modules\/(\.pnpm\/[^/]+\/node_modules\/)?(pg|pg-pool)\//.test(url) || url.startsWith(runtime),
     );
     check(drivers.length === 0, `${specifier} loads no driver and no runtime`);
+  }
+  if (subpath === "./durable") {
+    const pis = seen.filter((url) => url.startsWith(pi) || /\/@earendil-works\/(pi-durable|chord)\//.test(url));
+    check(pis.length === 0, `${specifier} loads neither motoko-pi nor pi-durable`);
   }
 }
 

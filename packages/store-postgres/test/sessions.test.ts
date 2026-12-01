@@ -1,0 +1,142 @@
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { describe, expect, it } from "vite-plus/test";
+
+import { registerRuntimeConformance } from "@chia1104/motoko-core/testing";
+import { createDurableRuntime } from "@chia1104/motoko-durable";
+import type { SessionStore } from "@chia1104/motoko-durable";
+import { registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
+
+import { createPostgresSessionStore, migrate, SchemaVersionError } from "../src/durable.ts";
+import { migrate as migratePGlite } from "../src/pglite.ts";
+import { createSessionStore } from "../src/sessions.ts";
+
+import { DATABASE_URL, newPool, Recording, temporaryDatabase } from "./helpers.ts";
+
+interface SessionBackend {
+  readonly store: SessionStore;
+  recording(): { store: SessionStore; recording: Recording<object> };
+  close(): Promise<void>;
+}
+
+const backends: readonly { name: string; open: () => Promise<SessionBackend> }[] = [
+  {
+    name: "PGlite",
+    async open() {
+      const pglite = await PGlite.create();
+      await migratePGlite(pglite);
+      return {
+        store: createSessionStore(drizzle({ client: pglite })),
+        recording() {
+          const recording = new Recording(pglite);
+          return { store: createSessionStore(drizzle({ client: recording.client })), recording };
+        },
+        close: () => pglite.close(),
+      };
+    },
+  },
+  ...(DATABASE_URL === undefined
+    ? []
+    : [
+        {
+          name: "Postgres",
+          async open() {
+            const database = await temporaryDatabase(DATABASE_URL as string);
+            const pool = newPool(database.url, 8);
+            await migrate(pool);
+            return {
+              store: createPostgresSessionStore(pool),
+              recording() {
+                const recording = new Recording(pool);
+                return { store: createPostgresSessionStore(recording.client), recording };
+              },
+              async close() {
+                try {
+                  await pool.end();
+                } finally {
+                  await database.drop();
+                }
+              },
+            };
+          },
+        },
+      ]),
+];
+
+for (const backend of backends) {
+  registerSessionStoreConformance({ describe, it }, `the session store on ${backend.name}`, async (use) => {
+    const opened = await backend.open();
+    try {
+      await use(opened.store);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  registerRuntimeConformance({ describe, it }, `the durable runtime on ${backend.name}`, async (setup, use) => {
+    const opened = await backend.open();
+    const runtime = createDurableRuntime({ ...setup, store: opened.store, ports: {} });
+    try {
+      await use(runtime);
+    } finally {
+      await runtime.close();
+      await opened.close();
+    }
+  });
+
+  describe(`the session store's round trips on ${backend.name}`, () => {
+    it("costs one statement for each read and write, and two for a create whose requestId was used", async () => {
+      const opened = await backend.open();
+      try {
+        const { store, recording } = opened.recording();
+        const scope = { kind: "agent", name: "trips" };
+        const doc = { createdAt: 1, updatedAt: 1, model: { provider: "p", modelId: "m" }, head: 0, active: false };
+        const counted = async (call: () => Promise<unknown>) => {
+          recording.reset();
+          await call();
+          return recording.statements.length;
+        };
+        const session = { id: "s-1", doc: { ...doc, queue: [], submissions: {} }, requestId: "r-1" };
+        expect({
+          create: await counted(() => store.create(scope, session)),
+          createAgain: await counted(() => store.create(scope, { ...session, id: "s-2" })),
+          read: await counted(() => store.read(scope, "s-1")),
+          list: await counted(() => store.list(scope)),
+          entries: await counted(() => store.entries(scope, "s-1", 0)),
+          commit: await counted(() =>
+            store.commit(scope, "s-1", {
+              version: 1,
+              doc: { ...session.doc, head: 1 },
+              entries: [{ seq: 1, entry: { type: "continue", at: 1, submissionId: "x" } }],
+            }),
+          ),
+          delete: await counted(() => store.delete(scope, "s-1")),
+        }).toEqual({ create: 1, createAgain: 2, read: 1, list: 1, entries: 1, commit: 1, delete: 1 });
+      } finally {
+        await opened.close();
+      }
+    });
+  });
+}
+
+describe("the session store on an unmigrated database", () => {
+  it("refuses every call with a SchemaVersionError", async () => {
+    const pglite = await PGlite.create();
+    try {
+      const store = createSessionStore(drizzle({ client: pglite }));
+      const scope = { kind: "agent", name: "bare" };
+      const doc = { createdAt: 1, updatedAt: 1, model: { provider: "p", modelId: "m" }, head: 0, active: false };
+      const calls: (() => Promise<unknown>)[] = [
+        () => store.create(scope, { id: "s-1", doc: { ...doc, queue: [], submissions: {} } }),
+        () => store.list(scope),
+        () => store.read(scope, "s-1"),
+        () => store.entries(scope, "s-1", 0),
+        () => store.commit(scope, "s-1", { version: 1, doc: { ...doc, queue: [], submissions: {} }, entries: [] }),
+        () => store.delete(scope, "s-1"),
+      ];
+      for (const call of calls) await expect(call()).rejects.toBeInstanceOf(SchemaVersionError);
+    } finally {
+      await pglite.close();
+    }
+  });
+});
