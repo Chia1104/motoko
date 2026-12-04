@@ -53,8 +53,9 @@ createDurableRuntime({
 
 `onReport` gets the failures that fail no call of the app's: `advance_failed` for a throw of
 `advance` that `memoryDriver` calls again, `live_failed` for a notice the live channel refused,
-`models_failed` for a `modelsFor` that threw, which ends the run as `model_error`, and
-`ports_failed` for a `portsFor` that threw, which ends that call with an error result.
+`models_failed` for a `modelsFor` that threw, which ends the run as `model_error`,
+`ports_failed` for a `portsFor` that threw, which ends that call with an error result, and
+`cancel_failed` for a deferred tool's `cancel` that threw, after which the call ends all the same.
 
 ## What it runs
 
@@ -63,15 +64,31 @@ A session takes inputs with `submit`, whose `whenBusy` queues, steers or rejects
 decides it, one call at a time, after the round's calls that need no decision. It stops a run at
 `maxTurns`, carries a run on with `continue`, sends a model request that failed for a passing
 reason again after a backoff, and stops on `abort`. A failed run leaves its waiting inputs for the
-next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"` does. It compacts a session
-when asked and when its context nears the model's window ([Compaction](#compaction)). Its stream sends [wire's events](/docs/wire/events), which
-fold into the same view live, replayed or resumed.
+next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"` does. It runs
+[deferred tools](#deferred-tools), and compacts a session when asked and when its context nears the
+model's window ([Compaction](#compaction)). Its stream sends [wire's events](/docs/wire/events),
+which fold into the same view live, replayed or resumed.
 
 It refuses what it does not run yet:
 
-- An agent with a delegate or a deferred tool, for which `createDurableRuntime` throws a `TypeError`.
-- An ask, for which `submit` with `replyTo` rejects with `InvalidRequestError` and `reply` rejects
-  with `ReplyNotPendingError`.
+- An agent with a delegate, for which `createDurableRuntime` throws a `TypeError`.
+- An ask, for which `submit` with `replyTo` rejects with `InvalidRequestError`.
+
+## Deferred tools
+
+A [deferred tool's](/docs/core/deferred-tools) call keeps core's order: the gate, then its reply
+address, then `start`, then a wait for the reply or the deadline. Each part is an entry in the
+session's log. The step after the gate commits the call's token and deadline, so every run of
+`start` hands out the same address and the same `requestId` as motoko-pi's. A step that `start`
+returned from commits the wait, and the stream shows `reply:wait`. A crash before that commit runs
+`start` again.
+
+While the call waits, its step returns `sleep` until the deadline. `reply` commits the reply and
+starts the driver, which cuts the sleep short, and the next step ends the call with the reply's
+text. A reply that lands while `start` still runs is kept, and the call ends with it without
+waiting. An `abort` runs the tool's `cancel` before it ends the call, and runs it again when its
+step runs again. A call that went past the gate is never gated again, whatever the session's rule
+says by then.
 
 ## Compaction
 

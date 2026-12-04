@@ -210,12 +210,51 @@ const cases: Record<string, (withDriver: DriverProvider) => Promise<void>> = {
   "converges to a clean run when each commit throws once after it lands": (withDriver) =>
     sameAsClean(withDriver, "after"),
   "converges to a clean run when each start runs twice at once": (withDriver) => sameAsClean(withDriver, "twice"),
+  async "steps a sleeping session again soon after a start"(withDriver) {
+    // The model request fails, and its retry sleeps for an hour. The abort's start must not wait that sleep out.
+    const faux = fauxProvider();
+    faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" })]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    let start: ((ref: SessionRef) => void | Promise<void>) | undefined;
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      retry: { baseDelayMs: 60 * 60_000 },
+      start: (ref) => {
+        if (start === undefined) throw new Error("The driver is not running");
+        return start(ref);
+      },
+    });
+    try {
+      await withDriver(
+        (ref) => runtime.advance(ref),
+        async (appStart) => {
+          start = appStart;
+          const instance = runtime.get(agent, crypto.randomUUID());
+          const { id } = await instance.createSession();
+          await instance.session(id).submit({ text: "Erase a", requestId: "m1" });
+          await foldUntil(instance, id, (event) => event.type === "retry:wait");
+          await instance.session(id).abort();
+          const view = await foldUntil(instance, id, (event) => event.type === "run:end");
+          if (view.status !== "idle" || view.items.at(-1)?.kind !== "notice") {
+            throw new Error(`The aborted session folded to ${viewKey(view)}`);
+          }
+        },
+      );
+    } finally {
+      await runtime.close();
+    }
+  },
 };
 
 /**
  * Registers the cases an app's driver must pass under `name`. The driver keeps three promises: once `start` ran for a
- * session, something calls `advance` for it until it returns `park` or `done`; a throw of `advance` is followed by
- * another call; and `sleep` is followed by another call after its `ms`. Each case runs one session on the durable
+ * session, something calls `advance` for it soon, also while a sleep goes on, until it returns `park` or `done`; a throw
+ * of `advance` is followed by another call; and `sleep` is followed by another call after its `ms`. Each case runs one session on the durable
  * runtime and pi-ai's faux provider, with its commits failing on purpose or its starts doubled, and checks that it
  * folds to the view of a clean run.
  */

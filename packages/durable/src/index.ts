@@ -26,9 +26,12 @@ export type {
   CompactionEntry,
   ContinueEntry,
   DecisionEntry,
+  DeferEntry,
   EndEntry,
   Entry,
   LoggedEntry,
+  ReplyEntry,
   ResultEntry,
   UserEntry,
+  WaitEntry,
 } from "./log.ts";

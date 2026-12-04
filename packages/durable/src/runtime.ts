@@ -1,5 +1,5 @@
 import { isContextOverflow, isRetryableAssistantError, retryDelayMs } from "@earendil-works/pi-ai";
-import type { AssistantMessage, ModelThinkingLevel, ThinkingLevel, Tool } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ModelThinkingLevel, ThinkingLevel, Tool, ToolCall } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 import * as z from "zod";
 
@@ -16,6 +16,7 @@ import {
   PortsUnavailableError,
   refusedTitle,
   ReplyNotPendingError,
+  scopeKey,
   selectedTools,
   SessionBusyError,
   SessionNotFoundError,
@@ -31,12 +32,16 @@ import type {
   ApprovalOutcome,
   CompactOptions,
   ContinueInput,
+  DeferredContext,
+  DeferredDefinition,
   EventsOptions,
   ModelRef,
   ModelsResolver,
   ModelsSource,
   PortsResolver,
   PortsTarget,
+  ReplyInput,
+  ReplyResult,
   SessionChange,
   SessionInfo,
   SessionOptions,
@@ -60,7 +65,7 @@ import {
 import { memoryDriver } from "./driver.ts";
 import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
 import { clip, endOf, eventsOf, messagesOf, nextStep, startsRun } from "./log.ts";
-import type { EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry, Step } from "./log.ts";
+import type { DeferEntry, EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry, Step } from "./log.ts";
 import { memoryLiveChannel, topicOf } from "./store.ts";
 import type {
   CompactionState,
@@ -79,7 +84,7 @@ import type {
 export interface DurableReport {
   readonly scope: StorageScope;
   readonly sessionId: string;
-  readonly kind: "advance_failed" | "live_failed" | "models_failed" | "ports_failed";
+  readonly kind: "advance_failed" | "live_failed" | "models_failed" | "ports_failed" | "cancel_failed";
   readonly error: unknown;
   readonly toolCallId?: string;
 }
@@ -139,8 +144,25 @@ const INTERRUPTED =
   "The call was cut off before it returned, so it may or may not have taken effect. Check before calling it again.";
 const STOPPED = "The run was stopped before this call ended.";
 const DECLINED = "The operator declined this call.";
+const NO_REPLY = "No reply came in time.";
 
 const now = () => Date.now();
+
+/** The tools a session runs itself: an app's tools and deferred tools. */
+type RunnableTool = AppToolDefinition | DeferredDefinition;
+
+/** A deferred call's reply token: 24 random bytes in hex, as motoko-pi makes it. */
+const newToken = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+/** Compares a reply token in a time that does not depend on where it differs, so a guess learns nothing. */
+function sameToken(expected: string, given: string): boolean {
+  let diff = expected.length ^ given.length;
+  for (let index = 0; index < expected.length; index += 1) {
+    diff |= expected.charCodeAt(index) ^ (given.charCodeAt(index) || 0);
+  }
+  return diff === 0;
+}
 
 type RunningCompaction = Extract<CompactionState, { status: "running" }>;
 
@@ -168,7 +190,8 @@ interface Change {
 
 /**
  * What a session call builds from the session it read: what it returns, and the change to commit, if any. `restart`
- * marks a retry of a call whose commit landed but whose driver start may not have run, which starts the driver again.
+ * starts the driver also for a session that is active already: for a retry of a call whose commit landed but whose
+ * driver start may not have run, and for a change that a sleeping step must see before its sleep ends.
  */
 interface Built<T> {
   readonly result: T;
@@ -230,10 +253,9 @@ class DurableEngine<Ports> implements DurableRuntime {
     this.#agents = agentsOf(options.agents);
     for (const agent of this.#agents.values()) {
       for (const tool of agent.tools) {
-        if (tool.kind === "app") continue;
-        const what = tool.kind === "delegate" ? "a delegate" : "a deferred tool";
+        if (tool.kind !== "delegate") continue;
         throw new TypeError(
-          `Tool \`${tool.name}\` of \`${agent.kind}\` is ${what}, which the durable runtime does not run yet`,
+          `Tool \`${tool.name}\` of \`${agent.kind}\` is a delegate, which the durable runtime does not run yet`,
         );
       }
     }
@@ -291,6 +313,8 @@ class DurableEngine<Ports> implements DurableRuntime {
     const step = nextStep(log);
     if (doc.abort !== undefined) {
       const open = step.kind === "tools" ? step.calls : [];
+      // The work of a deferred call stops before the call ends. A step that runs again runs `cancel` again.
+      if (doc.abort === doc.run) await this.#cancel(ref, agent, open);
       await this.#commitAt(ref, doc.head, (fresh) => {
         if (fresh.abort !== fresh.run) {
           // The run it stopped has ended already.
@@ -541,9 +565,11 @@ class DurableEngine<Ports> implements DurableRuntime {
     calls: readonly OpenCall[],
   ): Promise<AdvanceResult> {
     const offered = new Map(this.#toolsOf(agent, doc).map((tool) => [tool.name, tool]));
-    // A call asked about keeps waiting for its decision, even after the session's rule changed.
-    const gated = ({ call, asked }: OpenCall) =>
-      asked || (offered.has(call.name) && isGated(agent, offered.get(call.name)!, doc.requiresApproval));
+    // A call asked about keeps waiting for its decision, even after the session's rule changed, and a deferred call
+    // that went past the gate is never gated again.
+    const gated = ({ call, asked, defer }: OpenCall) =>
+      asked ||
+      (defer === undefined && offered.has(call.name) && isGated(agent, offered.get(call.name)!, doc.requiresApproval));
     // The calls no one has to decide run first, then the gated ones, one decision at a time, in the model's order.
     const next = calls.find((call) => !gated(call)) ?? calls[0]!;
     const { call } = next;
@@ -586,6 +612,11 @@ class DurableEngine<Ports> implements DurableRuntime {
     }
     const parsed = tool.parameters.safeParse(omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
     if (!parsed.success) return finish(doc.head, "error", z.prettifyError(parsed.error));
+    if (tool.kind === "deferred") {
+      return this.#deferred(ref, run, next, tool, parsed.data, doc.head, (status, text) =>
+        finish(doc.head, status, text),
+      );
+    }
     let at = doc.head;
     if (tool.replay === "unsafe") {
       if (next.claimed) return finish(at, "aborted", INTERRUPTED);
@@ -599,15 +630,8 @@ class DurableEngine<Ports> implements DurableRuntime {
     const controller = new AbortController();
     const unwatch = this.#watch(ref, run, controller);
     try {
-      const target: PortsTarget = { ...ref, toolCallId: call.id, toolName: call.name, signal: controller.signal };
-      const options = this.#options;
-      let ports: Ports;
-      try {
-        ports = options.portsFor === undefined ? options.ports : await options.portsFor(target);
-      } catch (error) {
-        this.#report({ ...ref, kind: "ports_failed", toolCallId: call.id, error });
-        return finish(at, "error", new PortsUnavailableError(call.name, error).message);
-      }
+      const ports = await this.#portsOf(ref, call, controller.signal);
+      if (ports instanceof PortsUnavailableError) return finish(at, "error", ports.message);
       let output = "";
       const update = (event: Omit<AgentWireEventOf<"tool:update">, "type" | "toolCallId">) =>
         this.#publish(ref, { type: "live", head: at, event: { type: "tool:update", toolCallId: call.id, ...event } });
@@ -636,6 +660,103 @@ class DurableEngine<Ports> implements DurableRuntime {
     }
   }
 
+  /**
+   * Steps a deferred call: fixes its reply address, runs `start`, then sleeps until its reply or its deadline. Where the
+   * call is comes from the log, so a crash before `start` returned runs it again, with the same address.
+   */
+  async #deferred(
+    ref: SessionRef,
+    run: number,
+    { call, defer, waiting, reply }: OpenCall,
+    tool: DeferredDefinition,
+    args: unknown,
+    head: number,
+    finish: (status: ResultEntry["status"], text: string) => Promise<AdvanceResult>,
+  ): Promise<AdvanceResult> {
+    if (reply !== undefined) return finish(reply.isError ? "error" : "ok", reply.text);
+    if (defer === undefined) {
+      const entry: Entry = { type: "defer", toolCallId: call.id, token: newToken(), until: now() + tool.timeoutMs };
+      await this.#commitAt(ref, head, (fresh) => ({ doc: fresh, entries: [entry] }));
+      return CONTINUE;
+    }
+    if (now() >= defer.until) return finish("error", NO_REPLY);
+    // A reply starts the driver, which cuts this sleep short.
+    if (waiting) return { kind: "sleep", ms: defer.until - now() };
+    const controller = new AbortController();
+    const unwatch = this.#watch(ref, run, controller);
+    try {
+      const context = await this.#deferredContext(ref, call, defer, controller.signal);
+      if (context instanceof PortsUnavailableError) return finish("error", context.message);
+      try {
+        await tool.start(args, context);
+      } catch (error) {
+        // A call the abort or the close stopped is ended by the abort's step, or by the next worker to step the session.
+        if (controller.signal.aborted) return CONTINUE;
+        return finish("error", messageOf(error));
+      }
+    } finally {
+      unwatch();
+      this.#checkOpen(ref.scope);
+    }
+    // A reply that landed while `start` ran moved the head, so the call does not wait, and the next step returns it.
+    await this.#commitAt(ref, head, (fresh) => ({
+      doc: fresh,
+      entries: [{ type: "wait", toolCallId: call.id, until: defer.until }],
+    }));
+    return CONTINUE;
+  }
+
+  /** What a deferred call's `start` and `cancel` get, or the error that ends the call when its ports fail. */
+  async #deferredContext(
+    ref: SessionRef,
+    call: ToolCall,
+    defer: DeferEntry,
+    signal: AbortSignal,
+  ): Promise<DeferredContext<Ports> | PortsUnavailableError> {
+    const ports = await this.#portsOf(ref, call, signal);
+    if (ports instanceof PortsUnavailableError) return ports;
+    return {
+      ports,
+      signal,
+      scope: ref.scope,
+      sessionId: ref.sessionId,
+      toolCallId: call.id,
+      // motoko-pi's request ID, so the work a call starts is the same on either runtime.
+      requestId: `deferred:${scopeKey(ref.scope)}:${ref.sessionId}:${call.id}`,
+      replyTo: { scope: ref.scope, sessionId: ref.sessionId, toolCallId: call.id, token: defer.token },
+    };
+  }
+
+  /** Runs `cancel` for each deferred call in `open` whose address may have gone out. A throw is reported. */
+  async #cancel(ref: SessionRef, agent: AgentDefinition, open: readonly OpenCall[]): Promise<void> {
+    for (const { call, defer } of open) {
+      const tool = agent.tool(call.name);
+      if (defer === undefined || tool?.kind !== "deferred" || tool.cancel === undefined) continue;
+      const parsed = tool.parameters.safeParse(omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
+      if (!parsed.success) continue;
+      const context = await this.#deferredContext(ref, call, defer, this.#closing.signal);
+      if (context instanceof PortsUnavailableError) continue;
+      try {
+        await tool.cancel(parsed.data, context);
+      } catch (error) {
+        if (this.#closing.signal.aborted) throw error;
+        this.#report({ ...ref, kind: "cancel_failed", toolCallId: call.id, error });
+      }
+    }
+  }
+
+  /** The ports for a call, or the error that ends it when `portsFor` throws, which it reports. */
+  async #portsOf(ref: SessionRef, call: ToolCall, signal: AbortSignal): Promise<Ports | PortsUnavailableError> {
+    const target: PortsTarget = { ...ref, toolCallId: call.id, toolName: call.name, signal };
+    const options = this.#options;
+    try {
+      return options.portsFor === undefined ? options.ports : await options.portsFor(target);
+    } catch (error) {
+      this.#report({ ...ref, kind: "ports_failed", toolCallId: call.id, error });
+      return new PortsUnavailableError(call.name, error);
+    }
+  }
+
   #result(
     toolCallId: string,
     toolName: string,
@@ -646,9 +767,9 @@ class DurableEngine<Ports> implements DurableRuntime {
     return { type: "result", toolCallId, toolName, status, text, ...(details !== undefined && { details }), at: now() };
   }
 
-  #toolsOf(agent: AgentDefinition, doc: SessionDoc): AppToolDefinition[] {
+  #toolsOf(agent: AgentDefinition, doc: SessionDoc): RunnableTool[] {
     const names = new Set(doc.tools ?? agent.tools.map((tool) => tool.name));
-    return agent.tools.filter((tool): tool is AppToolDefinition => tool.kind === "app" && names.has(tool.name));
+    return agent.tools.filter((tool): tool is RunnableTool => tool.kind !== "delegate" && names.has(tool.name));
   }
 
   async #models(scope: StorageScope): Promise<Models> {
@@ -699,11 +820,11 @@ class DurableEngine<Ports> implements DurableRuntime {
     }
   }
 
-  async #commit(ref: SessionRef, stored: StoredSession, change: Change): Promise<boolean> {
+  async #commit(ref: SessionRef, stored: StoredSession, change: Change, restart = false): Promise<boolean> {
     const { doc, entries } = applied(stored.doc, change);
     if (!(await this.#store.commit(ref.scope, ref.sessionId, { version: stored.version, doc, entries }))) return false;
     this.#publish(ref, { type: "changed" });
-    if (doc.active && !stored.doc.active) await this.#start(ref);
+    if (doc.active && (restart || !stored.doc.active)) await this.#start(ref);
     return true;
   }
 
@@ -722,7 +843,7 @@ class DurableEngine<Ports> implements DurableRuntime {
         if (restart === true && stored.doc.active) await this.#start(ref);
         return result;
       }
-      if (await this.#commit(ref, stored, change)) return result;
+      if (await this.#commit(ref, stored, change, restart)) return result;
     }
   }
 
@@ -915,17 +1036,41 @@ class DurableEngine<Ports> implements DurableRuntime {
             ? { result: outcomes, change: { doc: { ...doc, active: true }, entries } }
             : { result: outcomes, restart: true };
         }),
-      reply: async (input) => {
-        await read();
-        throw new ReplyNotPendingError(input.toolCallId);
-      },
+      reply: (input: ReplyInput) =>
+        this.#mutate<ReplyResult>(ref, async ({ stored: { doc }, log }) => {
+          const entries = await log();
+          const { toolCallId } = input;
+          const at = entries.findLastIndex(({ entry }) => entry.type === "defer" && entry.toolCallId === toolCallId);
+          const defer = entries[at]?.entry;
+          // A wrong token, a call that never waited, one that ended and one past its deadline are told apart nowhere.
+          if (defer?.type !== "defer" || !sameToken(defer.token, input.token))
+            throw new ReplyNotPendingError(toolCallId);
+          const later = (type: Entry["type"]) =>
+            entries
+              .slice(at + 1)
+              .some(({ entry }) => entry.type === type && "toolCallId" in entry && entry.toolCallId === toolCallId);
+          if (later("reply")) return { result: { outcome: "already_replied" }, restart: true };
+          if (later("result") || now() >= defer.until) throw new ReplyNotPendingError(toolCallId);
+          const reply: Entry = { type: "reply", toolCallId, text: input.text, isError: input.isError ?? false };
+          // The call may sleep toward its deadline, which the reply cuts short.
+          return {
+            result: { outcome: "applied" },
+            change: { doc: { ...doc, active: true }, entries: [reply] },
+            restart: true,
+          };
+        }),
       abort: () =>
         this.#mutate<void>(ref, ({ stored: { doc } }) => {
           if (doc.run === undefined) {
             return { result: undefined, ...(doc.queue.length > 0 && { change: { doc: { ...doc, queue: [] } } }) };
           }
           if (doc.abort === doc.run && doc.queue.length === 0) return { result: undefined, restart: true };
-          return { result: undefined, change: { doc: { ...doc, abort: doc.run, queue: [], active: true } } };
+          // A step may sleep toward a retry or a deadline, which the abort cuts short.
+          return {
+            result: undefined,
+            change: { doc: { ...doc, abort: doc.run, queue: [], active: true } },
+            restart: true,
+          };
         }),
       compact: (options: CompactOptions = {}) =>
         this.#mutate<void>(ref, ({ stored: { doc } }) => {
@@ -937,7 +1082,12 @@ class DurableEngine<Ports> implements DurableRuntime {
             reason: "manual",
             ...(options.instructions !== undefined && { instructions: options.instructions }),
           };
-          return { result: undefined, change: { doc: { ...withCompaction(doc, compaction), active: true } } };
+          // A step may sleep toward a retry, and the compaction runs before the step after it.
+          return {
+            result: undefined,
+            change: { doc: { ...withCompaction(doc, compaction), active: true } },
+            restart: true,
+          };
         }),
       configure: (change: SessionChange) => {
         const tiers = new Set(agent.tools.map((tool) => tool.tier));

@@ -70,6 +70,33 @@ export interface DecisionEntry {
   readonly comment?: string;
 }
 
+/**
+ * A deferred call's reply address and deadline, fixed before its `start` runs, so every run of `start` hands out the
+ * same address.
+ */
+export interface DeferEntry {
+  readonly type: "defer";
+  readonly toolCallId: string;
+  readonly token: string;
+  /** The deadline in epoch milliseconds. */
+  readonly until: number;
+}
+
+/** A deferred call's `start` returned, so the call waits for its reply. */
+export interface WaitEntry {
+  readonly type: "wait";
+  readonly toolCallId: string;
+  readonly until: number;
+}
+
+/** A reply reached a deferred call, which returns it. */
+export interface ReplyEntry {
+  readonly type: "reply";
+  readonly toolCallId: string;
+  readonly text: string;
+  readonly isError: boolean;
+}
+
 /** How a call ended, and the text the model reads for it. */
 export interface ResultEntry {
   readonly type: "result";
@@ -110,6 +137,9 @@ export type Entry =
   | AskEntry
   | DecisionEntry
   | ClaimEntry
+  | DeferEntry
+  | WaitEntry
+  | ReplyEntry
   | ResultEntry
   | CompactionEntry
   | EndEntry;
@@ -128,6 +158,12 @@ export interface OpenCall {
   readonly decision?: DecisionEntry;
   /** It started to run and never ended. */
   readonly claimed: boolean;
+  /** A deferred call's reply address, once fixed. */
+  readonly defer?: DeferEntry;
+  /** A deferred call's `start` returned. */
+  readonly waiting: boolean;
+  /** The reply that reached a deferred call. */
+  readonly reply?: ReplyEntry;
 }
 
 /** What a session does next, as its log says. */
@@ -182,11 +218,16 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
       const of = (type: Entry["type"]) =>
         after.find((entry) => entry.type === type && "toolCallId" in entry && entry.toolCallId === call.id);
       const decision = of("decision") as DecisionEntry | undefined;
+      const defer = of("defer") as DeferEntry | undefined;
+      const reply = of("reply") as ReplyEntry | undefined;
       return {
         call,
         asked: of("ask") !== undefined,
         ...(decision !== undefined && { decision }),
         claimed: of("claim") !== undefined,
+        ...(defer !== undefined && { defer }),
+        waiting: of("wait") !== undefined,
+        ...(reply !== undefined && { reply }),
       };
     });
   if (calls.length > 0) return { kind: "tools", run, calls };
@@ -342,7 +383,11 @@ export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): A
         },
       ];
     case "claim":
+    case "defer":
+    case "reply":
       return [];
+    case "wait":
+      return [{ type: "reply:wait", toolCallId: entry.toolCallId, until: entry.until }];
     case "compaction":
       return [{ type: "session:compacted", messageId: String(seq), summary: entry.summary, at: entry.at }];
     case "result":

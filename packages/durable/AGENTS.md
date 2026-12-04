@@ -9,9 +9,9 @@ The runtime on the app's own durable engine: `createDurableRuntime`, which imple
   both derive from the log. `nextStep` reads the next step from it, never from what an earlier call meant to do.
 - Every write is a compare-and-set on the session's version (`SessionStore.commit`), so a step that runs twice, after a
   throw or on two workers, commits once. There is no lease and no lock.
-- A call that gives a session work either starts a run in its own commit or sets `active` from false to true, and only
-  that flip starts the driver. A call retried after its commit landed starts the driver again (`restart` in
-  `src/runtime.ts`).
+- A call that gives a session work either starts a run in its own commit or sets `active` from false to true, and that
+  flip starts the driver. A call retried after its commit landed starts the driver again, and so does a change that a
+  sleeping step must see, such as an abort (`restart` in `src/runtime.ts`).
 - The pages in `apps/docs/content/docs/durable` are the spec, and the queue driver in `examples/` passes the driver
   conformance suite.
 

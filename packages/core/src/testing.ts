@@ -6,13 +6,14 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
 
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { AgentWireEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
 
 import { defineAgent } from "./agent.ts";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
-import { ApprovalNotPendingError, SessionBusyError, SessionNotFoundError } from "./errors.ts";
+import { ApprovalNotPendingError, ReplyNotPendingError, SessionBusyError, SessionNotFoundError } from "./errors.ts";
 import type { AgentInstance, AgentRuntime, AgentSession } from "./session.ts";
-import { defineTool } from "./tool.ts";
+import { defineDeferredTool, defineTool } from "./tool.ts";
+import type { DeferredContext } from "./tool.ts";
 
 /** The test runner's `describe` and `it`, such as Vitest's. */
 export interface ConformanceRunner {
@@ -136,9 +137,28 @@ interface Case {
   /** Lets every call of the `hold` tool return, which waits until then. */
   release(): void;
   readonly defaultModel: ModelRef;
+  /** What each run of a deferred call's `start` got, in order. */
+  readonly asked: Asked[];
+  /** What each run of a deferred call's `cancel` got, in order. */
+  readonly cancelled: Asked[];
+  /** Runs `onStart` at the end of each `start` of a deferred call. */
+  whenAsked(onStart: (asked: Asked) => Promise<void>): void;
 }
 
-function caseAgent(ran: string[], released: Promise<void>): AgentDefinition {
+/** What a run of a deferred call's `start` or `cancel` got. */
+interface Asked {
+  readonly question: string;
+  readonly requestId: string;
+  readonly replyTo: ReplyAddress;
+}
+
+interface Asking {
+  readonly asked: Asked[];
+  readonly cancelled: Asked[];
+  onStart?: (asked: Asked) => Promise<void>;
+}
+
+function caseAgent(ran: string[], released: Promise<void>, asking: Asking): AgentDefinition {
   const lookup = defineTool({
     name: "lookup",
     description: "Look up a note",
@@ -181,10 +201,37 @@ function caseAgent(ran: string[], released: Promise<void>): AgentDefinition {
       return { text: "released" };
     },
   });
+  const askedOf = (question: string, { requestId, replyTo }: DeferredContext): Asked => ({
+    question,
+    requestId,
+    replyTo,
+  });
+  const ask = {
+    name: "ask",
+    description: "Ask a teammate; the answer comes later",
+    tier: "read",
+    parameters: z.object({ question: z.string() }),
+    async start({ question }: { question: string }, context: DeferredContext) {
+      const asked = askedOf(question, context);
+      asking.asked.push(asked);
+      if (question === "unreachable") throw new Error("Nobody to ask.");
+      await asking.onStart?.(asked);
+    },
+    async cancel({ question }: { question: string }, context: DeferredContext) {
+      asking.cancelled.push(askedOf(question, context));
+    },
+  };
   return defineAgent({
     kind: "conformance",
     instructions: "You keep notes.",
-    tools: [lookup, remove, wait, hold],
+    tools: [
+      lookup,
+      remove,
+      wait,
+      hold,
+      defineDeferredTool(ask),
+      defineDeferredTool({ ...ask, name: "ask_briefly", description: "Ask a teammate for 200 ms", timeoutMs: 200 }),
+    ],
     policy: { requiresApproval: ["write"] },
   });
 }
@@ -278,6 +325,179 @@ const cases: Record<string, RuntimeCase> = {
     assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
     assertEqual(ran, [], "what the tools ran");
     assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
+  },
+
+  async "returns a deferred call's reply as its result, and takes no wrong token and no decision for the call"({
+    instance,
+    script,
+    sent,
+    asked,
+  }) {
+    script([callTool("ask", { question: "Why?" }, "q-1"), fauxAssistantMessage("Bob says: because.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    const waiting = await readUntil(session, (event) => event.type === "reply:wait");
+    const [first] = asked;
+    if (first === undefined) return fail("the call's start never ran");
+    const { token } = first.replyTo;
+    assertEqual(first.replyTo, { scope: instance.scope, sessionId: id, toolCallId: "q-1", token }, "the reply address");
+    if (!first.requestId.includes(id)) fail(`the request ID ${first.requestId} names no session`);
+    const view = foldEvents(settled(waiting));
+    const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === "q-1");
+    if (call?.kind !== "tool" || call.status !== "awaiting_reply" || typeof call.replyBy !== "number") {
+      fail(`the waiting call folded to ${show(call)}`);
+    }
+    await assertRejects(
+      () => session.reply({ toolCallId: "q-1", token: `${token.slice(0, -1)}x`, text: "Forged." }),
+      ReplyNotPendingError,
+      "a reply with a wrong token",
+    );
+    await assertRejects(
+      () => session.approve([{ toolCallId: "q-1", approved: true }]),
+      ApprovalNotPendingError,
+      "a decision for the call",
+    );
+    assertEqual(
+      await session.reply({ toolCallId: "q-1", token, text: "Because." }),
+      { outcome: "applied" },
+      "the reply",
+    );
+    assertEqual(
+      await session.reply({ toolCallId: "q-1", token, text: "Because, again." }),
+      { outcome: "already_replied" },
+      "a second reply",
+    );
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+    if (!sent[1]?.includes("Because.") || sent[1].includes("again")) fail(`the model read ${show(sent[1])}`);
+    assertEqual(asked.length, 1, "the starts");
+    assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
+  },
+
+  async "ends a deferred call with an error result for a reply that says so, or a start that throws"({
+    instance,
+    script,
+    sent,
+    asked,
+  }) {
+    script([
+      callTool("ask", { question: "Why?" }, "q-1"),
+      fauxAssistantMessage("Bob is away."),
+      callTool("ask", { question: "unreachable" }, "q-2"),
+      fauxAssistantMessage("No one to ask."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "reply:wait");
+    const { token } = asked[0]!.replyTo;
+    await session.reply({ toolCallId: "q-1", token, text: "Bob is away.", isError: true });
+    const first = await readUntil(session, isRunEnd);
+    assertEqual(
+      eventOf(first, "tool:end"),
+      { type: "tool:end", toolCallId: "q-1", toolName: "ask", status: "error", error: "Bob is away." },
+      "the first call's end",
+    );
+    if (!sent[1]?.includes("Bob is away.")) fail(`the model read ${show(sent[1])}`);
+    await session.submit({ text: "Ask anyone", requestId: "m2" });
+    const items = await readUntil(session, runEnds(2));
+    const second = settled(items).find((event) => event.type === "tool:end" && event.toolCallId === "q-2");
+    assertEqual(
+      second,
+      { type: "tool:end", toolCallId: "q-2", toolName: "ask", status: "error", error: "Nobody to ask." },
+      "the second call's end",
+    );
+    await assertRejects(
+      () => session.reply({ toolCallId: "q-2", token: asked[1]!.replyTo.token, text: "Too late." }),
+      ReplyNotPendingError,
+      "a reply to a call that ended without one",
+    );
+  },
+
+  async "ends a deferred call with an error result once its deadline passes, and takes no reply then"({
+    instance,
+    script,
+    sent,
+    asked,
+  }) {
+    script([callTool("ask_briefly", { question: "Why?" }, "q-1"), fauxAssistantMessage("Nobody answered.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.error, "No reply came in time.", "the call's error");
+    if (!sent[1]?.includes("No reply came in time.")) fail(`the model read ${show(sent[1])}`);
+    await assertRejects(
+      () => session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Too late." }),
+      ReplyNotPendingError,
+      "a reply after the deadline",
+    );
+  },
+
+  async "stops a waiting deferred call with its run: cancel runs with its address, and no reply lands then"({
+    instance,
+    script,
+    asked,
+    cancelled,
+  }) {
+    script([callTool("ask", { question: "Why?" }, "q-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "reply:wait");
+    await session.abort();
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(runEndsOf(items).at(-1)?.reason, "aborted", "the run's end");
+    const call = foldEvents(settled(items)).items.find((item) => item.kind === "tool");
+    assertEqual(call?.kind === "tool" && call.status, "aborted", "the call's status");
+    if (cancelled.length === 0 || cancelled.some((each) => !same(each, asked[0]))) {
+      fail(`cancel got ${show(cancelled)}, where start got ${show(asked)}`);
+    }
+    await assertRejects(
+      () => session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Too late." }),
+      ReplyNotPendingError,
+      "a reply after the abort",
+    );
+  },
+
+  async "keeps a waiting deferred call past the gate once the session's rule gates its tier"({
+    instance,
+    script,
+    asked,
+  }) {
+    script([callTool("ask", { question: "Why?" }, "q-1"), fauxAssistantMessage("Because.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "reply:wait");
+    await session.configure({ requiresApproval: { add: ["read"] } });
+    await session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Because." });
+    const items = await readUntil(session, isRunEnd);
+    if (typesOf(items).includes("approval:request")) fail(`the call was gated again; read ${show(typesOf(items))}`);
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+  },
+
+  async "takes a reply that comes while the deferred call's start still runs"({
+    instance,
+    script,
+    sent,
+    asked,
+    whenAsked,
+  }) {
+    script([callTool("ask", { question: "Why?" }, "q-1"), fauxAssistantMessage("Done.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    let replied: unknown;
+    whenAsked(async ({ replyTo }) => {
+      replied = await session.reply({ toolCallId: replyTo.toolCallId, token: replyTo.token, text: "Right away." });
+    });
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(replied, { outcome: "applied" }, "the reply");
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+    if (!sent[1]?.includes("Right away.")) fail(`the model read ${show(sent[1])}`);
+    assertEqual(asked.length, 1, "the starts");
   },
 
   async "runs a tool call and hands its result to the model"({ instance, script, ran, sent }) {
@@ -733,7 +953,8 @@ export function registerRuntimeConformance(
         const released = new Promise<void>((resolve) => {
           release = resolve;
         });
-        const agent = caseAgent(ran, released);
+        const asking: Asking = { asked: [], cancelled: [] };
+        const agent = caseAgent(ran, released, asking);
         const script = (steps: readonly FauxResponseStep[]) =>
           faux.setResponses(
             steps.map((step): FauxResponseStep => async (context, options, state, model) => {
@@ -743,7 +964,20 @@ export function registerRuntimeConformance(
           );
         await withRuntime({ agents: [agent], models, defaultModel }, async (runtime) => {
           const instance = runtime.get(agent, crypto.randomUUID());
-          await run({ instance, agent, ran, script, sent, defaultModel, release });
+          await run({
+            instance,
+            agent,
+            ran,
+            script,
+            sent,
+            defaultModel,
+            release,
+            asked: asking.asked,
+            cancelled: asking.cancelled,
+            whenAsked: (onStart) => {
+              asking.onStart = onStart;
+            },
+          });
         });
       });
     }
