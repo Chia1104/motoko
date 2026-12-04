@@ -113,6 +113,12 @@ const settled = (items: readonly StreamItem[]) =>
 
 const typesOf = (items: readonly StreamItem[]) => settled(items).map((event) => event.type);
 
+const runEndsOf = (items: readonly StreamItem[]) => settled(items).filter(isRunEnd);
+
+/** Each input a run took, with whether it joined as a steer. */
+const inputsOf = (items: readonly StreamItem[]) =>
+  settled(items).flatMap((event) => (event.type === "user" ? [{ text: event.text, steer: event.steer }] : []));
+
 const eventOf = <T extends AgentWireEvent["type"]>(items: readonly StreamItem[], type: T) =>
   items.map((item) => item.event).find((event): event is Extract<AgentWireEvent, { type: T }> => event.type === type);
 
@@ -126,10 +132,12 @@ interface Case {
   script(steps: readonly FauxResponseStep[]): void;
   /** The text of the last message of each request the model was sent, in order. */
   readonly sent: string[];
+  /** Lets every call of the `hold` tool return, which waits until then. */
+  release(): void;
   readonly defaultModel: ModelRef;
 }
 
-function caseAgent(ran: string[]): AgentDefinition {
+function caseAgent(ran: string[], released: Promise<void>): AgentDefinition {
   const lookup = defineTool({
     name: "lookup",
     description: "Look up a note",
@@ -161,10 +169,21 @@ function caseAgent(ran: string[]): AgentDefinition {
       throw new Error("stopped");
     },
   });
+  const hold = defineTool({
+    name: "hold",
+    description: "Wait until released",
+    tier: "read",
+    parameters: z.object({}),
+    async execute() {
+      ran.push("hold");
+      await released;
+      return { text: "released" };
+    },
+  });
   return defineAgent({
     kind: "conformance",
     instructions: "You keep notes.",
-    tools: [lookup, remove, wait],
+    tools: [lookup, remove, wait, hold],
     policy: { requiresApproval: ["write"] },
   });
 }
@@ -222,6 +241,42 @@ const cases: Record<string, RuntimeCase> = {
       ["Hi", "Next"],
       "the inputs the runs took",
     );
+  },
+
+  async "takes any string as a requestId, also one an object inherits"({ instance, script }) {
+    script([fauxAssistantMessage("One."), fauxAssistantMessage("Two."), fauxAssistantMessage("Three.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const first = await session.submit({ text: "Hi", requestId: "constructor" });
+    if (typeof first.submissionId !== "string") fail(`the submit returned ${show(first)}`);
+    await readUntil(session, runEnds(1));
+    const again = await session.continue({ requestId: "toString" });
+    if (typeof again.submissionId !== "string") fail(`the continue returned ${show(again)}`);
+    await readUntil(session, runEnds(2));
+    const third = await session.submit({ text: "Next", requestId: "__proto__" });
+    assertEqual(await session.submit({ text: "Next", requestId: "__proto__" }), third, "a retried submit");
+    const items = await readUntil(session, runEnds(3));
+    assertEqual(
+      settled(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      ["Hi", "Next"],
+      "the inputs the runs took",
+    );
+    assertEqual(runEndsOf(items).length, 3, "the runs");
+  },
+
+  async "ends a call of a tool the session removed with an error, without running it"({ instance, script, ran }) {
+    script([callTool("remove", { key: "a" }, "call-1"), fauxAssistantMessage("I may not delete it.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Delete a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    // Removed while its call waits: the call is of a tool the session no longer has, approved or not.
+    await session.configure({ tools: { remove: ["remove"] } });
+    await session.approve([{ toolCallId: "call-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
+    assertEqual(ran, [], "what the tools ran");
+    assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
   },
 
   async "runs a tool call and hands its result to the model"({ instance, script, ran, sent }) {
@@ -374,6 +429,130 @@ const cases: Record<string, RuntimeCase> = {
     }
   },
 
+  async "ends a run at maxTurns as turn_limit, which continue carries on from its results, and ends a continue after an answer as nothing_to_answer"({
+    instance,
+    script,
+    sent,
+  }) {
+    script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    await session.submit({ text: "What is a?", requestId: "m1" });
+    await readUntil(session, runEnds(1));
+    await session.continue({ requestId: "c1" });
+    await readUntil(session, runEnds(2));
+    await session.continue({ requestId: "c2" });
+    const items = await readUntil(session, runEnds(3));
+    assertEqual(
+      runEndsOf(items),
+      [
+        { type: "run:end", reason: "error", code: "turn_limit", error: "1 turn" },
+        { type: "run:end", reason: "done" },
+        { type: "run:end", reason: "error", code: "nothing_to_answer" },
+      ],
+      "the runs' ends",
+    );
+    assertEqual(typesOf(items).filter((type) => type === "run:start").length, 3, "the runs started");
+    assertEqual(sent.length, 2, "the model requests");
+    if (!sent[1]?.includes("note a: apples")) fail(`the continued run did not read the result; it read ${show(sent)}`);
+  },
+
+  async "joins a steer to the run going on after its tool round, and starts the next run at a queued input once it answers"({
+    instance,
+    script,
+    sent,
+    release,
+  }) {
+    script([callTool("hold", {}, "hold-1"), fauxAssistantMessage("The other way."), fauxAssistantMessage("Noted.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Do it", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await session.submit({ text: "And note it", requestId: "m2" });
+    await session.submit({ text: "No, the other way", requestId: "m3", whenBusy: "steer" });
+    release();
+    const items = await readUntil(session, runEnds(2));
+    assertEqual(
+      inputsOf(items),
+      [
+        { text: "Do it", steer: undefined },
+        { text: "No, the other way", steer: true },
+        { text: "And note it", steer: undefined },
+      ],
+      "the inputs the runs took",
+    );
+    assertEqual(
+      runEndsOf(items).map((event) => event.reason),
+      ["done", "done"],
+      "the runs' ends",
+    );
+    assertEqual(sent.length, 3, "the model requests");
+    if (!sent[1]?.includes("No, the other way")) fail(`the first run never read the steer; it read ${show(sent)}`);
+    if (!sent[2]?.includes("And note it")) fail(`the second run never read its input; it read ${show(sent)}`);
+  },
+
+  async "joins one waiting steer after each tool round, each before a model request of its own"({
+    instance,
+    script,
+    sent,
+    release,
+  }) {
+    script([
+      callTool("hold", {}, "hold-1"),
+      callTool("lookup", { key: "a" }, "lookup-1"),
+      fauxAssistantMessage("Both ways."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Do it", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await session.submit({ text: "Go left", requestId: "m2", whenBusy: "steer" });
+    await session.submit({ text: "Then right", requestId: "m3", whenBusy: "steer" });
+    release();
+    const items = await readUntil(session, runEnds(1));
+    assertEqual(
+      inputsOf(items),
+      [
+        { text: "Do it", steer: undefined },
+        { text: "Go left", steer: true },
+        { text: "Then right", steer: true },
+      ],
+      "the inputs the run took",
+    );
+    assertEqual(sent.length, 3, "the model requests");
+    if (!sent[1]?.includes("Go left")) fail(`the second request did not end at the first steer; it read ${show(sent)}`);
+    if (!sent[2]?.includes("Then right"))
+      fail(`the third request did not end at the second steer; it read ${show(sent)}`);
+  },
+
+  async "keeps the inputs a failed run left waiting, until a continue whose run starts at them"({
+    instance,
+    script,
+    sent,
+    release,
+  }) {
+    script([callTool("hold", {}, "hold-1"), fauxAssistantMessage("Noted.")]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    await session.submit({ text: "Go", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await session.submit({ text: "And note it", requestId: "m2" });
+    release();
+    const first = await readUntil(session, runEnds(1));
+    assertEqual(runEndsOf(first).at(-1)?.code, "turn_limit", "the first run's end");
+    assertEqual(
+      foldEvents(first.map((item) => item.event)).queued?.map((input) => input.text),
+      ["And note it"],
+      "the inputs left waiting",
+    );
+    await session.continue({ requestId: "c1" });
+    const items = await readUntil(session, runEnds(2));
+    const second = items.slice(items.findLastIndex((item) => item.event.type === "run:start"));
+    assertEqual(typesOf(second), ["run:start", "user", "assistant:end", "run:end"], "the continued run's events");
+    assertEqual(inputsOf(second), [{ text: "And note it", steer: undefined }], "the input it started at");
+    if (!sent[1]?.includes("And note it")) fail(`the continued run never read the input; it read ${show(sent)}`);
+  },
+
   async "configures what a session runs with, and null puts back the defaults"({ instance, agent, defaultModel }) {
     const { id } = await instance.createSession({ maxTurns: 3, tools: ["lookup"], metadata: { project: "p" } });
     const session = instance.session(id);
@@ -460,7 +639,11 @@ export function registerRuntimeConformance(
         const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
         const sent: string[] = [];
         const ran: string[] = [];
-        const agent = caseAgent(ran);
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const agent = caseAgent(ran, released);
         const script = (steps: readonly FauxResponseStep[]) =>
           faux.setResponses(
             steps.map((step): FauxResponseStep => async (context, options, state, model) => {
@@ -470,7 +653,7 @@ export function registerRuntimeConformance(
           );
         await withRuntime({ agents: [agent], models, defaultModel }, async (runtime) => {
           const instance = runtime.get(agent, crypto.randomUUID());
-          await run({ instance, agent, ran, script, sent, defaultModel });
+          await run({ instance, agent, ran, script, sent, defaultModel, release });
         });
       });
     }

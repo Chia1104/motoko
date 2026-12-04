@@ -4,6 +4,7 @@
     "---Packages---",
     "core",
     "pi",
+    "durable",
     "node",
     "cloudflare",
     "client",

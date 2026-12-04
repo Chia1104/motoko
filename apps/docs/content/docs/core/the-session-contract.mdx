@@ -22,7 +22,8 @@ session.delete()                                // with its child sessions
 ```
 
 The types are `AgentRuntime`, `AgentInstance` and `AgentSession`, with their inputs and results. A
-runtime package implements them, today [`@chia1104/motoko-pi`](/docs/pi/the-runtime). Code that only
+runtime package implements them: [`@chia1104/motoko-pi`](/docs/pi/the-runtime) on pi-durable, and
+[`@chia1104/motoko-durable`](/docs/durable) on a server's own durable engine. Code that only
 drives sessions takes these types, as `runCall` and node's `motokoHandler` do, so it works with any
 runtime that implements them.
 
@@ -46,10 +47,23 @@ registerRuntimeConformance({ describe, it }, name, async (setup, use) => {
 an answered message and its events, `createSession` and `submit` idempotent on `requestId`, a tool
 call and its result, a gated call parked until it is approved or declined, a batch of decisions that
 applies all or none, `whenBusy: "reject"`, `withdraw` and `abort`, resuming from any cursor without a
-replay into the view a reader there all along folds, `configure`, `rename`, `delete`, and
+replay into the view a reader there all along folds, `maxTurns` and `continue`, a steer that joins the
+run after its tool round and a queued input that starts the next run, two steers that join one round
+apart, each read by a model request of its own, the inputs a failed run leaves
+waiting for a `continue`, `configure`, `rename`, `delete`, and
 `SessionNotFoundError` for a session the instance does not hold. Each case makes a fresh runtime from
 the suite's agents and pi-ai model access, whose replies it scripts on pi-ai's faux provider, so it
 runs offline. A new session that names no model runs on `defaultModel`, and the suite's tools take no
 ports. Each case works on an instance of its own name, so cases never share data, even on a shared
 database. A runtime's own lifecycle, such as how it closes or recovers, stays in its own tests:
-`@chia1104/motoko-pi` runs the suite on its in-memory hosts.
+`@chia1104/motoko-pi` runs the suite on its in-memory hosts, and `@chia1104/motoko-durable` on its
+in-memory store.
+
+## Checks every runtime shares
+
+A runtime refuses the same settings as every other one, with the checks core exports:
+`selectedTools(agent, selection)` resolves a `tools` selection to the agent's tool names in its
+order, `storedRule(kind, tiers, rule)` checks a `requiresApproval` rule against the tiers the agent's
+tools have, `refusedTitle(title)` says why `rename` refuses a title, and `isGated(agent, tool, rule)`
+says whether a call waits for a decision under the session's rule, else the agent's policy. Each
+throws a `TypeError`, or returns the reason, that the runtime passes on as it is.

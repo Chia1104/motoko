@@ -24,8 +24,9 @@ import type {
   ApprovalDecision,
   ApprovalRule,
 } from "@chia1104/motoko-core";
+import { isGated } from "@chia1104/motoko-core";
 
-import { decide, decisionsOf, isGated } from "../src/engine/approvals.ts";
+import { decide, decisionsOf } from "../src/engine/approvals.ts";
 import { agentExtensions } from "../src/engine/bind.ts";
 import { appExtensions } from "../src/engine/extensions.ts";
 import type { AppExtension } from "../src/engine/extensions.ts";

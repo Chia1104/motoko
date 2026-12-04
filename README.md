@@ -2,8 +2,9 @@
 
 An AI-agent runtime for apps built on pi. Its shape follows the Cloudflare Agents SDK: named agent
 instances, sessions, a host that supplies storage and wake-ups, and a typed client event stream.
-Its contract, `@chia1104/motoko-core`, holds no engine; its runtime,
-`@chia1104/motoko-pi`, runs on pi-durable.
+Its contract, `@chia1104/motoko-core`, holds no engine. It has two runtimes:
+`@chia1104/motoko-pi` runs on pi-durable, for a host that owns its state, and
+`@chia1104/motoko-durable` runs on a server's own durable engine.
 
 The docs are at [motoko.chia1104.dev](https://motoko.chia1104.dev), built from
 [`apps/docs`](apps/docs/content/docs): each package's pages are its spec.
@@ -44,16 +45,17 @@ The docs are at [motoko.chia1104.dev](https://motoko.chia1104.dev), built from
 
 ## Packages
 
-| Package                                                      | What                                                                                     | Runs in                                   |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | ----------------------------------------- |
-| [`@chia1104/motoko-core`](packages/core)                     | Agent and tool definitions, the session contract every runtime implements, and `runCall` | anywhere without Node built-ins           |
-| [`@chia1104/motoko-pi`](packages/pi)                         | The runtime on pi-durable: `createAgentRuntime`, the host contract and `processHost`     | anywhere without Node built-ins           |
-| [`@chia1104/motoko-node`](packages/node)                     | SQLite per scope and Node's `http`; `/http` serves calls and SSE as a Fetch handler      | Node ≥ 22.19; `/http` anywhere with Fetch |
-| [`@chia1104/motoko-store-postgres`](packages/store-postgres) | A Postgres store (storage and lease) on Drizzle, with migrations                         | Node ≥ 22.19                              |
-| [`@chia1104/motoko-store-mysql`](packages/store-mysql)       | A MySQL 8.0.24+ store (storage and lease) on Drizzle, with migrations                    | Node ≥ 22.19                              |
-| [`@chia1104/motoko-cloudflare`](packages/cloudflare)         | An Agents SDK capability on a Durable Object's SQLite and alarm                          | a Cloudflare Durable Object               |
-| [`@chia1104/motoko-client`](packages/client)                 | The browser client over a WebSocket or HTTP and SSE, with React hooks                    | a browser                                 |
-| [`@chia1104/motoko-wire`](packages/wire)                     | Wire events, cursors, the `applyEvent` reducer and the call and socket protocols         | anywhere (only zod)                       |
+| Package                                                      | What                                                                                          | Runs in                                   |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| [`@chia1104/motoko-core`](packages/core)                     | Agent and tool definitions, the session contract every runtime implements, and `runCall`      | anywhere without Node built-ins           |
+| [`@chia1104/motoko-pi`](packages/pi)                         | The runtime on pi-durable: `createAgentRuntime`, the host contract and `processHost`          | anywhere without Node built-ins           |
+| [`@chia1104/motoko-durable`](packages/durable)               | The runtime on the app's durable engine: `createDurableRuntime`, `advance` and `SessionStore` | anywhere without Node built-ins           |
+| [`@chia1104/motoko-node`](packages/node)                     | SQLite per scope and Node's `http`; `/http` serves calls and SSE as a Fetch handler           | Node ≥ 22.19; `/http` anywhere with Fetch |
+| [`@chia1104/motoko-store-postgres`](packages/store-postgres) | A Postgres store (storage and lease) on Drizzle, with migrations                              | Node ≥ 22.19                              |
+| [`@chia1104/motoko-store-mysql`](packages/store-mysql)       | A MySQL 8.0.24+ store (storage and lease) on Drizzle, with migrations                         | Node ≥ 22.19                              |
+| [`@chia1104/motoko-cloudflare`](packages/cloudflare)         | An Agents SDK capability on a Durable Object's SQLite and alarm                               | a Cloudflare Durable Object               |
+| [`@chia1104/motoko-client`](packages/client)                 | The browser client over a WebSocket or HTTP and SSE, with React hooks                         | a browser                                 |
+| [`@chia1104/motoko-wire`](packages/wire)                     | Wire events, cursors, the `applyEvent` reducer and the call and socket protocols              | anywhere (only zod)                       |
 
 ## Install
 

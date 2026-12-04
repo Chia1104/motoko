@@ -61,8 +61,9 @@ export default defineConfig({
         },
       },
       {
-        // The wire, core and pi run anywhere a host runs them: a browser, Electron or a Durable Object.
-        files: ["packages/wire/src/**", "packages/core/src/**", "packages/pi/src/**"],
+        // The wire, core, pi and durable run anywhere a host runs them: a browser, Electron, a Durable Object or a
+        // durable engine's worker.
+        files: ["packages/wire/src/**", "packages/core/src/**", "packages/pi/src/**", "packages/durable/src/**"],
         rules: {
           "no-restricted-imports": [
             "error",
@@ -71,7 +72,7 @@ export default defineConfig({
                 {
                   group: ["node:*"],
                   message:
-                    "@chia1104/motoko-wire, @chia1104/motoko-core and @chia1104/motoko-pi are runtime-agnostic: reach Node through a host.",
+                    "@chia1104/motoko-wire, -core, -pi and -durable are runtime-agnostic: reach Node through a host or the app.",
                 },
               ],
             },

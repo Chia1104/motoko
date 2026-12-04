@@ -1,0 +1,81 @@
+---
+title: "Advance and the driver"
+---
+
+```ts
+runtime.advance({ scope, sessionId }): Promise<AdvanceResult>
+type AdvanceResult = { kind: "continue" } | { kind: "sleep"; ms: number } | { kind: "park" } | { kind: "done" }
+memoryDriver(advance, failed?): { start(ref), close() }  // a loop per session in this process
+registerDriverConformance(runner, name, (advance, use) => ...)  // from @chia1104/motoko-durable/testing
+```
+
+`advance` takes a session's next step and commits it. A step asks the model once, ends one tool
+call, takes a steer after a tool round, parks the run at a gated call, ends the run, or marks the
+session inactive. The result says what the driver does next:
+
+- `continue`: call `advance` again now.
+- `sleep`: call it again after `ms`, as after a model request that failed for a passing reason.
+- `park`: stop. The run waits for an operator's decision.
+- `done`: stop. The session has nothing left to do.
+
+## Calling it again is safe
+
+`advance` derives each step from the committed log, not from what an earlier call meant to do, and
+commits with a compare-and-set on the session's version. A call after a throw, a duplicate call, and
+two workers stepping one session at once all converge: a step that another call committed first
+fails its compare-and-set, and the call returns `continue`. So the engine has to deliver at least
+once, not exactly once.
+
+A model request that a crash cut off is sent again, and so is a tool call of a `replay: "safe"`
+tool. A tool's `replay` defaults to `unsafe`. Such a call commits a claim before it runs, and a claim
+with no result after it ends the call as `aborted`. The model then reads that the call may or may not
+have taken effect. Two workers that step one session at once can end an unsafe call that way after it
+ran.
+
+## What the driver promises
+
+The runtime calls the driver's `start(ref)` when a session gets work: an input that starts a run, a
+decision, an abort, or a `continue`. A start while the driver steps the session is harmless. The
+driver promises three things:
+
+1. After a `start`, something calls `advance(ref)` again, from after the start, until it returns
+   `park` or `done`.
+2. After `advance` throws, something calls it again.
+3. After `sleep`, something calls it again once `ms` has passed. A call before then is harmless: it
+   returns `sleep` for the time left, so a driver whose timer has a longest delay waits in steps.
+   `memoryDriver` waits at most `setTimeout`'s longest delay, about 24.8 days, at a time.
+
+A session call can throw after its commit landed, such as a `submit` whose `start` failed. Call it
+again with the same `requestId`, the same decisions, or `abort` again, and it starts the driver again.
+
+## A driver on a job queue
+
+<include>../../../../../packages/durable/examples/queue-driver.ts</include>
+
+(`examples/queue-driver.ts`, which passes the driver conformance suite in the package's tests.)
+
+On Vercel Workflow the loop is a workflow function whose step calls `advance`, with the `sleep` of
+`workflow` for a sleep. Temporal, Inngest and Cloudflare Workflows take the same few lines. Each
+engine run lasts until the next park, not the whole conversation, so a deploy that changes the
+workflow never has to replay a conversation-long run.
+
+## Aborting
+
+`abort` marks the run in the store. A step that runs the model or a tool for that run learns of it
+through the live channel and stops. The next step ends the run as `aborted`, and ends its open calls
+as `aborted` too. A step that commits the run's end after the abort landed ends it as `aborted` as
+well, so no abort is lost to a step that read the session before it. The engine never has to cancel a step that is running.
+
+## Testing a driver
+
+<include>../../../../../packages/durable/examples/driver-conformance.ts</include>
+
+(`examples/driver-conformance.ts`, which the package's tests run.)
+
+The suite runs one session on pi-ai's faux provider: a model request that fails once and is sent
+again after a sleep, a tool call, and a gated call that parks until it is approved. It runs the
+session clean, then with each commit throwing once before it lands, then with each commit throwing
+once after it lands, then with each start run twice at once. Each run must fold to the clean run's
+view. `memoryDriver` and the queue driver above pass it in the package's tests. A driver that drops
+a start arriving while its loop finishes breaks promise 1 and may still pass, because that window is
+a few microtasks wide.

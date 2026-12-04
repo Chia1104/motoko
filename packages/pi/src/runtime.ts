@@ -28,7 +28,11 @@ import {
   SessionNotFoundError,
   SessionOwnedError,
   assertScope,
+  isGated,
+  refusedTitle,
   scopeKey,
+  selectedTools,
+  storedRule,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
@@ -62,7 +66,7 @@ import type {
 import { replyAddressSchema, titleOf, UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { decide, isGated, ruleOf } from "./engine/approvals.ts";
+import { decide, ruleOf } from "./engine/approvals.ts";
 import { ask, askCourier, COURIER_TIMING } from "./engine/asks.ts";
 import type { Courier, CourierTiming, ReplyFailure } from "./engine/asks.ts";
 import { agentExtensions } from "./engine/bind.ts";
@@ -73,7 +77,7 @@ import { InstanceLifecycle } from "./engine/lifecycle.ts";
 import type { Clock, InstanceInspection, InstanceState } from "./engine/lifecycle.ts";
 import { ModelAccess } from "./engine/models.ts";
 import { applyReply } from "./engine/replies.ts";
-import { refusedTitle, selectedTools, SessionsDoc, storedRule, withChildren } from "./engine/sessions.ts";
+import { SessionsDoc, withChildren } from "./engine/sessions.ts";
 import type { SessionRecord } from "./engine/sessions.ts";
 import { ContinueEntry } from "./engine/transcriber.ts";
 import type { ToolInfo } from "./engine/transcriber.ts";

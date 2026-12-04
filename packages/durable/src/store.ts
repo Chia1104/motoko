@@ -1,0 +1,200 @@
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+
+import type { JsonObject, ModelRef, StorageScope, StoredApprovalRule } from "@chia1104/motoko-core";
+import { scopeKey } from "@chia1104/motoko-core";
+import type { AgentWireEvent } from "@chia1104/motoko-wire";
+
+import type { LoggedEntry } from "./log.ts";
+
+/** An input waiting for a run. */
+export interface QueuedInput {
+  readonly submissionId: string;
+  readonly text: string;
+  readonly whenBusy: "queue" | "steer";
+  readonly at: number;
+  readonly metadata?: JsonObject;
+}
+
+/**
+ * Everything about a session but its log, as one JSON document. A store keeps it whole and never reads into it; the
+ * runtime changes it only through `SessionStore.commit`.
+ */
+export interface SessionDoc {
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  /** The name `rename` gave it. */
+  readonly title?: string;
+  /** The start of its first message, its title until it is renamed. */
+  readonly firstMessage?: string;
+  readonly metadata?: JsonObject;
+  readonly model: ModelRef;
+  readonly thinkingLevel?: ModelThinkingLevel;
+  readonly maxTurns?: number;
+  /** The tools it may use, when not all of its agent's. */
+  readonly tools?: readonly string[];
+  readonly requiresApproval?: StoredApprovalRule;
+  /** The seq of its newest entry; 0 before the first. */
+  readonly head: number;
+  /** The seq of the entry that started the run going on. */
+  readonly run?: number;
+  /** Whether a driver is responsible for it: set when it gets work, cleared when its loop finds none. */
+  readonly active: boolean;
+  /** The run `abort` stopped, which its loop ends as aborted. */
+  readonly abort?: number;
+  readonly queue: readonly QueuedInput[];
+  /** A failed model request that waits to be sent again: its attempt, when it goes, and why the last one failed. */
+  readonly retry?: { readonly attempt: number; readonly at: number; readonly error: string };
+  /** What each `submit` and `continue` returned, by its `requestId`. */
+  readonly submissions: Readonly<Record<string, { readonly submissionId: string; readonly title?: string }>>;
+}
+
+/** A session as its store holds it. `version` changes with every commit. */
+export interface StoredSession {
+  readonly id: string;
+  readonly version: number;
+  readonly doc: SessionDoc;
+}
+
+export interface SessionCommit {
+  /** The version the commit read. The commit applies only while the session is still at it. */
+  readonly version: number;
+  /** The document that replaces the session's. */
+  readonly doc: SessionDoc;
+  /** Entries appended to the session's log, numbered on from the head the commit read. */
+  readonly entries: readonly LoggedEntry[];
+}
+
+/**
+ * Where the durable runtime keeps its sessions: one document and one append-only log per session. Every write is a
+ * compare-and-set on the session's version, so the store needs no lock and no lease. The documents and entries are
+ * JSON, which a store saves and returns unchanged.
+ */
+export interface SessionStore {
+  /**
+   * Creates a session at version 1 with an empty log. With `requestId`, a session of the scope already created with it
+   * is returned instead, as it is now.
+   */
+  create(
+    scope: StorageScope,
+    session: { readonly id: string; readonly doc: SessionDoc; readonly requestId?: string },
+  ): Promise<StoredSession>;
+  /** The scope's sessions, oldest first. */
+  list(scope: StorageScope): Promise<StoredSession[]>;
+  read(scope: StorageScope, id: string): Promise<StoredSession | undefined>;
+  /** The session's entries after seq `after`, in order. */
+  entries(scope: StorageScope, id: string, after: number): Promise<LoggedEntry[]>;
+  /**
+   * Replaces the document and appends the entries, in one atomic write, if the session is still at `change.version`.
+   * Resolves false, writing nothing, when it is not or when the session is gone.
+   */
+  commit(scope: StorageScope, id: string, change: SessionCommit): Promise<boolean>;
+  /** Removes the session and its log. */
+  delete(scope: StorageScope, id: string): Promise<void>;
+}
+
+/**
+ * What a live channel carries for one session. `changed` follows every commit, so a reader reads the store again.
+ * `live` is an event that streams before its step commits, such as a reply's text, made on top of the entry `head`.
+ */
+export type LiveNotice =
+  | { readonly type: "changed" }
+  | { readonly type: "live"; readonly head: number; readonly event: AgentWireEvent };
+
+/**
+ * Carries notices between the processes that serve a session: the one whose step streams and the ones whose readers
+ * follow it. `publish` delivers a notice to every listener subscribed to its topic when it is published, in the order
+ * published. Notices are JSON.
+ */
+export interface LiveChannel {
+  publish(topic: string, notice: LiveNotice): void | Promise<void>;
+  /** Returns the function that unsubscribes. */
+  subscribe(topic: string, listener: (notice: LiveNotice) => void): () => void;
+}
+
+/** The topic of a session's notices. */
+export const topicOf = (scope: StorageScope, sessionId: string) => `${scopeKey(scope)}:${sessionId}`;
+
+interface MemorySession {
+  version: number;
+  doc: SessionDoc;
+  readonly entries: LoggedEntry[];
+  readonly requestId?: string;
+}
+
+const copy = <T>(value: T): T => structuredClone(value);
+
+/** A `SessionStore` in this process's memory, for tests and for a process that keeps nothing across restarts. */
+export function memorySessionStore(): SessionStore {
+  const scopes = new Map<string, Map<string, MemorySession>>();
+  const sessionsOf = (scope: StorageScope) => {
+    const key = scopeKey(scope);
+    let sessions = scopes.get(key);
+    if (sessions === undefined) scopes.set(key, (sessions = new Map()));
+    return sessions;
+  };
+  const stored = (id: string, session: MemorySession): StoredSession => ({
+    id,
+    version: session.version,
+    doc: copy(session.doc),
+  });
+  return {
+    async create(scope, { id, doc, requestId }) {
+      const sessions = sessionsOf(scope);
+      if (requestId !== undefined) {
+        for (const [known, session] of sessions) if (session.requestId === requestId) return stored(known, session);
+      }
+      const session: MemorySession = {
+        version: 1,
+        doc: copy(doc),
+        entries: [],
+        ...(requestId !== undefined && { requestId }),
+      };
+      sessions.set(id, session);
+      return stored(id, session);
+    },
+    async list(scope) {
+      return [...sessionsOf(scope)].map(([id, session]) => stored(id, session));
+    },
+    async read(scope, id) {
+      const session = sessionsOf(scope).get(id);
+      return session === undefined ? undefined : stored(id, session);
+    },
+    async entries(scope, id, after) {
+      return copy(
+        sessionsOf(scope)
+          .get(id)
+          ?.entries.filter(({ seq }) => seq > after) ?? [],
+      );
+    },
+    async commit(scope, id, { version, doc, entries }) {
+      const session = sessionsOf(scope).get(id);
+      if (session === undefined || session.version !== version) return false;
+      session.version += 1;
+      session.doc = copy(doc);
+      session.entries.push(...copy(entries));
+      return true;
+    },
+    async delete(scope, id) {
+      sessionsOf(scope).delete(id);
+    },
+  };
+}
+
+/** A `LiveChannel` within this process, for a runtime whose readers and steps share it. */
+export function memoryLiveChannel(): LiveChannel {
+  const topics = new Map<string, Set<(notice: LiveNotice) => void>>();
+  return {
+    publish(topic, notice) {
+      for (const listener of [...(topics.get(topic) ?? [])]) listener(notice);
+    },
+    subscribe(topic, listener) {
+      let listeners = topics.get(topic);
+      if (listeners === undefined) topics.set(topic, (listeners = new Set()));
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) topics.delete(topic);
+      };
+    },
+  };
+}

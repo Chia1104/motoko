@@ -1,0 +1,40 @@
+{
+  "name": "@chia1104/motoko-durable",
+  "version": "0.1.0",
+  "description": "Motoko's runtime for a server's own durable engine: the session API on a SessionStore, advanced one step at a time by the app's driver.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "@chia1104/motoko-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "@chia1104/motoko-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "scripts": {
+    "build": "vp pack",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@chia1104/motoko-core": "workspace:*",
+    "@chia1104/motoko-wire": "workspace:*",
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "~1.6.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "catalog:pi",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}
