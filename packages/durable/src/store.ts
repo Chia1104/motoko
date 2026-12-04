@@ -78,6 +78,11 @@ export interface SessionDoc {
   /** The run `abort` stopped, which its loop ends as aborted. */
   readonly abort?: number;
   readonly queue: readonly QueuedInput[];
+  /**
+   * The milliseconds the run going on spent in model requests and tool calls, kept while its agent has a time limit
+   * (`maxRunMs`).
+   */
+  readonly worked?: number;
   /** A failed model request that waits to be sent again: its attempt, when it goes, and why the last one failed. */
   readonly retry?: { readonly attempt: number; readonly at: number; readonly error: string };
   /** A compaction that waits for its summary, or why the newest one failed, until a later one succeeds. */
