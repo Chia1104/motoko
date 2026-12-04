@@ -1,5 +1,6 @@
 ---
 title: "Listing and naming sessions"
+description: "What listSessions answers for each session, how a session gets its title, and how the app or a user renames it."
 ---
 
 `listSessions()` answers what a list of sessions shows, each session as `createSession` answers it,
@@ -21,6 +22,8 @@ oldest first: `{ id, createdAt, updatedAt, title?, metadata? }`. It is one read 
   Something else rejects with a `TypeError` and changes nothing. Every listing reads all of it, so
   keep it small: the project a session is filed under, say, not its files. No call of a client sets it;
   over a transport, `sessionOptions` gives each new session its own.
+
+## Naming a session on the server
 
 The wire's `renameSession` call is `rename`, so a user names a session from the client. A server that
 names it itself, say with a small model of its own, calls `rename` with the model's answer:

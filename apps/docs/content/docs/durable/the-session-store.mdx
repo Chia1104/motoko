@@ -1,5 +1,6 @@
 ---
 title: "The session store and the live channel"
+description: "The SessionStore a durable runtime keeps each session's document and log in, the suite a store passes, the live channel that carries streamed events between processes, and cursors."
 ---
 
 ```ts
@@ -23,14 +24,16 @@ topicOf(scope, sessionId): string
 registerSessionStoreConformance(runner, name, (use) => ...)  // from @chia1104/motoko-durable/testing
 ```
 
-A session is one JSON document and one append-only log of entries, numbered from 1. The document
-holds the session's settings, its waiting inputs, the idempotency keys of `submit` and `continue`, the
-log's head, the open run, an abort, a retry's wait, and `active`, which says whether a driver steps
-it. A child session's document also names its sub-agent and the delegate's call that owns it. The
-entries record what happened: inputs, a `continue`, replies, approval questions and decisions,
-claims, a delegate's child, results, and the end of each run. What the model reads and what the stream sends
-both derive from the log. A reader that replays it and a reader that followed it live fold the same
-view.
+A session is one JSON document and one append-only log of entries, numbered from 1.
+
+- The document holds the session's settings, its waiting inputs, the idempotency keys of `submit` and `continue`, the
+  log's head, the open run, an abort, a retry's wait, and `active`, which says whether a driver steps it. A child
+  session's document also names its sub-agent and the delegate's call that owns it.
+- The entries record what happened: inputs, a `continue`, replies, approval questions and decisions, claims, a
+  delegate's child, results, and the end of each run.
+
+What the model reads and what the stream sends both derive from the log. A reader that replays it and a reader that
+followed it live fold the same view.
 
 The store saves the document and the entries as JSON and returns them unchanged. It never reads into
 them. Every write is a `commit`, which replaces the document and appends the entries in one atomic
@@ -42,7 +45,7 @@ MySQL.
 
 ## Testing a store
 
-<include>../../../../../packages/durable/examples/store-conformance.ts</include>
+<include meta='title="examples/store-conformance.ts"'>../../../../../packages/durable/examples/store-conformance.ts</include>
 
 The suite checks what the runtime relies on:
 
@@ -79,7 +82,7 @@ streamed text, because the next commit publishes `changed`, and so does a step t
 ## Cursors
 
 A cursor names the session, the newest entry the reader has folded, and the run it is in, as
-[wire's cursor](/docs/wire/events) does, without a log position. Resuming from a cursor sends the
+[wire's cursor](/docs/wire/events#cursors) does, without a log position. Resuming from a cursor sends the
 waiting inputs and a retry's wait as they are now, then the events of the entries after it. A cursor
 past the log's head, as after a restore from an older backup, gets `stream:reset` and a replay from
 the start.

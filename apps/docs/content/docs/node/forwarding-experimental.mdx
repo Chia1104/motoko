@@ -1,13 +1,18 @@
 ---
 title: "Forwarding (experimental)"
+description: "Several Node servers on one Postgres or MySQL store: nodeCluster forwards a call or a follow to the node that holds its instance's lease, and what that costs, how failover goes and what it trusts."
 ---
 
-Several Node servers can share one Postgres or MySQL store, so that a browser may call any of them.
-Each instance runs on one node at a time, its home: the node that holds its lease. The lease row
-names the home, because each node's store sets its lease `holder` to the node's internal URL. A
-node that cannot open an instance because another node holds its lease forwards the request to that
-node, with the call protocol a browser uses, and passes the home's answer back.
-It needs no message queue, since the lease row already names each instance's home.
+<Callout type="warn" title="Experimental">
+  `nodeCluster` and the handler's `cluster` option are experimental.
+</Callout>
+
+Several Node servers can share one [Postgres](/docs/store-postgres) or [MySQL](/docs/store-mysql) store, so that a
+browser may call any of them. Each instance runs on one node at a time, its home: the node that holds its lease. The
+lease row names the home, because each node's store sets its lease `holder` to the node's internal URL. A node that
+cannot open an instance because another node holds its lease forwards the request to that node, with the call
+protocol a browser uses, and passes the home's answer back. It needs no message queue, since the lease row already
+names each instance's home.
 
 ```ts
 // This node's routes as the other nodes reach them, such as http://10.0.0.7:3000/motoko.
@@ -130,9 +135,10 @@ A shorter TTL adds little traffic: each node's store renews all its leases in on
 `ttlMs / 3`, however many instances it holds. Its risk is that a home that cannot reach the database
 for `ttlMs` loses its leases, and their instances close. `ttlMs: 5_000` keeps a crashed home's
 failover to about 5 seconds.
-`httpTransport` retries a follow after a 503 with its own backoff, which doubles from half a second,
-so a follower may reconnect up to its current wait after the takeover. Run `runtime.recover()` on
-each node every `ttlMs` or so, so that work a crashed home left carries on before the next call.
+
+`httpTransport` retries a follow after a 503 with its own backoff, which doubles from half a second, so a follower may
+reconnect up to its current wait after the takeover. Run [`runtime.recover()`](/docs/pi/recovering-after-a-restart)
+on each node every `ttlMs` or so, so that work a crashed home left carries on before the next call.
 
 ## Security
 

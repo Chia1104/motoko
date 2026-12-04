@@ -1,5 +1,6 @@
 ---
 title: "Compacting a session"
+description: "A compaction summarizes a session's older messages into what the model reads, on the runtime's own or when session.compact asks for one."
 ---
 
 A runtime may compact a session on its own when its context nears or overflows the model's
@@ -13,15 +14,20 @@ prompt, to say what the summary should keep.
 await session.compact({ instructions: "Keep every decision the user made." });
 ```
 
+## In the stream
+
 The stream shows it as it goes: `compaction:start` (`reason: "manual"`, or `threshold` and
 `overflow` for the runtime's own), then `session:compacted` with the summary and `compaction:end`. A
-reader sees `compaction:start` and `compaction:end` only while it reads as they happen. A compaction
-whose summary fails (the model's error, after the runtime's retries) ends with `compaction:end` and
+reader sees `compaction:start` and `compaction:end` only while it reads as they happen.
+
+A compaction whose summary fails (the model's error, after the runtime's retries) ends with `compaction:end` and
 its `error`, and the model reads the messages as they were; the view keeps the failure until a later
 compaction succeeds. A compaction runs on the scope's models, as a run does. A child session refuses
 it with `SessionOwnedError`: what its sub-agent reads is its delegate's call's.
 
+## On each runtime
+
 [pi's runtime](/docs/pi) compacts as pi-durable's `compaction` settings say, in `settings`, and
 resolves the scope's models again before `compact` as before `submit`. Its summary request runs while
-the session keeps working. [The durable runtime](/docs/durable#compaction) compacts with the same
+the session keeps working. [The durable runtime](/docs/durable/what-it-runs#compaction) compacts with the same
 prompts and the same cut, at fixed thresholds, and the session's next step waits for its summary.

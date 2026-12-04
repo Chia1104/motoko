@@ -8,10 +8,20 @@ Chia1104 design system's ruled sheet and hobby mode's ASCII glyphs, in the palet
 
 - The docs are the packages' spec. `content/docs/<package>` holds each package's pages, ordered by its `meta.json`;
   tests cite a page by its title. A change in a package's behaviour updates its pages in the same change.
+- The top of the tree is a reader's way in, and holds no spec of its own: the introduction, a quickstart and a page on
+  choosing packages, each pointing into the packages' pages. `content/docs/meta.json` groups the packages under
+  separators: the contract, the runtimes, hosts and stores, the browser.
+- A package's index page says what the package is, installs it, lists its entries and shows its usage. Every page has
+  a `description`, one plain sentence of what it covers. Pages refer to each other by link, never by "see the README"
+  or "below" for another page.
 - A usage example is a file in the package's `examples/`, which the package typechecks; a page embeds it with
-  `<include>../../../../../packages/<package>/examples/<file></include>`, never a copy.
-- A page may use only the MDX components `src/components/mdx.tsx` registers, plus `include`. Prose escapes `{`, `}` and
-  `<` outside code. The formatter leaves code blocks as written.
+  `<include meta='title="examples/<file>"'>../../../../../packages/<package>/examples/<file></include>`, never a copy.
+- A page may use only the MDX components `src/components/mdx.tsx` registers, plus `include`, and each for its job: an
+  install command is an `npm` code block, which shows every package manager's; `TypeTable` lists an options object, a
+  line per option, with the behaviour in prose where search finds it; `Callout` (`warn`) marks what loses data, opens
+  a hole or breaks if missed; `Tabs` hold alternatives, such as one store or the other; `Steps` a procedure the reader
+  follows; `Files` a layout on disk; `Cards` the pages an index leads to. A table stays a table. Prose escapes `{`,
+  `}` and `<` outside code. The formatter leaves code blocks as written.
 
 ## Boundaries
 

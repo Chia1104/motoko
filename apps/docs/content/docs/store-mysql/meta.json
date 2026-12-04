@@ -1,4 +1,4 @@
 {
   "title": "MySQL store",
-  "pages": ["index", "a-pool-of-its-own", "schema", "migrations", "durable-sessions", "other-entries"]
+  "pages": ["index", "a-pool-of-its-own", "schema", "migrations", "durable-sessions"]
 }

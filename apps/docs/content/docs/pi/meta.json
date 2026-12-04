@@ -2,14 +2,15 @@
   "title": "pi runtime",
   "pages": [
     "index",
-    "the-host-contract",
     "the-runtime",
+    "the-host-contract",
     "models-and-ports-per-caller",
+    "---Lifecycle---",
     "closing-idle-instances",
     "recovering-after-a-restart",
-    "app-extensions",
-    "events-from-committed-state",
+    "---Behaviour---",
     "durable-approval",
-    "what-motoko-owns-and-what-is-pis"
+    "app-extensions",
+    "events-from-committed-state"
   ]
 }

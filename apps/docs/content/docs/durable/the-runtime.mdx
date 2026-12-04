@@ -1,0 +1,101 @@
+---
+title: "The runtime"
+description: "createDurableRuntime's options, the failures it reports to onReport, and the usage of each model request it reports to onUsage."
+---
+
+```ts
+createDurableRuntime(options): DurableRuntime  // the session contract's AgentRuntime, plus advance(ref)
+```
+
+<TypeTable
+  id="options"
+  type={{
+    agents: { type: "AgentDefinition[]", description: "The agents it serves.", required: true },
+    store: {
+      type: "SessionStore",
+      description: "Where each session's document and log are kept.",
+      typeDescriptionLink: "/docs/durable/the-session-store",
+      required: true,
+    },
+    models: {
+      type: "ModelsSource",
+      description: (
+        <>
+          pi-ai model access. Exactly one of <code>models</code> and <code>modelsFor</code>.
+        </>
+      ),
+    },
+    modelsFor: { type: "(scope) => Models", description: "Model access as a function of the scope, resolved per request." },
+    ports: {
+      type: "Ports",
+      description: (
+        <>
+          What tools get. Exactly one of <code>ports</code> and <code>portsFor</code>.
+        </>
+      ),
+    },
+    portsFor: { type: "(call) => Ports", description: "What tools get as a function of the call, resolved right before it runs." },
+    defaultModel: { type: "ModelRef", description: "A new session's model when neither it nor its agent names one." },
+    thinkingLevel: { type: "ModelThinkingLevel", description: "How hard the model thinks in a session that does not say.", default: '"off"' },
+    retry: {
+      type: "{ maxRetries?, baseDelayMs? }",
+      description: "How often a model request that failed for a passing reason is sent again.",
+      default: "3 times, from 2000 ms, doubling up to 60 s",
+    },
+    live: {
+      type: "LiveChannel",
+      description: "Carries live events and changes between the processes that serve a session.",
+      default: "memoryLiveChannel()",
+      typeDescriptionLink: "/docs/durable/the-session-store#the-live-channel",
+    },
+    start: {
+      type: "(ref) => void | Promise<void>",
+      description: "The app's driver.",
+      default: "memoryDriver in this process",
+      typeDescriptionLink: "/docs/durable/advance-and-the-driver",
+    },
+    deliverReply: {
+      type: "(reply, signal) => Promise<void>",
+      description: (
+        <>
+          Delivers an ask's answer; without it, <code>submit</code> refuses <code>replyTo</code>.
+        </>
+      ),
+      typeDescriptionLink: "/docs/durable/what-it-runs#asks",
+    },
+    onReport: { type: "(report: DurableReport) => void", description: "Failures that fail no call of the app's." },
+    onUsage: { type: "(usage: DurableUsage) => void", description: "The usage of each model request, to meter it." },
+    maxRunMs: {
+      type: "({ scope, agent }) => number | undefined",
+      description: "How long a run may work, or undefined for no limit.",
+      typeDescriptionLink: "/docs/durable/what-it-runs#time-limit",
+    },
+  }}
+/>
+
+## Reports
+
+`onReport` gets `{ scope, sessionId, kind, error, ... }` for the failures that fail no call of the app's:
+
+| `kind`           | What failed                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------- |
+| `advance_failed` | a throw of `advance` that `memoryDriver` calls again                                |
+| `live_failed`    | a notice the live channel refused                                                   |
+| `models_failed`  | a `modelsFor` that threw, which ends the run as `model_error`                       |
+| `ports_failed`   | a `portsFor` that threw, which ends that call with an error result                  |
+| `cancel_failed`  | a deferred tool's `cancel` that threw, after which the call ends all the same       |
+| `usage_failed`   | an `onUsage` that threw, which leaves that request unmetered                        |
+| `reply_failed`   | a delivery of an ask's answer that failed ([Asks](/docs/durable/what-it-runs#asks)) |
+
+## Usage
+
+`onUsage` gets each model request the runtime sends for a session, once the request returns, to meter it, as
+`{ scope, sessionId, purpose, model, usage }`:
+
+- `purpose` is `reply` for a run's request and `compaction` for a summary's;
+- `model` names the provider and model that answered;
+- `usage` is what wire's `assistant:end` carries.
+
+A request that failed, was stopped, or whose step another worker committed first is reported too, since its provider
+may have billed it, so the reports add up to what was sent. A child session's requests name the child. A throw of
+`onUsage` changes nothing of the session's and is reported as `usage_failed`.

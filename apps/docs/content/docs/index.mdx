@@ -8,10 +8,19 @@ single-writer lease and wake-ups. Its shape follows the Cloudflare Agents SDK, a
 stream. It runs on pi-durable, or on a server's own durable engine, such as Vercel Workflow, with
 [`@chia1104/motoko-durable`](/docs/durable).
 
-<Callout type="warn">
+<Callout type="warn" title="Experimental">
   Motoko is experimental and under active development. APIs, wire formats and storage schemas may change without
   notice between releases, so do not rely on it in production yet.
 </Callout>
+
+<Cards>
+  <Card title="Quickstart" href="/docs/quickstart">
+    An agent on a Node server with SQLite, and a browser page that talks to it.
+  </Card>
+  <Card title="Choosing packages" href="/docs/choosing-packages">
+    Which packages to install for Electron, a Node server, a Durable Object or a durable engine.
+  </Card>
+</Cards>
 
 ## Features
 
@@ -45,22 +54,17 @@ stream. It runs on pi-durable, or on a server's own durable engine, such as Verc
 | Package                                                   | What                                                                                                | Runs in                                   |
 | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | [`@chia1104/motoko-core`](/docs/core)                     | Agent definitions, the session contract, `runCall` and the errors; no runtime                       | anywhere without Node built-ins           |
+| [`@chia1104/motoko-wire`](/docs/wire)                     | Wire events, cursors, the `applyEvent` reducer and the call and socket protocols                    | anywhere (only zod)                       |
 | [`@chia1104/motoko-pi`](/docs/pi)                         | The runtime on pi-durable: the host contract, `processHost` and `createAgentRuntime`                | anywhere without Node built-ins           |
 | [`@chia1104/motoko-durable`](/docs/durable)               | The runtime on the app's durable engine: `createDurableRuntime`, `advance` and `SessionStore`       | anywhere without Node built-ins           |
 | [`@chia1104/motoko-node`](/docs/node)                     | SQLite per scope and Node's `http`; `/http` serves calls and SSE as a Fetch handler                 | Node ≥ 22.19; `/http` anywhere with Fetch |
+| [`@chia1104/motoko-cloudflare`](/docs/cloudflare)         | An Agents SDK capability on a Durable Object's SQLite and alarm                                     | a Cloudflare Durable Object               |
 | [`@chia1104/motoko-store-postgres`](/docs/store-postgres) | A Postgres store (storage and lease) on Drizzle, with migrations, and a durable `SessionStore`      | Node ≥ 22.19                              |
 | [`@chia1104/motoko-store-mysql`](/docs/store-mysql)       | A MySQL 8.0.24+ store (storage and lease) on Drizzle, with migrations, and a durable `SessionStore` | Node ≥ 22.19                              |
-| [`@chia1104/motoko-cloudflare`](/docs/cloudflare)         | An Agents SDK capability on a Durable Object's SQLite and alarm                                     | a Cloudflare Durable Object               |
 | [`@chia1104/motoko-client`](/docs/client)                 | The browser client over a WebSocket or HTTP and SSE, with React hooks                               | a browser                                 |
-| [`@chia1104/motoko-wire`](/docs/wire)                     | Wire events, cursors, the `applyEvent` reducer and the call and socket protocols                    | anywhere (only zod)                       |
 
-## Install
-
-```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node \
-  @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 \
-  @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
-```
+Each package's pages are its spec: its tests cite them by title, and a change in its behaviour changes them. Every
+usage example is a file in the package's `examples/`, typechecked with the package.
 
 ## Words
 

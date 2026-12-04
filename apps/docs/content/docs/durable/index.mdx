@@ -3,186 +3,39 @@ title: "@chia1104/motoko-durable"
 description: "Motoko's runtime for a server's own durable engine: the session API on a SessionStore, stepped by the app's driver."
 ---
 
-Motoko's runtime for a server that already has a durable engine, such as Vercel Workflow, Temporal,
-Inngest or a job queue. `createDurableRuntime` implements [`@chia1104/motoko-core`](/docs/core)'s
-[session contract](/docs/core/the-session-contract) on a
-[`SessionStore`](/docs/durable/the-session-store), and holds no state between calls: each call reads
-the store, and each change is a compare-and-set on it. The agent's work goes one step at a time
-through [`advance`](/docs/durable/advance-and-the-driver), which the app's driver calls from its
+Motoko's runtime for a server that already has a durable engine, such as Vercel Workflow, Temporal, Inngest or a job
+queue. `createDurableRuntime` implements [`@chia1104/motoko-core`](/docs/core)'s
+[session contract](/docs/core/the-session-contract) on a [`SessionStore`](/docs/durable/the-session-store), and holds
+no state between calls: each call reads the store, and each change is a compare-and-set on it. The agent's work goes
+one step at a time through [`advance`](/docs/durable/advance-and-the-driver), which the app's driver calls from its
 engine. Motoko ships no adapter for any engine. A driver is a few lines of the app's own code.
 
-It needs pi-ai, not pi-durable, and uses no Node built-ins, so it runs wherever the engine's workers
-run.
+It needs pi-ai, not pi-durable, and uses no Node built-ins, so it runs wherever the engine's workers run. Where one
+process owns an instance's state, [`@chia1104/motoko-pi`](/docs/pi) fits instead: see
+[Which runtime](/docs/choosing-packages#which-runtime).
 
-```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-durable @earendil-works/pi-ai@~1.6.0
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-durable @earendil-works/pi-ai@~1.6.0
 ```
-
-## Choosing a runtime
-
-Use [`@chia1104/motoko-pi`](/docs/pi) where one process owns an instance's state: Electron, a single
-Node process, or a Durable Object. Use this runtime on stateless servers whose durability comes from
-their engine and a shared database. Both pass the session contract's conformance suite, so code that
-drives sessions, such as `runCall` and node's `motokoHandler`, works with either.
 
 ## Usage
 
-Without `start`, the runtime steps each session with `memoryDriver`, in the same process, which keeps
-nothing across a restart.
+Without `start`, the runtime steps each session with `memoryDriver`, in the same process, which keeps nothing across a
+restart.
 
-<include>../../../../../packages/durable/examples/in-process.ts</include>
+<include meta='title="examples/in-process.ts"'>../../../../../packages/durable/examples/in-process.ts</include>
 
-(`examples/in-process.ts`, typechecked with the package.)
-
-## Options
-
-```ts
-createDurableRuntime({
-  agents,                               // the agents it serves
-  store,                                // a SessionStore
-  models | modelsFor,                   // pi-ai model access, or a function of the scope, resolved per request
-  ports | portsFor,                     // what tools get, or a function of the call, resolved right before it runs
-  defaultModel?,                        // a new session's model when neither it nor its agent names one
-  thinkingLevel?,                       // default "off"
-  retry?: { maxRetries?, baseDelayMs? },  // default 3 times, from 2000 ms, doubling up to 60 s
-  live?,                                // a LiveChannel; default memoryLiveChannel()
-  start?,                               // the app's driver; default memoryDriver in this process
-  deliverReply?,                        // delivers an ask's answer; without it, submit refuses replyTo
-  onReport?,                            // { scope, sessionId, kind, error, ... }
-  onUsage?,                             // { scope, sessionId, purpose, model, usage } of each model request
-  maxRunMs?,                            // ({ scope, agent }) => how long a run may work, or undefined for no limit
-}): DurableRuntime                      // the session contract's AgentRuntime, plus advance(ref)
-```
-
-`onReport` gets the failures that fail no call of the app's: `advance_failed` for a throw of
-`advance` that `memoryDriver` calls again, `live_failed` for a notice the live channel refused,
-`models_failed` for a `modelsFor` that threw, which ends the run as `model_error`,
-`ports_failed` for a `portsFor` that threw, which ends that call with an error result,
-`cancel_failed` for a deferred tool's `cancel` that threw, after which the call ends all the same,
-`usage_failed` for an `onUsage` that threw, which leaves that request unmetered, and `reply_failed`
-for a delivery of an ask's answer that failed ([Asks](#asks)).
-
-`onUsage` gets each model request the runtime sends for a session, once the request returns, to meter
-it. `purpose` is `reply` for a run's request and `compaction` for a summary's, `model` names the
-provider and model that answered, and `usage` is what wire's `assistant:end` carries. A request that
-failed, was stopped, or whose step another worker committed first is reported too, since its
-provider may have billed it, so the reports add up to what was sent. A child session's requests
-name the child. A throw of `onUsage` changes nothing of the session's and is reported as
-`usage_failed`.
-
-## What it runs
-
-A session takes inputs with `submit`, whose `whenBusy` queues, steers or rejects them as
-[pi's](/docs/pi/the-runtime) does. It runs tool calls, and parks a gated call until an operator
-decides it, one call at a time, after the round's calls that need no decision. It stops a run at
-`maxTurns`, carries a run on with `continue`, sends a model request that failed for a passing
-reason again after a backoff, and stops on `abort`. A failed run leaves its waiting inputs for the
-next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"` does. It runs
-[deferred tools](#deferred-tools) and [delegates](#delegates), answers [asks](#asks), and compacts a
-session when asked and when its context nears the model's window ([Compaction](#compaction)). Its
-stream sends [wire's events](/docs/wire/events), which fold into the same view live, replayed or
-resumed.
-
-With `maxRunMs`, a run may spend that many milliseconds in model requests and app tool calls, summed
-over the run in its session's document. The request or call going on when the time runs out is
-stopped, the round's calls that have not ended end as `aborted`, and the run ends as `error` with the
-code `time_limit`. Waits for an operator's decision, a deferred call's reply, a child session or a
-retry do not count, and neither do a compaction's summary request and a deferred call's `start`. A
-call that ignores its signal and returns late keeps its result, and the run ends before its next
-request or call, or a steer joins it, and the steer waits for the next run. A child session's runs
-take the limit of its sub-agent.
-
-## Deferred tools
-
-A [deferred tool's](/docs/core/deferred-tools) call keeps core's order: the gate, then its reply
-address, then `start`, then a wait for the reply or the deadline. Each part is an entry in the
-session's log. The step after the gate commits the call's token and deadline, so every run of
-`start` hands out the same address and the same `requestId` as motoko-pi's. A step that `start`
-returned from commits the wait, and the stream shows `reply:wait`. A crash before that commit runs
-`start` again.
-
-While the call waits, its step returns `sleep` until the deadline. `reply` commits the reply and
-starts the driver, which cuts the sleep short, and the next step ends the call with the reply's
-text. A reply that lands while `start` still runs is kept, and the call ends with it without
-waiting. An `abort` runs the tool's `cancel` before it ends the call, and runs it again when its
-step runs again. A call that went past the gate is never gated again, whatever the session's rule
-says by then.
-
-## Delegates
-
-A [delegate's](/docs/core/delegates) call runs its sub-agent in a child session of the caller's, in
-the same scope. Its `agent` and `parent` fields name the sub-agent and the session and call that own
-it. `get` serves only the agents the runtime was given, so a sub-agent has no instances of its own.
-
-The call takes three kinds of step after the gate:
-
-1. It makes the child with `create` and the request ID `delegate:<session>:<call>`, then commits a
-   `delegate` entry with the child's ID and sub-agent. The stream shows the entry as the call's
-   `tool:update` with `{ sessionId, agent }` in its details. A step that runs again, after a crash or
-   on a second worker, gets the same child from `create`, and only one entry lands.
-2. It submits the task to the child with the request ID `delegate:<call>`, so the child takes it
-   once.
-3. Until the child's run ends, it returns `park` and commits nothing. The parent stays active,
-   since its driver is still responsible for it. The child's next step after the run ends starts
-   the parent's driver before the child goes inactive. A crash between the two starts it again.
-   The parent's next step reads the answer from the child's log, as an ask does, and ends the call
-   with it. A child that ends without an answer gives an error result, such as
-   `The sub-agent ended without an answer (aborted).`
-
-A call that went past the gate is never gated again, whatever the session's rule says by then.
-Aborting the parent aborts the children of its open calls in the abort's step, which runs again if
-the step does. Deleting the parent deletes its children and theirs first, then the parent. A crash on
-the way leaves the parent, so deleting it again deletes the rest. The child's `submit`, `continue`,
-`withdraw`, `configure`, `compact`, `rename` and `delete` reject with `SessionOwnedError`, and
-`listSessions` leaves it out.
-
-## Asks
-
-An [ask](/docs/core/deferred-tools#asks) is a `submit` with `replyTo`, which queues like any input.
-The commit that admits it also records its answer as pending in the session's document, so a crash
-after `submit` loses nothing. Its input carries the mark of an ask, and `withdraw` refuses it.
-
-Once the log shows that the run holding the ask's input ended, the next step calls `deliverReply`
-with the answer: the run's last reply, or why it has none, such as
-`The asked agent ended without an answer (aborted).` An abort that drops the ask's input before a run
-takes it fixes the answer in its own commit, `The asked agent never answered.`, as an error, and starts
-the driver to deliver it. A delivery that resolves takes the answer off
-the pending list. One that rejects is reported as `reply_failed` with its attempt from 1, and goes
-again 1 second later, then after twice the wait each time, at most 5 minutes. A delivery a day or more
-after the first is the last, and its report says `gaveUp`. Until the next delivery is due, `advance`
-returns `sleep` for at most the time left, also when the session's run parks at an approval or
-sleeps longer, and an idle session stays active, so the driver stays responsible for it.
-
-A delivery is a step like any other: the session's next step waits for it. A crash after a delivery,
-or two workers that take one at once, can send it twice, so `deliverReply` must take a reply that
-already landed, as `reply` does with `already_replied`. Deleting the session stops a delivery that is going on, through its
-signal, and sends nothing more. The runtime's `close` stops it too, and the next step delivers again.
-
-## Compaction
-
-A compaction works as pi-durable's harness does, so a session reads the same on either runtime. It
-keeps the newest 20,000 estimated tokens of the context and summarizes what comes before them,
-cutting where no tool call parts from its result. A context too small to cut ends the compaction
-without a summary. The summary request goes to the session's model at its thinking level, with
-pi-durable's prompts, and the summary becomes a user message before the kept messages. The log keeps
-every entry: a `compaction` entry records the summary and the first entry the model still reads.
-
-The session's next step waits for the summary, so a run goes on once it lands or fails. A summary
-request that fails for a passing reason goes again after the same backoff as a model request. An
-abort of the run going on, the session's deletion and the runtime's `close` stop a summary request
-the way they stop a model request, so none of them waits for the provider. An abort also ends a
-compaction that holds its run up.
-
-It compacts on its own before a model request whose context passes the model's `contextWindow` less
-16,384 tokens (`reason: "threshold"`). It counts the context as pi-durable does: what the provider
-reported for the newest reply since the last compaction, plus an estimate of every message after it.
-It also compacts after a request the provider refused as too long for the window (`overflow`), and
-then sends the request again; a refused request is never sent again as it was. Such a compaction
-holds its run up: when no summary lands, the run ends with `model_error`, and its error is
-`Compaction failed: ` and the compaction's error for a threshold, or the provider's error for an
-overflow. A threshold with nothing to cut lets the request go as it is. A compaction always
-summarizes entries the one before it kept, so it never repeats on a log that has not grown.
-
-pi-durable also starts a compaction in the background 32,768 tokens before the threshold, while the
-run goes on. This runtime does not: its steps run one at a time, so such a compaction would hold the
-session up all the same.
+<Cards>
+  <Card title="The runtime" href="/docs/durable/the-runtime">
+    `createDurableRuntime`'s options, its reports and the usage of each model request.
+  </Card>
+  <Card title="What it runs" href="/docs/durable/what-it-runs">
+    Runs and their time limit, deferred tools, delegates, asks and compaction.
+  </Card>
+  <Card title="Advance and the driver" href="/docs/durable/advance-and-the-driver">
+    The step the app's engine calls, and what a driver promises.
+  </Card>
+  <Card title="The session store and the live channel" href="/docs/durable/the-session-store">
+    Where a session's document and log are kept, and how readers hear of changes.
+  </Card>
+</Cards>

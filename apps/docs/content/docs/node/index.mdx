@@ -3,27 +3,47 @@ title: "@chia1104/motoko-node"
 description: "Motoko for a long-lived Node or Electron process: SQLite storage per scope and Node's http, plus calls and session events over HTTP and server-sent events as a Fetch handler for any runtime."
 ---
 
-Motoko in a long-lived process: an Electron backend or a Node server (Node 22.19 or later, for
-`node:sqlite`). It keeps each instance in a SQLite file of its own, and answers a browser: calls
-over HTTP, and each session's events as server-sent events. `processHost` of
-`@chia1104/motoko-pi` makes the SQLite store a host: pi-durable's own timers wake sleeping work,
-and opening an instance resumes whatever the previous process left unfinished: replay-safe tool
-calls run again, others are reported to the model as interrupted, and calls parked for approval stay
-decidable.
+Motoko in a long-lived process: an Electron backend or a Node server (Node 22.19 or later, for `node:sqlite`). It
+keeps each instance in a SQLite file of its own, and answers a browser: calls over HTTP, and each session's events as
+server-sent events.
+
+`processHost` of `@chia1104/motoko-pi` makes the SQLite store a host: pi-durable's own timers wake sleeping work, and
+opening an instance resumes whatever the previous process left unfinished. Replay-safe tool calls run again, others
+are reported to the model as interrupted, and calls parked for approval stay decidable.
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
+```
+
+## Entries
 
 | Entry                        | What                                                               | Runs on           |
 | ---------------------------- | ------------------------------------------------------------------ | ----------------- |
 | `@chia1104/motoko-node/http` | `motokoHandler`: calls and session events as a Fetch handler       | any Fetch runtime |
 | `@chia1104/motoko-node`      | `sqliteStore`, `nodeListener` for Node's `http`, and `nodeCluster` | Node ≥ 22.19      |
 
-The handler uses nothing of Node, so a server on another store, such as
-`@chia1104/motoko-store-postgres`, takes it alone, in Node, Bun or Deno, behind the app's own
-framework. The root loads `node:sqlite` only once a SQLite file opens, so a server that takes
-`nodeListener` or `nodeCluster` from it never loads SQLite.
+The handler uses nothing of Node, so a server on another store, such as `@chia1104/motoko-store-postgres`, takes it
+alone, in Node, Bun or Deno, behind the app's own framework. The root loads `node:sqlite` only once a SQLite file
+opens, so a server that takes `nodeListener` or `nodeCluster` from it never loads SQLite.
 
 ## Usage
 
-<include>../../../../../packages/node/examples/server.ts</include>
+<include meta='title="examples/server.ts"'>../../../../../packages/node/examples/server.ts</include>
 
-(`examples/server.ts`, typechecked with the package. Run it from this package with
-`node --conditions=@chia1104/motoko-source examples/server.ts`, which reads the workspace's sources.)
+Run it from this package with `node --conditions=@chia1104/motoko-source examples/server.ts`, which reads the
+workspace's sources.
+
+<Cards>
+  <Card title="API" href="/docs/node/api">
+    The handler's, the listener's, the cluster's and the SQLite store's signatures and options.
+  </Card>
+  <Card title="Calls and session events over HTTP" href="/docs/node/calls-and-session-events-over-http">
+    The two routes, the statuses, following a session, and who may do what.
+  </Card>
+  <Card title="Forwarding (experimental)" href="/docs/node/forwarding-experimental">
+    Several Node servers on one database, each call taken to its instance's home.
+  </Card>
+  <Card title="SQLite storage" href="/docs/node/sqlite-storage">
+    A file per scope, the lease, idle instances, recovering and erasing.
+  </Card>
+</Cards>

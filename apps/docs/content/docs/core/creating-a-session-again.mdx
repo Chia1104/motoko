@@ -1,5 +1,6 @@
 ---
 title: "Creating a session again"
+description: "createSession is idempotent on its request ID: a retry returns the session the first call made."
 ---
 
 `createSession({ requestId })` is idempotent, as `submit` is: a retry with the same request ID returns

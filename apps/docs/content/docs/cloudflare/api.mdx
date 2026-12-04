@@ -1,18 +1,10 @@
 ---
 title: "API"
+description: "MotokoCapability's options and members, durableObjectStore, and how the capability installs on an Agent or a plain Durable Object."
 ---
 
 ```ts
-new MotokoCapability<Ports>({
-  agent,                                     // the one agent definition the object runs
-  models | modelsFor,                        // createAgentRuntime's: exactly one
-  ports | portsFor,                          // createAgentRuntime's: exactly one
-  closeIdleAfterMs?, defaultModel?, onReport?, settings?, deliverReply?,  // createAgentRuntime's
-  store?,                                    // an AgentStore; default durableObjectStore(object's storage, scope)
-  connections?,                              // MotokoConnections: the Agent itself, or a plain object's WebSockets
-  authorize?,                                // (connection, call: MotokoCall) => boolean | Promise<boolean>
-  sessionOptions?,                           // (connection) => what a session createSession makes runs with
-})
+new MotokoCapability<Ports>(options)
 capability.instance(): Promise<PiAgentInstance>  // waits for the object's startup; motoko-pi's PiAgentInstance
 capability.scope: StorageScope                 // { kind: agent.kind, name: <the object's name> }
 capability.host: AgentHost                     // the store, with wake: { kind: "alarm", arm }
@@ -24,15 +16,89 @@ type MotokoCall = { method: "subscribe", params: { sessionId, from? } } | { meth
 MAX_SUBSCRIPTIONS                              // 8: the sessions one connection may follow
 ```
 
-The options are `createAgentRuntime`'s for one agent, typed by `@chia1104/motoko-pi`
-(`AgentRuntimeModelsOption`, `AgentRuntimePortsOption`), so `modelsFor(scope)` and
-`portsFor({ scope, sessionId, ... })` work as there, with this object's scope. `instance()` resolves to
-motoko-pi's `PiAgentInstance`: `createSession`, `listSessions`, `session(id)` with `submit`, `events`,
-`approve`, `reply`, `abort`, `configure`, `rename` and `delete`, as [the session contract](/docs/core/the-session-contract) describes them.
+## Options
+
+<TypeTable
+  id="options"
+  type={{
+    agent: {
+      type: "AgentDefinition<Ports>",
+      description: "The one agent definition the object runs.",
+      required: true,
+    },
+    models: {
+      type: "ModelsSource",
+      description: <>Exactly one of <code>models</code> and <code>modelsFor</code>, as <code>createAgentRuntime</code> takes them.</>,
+    },
+    modelsFor: {
+      type: "ModelsResolver",
+      description: <>Exactly one of <code>models</code> and <code>modelsFor</code>, as <code>createAgentRuntime</code> takes them.</>,
+    },
+    ports: {
+      type: "Ports",
+      description: <>Exactly one of <code>ports</code> and <code>portsFor</code>, as <code>createAgentRuntime</code> takes them.</>,
+    },
+    portsFor: {
+      type: "PortsResolver<Ports>",
+      description: <>Exactly one of <code>ports</code> and <code>portsFor</code>, as <code>createAgentRuntime</code> takes them.</>,
+    },
+    closeIdleAfterMs: {
+      type: "number",
+      description: <><code>createAgentRuntime</code>'s: close the instance once it has been idle this long.</>,
+      default: "never",
+    },
+    defaultModel: {
+      type: "ModelRef",
+      description: <><code>createAgentRuntime</code>'s: the model of a new session that names none and whose agent names none.</>,
+    },
+    onReport: {
+      type: "(report: InstanceReport) => void",
+      description: <><code>createAgentRuntime</code>'s: failures that fail no call of the app's.</>,
+    },
+    settings: {
+      type: 'HarnessOptions["settings"]',
+      description: <><code>createAgentRuntime</code>'s; the runtime sets <code>extensions</code>.</>,
+    },
+    deliverReply: {
+      type: "DeliverReply",
+      description: <><code>createAgentRuntime</code>'s: how an ask's answer reaches its asker.</>,
+    },
+    store: {
+      type: "AgentStore",
+      description: "The store; the object's alarm stays the wake-up.",
+      default: "durableObjectStore(the object's storage, scope)",
+    },
+    connections: {
+      type: "MotokoConnections",
+      description: "The Agent itself, or a plain object's WebSockets, to serve the socket protocol on.",
+    },
+    authorize: {
+      type: "(connection, call: MotokoCall) => boolean | Promise<boolean>",
+      description: <>Decides each call on a connection; <code>false</code> answers it <code>forbidden</code>.</>,
+      default: "every call allowed",
+    },
+    sessionOptions: {
+      type: "(connection) => what a session createSession makes runs with",
+      description: <>What each session a <code>createSession</code> on the socket makes runs with.</>,
+      default: "the agent's defaults",
+    },
+  }}
+/>
+
+The options are `createAgentRuntime`'s for one agent, typed by `@chia1104/motoko-pi` (`AgentRuntimeModelsOption`,
+`AgentRuntimePortsOption`), so `modelsFor(scope)` and `portsFor({ scope, sessionId, ... })` work as
+[there](/docs/pi/the-runtime), with this object's scope. `authorize` and `sessionOptions` are in
+[Authorization](/docs/cloudflare/authorization).
+
+`instance()` resolves to motoko-pi's `PiAgentInstance`: `createSession`, `listSessions`, `session(id)` with `submit`,
+`events`, `approve`, `reply`, `abort`, `configure`, `rename` and `delete`, as
+[the session contract](/docs/core/the-session-contract) describes them.
+
+## Installing it
 
 Install it on an `Agent` in the constructor, after `super()`: `this.lifecycle.use(this.motoko)`, with
-`connections: this`. On a plain Durable Object, declare it before the `lifecycle` field, with the
-`WebSockets` capability as its connections:
+`connections: this`. On a plain Durable Object, declare it before the `lifecycle` field, with the `WebSockets`
+capability as its connections:
 
 ```ts
 readonly webSockets = new WebSockets({ handlers: { onMessage: (connection, message) => { /* the app's */ } } });
@@ -40,13 +106,14 @@ readonly motoko = new MotokoCapability({ agent, models, ports, connections: this
 readonly lifecycle = Lifecycle.install(this).use(this.motoko).use(this.webSockets);
 ```
 
-`instance()` waits for the Lifecycle's startup itself, so it may be called from an RPC method of
-either.
+`instance()` waits for the Lifecycle's startup itself, so it may be called from an RPC method of either.
 
-Its capability id is `motoko` and its job `motoko-wake`, in the SDK's `cf_agents_jobs` table; neither
-changes, so a pending wake-up outlives a deploy.
+Its capability id is `motoko` and its job `motoko-wake`, in the SDK's `cf_agents_jobs` table; neither changes, so a
+pending wake-up outlives a deploy.
 
-The client and the hook are [`@chia1104/motoko-client`](/docs/client)'s:
-`motokoClient(webSocketTransport(socket))` over the SDK's socket, and
-`useMotokoSession(client, sessionId)`. Its README lists their API, and how the socket transport
-queues calls, fails the ones a close cut off, and follows again on every `open`.
+## The browser's side
+
+The client and the hook are [`@chia1104/motoko-client`](/docs/client)'s: `motokoClient(webSocketTransport(socket))`
+over the SDK's socket, and `useMotokoSession(client, sessionId)`. [Its API](/docs/client/api) lists them, and
+[Over a WebSocket](/docs/client/the-client-and-its-transports#over-a-websocket) says how the socket transport queues
+calls, fails the ones a close cut off, and follows again on every `open`.

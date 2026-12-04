@@ -1,4 +1,4 @@
-// Each test expects what the core docs' "App extensions" and "Durable approval" say.
+// Each test expects what the pi docs' "App extensions" and "Durable approval" say.
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTool as definePiTool, hook, ToolTask } from "@earendil-works/pi-durable";

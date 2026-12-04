@@ -1,4 +1,13 @@
 {
   "title": "Cloudflare",
-  "pages": ["index", "api", "the-socket-protocol", "authorization", "asks-between-objects", "the-wake", "the-store"]
+  "pages": [
+    "index",
+    "api",
+    "serving-the-socket",
+    "authorization",
+    "asks-between-objects",
+    "---The host---",
+    "the-wake",
+    "the-store"
+  ]
 }

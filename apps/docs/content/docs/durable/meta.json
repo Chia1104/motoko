@@ -1,4 +1,4 @@
 {
-  "title": "durable runtime",
-  "pages": ["index", "advance-and-the-driver", "the-session-store"]
+  "title": "Durable runtime",
+  "pages": ["index", "the-runtime", "what-it-runs", "advance-and-the-driver", "the-session-store"]
 }

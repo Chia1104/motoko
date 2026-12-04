@@ -1,5 +1,6 @@
 ---
 title: "API"
+description: "The client's calls and follows, its two transports, the React hooks, and how it shares follows, reports errors and leaves retries to the app."
 ---
 
 ```ts
@@ -10,15 +11,6 @@ interface MotokoSocket {                                 // AgentClient, useAgen
   readyState: number; send(data: string): void;
   addEventListener(type: "open" | "close" | "message", listener: (event: Event) => void): void;
   removeEventListener(type: "open" | "close" | "message", listener: (event: Event) => void): void;
-}
-interface HttpTransportOptions {
-  baseUrl: string;                                       // motokoHandler's basePath: "/motoko", or a full URL
-  fetch?: (input: string, init: RequestInit) => Promise<Response>;  // default: the global fetch
-  headers?: HttpHeaders | (() => HttpHeaders | Promise<HttpHeaders>);  // a function is asked for each request
-  paths?: {                                              // below baseUrl, for the app's own routes
-    call?(call: { method, params }): string;             // default: "/call"
-    events?(sessionId: string): string;                  // default: "/sessions/:sessionId/events"
-  };
 }
 
 client.follow(sessionId, listener: (state: MotokoSessionState) => void): () => void  // returns the unfollow
@@ -70,19 +62,57 @@ useMotokoSessions(client: MotokoClient): MotokoSessionsState & {
 }
 ```
 
-Every follower of a session shares one follow. Once the last one leaves, the client keeps the follow
-and its state for five seconds, then stops it. A follower who comes back meanwhile, as a remounted
-component or React's `StrictMode` does, picks the follow up where it is instead of replaying the
-session from its start. A follow the server ended is not kept. A listener that throws is reported as
-uncaught, as an `EventTarget`'s listener is, and the others still hear the state. Each result is
-parsed with wire's `callSchemas`, so a call resolves with what its schema says or rejects. A call the
-server refuses rejects with a `MotokoError` whose `code` is the call error's (`session_busy`,
-`session_owned`, `reply_not_pending`, `forbidden` and the others of [the call protocol](/docs/wire/the-call-protocol)).
-A call whose reply cannot come rejects with `connection_closed`: it was sent but not answered, so it may or may not
-have run, and `submit` or `createSession` with the same `requestId` again is safe, as is `reply` again. The client retries no
-call itself: when to try again, and whether to, is the app's. `createSession` sends a fresh
-`requestId` unless it is given one, so a forwarded call tried again never makes a second session; to
-retry it from the app, pick the ID before the first call:
+## HTTP transport options
+
+<TypeTable
+  id="http-transport-options"
+  type={{
+    baseUrl: {
+      type: "string",
+      required: true,
+      description: <>Where <code>motokoHandler</code>'s routes are, its <code>basePath</code>: <code>"/motoko"</code>, or a full URL.</>,
+    },
+    fetch: {
+      type: "(input: string, init: RequestInit) => Promise<Response>",
+      default: "the global fetch",
+      description: "What sends each request.",
+    },
+    headers: {
+      type: "HttpHeaders | (() => HttpHeaders | Promise<HttpHeaders>)",
+      description: <>Sent with every request, such as <code>Authorization</code>. A function is asked for each request.</>,
+    },
+    paths: {
+      type: "{ call?(call: { method, params }): string; events?(sessionId: string): string }",
+      default: '"/call" and "/sessions/:sessionId/events"',
+      description: <>Each request's path below <code>baseUrl</code>, for the app's own routes.</>,
+    },
+  }}
+/>
+
+How `httpTransport` sends calls and follows, and what `headers` and `paths` may throw, is in
+[Over HTTP](/docs/client/the-client-and-its-transports#over-http).
+
+## Follows
+
+Every follower of a session shares one follow. Once the last one leaves, the client keeps the follow and its state for
+five seconds, then stops it. A follower who comes back meanwhile, as a remounted component or React's `StrictMode`
+does, picks the follow up where it is instead of replaying the session from its start. A follow the server ended is
+not kept. A listener that throws is reported as uncaught, as an `EventTarget`'s listener is, and the others still hear
+the state.
+
+## Errors and retries
+
+Each result is parsed with wire's `callSchemas`, so a call resolves with what its schema says or rejects:
+
+- A call the server refuses rejects with a `MotokoError` whose `code` is the call error's (`session_busy`,
+  `session_owned`, `reply_not_pending`, `forbidden` and the others of
+  [the call protocol](/docs/wire/the-call-protocol)).
+- A call whose reply cannot come rejects with `connection_closed`: it was sent but not answered, so it may or may not
+  have run. `submit` or `createSession` with the same `requestId` again is safe, as is `reply` again.
+
+The client retries no call itself: when to try again, and whether to, is the app's. `createSession` sends a fresh
+`requestId` unless it is given one, so a forwarded call tried again never makes a second session; to retry it from the
+app, pick the ID before the first call:
 
 ```ts
 const requestId = crypto.randomUUID();
@@ -93,53 +123,20 @@ const session = await create().catch((error: unknown) => {
 });
 ```
 
-A request ID is all `createSession` takes: what a session runs with stays the server's to choose, so
-no client can loosen the approval gate.
+A request ID is all `createSession` takes: what a session runs with stays the server's to choose, so no client can
+loosen the approval gate.
 
-## The session list
-
-`watchSessions` keeps the instance's sessions for a sidebar, and `useMotokoSessions` reads them in React. The first
-watcher lists them, as does the first after all have left, so a remounted list shows the sessions it knew while it
-lists them again. `listSessions`, from anywhere, lists them again too. The client's own `createSession`,
-`startSession`, `renameSession` and `deleteSession` change the list as their calls answer, so nothing lists again
-after one. A created session takes its place oldest first, whatever order the creates answer in. The client's `submit`
-to a session with no title yet titles it with the title the server answers it with, whatever order its submits answer
-in. This holds while a listing sent before the call is under way: its answer may not show the call yet, so the client
-applies the call to it again. The answer or failure of a listing sent before the one shown is dropped. Another
-client's changes, such as another tab's, show at the next listing, and so do a name the server gave and each session's
-`updatedAt`: nothing pushes them. A listing that fails keeps the sessions known and sets `error` until one answers.
-
-A session's `title` is the name `renameSession` gave it, or else the start of its first message; a session with
-neither has none, so a list shows something else for it, such as when it was made. `renameSession` refuses a title
-that is blank or longer than 100 characters on one line (`invalid_request`), and `null` puts back the first
-message's. The server may name sessions too (see core's [Listing and naming sessions](/docs/core/listing-and-naming-sessions)).
-`metadata` is the server's, as it filed the session; the list hands it back as it is.
-
-`startSession({ text })` is a new chat's first message: it creates the session, then submits `text` to it, with one
-`requestId` for both, since a session's submissions are keyed apart from the instance's sessions. After
-`connection_closed` at either step, starting again with the same `requestId` gets the session the first call made and
-its one submission:
-
-```tsx
-function Sidebar({ client, open }: { readonly client: MotokoClient; readonly open: (id: string) => void }) {
-  const { sessions, start } = useMotokoSessions(client);
-  return (
-    <>
-      <ul>
-        {sessions?.map(({ id, createdAt, title }) => (
-          <li key={id}>{title ?? new Date(createdAt).toLocaleString()}</li>
-        ))}
-      </ul>
-      <button onClick={() => void start("Hello").then(({ session }) => open(session.id))}>Say hello</button>
-    </>
-  );
-}
-```
+## Asks and replies
 
 `submit` with `replyTo` makes the submission an ask, and `reply` answers a deferred call (see core's
-[Deferred tools](/docs/core/deferred-tools)). Both are for the app's server code, which delivers one instance's answer to
-another: a browser has no reply address to give, nor a token to reply with.
+[Deferred tools](/docs/core/deferred-tools)). Both are for the app's server code, which delivers one instance's answer
+to another: a browser has no reply address to give, nor a token to reply with.
+
+## One client per transport
 
 `motokoClient` keeps one client per transport, and `webSocketTransport` one transport per socket, so
-`motokoClient(webSocketTransport(agent))` in a component's render is the same client every time. An
-`httpTransport` is a new one at each call: make it once, outside render.
+`motokoClient(webSocketTransport(agent))` in a component's render is the same client every time.
+
+<Callout type="warn">
+  An `httpTransport` is a new one at each call: make it once, outside render.
+</Callout>

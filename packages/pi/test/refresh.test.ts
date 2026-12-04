@@ -1,4 +1,4 @@
-// Each test expects what the core docs' "App extensions" says under "Refreshing".
+// Each test expects what the pi docs' "App extensions" says under "Refreshing".
 
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";

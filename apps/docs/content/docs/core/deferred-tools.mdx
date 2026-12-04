@@ -1,5 +1,6 @@
 ---
 title: "Deferred tools"
+description: "A deferred tool's call starts work elsewhere and parks until its reply comes; an ask is the submission on the other side, whose answer goes back as that reply."
 ---
 
 A deferred tool's call starts work elsewhere, typically another instance's run, and waits for its
@@ -23,6 +24,8 @@ const askTeammate = defineDeferredTool({
 });
 ```
 
+## The call
+
 The call runs in this order:
 
 1. It passes the approval gate like any call: a gated tier asks before `start` ever runs.
@@ -37,22 +40,28 @@ The call runs in this order:
 5. Woken, it returns the reply's `text` as its result, an error result if the reply says `isError`,
    or `No reply came in time.` once the deadline passed.
 
-The records above are motoko-pi's. [The durable runtime](/docs/durable#deferred-tools) keeps them,
+The records above are motoko-pi's. [The durable runtime](/docs/durable/what-it-runs#deferred-tools) keeps them,
 in the same order, in the session's log.
 
-`start` may run again: a crash before the park reruns the call, with the same `requestId` and the
-same reply address. So the work it starts must be idempotent by `requestId`, as `submit` is. The
-`requestId` is made of the scope, the session and the call, so it is unique across instances.
+<Callout type="warn" title="start may run again">
+  A crash before the park reruns the call, with the same `requestId` and the same reply address. So the work `start`
+  starts must be idempotent by `requestId`, as `submit` is.
+</Callout>
+
+The `requestId` is made of the scope, the session and the call, so it is unique across instances.
 `cancel(args, context)`, when the tool has one, runs with the same context when the call is stopped
 while it waits (its session is aborted), and may run more than once.
 
+## Replying
+
 `session.reply({ toolCallId, token, text, isError? })` answers the call. It reopens a closed instance,
 and takes a child session's call too, since a sub-agent may make a deferred call. In one commit it
-checks the token, in constant time, delivers the reply and records it. A reply may come before the
-park, while `start` still runs: it is kept, and the park wakes at once. A second reply, also after
-the call ended, is `already_replied`, so a delivery may be retried. Everything else is
-`ReplyNotPendingError` (`reply_not_pending`): a wrong token, a call with no reply record, one that
-ended without a reply, or passed its deadline. Nothing tells these apart, so a guess learns nothing.
+checks the token, in constant time, delivers the reply and records it.
+
+- A reply may come before the park, while `start` still runs: it is kept, and the park wakes at once.
+- A second reply, also after the call ended, is `already_replied`, so a delivery may be retried.
+- Everything else is `ReplyNotPendingError` (`reply_not_pending`): a wrong token, a call with no reply record, one
+  that ended without a reply, or passed its deadline. Nothing tells these apart, so a guess learns nothing.
 
 ## Asks
 
@@ -61,6 +70,8 @@ that address. `submit` refuses `replyTo` with `InvalidRequestError` (`invalid_re
 without `deliverReply`, or with `whenBusy: "reject"` or `"steer"`, since an ask always queues: its
 answer is the answer of a run of its own. It refuses an ask with `metadata` the same way. Its asker
 waits for that answer, so `withdraw` refuses an ask's submission the same way.
+
+### The courier
 
 The asked side keeps a courier for each ask. On motoko-pi it is a background task of the asked
 session:
@@ -82,9 +93,10 @@ session:
   call. Aborting the asker stops its call, not the asked run; the reply that comes later is refused,
   and the courier ends.
 
-The durable runtime keeps the same rules for the answer, the retries, giving up and deletion, with
-the answer pending in the session's document and its delivery as a step of `advance`
-([asks](/docs/durable#asks)).
+[The durable runtime](/docs/durable/what-it-runs#asks) keeps the same rules for the answer, the retries, giving up
+and deletion, with the answer pending in the session's document and its delivery as a step of `advance`.
+
+### Reaching the asker
 
 `deliverReply` is the app's way to reach the asker's home: `session.reply` of the same runtime, a
 client of the cluster ([forwarding](/docs/node/forwarding-experimental) takes the call to the home), or a

@@ -5,13 +5,15 @@
     "definitions",
     "the-session-contract",
     "calls",
+    "---Sessions---",
+    "what-a-session-runs-with",
     "creating-a-session-again",
     "listing-and-naming-sessions",
-    "what-a-session-runs-with",
     "continuing-a-run",
     "compacting-a-session",
+    "deleting-a-session",
+    "---Agents working together---",
     "delegates",
-    "deferred-tools",
-    "deleting-a-session"
+    "deferred-tools"
   ]
 }

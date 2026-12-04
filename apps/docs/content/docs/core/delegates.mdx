@@ -1,5 +1,6 @@
 ---
 title: "Delegates"
+description: "A delegate hands a task to a sub-agent in a child session of the caller's, and returns its answer as the tool's result."
 ---
 
 A delegate hands a task to a sub-agent, which runs in a child session of the caller's, in the same
@@ -66,10 +67,14 @@ A child session is followed, decided in and aborted like any session, under its 
 - Deleting the parent deletes its child sessions in the same commit: their readers end, their calls
   reject with `SessionNotFoundError`, and the host erases them with the parent.
 
+## What the runtime records
+
 The sessions record names a child's sub-agent (`agent`) and its parent (`parent`: the session and the
 call). A conversation document, `runtime.calls`, records each delegate's call in the commit that makes
 its child: a call listed there has started, so when it sleeps, it waits on its child, not at the gate.
 
-The durable runtime keeps the same rules for the child, its answer, ownership, abort and deletion.
-It makes the child and submits the task in two steps of `advance`, and deletes the children before
-the parent rather than in one commit ([delegates](/docs/durable#delegates)).
+## On the durable runtime
+
+[The durable runtime](/docs/durable/what-it-runs#delegates) keeps the same rules for the child, its answer,
+ownership, abort and deletion. It makes the child and submits the task in two steps of `advance`, and deletes the
+children before the parent rather than in one commit.

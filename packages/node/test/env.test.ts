@@ -1,4 +1,4 @@
-// The core docs' "The runtime".
+// The pi docs' "The runtime".
 
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

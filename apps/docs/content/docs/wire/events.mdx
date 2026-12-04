@@ -1,5 +1,6 @@
 ---
 title: "Events"
+description: "Every wire event, what steering, compactions and wrap-ups send, the cursor a stream resumes from, and the session view the events fold into."
 ---
 
 | Event                      | Fields                                                                            | Meaning                                                                                  |
@@ -66,7 +67,7 @@ leaves an earlier failure standing. Both come from `pi.live`, so a stream that r
 
 ## Wrap-ups
 
-A run whose session selects an app's `afterRun` hook (see motoko-pi's
+A run whose session selects an app's `afterRun` hook (motoko-pi's
 [App extensions](/docs/pi/app-extensions)) answers, and its `run:end` goes out, before the tasks the
 hook asks for run, such as naming the session. `wrapup:start` follows that `run:end`, and
 `wrapup:end` comes once the tasks end, before the next run's `run:start`. In between the view's
@@ -100,21 +101,26 @@ cursors as opaque. Resuming from a cursor whose log place the server still holds
 events after it, no duplicates and no gaps. Any other cursor (after a restart, from another process
 on the same storage, or once its run has left the log) yields the queue and the compaction state as
 they are (a `queue` event, then `compaction:start` or `compaction:end`), the events of what was
-committed after `entry`, then the current in-flight state (see below) and the wrap-up state (see
-Wrap-ups), then the live stream; no
-`stream:reset`, no replay of the session. The resumed events need not be the ones a connected client got, but they fold
-into the same view. Only a cursor naming an entry the session's storage does not hold gets
+committed after `entry`, then the current [in-flight state](#a-resumed-stream) and the
+[wrap-up state](#wrap-ups), then the live stream; no `stream:reset`, no replay of the session. The resumed events need
+not be the ones a connected client got, but they fold into the same view. Only a cursor naming an entry the session's storage does not hold gets
 `stream:reset` and a full replay.
 
 ## The view
 
-`AgentSessionView` holds `items` (user and assistant messages, tool calls with their status and
-approval, compaction notes, notices for runs that did not finish), `pendingApprovals` (tool call
-ids), `status` (`idle`, `running`, `awaiting_approval`), `retrying`, `queued`, the inputs
-waiting for a run, absent while none waits, and `compaction`, `{ status: "running", reason }` while a
-compaction goes on or `{ status: "failed", error }` after one failed, absent otherwise, and
-`wrappingUp`, `true` from `wrapup:start` to `wrapup:end`, absent otherwise; `run:start` and
-`run:end` leave it as it is. A user message that steered its run has `steer: true`.
+`AgentSessionView` holds:
+
+- `items`: user and assistant messages, tool calls with their status and approval, compaction notes, and notices for
+  runs that did not finish. A user message that steered its run has `steer: true`.
+- `pendingApprovals`: tool call ids.
+- `status`: `idle`, `running` or `awaiting_approval`.
+- `retrying`.
+- `queued`: the inputs waiting for a run, absent while none waits.
+- `compaction`: `{ status: "running", reason }` while a compaction goes on, or `{ status: "failed", error }` after one
+  failed, absent otherwise.
+- `wrappingUp`: `true` from `wrapup:start` to `wrapup:end`, absent otherwise; `run:start` and `run:end` leave it as it
+  is.
+
 Every event that names an item upserts it. An item stays where it was placed: a later event changes
 the newest items or appends, and only `stream:reset` clears the list, so an item's index is a stable
 key for the items that have no id of their own, such as notices.
@@ -144,12 +150,21 @@ A tool call's `status` is `drafting`, `running`, `awaiting_approval`, `awaiting_
 `replyBy`, once a reply or the deadline woke it, and its `tool:end` ends it. The run stays `running`
 meanwhile: nothing waits for an operator.
 
+### A resumed stream
+
 A resumed stream sends in-flight state again rather than replaying it, and the reducer applies what
-a client may already hold idempotently: a stored message or call it has, `approval:request` for a
-call still waiting (and none for a call that ended or was decided), nested calls' too, `reply:wait` for a call still
-parked on its reply, `tool:update` only for a call still running, the reply streamed so far as
-`assistant:start` and one delta, `retry:wait` or `retry:end`, `queue`, `compaction:start` or
-`compaction:end`, `wrapup:start` or `wrapup:end`, and `run:end` only while the view shows a run.
+a client may already hold idempotently:
+
+- a stored message or call it has;
+- `approval:request` for a call still waiting (and none for a call that ended or was decided), nested calls' too;
+- `reply:wait` for a call still parked on its reply;
+- `tool:update` only for a call still running;
+- the reply streamed so far, as `assistant:start` and one delta;
+- `retry:wait` or `retry:end`;
+- `queue`;
+- `compaction:start` or `compaction:end`;
+- `wrapup:start` or `wrapup:end`;
+- `run:end` only while the view shows a run.
 
 ## Following a delegate's child
 

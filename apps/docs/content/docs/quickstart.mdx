@@ -1,0 +1,92 @@
+---
+title: Quickstart
+description: An agent on a Node server, one SQLite file per user, and a browser page that follows its sessions over HTTP.
+---
+
+This page puts the pieces together for the simplest server: one Node process that keeps each user's instance in a
+SQLite file of its own and answers the browser over HTTP and server-sent events. For other hosts, see
+[Choosing packages](/docs/choosing-packages).
+
+<Steps>
+<Step>
+
+### Install
+
+The server needs Node 22.19 or later, for `node:sqlite`. pi is a peer dependency, so the app installs it beside
+Motoko, and `zod` for its tools' parameters:
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0 zod
+```
+
+</Step>
+<Step>
+
+### Define the agent and serve it
+
+One file defines a tool and an agent, makes the runtime on SQLite, and mounts `motokoHandler` on Node's `http`:
+
+<include meta='title="packages/node/examples/server.ts"'>../../../../packages/node/examples/server.ts</include>
+
+- [`defineTool` and `defineAgent`](/docs/core/definitions) hold no ports or credentials, so a client can import the
+  definition too.
+- [`createAgentRuntime`](/docs/pi/the-runtime) on `processHost(sqliteStore(...))` keeps each instance in its own file
+  under `./data` ([SQLite storage](/docs/node/sqlite-storage)), and `runtime.recover()` carries on what the previous
+  process left.
+- `resolve` picks the instance for each request, one per user, and `authorize` decides each call
+  ([Who may do what](/docs/node/calls-and-session-events-over-http#who-may-do-what)).
+
+</Step>
+<Step>
+
+### Run it
+
+The provider reads `OPENAI_API_KEY`. In this repository, run the example from `packages/node` with
+`node --conditions=@chia1104/motoko-source examples/server.ts`, which reads the workspace's sources.
+
+</Step>
+<Step>
+
+### Follow a session from the browser
+
+[`@chia1104/motoko-client`](/docs/client) creates a session, submits to it and folds its events into a view:
+
+```npm
+npm i @chia1104/motoko-client
+```
+
+<Tabs items={["Without React", "With React"]}>
+<Tab value="Without React">
+
+<include meta='title="packages/client/examples/http.ts"'>../../../../packages/client/examples/http.ts</include>
+
+</Tab>
+<Tab value="With React">
+
+<include meta='title="packages/client/examples/session.tsx"'>../../../../packages/client/examples/session.tsx</include>
+
+</Tab>
+</Tabs>
+
+The server above signs a user in with a `token` cookie, which the browser sends on its own to the same origin. The
+`headers` option is for an app whose sign-in hands out a bearer token instead.
+
+</Step>
+</Steps>
+
+## Next
+
+<Cards>
+  <Card title="The session contract" href="/docs/core/the-session-contract">
+    Every call of a runtime, an instance and a session.
+  </Card>
+  <Card title="Models and ports per caller" href="/docs/pi/models-and-ports-per-caller">
+    Keep each user's keys and capabilities to their own instance.
+  </Card>
+  <Card title="Durable approval" href="/docs/pi/durable-approval">
+    Calls that wait for an operator's decision, across restarts.
+  </Card>
+  <Card title="The client and its transports" href="/docs/client/the-client-and-its-transports">
+    What the client keeps, and what HTTP and the WebSocket add.
+  </Card>
+</Cards>

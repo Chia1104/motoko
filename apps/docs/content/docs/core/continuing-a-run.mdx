@@ -1,5 +1,6 @@
 ---
 title: "Continuing a run"
+description: "session.continue starts a run on the session's context as it is, to carry on a run that ended without an answer."
 ---
 
 A run that ended without an answer, such as one at its turn limit, keeps what it did: its replies and
@@ -23,10 +24,12 @@ await instance.session(id).continue({ requestId: crypto.randomUUID() });
 - The run resolves the scope's models first, as `submit` does. A child session refuses it with
   `SessionOwnedError`.
 
+## In the stream
+
 pi-durable's continue places no entry, so the stream could not tell from history alone where the
 failed run ended and the continued one began. In the commit that admits a continue whose run takes no
 waiting input, the runtime writes a `motoko.continue` entry (nothing the model reads) naming the
 continue's submission. The stream shows that run as `run:start` there, then its replies and calls, and
 its `run:end`, live and in history alike, and a cursor's `run` names that entry, as it names the user
-entry of a run an input started (see [Cursors](/docs/pi/events-from-committed-state#cursors)). A run that takes waiting inputs starts at
-the first of them, as any run does.
+entry of a run an input started ([Cursors](/docs/pi/events-from-committed-state#cursors)). A run that takes waiting inputs starts at the first of
+them, as any run does.

@@ -1,11 +1,12 @@
 ---
 title: "Asks between objects"
+description: "A deferred tool's call in one Durable Object asking another object's agent over RPC, with ask and reply methods of the app's and deliverReply as the way back."
 ---
 
 A deferred tool's call in one object can ask another object's agent (core's
-[Deferred tools](/docs/core/deferred-tools)). The two objects reach each other over RPC, with two methods
-of the app's on its object class: `ask`, which submits with the caller's reply address, and `reply`,
-which hands a reply to the instance. `deliverReply` is the asked object's way back to the asker:
+[Deferred tools](/docs/core/deferred-tools)). The two objects reach each other over RPC, with two methods of the app's
+on its object class: `ask`, which submits with the caller's reply address, and `reply`, which hands a reply to the
+instance. `deliverReply` is the asked object's way back to the asker:
 
 ```ts
 export class NotesAgent extends Agent<Env> {
@@ -34,9 +35,12 @@ export class NotesAgent extends Agent<Env> {
 }
 ```
 
-The asking tool's `start` calls `env.NOTES.getByName(user).ask(sessionId, question, requestId, replyTo)`
-with its context's `requestId` and `replyTo`. The asking object maps the refusals itself, so the asked
-object needs no error class to cross RPC: a rejection of `reply` means "try again later". A failed
-delivery sleeps until its retry, so the asked object's alarm brings it back after an eviction, and
-the asking object reopens for the reply as it does for any call. A browser may send `reply` over the
-socket too, but only the work the call started holds its token; `authorize` can refuse it outright.
+The asking tool's `start` calls `env.NOTES.getByName(user).ask(sessionId, question, requestId, replyTo)` with its
+context's `requestId` and `replyTo`.
+
+The asking object maps the refusals itself, so the asked object needs no error class to cross RPC: a rejection of
+`reply` means "try again later". A failed delivery sleeps until its retry, so the asked object's alarm brings it back
+after an eviction, and the asking object reopens for the reply as it does for any call.
+
+A browser may send `reply` over the socket too, but only the work the call started holds its token; `authorize` can
+refuse it outright ([Authorization](/docs/cloudflare/authorization)).
