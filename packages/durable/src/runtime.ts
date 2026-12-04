@@ -187,6 +187,7 @@ export interface DurableRuntime extends AgentRuntime {
 }
 
 const DELIVERY = { firstMs: 1_000, maxMs: 5 * 60_000, giveUpMs: 24 * 60 * 60_000 };
+const WATCH_RETRY = { firstMs: 100, maxMs: 5_000 };
 
 const CONTINUE: AdvanceResult = { kind: "continue" };
 const PARK: AdvanceResult = { kind: "park" };
@@ -962,12 +963,21 @@ class DurableEngine<Ports> implements DurableRuntime {
   }
 
   #watch(ref: SessionRef, run: number | undefined, controller: AbortController): () => void {
+    let watching = true;
+    let failures = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
       try {
         const stored = await this.#store.read(ref.scope, ref.sessionId);
+        failures = 0;
         if (stored === undefined || (run !== undefined && stored.doc.abort === run)) controller.abort();
       } catch {
-        // A read that failed decides nothing; the next notice reads again.
+        if (!watching || controller.signal.aborted || retry !== undefined) return;
+        const ms = Math.min(WATCH_RETRY.firstMs * 2 ** failures++, WATCH_RETRY.maxMs);
+        retry = setTimeout(() => {
+          retry = undefined;
+          void check();
+        }, ms);
       }
     };
     const unsubscribe = this.#live.subscribe(topicOf(ref.scope, ref.sessionId), (notice) => {
@@ -977,6 +987,8 @@ class DurableEngine<Ports> implements DurableRuntime {
     this.#closing.signal.addEventListener("abort", closed, { once: true });
     void check();
     return () => {
+      watching = false;
+      clearTimeout(retry);
       unsubscribe();
       this.#closing.signal.removeEventListener("abort", closed);
     };

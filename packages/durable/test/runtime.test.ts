@@ -580,6 +580,79 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("stops a call for an abort whose notice's read failed, by reading again", async () => {
+    let entered!: () => void;
+    const entering = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let stopped = false;
+    const slow = defineTool({
+      name: "slow",
+      description: "Take 2 s unless stopped",
+      tier: "read",
+      parameters: z.object({}),
+      execute: (_args, { signal }) =>
+        new Promise<{ text: string }>((resolve, reject) => {
+          entered();
+          const timer = setTimeout(() => resolve({ text: "done" }), 2_000);
+          const stop = () => {
+            stopped = true;
+            clearTimeout(timer);
+            reject(new Error("stopped"));
+          };
+          signal.addEventListener("abort", stop, { once: true });
+        }),
+    });
+    const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [slow] });
+    const faux = fauxProvider();
+    faux.setResponses([fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" })]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const memory = memorySessionStore();
+    let abortCommitted = false;
+    let failNextRead = false;
+    const store: SessionStore = {
+      ...memory,
+      async read(scope, id) {
+        if (failNextRead) {
+          failNextRead = false;
+          throw new Error("The database blinked");
+        }
+        return memory.read(scope, id);
+      },
+      async commit(scope, id, change) {
+        const committed = await memory.commit(scope, id, change);
+        if (committed && change.doc.abort !== undefined && !abortCommitted) {
+          abortCommitted = true;
+          failNextRead = true;
+        }
+        return committed;
+      },
+    };
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      await session.submit({ text: "Go", requestId: "m1" });
+      await entering;
+      await session.abort();
+      await pollUntil(() => abortCommitted && !failNextRead);
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(stopped).toBe(true);
+      expect(events.flatMap((event) => (event.type === "tool:end" ? [event.status] : []))).toEqual(["aborted"]);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("commits nothing of a call that returns after the runtime closed, so the next worker takes it up again", async () => {
     let entered!: () => void;
     const entering = new Promise<void>((resolve) => {
