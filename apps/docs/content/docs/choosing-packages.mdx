@@ -1,0 +1,84 @@
+---
+title: Choosing packages
+description: Which Motoko packages an app installs, by where its instances live and how its browser reaches them.
+---
+
+Every app defines its agents with [`@chia1104/motoko-core`](/docs/core). The runtime, the host and the store follow
+from where the app keeps its instances, and the browser takes [`@chia1104/motoko-client`](/docs/client) whatever the
+server is.
+
+## Which runtime
+
+Use [`@chia1104/motoko-pi`](/docs/pi) where one process owns an instance's state: Electron, a single Node process, or
+a Durable Object. Use [`@chia1104/motoko-durable`](/docs/durable) on stateless servers whose durability comes from
+their engine, such as Vercel Workflow, Temporal, Inngest or a job queue, and a shared database. Both pass the session
+contract's conformance suite, so code that drives sessions, such as `runCall` and node's `motokoHandler`, works with
+either.
+
+## Which packages
+
+<Tabs items={["Electron or one Node process", "Node servers on Postgres or MySQL", "A Durable Object", "A durable engine"]}>
+<Tab value="Electron or one Node process">
+
+[`@chia1104/motoko-node`](/docs/node) keeps each instance in a SQLite file of its own, on Node 22.19 or later, and
+`processHost` of [`@chia1104/motoko-pi`](/docs/pi) wakes sleeping work with pi-durable's own timers.
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
+```
+
+The [Quickstart](/docs/quickstart) is this setup.
+
+</Tab>
+<Tab value="Node servers on Postgres or MySQL">
+
+Many instances share one database. [`@chia1104/motoko-store-postgres`](/docs/store-postgres) or
+[`@chia1104/motoko-store-mysql`](/docs/store-mysql) is the store, `processHost` of `@chia1104/motoko-pi` makes it a
+host, and `motokoHandler` of [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) answers the
+browser in any framework that speaks `Request` and `Response`.
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @chia1104/motoko-store-postgres pg @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
+```
+
+On MySQL 8.0.24 or later, take `@chia1104/motoko-store-mysql` and `mysql2` in place of the Postgres store and `pg`.
+Several servers on one database forward each call to the instance's home:
+[Forwarding (experimental)](/docs/node/forwarding-experimental).
+
+</Tab>
+<Tab value="A Durable Object">
+
+[`@chia1104/motoko-cloudflare`](/docs/cloudflare) runs one instance per object, as an Agents SDK capability on the
+object's SQLite and alarm, and serves the browser on the object's WebSockets.
+
+```npm
+npm i @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.34.0 @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
+```
+
+</Tab>
+<Tab value="A durable engine">
+
+[`@chia1104/motoko-durable`](/docs/durable) keeps each session in a `SessionStore` and steps it through the app's
+driver. It needs pi-ai, not pi-durable. The `/durable` entry of
+[`@chia1104/motoko-store-postgres`](/docs/store-postgres/durable-sessions) or
+[`@chia1104/motoko-store-mysql`](/docs/store-mysql/durable-sessions) is the store.
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-postgres pg @earendil-works/pi-ai@~1.6.0
+```
+
+On MySQL, take `@chia1104/motoko-store-mysql` and `mysql2` in their place. To answer the browser over HTTP, mount
+`motokoHandler` of [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http), which takes any
+runtime that implements the session contract.
+
+</Tab>
+</Tabs>
+
+## The browser
+
+```npm
+npm i @chia1104/motoko-client
+```
+
+The same client runs over HTTP and server-sent events to `motokoHandler`, and over a WebSocket to a Durable Object, so
+the browser's code does not change with the host. React `^19` is an optional peer, for `/react`.

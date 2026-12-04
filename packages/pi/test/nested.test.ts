@@ -1,4 +1,4 @@
-// Each test expects what the core docs' "Durable approval" says.
+// Each test expects what the pi docs' "Durable approval" says.
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";

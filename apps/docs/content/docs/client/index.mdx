@@ -3,37 +3,62 @@ title: "@chia1104/motoko-client"
 description: "Motoko from the browser: a session's view folded from its events and resumed by cursor, and the calls, over a WebSocket to a Durable Object or HTTP and server-sent events to a Node server."
 ---
 
-Motoko from the browser: one client over every transport. It follows sessions, folding each one's
-wire events into a session view with [`@chia1104/motoko-wire`](/docs/wire)'s `applyEvent`, resumes each
-from its last cursor when its connection drops, and makes the calls an app needs. The same client,
-and the same app code, runs over either transport:
+Motoko from the browser: one client over every transport. It follows sessions, folding each one's wire events into a
+session view with [`@chia1104/motoko-wire`](/docs/wire)'s `applyEvent`, resumes each from its last cursor when its
+connection drops, and makes the calls an app needs. The same client, and the same app code, runs over either
+transport:
 
 - `webSocketTransport(socket)`: a WebSocket to a Durable Object that serves Motoko's socket protocol,
-  [`@chia1104/motoko-cloudflare`](/docs/cloudflare)'s `MotokoCapability`, over the Agents SDK's
-  `AgentClient`, the socket `useAgent` returns, or any WebSocket.
-- `httpTransport({ baseUrl })`: HTTP and server-sent events to a server that mounts `motokoHandler`
-  of [`@chia1104/motoko-node/http`](/docs/node), on Node, Bun, Deno or any other Fetch runtime, or to the
-  app's own routes (`paths`).
+  [`@chia1104/motoko-cloudflare`](/docs/cloudflare)'s `MotokoCapability`, over the Agents SDK's `AgentClient`, the
+  socket `useAgent` returns, or any WebSocket.
+- `httpTransport({ baseUrl })`: HTTP and server-sent events to a server that mounts `motokoHandler` of
+  [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http), on Node, Bun, Deno or any other Fetch
+  runtime, or to the app's own routes (`paths`).
 
-It imports nothing but `@chia1104/motoko-wire` (and React, for `/react`): no server, Agents SDK, pi
-or Node code. React `^19` is an optional peer, for the hook alone. It re-exports the view's types and
-the helpers a UI reads it with (wire's [view](/docs/wire/events#the-view)), so a browser app imports from the
-client alone.
+It imports nothing but `@chia1104/motoko-wire` (and React, for `/react`): no server, Agents SDK, pi or Node code.
+React `^19` is an optional peer, for the hook alone. It re-exports the view's types and the helpers a UI reads it with
+(wire's [view](/docs/wire/events#the-view)), so a browser app imports from the client alone.
 
-```bash
-pnpm add @chia1104/motoko-client
+```npm
+npm i @chia1104/motoko-client
 ```
+
+## Entries
+
+| Entry                           | What                                                                                     |
+| ------------------------------- | ---------------------------------------------------------------------------------------- |
+| `@chia1104/motoko-client`       | `motokoClient`, `webSocketTransport`, `httpTransport`, and the view's types and helpers  |
+| `@chia1104/motoko-client/react` | `useMotokoSession` for a session, `useMotokoSessions` for the session list (React `^19`) |
 
 ## Usage
 
-<include>../../../../../packages/client/examples/http.ts</include>
+<Tabs items={["Over HTTP", "With React"]}>
+<Tab value="Over HTTP">
 
-Over a socket to a Durable Object, only the transport changes:
-`motokoClient(webSocketTransport(agent))`, with `agent` the Agents SDK's `AgentClient` or the socket
-`useAgent` returns (see [`@chia1104/motoko-cloudflare`](/docs/cloudflare#usage)).
+<include meta='title="examples/http.ts"'>../../../../../packages/client/examples/http.ts</include>
 
-With React, a component takes the client and does not care which transport it has:
+Over a socket to a Durable Object, only the transport changes: `motokoClient(webSocketTransport(agent))`, with `agent`
+the Agents SDK's `AgentClient` or the socket `useAgent` returns (see
+[`@chia1104/motoko-cloudflare`'s usage](/docs/cloudflare#usage)).
 
-<include>../../../../../packages/client/examples/session.tsx</include>
+</Tab>
+<Tab value="With React">
 
-(`examples/`, typechecked with the DOM's globals by their own `tsconfig.json`.)
+A component takes the client and does not care which transport it has:
+
+<include meta='title="examples/session.tsx"'>../../../../../packages/client/examples/session.tsx</include>
+
+</Tab>
+</Tabs>
+
+<Cards>
+  <Card title="API" href="/docs/client/api">
+    The client, the transports and the hooks, with how follows, errors and retries behave.
+  </Card>
+  <Card title="The session list" href="/docs/client/the-session-list">
+    `watchSessions` and `useMotokoSessions`: a sidebar of sessions, their titles and a new chat's first message.
+  </Card>
+  <Card title="The client and its transports" href="/docs/client/the-client-and-its-transports">
+    What the client owns, what a transport owns, and how each transport reconnects.
+  </Card>
+</Cards>

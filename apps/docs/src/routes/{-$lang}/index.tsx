@@ -80,8 +80,7 @@ function Home() {
               <li className="border-fd-border border-b md:col-span-2">
                 <Link
                   to="/{-$lang}/docs/$"
-                  params={{ lang: langParam(locale), _splat: "" }}
-                  hash="install"
+                  params={{ lang: langParam(locale), _splat: "choosing-packages" }}
                   className="hover:bg-fd-accent focus-visible:bg-fd-accent focus-visible:outline-fd-ring block px-4 py-4 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2"
                 >
                   <code className="block font-mono text-sm font-semibold">

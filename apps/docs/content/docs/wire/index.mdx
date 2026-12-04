@@ -12,8 +12,25 @@ The server derives every event from committed conversation state. Live events, r
 a resumed stream fold through the same reducer, so a client that attaches late, reconnects, or
 follows a restarted process ends with the view a client connected all along has.
 
+```npm
+npm i @chia1104/motoko-wire
+```
+
 ## Usage
 
-<include>../../../../../packages/wire/examples/client.ts</include>
+<include meta='title="examples/client.ts"'>../../../../../packages/wire/examples/client.ts</include>
 
-(`examples/client.ts`, typechecked with the package.)
+<Cards>
+  <Card title="Events" href="/docs/wire/events">
+    The event vocabulary, cursors and the session view.
+  </Card>
+  <Card title="The call protocol" href="/docs/wire/the-call-protocol">
+    Every call a client makes of an instance, and its errors.
+  </Card>
+  <Card title="The socket protocol" href="/docs/wire/the-socket-protocol">
+    The frames that carry calls and events on one WebSocket.
+  </Card>
+  <Card title="How the vocabulary was unified" href="/docs/wire/how-the-vocabulary-was-unified">
+    What was kept, merged and dropped from the two runtimes Motoko came from.
+  </Card>
+</Cards>

@@ -1,4 +1,4 @@
-// Each test expects what the core docs' "The runtime" says.
+// Each test expects what the pi docs' "The runtime" says.
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTool as definePiTool } from "@earendil-works/pi-durable";

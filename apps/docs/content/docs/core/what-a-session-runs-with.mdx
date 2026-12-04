@@ -1,5 +1,6 @@
 ---
 title: "What a session runs with"
+description: "A session's model, thinking level, turn limit, tools and approval rule: chosen per session, stored with it, and changed with configure."
 ---
 
 A session's model, thinking level and turn limit, and which of the agent's tools it may use and which
@@ -18,6 +19,43 @@ await instance.session(id).configure({
   requiresApproval: { remove: ["write"] },
 });
 ```
+
+<TypeTable
+  id="options"
+  type={{
+    model: {
+      type: "ModelRef",
+      description: "pi's model reference, never a key.",
+      default: "the agent's model, else the runtime's defaultModel",
+    },
+    thinkingLevel: {
+      type: "ModelThinkingLevel",
+      description: "How hard the model thinks: pi-ai's level.",
+      default: "the runtime's",
+    },
+    maxTurns: {
+      type: "number",
+      description: "The most tool rounds one run takes: an integer, 1 or more.",
+      default: "no limit",
+    },
+    tools: {
+      type: "string[] | { remove: string[] }",
+      description: "The agent's tools the session may use: exactly these, or every one but those.",
+      default: "all of the agent's tools",
+    },
+    requiresApproval: {
+      type: "string[] | { add?: string[]; remove?: string[] }",
+      description: "The tiers whose calls wait for approval, or the agent's policy with tiers added and removed.",
+      default: "the agent's policy",
+    },
+    metadata: {
+      type: "JsonObject",
+      description: "The app's JSON object, which every listing hands back.",
+    },
+  }}
+/>
+
+## Each setting
 
 - `model` is pi's `ModelRef`; `null` puts back the model a new session gets, the agent's, else the
   runtime's `defaultModel`, and rejects with a `TypeError` when there is neither. `thinkingLevel` is
@@ -38,6 +76,10 @@ await instance.session(id).configure({
   agent's policy with `add` tiers gated as well and `remove` tiers not. It applies to every call that
   reaches the gate after the change. A call already waiting keeps waiting, and its decision decides
   it whatever the rule says by then: a declined call never runs, and its question stays visible.
+- `metadata` is the app's (see [Listing and naming sessions](/docs/core/listing-and-naming-sessions)):
+  `configure({ metadata })` replaces it whole, and `null` takes it away.
+
+## What is refused
 
 `tools` rejects with a `TypeError` for a tool the agent does not have, and `requiresApproval` for a
 tier no tool of the session carries, the app extensions' included, and neither changes anything.

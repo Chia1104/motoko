@@ -1,4 +1,4 @@
-// Each test expects what the core docs' "App extensions" says under "Stable names", and what "The runtime" says of
+// Each test expects what the pi docs' "App extensions" says under "Stable names", and what "The runtime" says of
 // `task_blocked`.
 
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";

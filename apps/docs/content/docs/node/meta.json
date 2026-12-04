@@ -1,13 +1,4 @@
 {
   "title": "Node",
-  "pages": [
-    "index",
-    "api",
-    "calls-and-session-events-over-http",
-    "forwarding-experimental",
-    "how-scopes-map-to-sqlite-files",
-    "the-lease",
-    "idle-instances-on-this-host",
-    "recovering-and-erasing-on-this-host"
-  ]
+  "pages": ["index", "api", "calls-and-session-events-over-http", "forwarding-experimental", "sqlite-storage"]
 }
