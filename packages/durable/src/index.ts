@@ -13,6 +13,7 @@ export type {
   CompactionState,
   LiveChannel,
   LiveNotice,
+  PendingReply,
   QueuedInput,
   SessionCommit,
   SessionDoc,

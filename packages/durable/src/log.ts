@@ -28,6 +28,8 @@ export interface UserEntry {
   readonly joined?: "start" | "round";
   /** The app's, from `submit`. */
   readonly metadata?: JsonObject;
+  /** Set for an ask, whose asker waits for the answer of the run it is in. */
+  readonly ask?: true;
 }
 
 /** A run started on the context as it is, without a new message. */
@@ -315,6 +317,26 @@ export function replyText(message: AssistantMessage): { text: string; thinking: 
     else if (part.type === "thinking") thinking += part.thinking;
   }
   return { text, thinking };
+}
+
+/**
+ * What the run that took the input `submissionId` answered, once it ended: its last reply's text, or why it has none,
+ * as an error. Undefined while the input waits or its run goes on.
+ */
+export function answerOf(
+  log: readonly LoggedEntry[],
+  submissionId: string,
+): { readonly text: string; readonly isError: boolean } | undefined {
+  const taken = log.findIndex(({ entry }) => entry.type === "user" && entry.submissionId === submissionId);
+  if (taken === -1) return undefined;
+  const run = log.slice(taken + 1).map(({ entry }) => entry);
+  const end = run.findIndex((entry) => entry.type === "end");
+  if (end === -1) return undefined;
+  const ending = run[end] as EndEntry;
+  const reply = run.slice(0, end).findLast((entry): entry is AssistantEntry => entry.type === "assistant");
+  if (ending.reason === "done" && reply !== undefined) return { text: replyText(reply.message).text, isError: false };
+  const detail = ending.error === undefined ? "" : `: ${ending.error}`;
+  return { text: `The asked agent ended without an answer (${ending.reason}${detail}).`, isError: true };
 }
 
 function assistantEnd(seq: number, message: AssistantMessage): AgentWireEventOf<"assistant:end"> {
