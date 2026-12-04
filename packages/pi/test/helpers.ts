@@ -7,14 +7,14 @@ import type { Storage } from "@earendil-works/pi-durable";
 import { expect } from "vite-plus/test";
 
 import { scopeKey } from "@chia1104/motoko-core";
-import type { AgentSession, StorageScope } from "@chia1104/motoko-core";
+import type { MotokoSession, StorageScope } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor, foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import { inProcessLeases } from "../src/index.ts";
-import type { AgentHost, Lease } from "../src/index.ts";
+import type { MotokoHost, Lease } from "../src/index.ts";
 
-export function memoryHost(): AgentHost {
+export function memoryHost(): MotokoHost {
   return {
     wake: { kind: "process" },
     lease: inProcessLeases(),
@@ -38,7 +38,7 @@ export function memoryPlace(): MemoryPlace {
 export function durableMemoryHost(
   place: MemoryPlace = memoryPlace(),
   hooks: { releasing?: (scope: StorageScope) => Promise<void> } = {},
-): AgentHost {
+): MotokoHost {
   const label = (scope: StorageScope) => `${scope.kind}/${scope.name}`;
   return {
     wake: { kind: "process" },
@@ -131,8 +131,8 @@ export function fauxModels(options?: RegisterFauxProviderOptions) {
 }
 
 export async function readUntil(
-  session: AgentSession,
-  until: (event: AgentWireEvent, items: readonly StreamItem[]) => boolean,
+  session: MotokoSession,
+  until: (event: MotokoEvent, items: readonly StreamItem[]) => boolean,
   options: { from?: string; timeoutMs?: number } = {},
 ): Promise<StreamItem[]> {
   const controller = new AbortController();
@@ -164,9 +164,9 @@ export const settledTypes = (items: readonly StreamItem[]) =>
         type !== "queue",
     );
 
-export const isRunEnd = (event: AgentWireEvent) => event.type === "run:end";
+export const isRunEnd = (event: MotokoEvent) => event.type === "run:end";
 
-export function follow(session: AgentSession, from?: string) {
+export function follow(session: MotokoSession, from?: string) {
   const controller = new AbortController();
   const items: StreamItem[] = [];
   const listeners = new Set<() => void>();
@@ -227,7 +227,7 @@ export function committedOnly(cursor: string): string {
   return encodeCursor(rest);
 }
 
-export async function expectEveryResumeFolds(session: AgentSession, live: readonly StreamItem[]): Promise<void> {
+export async function expectEveryResumeFolds(session: MotokoSession, live: readonly StreamItem[]): Promise<void> {
   const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
   const view = fold(live);
   const last = live.at(-1)!.cursor;

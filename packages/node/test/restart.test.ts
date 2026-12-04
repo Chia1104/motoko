@@ -8,10 +8,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
-import type { AgentRuntime, AgentSession, ToolContext } from "@chia1104/motoko-core";
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import type { MotokoRuntime, MotokoSession, ToolContext } from "@chia1104/motoko-core";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import { scopeFile, sqliteStorage } from "../src/index.ts";
 
@@ -63,7 +63,7 @@ const agent = defineAgent<Ports>({
 });
 
 let directory: string;
-const runtimes: AgentRuntime[] = [];
+const runtimes: MotokoRuntime[] = [];
 const faux = fauxProvider();
 const models = createModels();
 models.setProvider(faux.provider);
@@ -71,7 +71,7 @@ const model = { provider: faux.provider.id, modelId: faux.getModel().id };
 const ports: Ports = { log: [] };
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), "agent-runtime-restart-"));
+  directory = await mkdtemp(join(tmpdir(), "motoko-restart-"));
   ports.log.length = 0;
 });
 
@@ -81,7 +81,7 @@ afterEach(async () => {
 });
 
 function openRuntime() {
-  const runtime = createAgentRuntime({
+  const runtime = createPiRuntime({
     agents: [agent],
     host: processHost({ storage: sqliteStorage({ directory }) }),
     models,
@@ -93,8 +93,8 @@ function openRuntime() {
 }
 
 async function readUntil(
-  session: AgentSession,
-  until: (event: AgentWireEvent) => boolean,
+  session: MotokoSession,
+  until: (event: MotokoEvent) => boolean,
   from?: string,
 ): Promise<StreamItem[]> {
   const controller = new AbortController();
@@ -111,7 +111,7 @@ async function readUntil(
   throw new Error(`No matching event; read ${items.map((item) => item.event.type).join(", ")}`);
 }
 
-const isRunEnd = (event: AgentWireEvent) => event.type === "run:end";
+const isRunEnd = (event: MotokoEvent) => event.type === "run:end";
 const lastResult = { value: undefined as unknown };
 const finalAnswer = (text: string) => (request: { messages: readonly unknown[] }) => {
   lastResult.value = request.messages.at(-1);

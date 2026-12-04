@@ -62,3 +62,9 @@ The code uses these words precisely:
 - **store**: storage plus a single-writer lease. A **host** is a store plus wake-ups.
 - **home**: wherever an instance's lease is held. Every call and reader of the instance is served there.
 - **ports**: the app's capabilities that tools call, resolved for the caller who owns the instance.
+
+Names take **motoko** for the product and whatever leaves the code: the runtime contract, host, store, client, handler,
+errors, protocol, tables, environment variables and stored keys (`MotokoRuntime`, `MotokoHost`, `motokoClient`,
+`motoko_scopes`, `MOTOKO_DATABASE_URL`). They take **agent** only for what an app defines with `defineAgent` and what
+holds it (`AgentDefinition`, `agent.kind`). A runtime's own types take its engine's name (`PiRuntime`,
+`DurableRuntime`).

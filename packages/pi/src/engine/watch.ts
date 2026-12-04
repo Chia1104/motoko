@@ -14,7 +14,7 @@ import type {
 
 import { InvalidCursorError } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, Cursor, CursorPosition, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, Cursor, CursorPosition, StreamItem } from "@chia1104/motoko-wire";
 
 import { decisionsOf, gateArgsOf } from "./approvals.ts";
 import { callsOf } from "./calls.ts";
@@ -297,7 +297,7 @@ export class SessionWatch {
     for (const { event, position } of transcribed) this.#push(event, position);
   }
 
-  #push(event: AgentWireEvent, position: Position) {
+  #push(event: MotokoEvent, position: Position) {
     if (this.#closed) return;
     const seq = this.#end + 1;
     this.#log.push({ item: { cursor: this.#cursor(position, { epoch: this.epoch, seq }), event }, position });

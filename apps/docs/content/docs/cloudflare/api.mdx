@@ -5,11 +5,11 @@ description: "MotokoCapability's options and members, durableObjectStore, and ho
 
 ```ts
 new MotokoCapability<Ports>(options)
-capability.instance(): Promise<PiAgentInstance>  // waits for the object's startup; motoko-pi's PiAgentInstance
+capability.instance(): Promise<PiInstance>  // waits for the object's startup; motoko-pi's PiInstance
 capability.scope: StorageScope                 // { kind: agent.kind, name: <the object's name> }
-capability.host: AgentHost                     // the store, with wake: { kind: "alarm", arm }
+capability.host: MotokoHost                     // the store, with wake: { kind: "alarm", arm }
 capability.dispose(): Promise<void>            // the Lifecycle's teardown: closes the runtime, keeps the data
-durableObjectStore(storage, scope, { prefix? }): AgentStore
+durableObjectStore(storage, scope, { prefix? }): MotokoStore
 type MotokoConnections = { getConnections(): Iterable<Connection> }
   & ({ isConnectionReadonly(connection): boolean } | { isReadonly(connection): boolean })  // Agent's | WebSockets'
 type MotokoCall = { method: "subscribe", params: { sessionId, from? } } | { method: "submit", params: ... } | ...
@@ -28,43 +28,43 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
     },
     models: {
       type: "ModelsSource",
-      description: <>Exactly one of <code>models</code> and <code>modelsFor</code>, as <code>createAgentRuntime</code> takes them.</>,
+      description: <>Exactly one of <code>models</code> and <code>modelsFor</code>, as <code>createPiRuntime</code> takes them.</>,
     },
     modelsFor: {
       type: "ModelsResolver",
-      description: <>Exactly one of <code>models</code> and <code>modelsFor</code>, as <code>createAgentRuntime</code> takes them.</>,
+      description: <>Exactly one of <code>models</code> and <code>modelsFor</code>, as <code>createPiRuntime</code> takes them.</>,
     },
     ports: {
       type: "Ports",
-      description: <>Exactly one of <code>ports</code> and <code>portsFor</code>, as <code>createAgentRuntime</code> takes them.</>,
+      description: <>Exactly one of <code>ports</code> and <code>portsFor</code>, as <code>createPiRuntime</code> takes them.</>,
     },
     portsFor: {
       type: "PortsResolver<Ports>",
-      description: <>Exactly one of <code>ports</code> and <code>portsFor</code>, as <code>createAgentRuntime</code> takes them.</>,
+      description: <>Exactly one of <code>ports</code> and <code>portsFor</code>, as <code>createPiRuntime</code> takes them.</>,
     },
     closeIdleAfterMs: {
       type: "number",
-      description: <><code>createAgentRuntime</code>'s: close the instance once it has been idle this long.</>,
+      description: <><code>createPiRuntime</code>'s: close the instance once it has been idle this long.</>,
       default: "never",
     },
     defaultModel: {
       type: "ModelRef",
-      description: <><code>createAgentRuntime</code>'s: the model of a new session that names none and whose agent names none.</>,
+      description: <><code>createPiRuntime</code>'s: the model of a new session that names none and whose agent names none.</>,
     },
     onReport: {
       type: "(report: InstanceReport) => void",
-      description: <><code>createAgentRuntime</code>'s: failures that fail no call of the app's.</>,
+      description: <><code>createPiRuntime</code>'s: failures that fail no call of the app's.</>,
     },
     settings: {
       type: 'HarnessOptions["settings"]',
-      description: <><code>createAgentRuntime</code>'s; the runtime sets <code>extensions</code>.</>,
+      description: <><code>createPiRuntime</code>'s; the runtime sets <code>extensions</code>.</>,
     },
     deliverReply: {
       type: "DeliverReply",
-      description: <><code>createAgentRuntime</code>'s: how an ask's answer reaches its asker.</>,
+      description: <><code>createPiRuntime</code>'s: how an ask's answer reaches its asker.</>,
     },
     store: {
-      type: "AgentStore",
+      type: "MotokoStore",
       description: "The store; the object's alarm stays the wake-up.",
       default: "durableObjectStore(the object's storage, scope)",
     },
@@ -85,12 +85,12 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
   }}
 />
 
-The options are `createAgentRuntime`'s for one agent, typed by `@chia1104/motoko-pi` (`AgentRuntimeModelsOption`,
-`AgentRuntimePortsOption`), so `modelsFor(scope)` and `portsFor({ scope, sessionId, ... })` work as
+The options are `createPiRuntime`'s for one agent, typed by `@chia1104/motoko-pi` (`PiModelsOption`,
+`PiPortsOption`), so `modelsFor(scope)` and `portsFor({ scope, sessionId, ... })` work as
 [there](/docs/pi/the-runtime), with this object's scope. `authorize` and `sessionOptions` are in
 [Authorization](/docs/cloudflare/authorization).
 
-`instance()` resolves to motoko-pi's `PiAgentInstance`: `createSession`, `listSessions`, `session(id)` with `submit`,
+`instance()` resolves to motoko-pi's `PiInstance`: `createSession`, `listSessions`, `session(id)` with `submit`,
 `events`, `approve`, `reply`, `abort`, `configure`, `rename` and `delete`, as
 [the session contract](/docs/core/the-session-contract) describes them.
 

@@ -6,8 +6,8 @@ import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { ToolContext } from "@chia1104/motoko-core";
-import { createAgentRuntime, inProcessLeases } from "@chia1104/motoko-pi";
-import type { AgentHost } from "@chia1104/motoko-pi";
+import { createPiRuntime, inProcessLeases } from "@chia1104/motoko-pi";
+import type { MotokoHost } from "@chia1104/motoko-pi";
 
 // ─── Definitions: no ports, no credentials; a client may import them. ─────────
 
@@ -49,7 +49,7 @@ export const notesAgent = defineAgent<NotesPorts>({
 
 // ─── A host: storage, a single writer, wake-ups. ──────────────────────────────
 
-const host: AgentHost = {
+const host: MotokoHost = {
   wake: { kind: "process" }, // a long-lived process: pi-durable's own timers wake sleeping work
   lease: inProcessLeases(), // one writer per scope within this process
   async storage() {
@@ -62,7 +62,7 @@ const host: AgentHost = {
 const models = createModels();
 models.setProvider(anthropicProvider()); // reads ANTHROPIC_API_KEY
 
-const runtime = createAgentRuntime({ agents: [notesAgent], host, models, ports: { notes: new Map() } });
+const runtime = createPiRuntime({ agents: [notesAgent], host, models, ports: { notes: new Map() } });
 
 const alice = runtime.get(notesAgent, "alice"); // one named instance: one Harness over its storage
 const { id } = await alice.createSession();

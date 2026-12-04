@@ -7,19 +7,19 @@ import type { StorageConformanceRunner } from "@earendil-works/pi-durable/testin
 import { defineAgent, LeaseHeldError } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
-import type { AgentHost } from "./host.ts";
-import { createAgentRuntime } from "./runtime.ts";
+import type { MotokoHost } from "./host.ts";
+import { createPiRuntime } from "./runtime.ts";
 import type { InstanceReport } from "./runtime.ts";
 
 /** Calls `use` once with a host, then cleans up whatever the host holds, such as a directory or a database. */
-export type HostConformanceProvider = (use: (host: AgentHost) => Promise<void>) => Promise<void>;
+export type HostConformanceProvider = (use: (host: MotokoHost) => Promise<void>) => Promise<void>;
 
 /**
  * Calls `use` once with a fresh host that serves one scope alone and with that scope, then cleans up. The scope is one
  * no earlier case used, as a fresh Durable Object's is.
  */
 export type SingleScopeHostConformanceProvider = (
-  use: (host: AgentHost, scope: StorageScope) => Promise<void>,
+  use: (host: MotokoHost, scope: StorageScope) => Promise<void>,
 ) => Promise<void>;
 
 const context = BACKGROUND_CONTEXT;
@@ -35,7 +35,7 @@ async function failureOf(operation: () => Promise<unknown>): Promise<unknown> {
   return undefined;
 }
 
-async function listed(host: AgentHost): Promise<StorageScope[]> {
+async function listed(host: MotokoHost): Promise<StorageScope[]> {
   const scopes: StorageScope[] = [];
   for await (const scope of host.unfinished!()) scopes.push(scope);
   return scopes;
@@ -43,7 +43,7 @@ async function listed(host: AgentHost): Promise<StorageScope[]> {
 
 const sameScope = (a: StorageScope) => (b: StorageScope) => a.kind === b.kind && a.name === b.name;
 
-type HostCase = (host: AgentHost, fresh: () => StorageScope) => Promise<void>;
+type HostCase = (host: MotokoHost, fresh: () => StorageScope) => Promise<void>;
 
 function hostCases(runner: StorageConformanceRunner, single: boolean): Record<string, HostCase> {
   const assert = createExpectAssertions(runner.expect);
@@ -187,7 +187,7 @@ function hostCases(runner: StorageConformanceRunner, single: boolean): Record<st
       const reports: InstanceReport[] = [];
       const { kind, name } = fresh();
       const agent = defineAgent({ kind, instructions: "You answer.", tools: [] });
-      const runtime = createAgentRuntime({
+      const runtime = createPiRuntime({
         agents: [agent],
         host,
         models: createModels(),
@@ -226,7 +226,7 @@ function hostCases(runner: StorageConformanceRunner, single: boolean): Record<st
 }
 
 /**
- * Registers the cases of the host contract under `name`. The contract is `AgentHost` and `Lease` in `host.ts`. The
+ * Registers the cases of the host contract under `name`. The contract is `MotokoHost` and `Lease` in `host.ts`. The
  * cases cover the single-writer lease, its release, scope validation, storage opened under a held lease, and
  * `unfinished()` and `erase()` for a host that has them. They test only what every host must do. An adapter's own
  * guarantees, such as expiry, other processes and fencing, stay in its own tests. Each case runs on scopes of its own,

@@ -26,7 +26,7 @@ export type { MotokoSocket } from "./web-socket.ts";
 export type { MotokoErrorCode } from "@chia1104/motoko-wire/socket";
 export { canContinue, delegateOf, isBusy } from "@chia1104/motoko-wire";
 export type {
-  AgentSessionView,
+  MotokoSessionView,
   CompactionItem,
   CompactionState,
   DelegateDetails,

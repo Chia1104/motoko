@@ -5,11 +5,11 @@ import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { ToolContext } from "@chia1104/motoko-core";
-import { createAgentRuntime } from "@chia1104/motoko-pi";
-import type { AgentHost } from "@chia1104/motoko-pi";
+import { createPiRuntime } from "@chia1104/motoko-pi";
+import type { MotokoHost } from "@chia1104/motoko-pi";
 
 // A host whose storage outlives an instance, such as processHost of a SQLite or Postgres store.
-declare const host: AgentHost;
+declare const host: MotokoHost;
 
 // ─── The app's own tables (a database in a real server) ───────────────────────
 
@@ -68,7 +68,7 @@ const noAmbientAuth: AuthContext = { env: async () => undefined, fileExists: asy
 
 // ─── The runtime: one instance per user, so the scope is the credential boundary ─
 
-const runtime = createAgentRuntime({
+const runtime = createPiRuntime({
   agents: [assistant],
   host,
   // Resolved when the user's instance opens (also after a restart) and before each submit.

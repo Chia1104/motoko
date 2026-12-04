@@ -36,15 +36,15 @@ for (const factory of backendFactories) {
       expect(recording.statements).toHaveLength(1);
       expect(statementsOf(recording.statements[0])).toEqual([
         "START TRANSACTION",
-        expect.stringMatching(/^INSERT INTO `agent_runtime_scopes`[^]*agent_runtime_migrations/),
-        expect.stringMatching(/^SELECT \(SELECT JSON_ARRAYAGG[^]*agent_runtime_migrations/),
+        expect.stringMatching(/^INSERT INTO `motoko_scopes`[^]*motoko_migrations/),
+        expect.stringMatching(/^SELECT \(SELECT JSON_ARRAYAGG[^]*motoko_migrations/),
         "COMMIT",
       ]);
       expect(lease.token).toBe(1);
       recording.reset();
       const storage = await store.storage(scope, lease);
       expect(recording.statements).toHaveLength(1);
-      expect(recording.statements[0]).toContain("agent_runtime_migrations");
+      expect(recording.statements[0]).toContain("motoko_migrations");
       expect(await storage.mintId()).toBe(2);
       recording.reset();
       await expect(backend.storeWith({ holder: "other" }).lease(scope)).rejects.toThrow(LeaseHeldError);
@@ -71,7 +71,7 @@ for (const factory of backendFactories) {
         expect(result.reason).toBeInstanceOf(LeaseHeldError);
       }
       const rows = await backend.query<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM agent_runtime_scopes WHERE kind = ? AND name = ?",
+        "SELECT COUNT(*) AS n FROM motoko_scopes WHERE kind = ? AND name = ?",
         [scope.kind, scope.name],
       );
       expect(rows[0]?.n).toBe(1);
@@ -82,7 +82,7 @@ for (const factory of backendFactories) {
       const scope = { kind: "agent", name: uniqueName("takeover") };
       const crashed = await backend.storeWith({ ttlMs: 60_000, renewIntervalMs: 59_000 }).lease(scope);
       await backend.query(
-        "UPDATE agent_runtime_scopes SET lease_expires_at = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND WHERE scope_id = ?",
+        "UPDATE motoko_scopes SET lease_expires_at = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND WHERE scope_id = ?",
         [crashed.scopeId],
       );
       const stores = Array.from({ length: 5 }, (_, i) => backend.storeWith({ holder: `racer-${i}` }));
@@ -107,8 +107,7 @@ for (const factory of backendFactories) {
       for (const lease of leases) expect(lease.signal.aborted).toBe(false);
       expect(recording.statements.length).toBeGreaterThanOrEqual(3);
       expect(recording.statements.length).toBeLessThanOrEqual(8);
-      for (const sql of recording.statements)
-        expect(sql).toMatch(/^UPDATE `agent_runtime_scopes` SET lease_expires_at/);
+      for (const sql of recording.statements) expect(sql).toMatch(/^UPDATE `motoko_scopes` SET lease_expires_at/);
       await Promise.all(leases.map((lease) => lease.release()));
       recording.reset();
       await sleep(250);
@@ -123,7 +122,7 @@ for (const factory of backendFactories) {
       recording.reset();
       await until(() => lost.signal.aborted, 2_000);
       expect((lost.signal.reason as LeaseLostError).reason).toBe("expired");
-      expect(recording.statements[0]).toMatch(/^UPDATE `agent_runtime_scopes` SET lease_expires_at/);
+      expect(recording.statements[0]).toMatch(/^UPDATE `motoko_scopes` SET lease_expires_at/);
       expect(recording.statements[1]).toMatch(
         /^SELECT scope_id, lease_token, lease_expires_at > UTC_TIMESTAMP\(3\) AS live/,
       );
@@ -178,8 +177,8 @@ for (const factory of backendFactories) {
       recording.reset();
       for await (const scope of store.unfinished()) expect(scope.kind).toBeTypeOf("string");
       expect(recording.statements).toHaveLength(2);
-      expect(recording.statements[0]).toMatch(/agent_runtime_migrations/);
-      expect(recording.statements[1]).toMatch(/^SELECT scope_id, kind, name FROM `agent_runtime_scopes`/);
+      expect(recording.statements[0]).toMatch(/motoko_migrations/);
+      expect(recording.statements[1]).toMatch(/^SELECT scope_id, kind, name FROM `motoko_scopes`/);
     });
 
     it("erases a conversation in two round trips: the read, then one transaction of a statement per kind of row", async () => {
@@ -219,15 +218,15 @@ for (const factory of backendFactories) {
       expect(recording.statements[0]).toMatch(/^WITH RECURSIVE owned/);
       expect(statementsOf(recording.statements[1])).toEqual([
         "START TRANSACTION",
-        expect.stringMatching(/^UPDATE `agent_runtime_scopes` SET commit_nonce/),
-        expect.stringMatching(/^DELETE `agent_runtime_documents`, r/),
-        expect.stringMatching(/^DELETE FROM `agent_runtime_submissions`/),
-        expect.stringMatching(/^DELETE `agent_runtime_conversations`, e/),
+        expect.stringMatching(/^UPDATE `motoko_scopes` SET commit_nonce/),
+        expect.stringMatching(/^DELETE `motoko_documents`, r/),
+        expect.stringMatching(/^DELETE FROM `motoko_submissions`/),
+        expect.stringMatching(/^DELETE `motoko_conversations`, e/),
         expect.stringMatching(/^SELECT EXISTS/),
         "COMMIT",
       ]);
       const left = await backend.query<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM agent_runtime_conversations WHERE scope_id = ?",
+        "SELECT COUNT(*) AS n FROM motoko_conversations WHERE scope_id = ?",
         [lease.scopeId],
       );
       expect(left[0]?.n).toBe(1);
@@ -253,7 +252,7 @@ for (const factory of backendFactories) {
       );
       const taskId = (await storage.mintId()) as TaskId<JsonValue>;
       recording.before = async (sql) => {
-        if (!/^START TRANSACTION;\nUPDATE `agent_runtime_scopes` SET commit_nonce/.test(sql)) return;
+        if (!/^START TRANSACTION;\nUPDATE `motoko_scopes` SET commit_nonce/.test(sql)) return;
         recording.before = undefined;
         await commitWrites(
           storage,
@@ -301,10 +300,10 @@ for (const factory of backendFactories) {
       recording.reset();
       expect(await store.deleteScope(scope)).toBe(true);
       expect(recording.statements).toHaveLength(2);
-      expect(recording.statements[0]).toMatch(/agent_runtime_migrations/);
+      expect(recording.statements[0]).toMatch(/motoko_migrations/);
       expect(statementsOf(recording.statements[1])).toEqual([
         "START TRANSACTION",
-        expect.stringMatching(/^DELETE FROM `agent_runtime_scopes`/),
+        expect.stringMatching(/^DELETE FROM `motoko_scopes`/),
         expect.stringMatching(/^SELECT lease_holder AS holder/),
         "COMMIT",
       ]);

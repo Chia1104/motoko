@@ -2,7 +2,7 @@ import type { Connection, WSMessage } from "agents/lifecycle";
 import * as z from "zod";
 
 import { callErrorOf, InstanceClosedError, InvalidCursorError, runCall } from "@chia1104/motoko-core";
-import type { AgentInstance, SessionOptions, StorageScope } from "@chia1104/motoko-core";
+import type { MotokoInstance, SessionOptions, StorageScope } from "@chia1104/motoko-core";
 import { cursorSchema, decodeCursor } from "@chia1104/motoko-wire";
 import type { CallError, Cursor } from "@chia1104/motoko-wire";
 import { callFrameSchema, motokoCalls, motokoFrame } from "@chia1104/motoko-wire/socket";
@@ -77,7 +77,7 @@ interface Reader {
 
 export class MotokoSockets {
   readonly #connections: MotokoConnections;
-  readonly #instance: () => AgentInstance;
+  readonly #instance: () => MotokoInstance;
   readonly #report: (error: unknown) => void;
   readonly #authorize: MotokoAuthorize | undefined;
   readonly #sessionOptions: MotokoSessionOptions | undefined;
@@ -86,7 +86,7 @@ export class MotokoSockets {
 
   constructor(
     connections: MotokoConnections,
-    instance: () => AgentInstance,
+    instance: () => MotokoInstance,
     report: (error: unknown) => void,
     { authorize, sessionOptions }: MotokoSocketOptions = {},
   ) {

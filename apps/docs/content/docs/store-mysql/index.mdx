@@ -4,7 +4,7 @@ description: "Motoko's MySQL storage and lease on Drizzle: many agent instances 
 ---
 
 Motoko's store on MySQL 8.0.24 or later: storage and a single-writer lease, built on Drizzle. Many agent instances
-share one fixed set of `agent_runtime_*` tables in the database the app's pool connects to; each instance (a scope of
+share one fixed set of `motoko_*` tables in the database the app's pool connects to; each instance (a scope of
 `{ kind, name }`) gets its own pi-durable `Storage`, and opening a new one is a row, never DDL.
 
 ```npm
@@ -35,7 +35,7 @@ error classes are motoko-pi's, so `instanceof` holds across every such store.
 ## Use
 
 ```ts
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import { createMysqlStore } from "@chia1104/motoko-store-mysql";
 import mysql from "mysql2/promise";
 
@@ -43,7 +43,7 @@ import mysql from "mysql2/promise";
 const pool = mysql.createPool({ uri: process.env.DATABASE_URL, multipleStatements: true });
 const store = createMysqlStore(pool);
 
-const runtime = createAgentRuntime({ agents, host: processHost(store), models, ports, closeIdleAfterMs: 60_000 });
+const runtime = createPiRuntime({ agents, host: processHost(store), models, ports, closeIdleAfterMs: 60_000 });
 // Take over what a previous process left; again every lease TTL or so, for one that crashed.
 await runtime.recover();
 ```

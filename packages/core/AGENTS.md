@@ -8,7 +8,7 @@ Motoko's contract: `defineAgent`, `defineTool` and the other definitions, the se
 
 - Core imports nothing of pi but pi-ai's types, with `import type`, so an app implements the session API on any durable
   engine without installing pi-durable. `packages/node/test/workspace.test.ts` checks it.
-- motoko-pi's `PiAgentRuntime` and `PiAgentInstance` extend the session API, so a change to it typechecks only once
+- motoko-pi's `PiRuntime` and `PiInstance` extend the session API, so a change to it typechecks only once
   motoko-pi follows it. Its pages in `apps/docs/content/docs/pi` change with it.
 - A new `exports` entry also goes in `pack.entry` in `vite.config.ts` and in `packages/node/test/workspace.test.ts`.
 

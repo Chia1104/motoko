@@ -4,7 +4,7 @@ import pg from "pg";
 
 import { checkSchema, migrate } from "./pool.ts";
 
-const USAGE = "Usage: motoko-store-postgres [migrate|check]   (connection: AGENT_RUNTIME_DATABASE_URL or DATABASE_URL)";
+const USAGE = "Usage: motoko-store-postgres [migrate|check]   (connection: MOTOKO_DATABASE_URL or DATABASE_URL)";
 
 /** WHATWG parsing ends the user info at the last `@`, so a password with an unescaped `@` is hidden whole. */
 const redact = (url: string): string => {
@@ -25,9 +25,9 @@ async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
     console.error(USAGE);
     return 2;
   }
-  const url = env.AGENT_RUNTIME_DATABASE_URL || env.DATABASE_URL;
+  const url = env.MOTOKO_DATABASE_URL || env.DATABASE_URL;
   if (url === undefined || url === "") {
-    console.error(`No database: set AGENT_RUNTIME_DATABASE_URL or DATABASE_URL.\n${USAGE}`);
+    console.error(`No database: set MOTOKO_DATABASE_URL or DATABASE_URL.\n${USAGE}`);
     return 2;
   }
   const pool = new pg.Pool({ connectionString: url, max: 1 });

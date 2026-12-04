@@ -10,14 +10,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { callErrorOf, defineAgent, defineTool, runCall } from "@chia1104/motoko-core";
-import type { AgentSession } from "@chia1104/motoko-core";
+import type { MotokoSession } from "@chia1104/motoko-core";
 import { nodeListener, sqliteStorage } from "@chia1104/motoko-node";
 import { motokoHandler, sessionEventStream, statusOf } from "@chia1104/motoko-node/http";
 import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node/http";
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
-import type { PiAgentRuntime } from "@chia1104/motoko-pi";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
+import type { PiRuntime } from "@chia1104/motoko-pi";
 import { callSchemas, encodeCursor, foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, Call, CallMethod, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, Call, CallMethod, StreamItem } from "@chia1104/motoko-wire";
 
 import { httpTransport, motokoClient, MotokoError } from "../src/index.ts";
 import type { HttpTransportOptions, MotokoClient, MotokoSessionState, MotokoTransport } from "../src/index.ts";
@@ -45,7 +45,7 @@ models.setProvider(faux.provider);
 const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
 
 let directory: string;
-const runtimes: PiAgentRuntime[] = [];
+const runtimes: PiRuntime[] = [];
 const servers: (() => Promise<void>)[] = [];
 const stops: (() => void)[] = [];
 
@@ -59,8 +59,8 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function runtimeOf(): PiAgentRuntime {
-  const runtime = createAgentRuntime({
+function runtimeOf(): PiRuntime {
+  const runtime = createPiRuntime({
     agents: [agent],
     host: processHost({ storage: sqliteStorage({ directory }) }),
     models,
@@ -71,7 +71,7 @@ function runtimeOf(): PiAgentRuntime {
   return runtime;
 }
 
-async function serve(runtime: PiAgentRuntime, options: Partial<MotokoHandlerOptions<MotokoTarget>> = {}) {
+async function serve(runtime: PiRuntime, options: Partial<MotokoHandlerOptions<MotokoTarget>> = {}) {
   const handler = motokoHandler(runtime, { basePath: "/motoko", resolve: () => ({ agent, name: "a" }), ...options });
   const server = createServer(nodeListener(handler));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -90,7 +90,7 @@ function parsedCall<M extends CallMethod>(method: M, params: unknown): Call<M> {
   return call;
 }
 
-async function serveOwnRoutes(runtime: PiAgentRuntime) {
+async function serveOwnRoutes(runtime: PiRuntime) {
   const instance = runtime.get(agent, "a");
   const requests: string[] = [];
   const refusal = (error: unknown) => {
@@ -166,7 +166,7 @@ function clientOf(transport: MotokoTransport): MotokoClient {
   return client;
 }
 
-function reader(session: AgentSession) {
+function reader(session: MotokoSession) {
   const controller = new AbortController();
   const items: StreamItem[] = [];
   void (async () => {
@@ -185,10 +185,8 @@ async function eventually(condition: () => boolean, timeoutMs = 10_000): Promise
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const has = (items: readonly StreamItem[], type: AgentWireEvent["type"]) =>
-  items.some(({ event }) => event.type === type);
-const readersOf = (runtime: PiAgentRuntime) =>
-  runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
+const has = (items: readonly StreamItem[], type: MotokoEvent["type"]) => items.some(({ event }) => event.type === type);
+const readersOf = (runtime: PiRuntime) => runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
 const status = (client: MotokoClient, sessionId: string) => client.sessionState(sessionId).status;
 const events = (items: readonly StreamItem[]) => items.map(({ event }) => event);
 
@@ -486,9 +484,9 @@ describe("httpTransport's event stream", () => {
     return { requests, fetch };
   }
 
-  const frame = (cursor: string, event: AgentWireEvent) => JSON.stringify({ sessionId: "7", cursor, event });
-  const user: AgentWireEvent = { type: "user", messageId: "1", text: "Héllo" };
-  const reply: AgentWireEvent = { type: "assistant:end", messageId: "2", text: "Hi.", stopReason: "stop" };
+  const frame = (cursor: string, event: MotokoEvent) => JSON.stringify({ sessionId: "7", cursor, event });
+  const user: MotokoEvent = { type: "user", messageId: "1", text: "Héllo" };
+  const reply: MotokoEvent = { type: "assistant:end", messageId: "2", text: "Hi.", stopReason: "stop" };
 
   it("reads messages as the SSE spec does, whatever its line ends and wherever its chunks split", async () => {
     const userFrame = frame("7.1.1", user);

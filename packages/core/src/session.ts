@@ -193,7 +193,7 @@ export interface EventsOptions {
  * decided in and aborted like any other, under its sub-agent's tools and policy. Only its delegate submits to it, so
  * `submit`, `continue`, `withdraw`, `configure`, `compact`, `rename` and `delete` reject with `SessionOwnedError`.
  */
-export interface AgentSession {
+export interface MotokoSession {
   readonly id: string;
   /** Admits the input durably and resolves once admitted. The run's progress arrives as events. */
   submit(input: SubmitInput): Promise<SubmitResult>;
@@ -258,20 +258,20 @@ export interface AgentSession {
 }
 
 /** One instance of an agent: the sessions of one scope, which its runtime serves. */
-export interface AgentInstance {
+export interface MotokoInstance {
   readonly scope: StorageScope;
   readonly agent: AgentDefinition;
   /** Idempotent with `requestId`. A retry, also after a restart or from another process, returns the first session. */
   createSession(options?: SessionOptions): Promise<SessionInfo>;
   /** Oldest first. A child session is left out. Its parent names it. */
   listSessions(): Promise<SessionInfo[]>;
-  session(id: string): AgentSession;
+  session(id: string): MotokoSession;
 }
 
 /** What serves the instances of a set of agents. Each runtime package makes one. */
-export interface AgentRuntime {
+export interface MotokoRuntime {
   /** The instance `name` of `agent`. */
-  get(agent: AgentDefinition | string, name: string): AgentInstance;
+  get(agent: AgentDefinition | string, name: string): MotokoInstance;
   /** Lets go of what the runtime holds. Calls on its instances reject afterwards. */
   close(): Promise<void>;
 }

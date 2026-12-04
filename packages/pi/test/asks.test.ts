@@ -22,10 +22,10 @@ import {
 } from "@chia1104/motoko-core";
 import type { DeferredContext, DeliverReply, ReplyAddress } from "@chia1104/motoko-core";
 import { delegateOf, foldEvents } from "@chia1104/motoko-wire";
-import type { AgentSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
+import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime, AgentRuntimeOptions, InstanceReport } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime, PiRuntimeOptions, InstanceReport } from "../src/index.ts";
 import { setCourierTimingForTests } from "../src/runtime.ts";
 
 import {
@@ -83,7 +83,7 @@ const ask = defineDeferredTool(askSpec);
 
 const asker = defineAgent<Ports>({ kind: "asker", instructions: "You ask others.", tools: [ask] });
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -104,17 +104,17 @@ function script(faux: ReturnType<typeof fauxModels>["faux"], steps: FauxResponse
   return requests;
 }
 
-const fold = (items: readonly StreamItem[]): AgentSessionView => foldEvents(items.map((item) => item.event));
+const fold = (items: readonly StreamItem[]): MotokoSessionView => foldEvents(items.map((item) => item.event));
 
-const toolItem = (view: AgentSessionView, toolCallId: string) =>
+const toolItem = (view: MotokoSessionView, toolCallId: string) =>
   view.items.find((item): item is ToolItem => item.kind === "tool" && item.toolCallId === toolCallId);
 
 const resultOf = (requests: Message[][]) => requests.at(-1)?.at(-1);
 
-function setup(options: { host?: AgentHost; closeIdleAfterMs?: number; agents?: readonly (typeof asker)[] } = {}) {
+function setup(options: { host?: MotokoHost; closeIdleAfterMs?: number; agents?: readonly (typeof asker)[] } = {}) {
   const models = fauxModels();
   const ports: Ports = { started: [], cancelled: [] };
-  runtime = createAgentRuntime({
+  runtime = createPiRuntime({
     agents: options.agents ?? [asker],
     host: options.host ?? memoryHost(),
     models: models.models,
@@ -125,7 +125,7 @@ function setup(options: { host?: AgentHost; closeIdleAfterMs?: number; agents?: 
   return { faux: models.faux, ports, runtime, instance: runtime.get(options.agents?.[0] ?? asker, "alice") };
 }
 
-const replyTo = (instance: ReturnType<PiAgentRuntime["get"]>, started: Started, text: string, isError?: boolean) =>
+const replyTo = (instance: ReturnType<PiRuntime["get"]>, started: Started, text: string, isError?: boolean) =>
   instance.session(started.replyTo.sessionId).reply({
     toolCallId: started.replyTo.toolCallId,
     token: started.replyTo.token,
@@ -385,7 +385,7 @@ describe("a deferred call", () => {
   });
 });
 
-function beforeCommits(place: MemoryPlace, before: (writes: readonly StorageWrite[]) => Promise<void>): AgentHost {
+function beforeCommits(place: MemoryPlace, before: (writes: readonly StorageWrite[]) => Promise<void>): MotokoHost {
   const base = durableMemoryHost(place);
   return {
     ...base,
@@ -407,7 +407,7 @@ function beforeCommits(place: MemoryPlace, before: (writes: readonly StorageWrit
   };
 }
 
-function crashingHost(place: MemoryPlace, crashes: (writes: readonly StorageWrite[]) => boolean): AgentHost {
+function crashingHost(place: MemoryPlace, crashes: (writes: readonly StorageWrite[]) => boolean): MotokoHost {
   let crashed = false;
   return beforeCommits(place, async (writes) => {
     if (crashed || !crashes(writes)) return;
@@ -446,7 +446,7 @@ describe("a deferred call cut off by a crash before it parks", () => {
     const ports: Ports = { started: [], cancelled: [] };
     const options = { agents: [asker], models: models.models, ports, defaultModel: models.model };
     const requests = script(models.faux, [askCall("Why?"), fauxAssistantMessage("Because, Bob says.")]);
-    runtime = createAgentRuntime({ ...options, host: crashingHost(place, parksOnReply) });
+    runtime = createPiRuntime({ ...options, host: crashingHost(place, parksOnReply) });
     const first = runtime.get(asker, "alice");
     const sessionId = (await first.createSession()).id;
     await first.session(sessionId).submit({ text: "Ask", requestId: "1" });
@@ -454,7 +454,7 @@ describe("a deferred call cut off by a crash before it parks", () => {
     await runtime.close();
     expect(ports.started).toHaveLength(1);
 
-    runtime = createAgentRuntime({ ...options, host: durableMemoryHost(place) });
+    runtime = createPiRuntime({ ...options, host: durableMemoryHost(place) });
     const again = runtime.get(asker, "alice");
     await again.open();
     await readUntil(again.session(sessionId), (event) => event.type === "reply:wait");
@@ -503,10 +503,10 @@ function held(text: string) {
 
 interface AskOptions {
   readonly place?: MemoryPlace;
-  readonly host?: AgentHost;
+  readonly host?: MotokoHost;
   readonly failures?: number;
   readonly closeIdleAfterMs?: number;
-  readonly settings?: AgentRuntimeOptions<Ports>["settings"];
+  readonly settings?: PiRuntimeOptions<Ports>["settings"];
   readonly wrapDeliver?: (deliver: DeliverReply) => DeliverReply;
 }
 
@@ -530,7 +530,7 @@ async function askSetup(options: AskOptions = {}) {
       deliveries.push("refused");
     }
   };
-  const created = createAgentRuntime({
+  const created = createPiRuntime({
     agents: [asker, responder],
     host: options.host ?? durableMemoryHost(place),
     models: models.models,
@@ -857,7 +857,7 @@ describe("an ask", () => {
     await expect(steer).rejects.toBeInstanceOf(InvalidRequestError);
 
     const models = fauxModels();
-    const plain = createAgentRuntime({
+    const plain = createPiRuntime({
       agents: [responder],
       host: memoryHost(),
       models: models.models,

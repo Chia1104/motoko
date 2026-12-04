@@ -7,8 +7,8 @@ import { callErrorOf, defineAgent, defineTool, InvalidRequestError, runCall } fr
 import { decodeCursor, foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { PiAgentRuntime } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { PiRuntime } from "../src/index.ts";
 
 import {
   deferred,
@@ -25,7 +25,7 @@ import {
   settledTypes,
 } from "./helpers.ts";
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -54,7 +54,7 @@ describe("inputs queued behind a run", () => {
     });
     const agent = defineAgent({ kind: "queue", instructions: "You answer.", tools: [hold] });
     const { faux, models, model } = fauxModels();
-    runtime = createAgentRuntime({ agents: [agent], host: memoryHost(), models, ports: {}, defaultModel: model });
+    runtime = createPiRuntime({ agents: [agent], host: memoryHost(), models, ports: {}, defaultModel: model });
     const instance = runtime.get(agent, "alice");
     faux.setResponses([
       fauxAssistantMessage([fauxToolCall("hold", {})], { stopReason: "toolUse" }),
@@ -155,7 +155,7 @@ function setup(options: { settings?: HarnessSettings } = {}) {
   const hold = holding();
   const agent = defineAgent({ kind: "steer", instructions: "You answer.", tools: [hold.tool] });
   const { faux, models, model } = fauxModels();
-  runtime = createAgentRuntime({
+  runtime = createPiRuntime({
     agents: [agent],
     host: memoryHost(),
     models,
@@ -390,7 +390,7 @@ describe("a run with a steer, taken up by another process", () => {
     const hold = holding();
     const agent = defineAgent({ kind: "steer", instructions: "You answer.", tools: [hold.tool] });
     const first = fauxModels();
-    const before = createAgentRuntime({
+    const before = createPiRuntime({
       agents: [agent],
       host: durableMemoryHost(place),
       models: first.models,
@@ -412,7 +412,7 @@ describe("a run with a steer, taken up by another process", () => {
     const second = fauxModels();
     const answer = deferred();
     second.faux.setResponses([answerAfter(answer.promise, "Done.")]);
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [agent],
       host: durableMemoryHost(place),
       models: second.models,

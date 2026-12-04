@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, CallMethod, Cursor } from "@chia1104/motoko-wire";
+import type { MotokoEvent, CallMethod, Cursor } from "@chia1104/motoko-wire";
 
 import { motokoClient, MotokoError } from "../src/index.ts";
 import type { FollowListener, MotokoSessionState, MotokoTransport } from "../src/index.ts";
@@ -56,7 +56,7 @@ class FakeTransport implements MotokoTransport {
   }
 }
 
-const run: readonly (readonly [Cursor, AgentWireEvent])[] = [
+const run: readonly (readonly [Cursor, MotokoEvent])[] = [
   ["7.0.*" as Cursor, { type: "run:start" }],
   ["7.1.1" as Cursor, { type: "user", messageId: "1", text: "Hi" }],
   ["7.2.1" as Cursor, { type: "assistant:end", messageId: "2", text: "Hello.", stopReason: "stop" }],

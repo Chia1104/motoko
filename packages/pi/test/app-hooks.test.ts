@@ -8,10 +8,10 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { defineAgent } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime, AppExtension } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime, AppExtension } from "../src/index.ts";
 
 import { durableMemoryHost, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
 
@@ -48,14 +48,14 @@ const hooks = (name: string, handlers: Partial<ToolHooks>): AppExtension => ({
   extension: defineExtension({ name, hooks: [hook(ToolTask, handlers)] }),
 });
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
 });
 
-function start(extensions: readonly AppExtension[], host: AgentHost, models = fauxModels()) {
-  runtime = createAgentRuntime({
+function start(extensions: readonly AppExtension[], host: MotokoHost, models = fauxModels()) {
+  runtime = createPiRuntime({
     agents: [desk],
     host,
     models: models.models,
@@ -75,7 +75,7 @@ const weatherInTaipei = [
   fauxAssistantMessage("Sunny in Taipei."),
 ];
 
-const isAsked = (event: AgentWireEvent) => event.type === "approval:request";
+const isAsked = (event: MotokoEvent) => event.type === "approval:request";
 const asked = (items: readonly StreamItem[]) => items.filter(({ event }) => isAsked(event));
 const weatherItem = (items: readonly StreamItem[]) =>
   foldEvents(items.map((item) => item.event)).items.find(

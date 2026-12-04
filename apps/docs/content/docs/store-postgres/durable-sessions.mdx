@@ -24,15 +24,15 @@ package.
 
 ## Tables
 
-- `agent_runtime.durable_sessions` holds a row per session: its scope's kind and name and their `scope_key`, its ID,
+- `motoko.durable_sessions` holds a row per session: its scope's kind and name and their `scope_key`, its ID,
   the `requestId` that created it, its version, and its document as JSON. The ID and the `requestId` are held as their
   JSON encoding, so a NUL or a lone surrogate is kept and compared as it is. The unique indexes hold the SHA-256 of the
   scope and of the `requestId`, so a scope or a `requestId` of any length fits. Every read compares the scope itself as
   well, and a create compares the `requestId` itself.
-- `agent_runtime.durable_entries` holds the sessions' logs, each entry as JSON at its seq. Deleting a session deletes
+- `motoko.durable_entries` holds the sessions' logs, each entry as JSON at its seq. Deleting a session deletes
   its log.
 
-They keep no row in `agent_runtime.scopes`, so the lease store's `unfinished()` and `deleteScope` never touch them.
+They keep no row in `motoko.scopes`, so the lease store's `unfinished()` and `deleteScope` never touch them.
 
 ## Writes
 

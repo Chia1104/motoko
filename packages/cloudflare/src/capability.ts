@@ -4,15 +4,15 @@ import type { LifecycleJobContext, LifecycleJobOutcome, WSMessage } from "agents
 
 import { scopeKey } from "@chia1104/motoko-core";
 import type { AgentDefinition, StorageScope } from "@chia1104/motoko-core";
-import { createAgentRuntime } from "@chia1104/motoko-pi";
+import { createPiRuntime } from "@chia1104/motoko-pi";
 import type {
-  AgentHost,
-  PiAgentInstance,
-  PiAgentRuntime,
-  AgentRuntimeModelsOption,
-  AgentRuntimeOptions,
-  AgentRuntimePortsOption,
-  AgentStore,
+  MotokoHost,
+  PiInstance,
+  PiRuntime,
+  PiModelsOption,
+  PiRuntimeOptions,
+  PiPortsOption,
+  MotokoStore,
 } from "@chia1104/motoko-pi";
 
 import { MotokoSockets } from "./socket.ts";
@@ -22,20 +22,20 @@ import { WakeLoop } from "./wake.ts";
 import type { WakeTiming } from "./wake.ts";
 
 /**
- * What `MotokoCapability` takes: the one agent the object runs, the runtime options of `createAgentRuntime` for it,
+ * What `MotokoCapability` takes: the one agent the object runs, the runtime options of `createPiRuntime` for it,
  * optionally its store, and the connections to serve its socket protocol on. The runtime options are model access and
  * ports, `closeIdleAfterMs`, `defaultModel`, `onReport`, `settings` and `deliverReply`.
  */
 export type MotokoCapabilityOptions<Ports> = Pick<
-  AgentRuntimeOptions<Ports>,
+  PiRuntimeOptions<Ports>,
   "closeIdleAfterMs" | "defaultModel" | "onReport" | "settings" | "deliverReply"
 > &
-  AgentRuntimeModelsOption &
-  AgentRuntimePortsOption<Ports> & {
+  PiModelsOption &
+  PiPortsOption<Ports> & {
     /** The agent this object runs. Its instance is the one named after the object. */
     readonly agent: AgentDefinition<Ports>;
     /** Default: `durableObjectStore`, the object's own SQLite database. */
-    readonly store?: AgentStore;
+    readonly store?: MotokoStore;
     /**
      * The object's connections, to serve Motoko's socket protocol on beside the app's own frames. They are the `Agent`
      * itself, or the `WebSockets` capability of a plain Durable Object. Without them the capability claims no frame.
@@ -80,8 +80,8 @@ export function setWakeTimingForTests(capability: MotokoCapability, timing: Part
  */
 export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
   readonly #options: MotokoCapabilityOptions<Ports>;
-  #host: AgentHost | undefined;
-  #runtime: PiAgentRuntime | undefined;
+  #host: MotokoHost | undefined;
+  #runtime: PiRuntime | undefined;
   readonly #wakeLoop = new WakeLoop({
     runtime: () => this.#runtime,
     instance: () => this.#instance(),
@@ -118,7 +118,7 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
   }
 
   /** The host the runtime runs on, which is the store with the object's alarm as its wake-up. */
-  get host(): AgentHost {
+  get host(): MotokoHost {
     if (this.#host !== undefined) return this.#host;
     const store = this.#options.store ?? durableObjectStore(this.lifecycle.storage, this.scope);
     const erase = store.erase?.bind(store);
@@ -132,15 +132,15 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
   }
 
   /** This object's instance, with its sessions, submissions and decisions. Waits until the object has started. */
-  async instance(): Promise<PiAgentInstance> {
+  async instance(): Promise<PiInstance> {
     await this.lifecycle.ready();
     return this.#instance();
   }
 
-  #instance(): PiAgentInstance {
+  #instance(): PiInstance {
     if (this.#runtime === undefined) {
       const { agent, store: _store, ...options } = this.#options;
-      this.#runtime = createAgentRuntime({ ...options, agents: [agent], host: this.host });
+      this.#runtime = createPiRuntime({ ...options, agents: [agent], host: this.host });
     }
     return this.#runtime.get(this.#options.agent, this.lifecycle.name);
   }

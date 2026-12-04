@@ -4,20 +4,20 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool, LeaseHeldError as CoreLeaseHeldError } from "@chia1104/motoko-core";
-import type { AgentSession } from "@chia1104/motoko-core";
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import type { MotokoSession } from "@chia1104/motoko-core";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent } from "@chia1104/motoko-wire";
+import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { LeaseHeldError } from "../src/index.ts";
 
 import { backendFactories, uniqueName } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
 
-async function readUntil(session: AgentSession, until: (event: AgentWireEvent) => boolean): Promise<AgentWireEvent[]> {
+async function readUntil(session: MotokoSession, until: (event: MotokoEvent) => boolean): Promise<MotokoEvent[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
-  const events: AgentWireEvent[] = [];
+  const events: MotokoEvent[] = [];
   try {
     for await (const { event } of session.events({ signal: controller.signal })) {
       events.push(event);
@@ -63,7 +63,7 @@ for (const factory of backendFactories) {
       const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
       const store = backend.storeWith({ ttlMs: 5_000 });
       const openRuntime = () =>
-        createAgentRuntime({
+        createPiRuntime({
           agents: [agent],
           host: processHost(store),
           models,

@@ -6,10 +6,10 @@ import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import type { Storage } from "@earendil-works/pi-durable";
 import pg from "pg";
 
-import type { AgentSession } from "@chia1104/motoko-core";
+import type { MotokoSession } from "@chia1104/motoko-core";
 import { sqliteStorage } from "@chia1104/motoko-node";
-import { createAgentRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
-import type { AgentHost, PiAgentRuntime } from "@chia1104/motoko-pi";
+import { createPiRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
+import type { MotokoHost, PiRuntime } from "@chia1104/motoko-pi";
 
 import { createPostgresStore, migrate } from "../src/index.ts";
 
@@ -51,7 +51,7 @@ interface Target {
   readonly label: string;
   readonly backend: "memory" | "sqlite" | "postgres";
   readonly rttMs: number | undefined;
-  readonly host: AgentHost;
+  readonly host: MotokoHost;
   readonly prefix: string;
   readonly fixturePrefix: string;
 }
@@ -73,7 +73,7 @@ const quantile = (values: readonly number[], q: number) => {
   return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] as number;
 };
 
-function newRuntime(target: Target): PiAgentRuntime {
+function newRuntime(target: Target): PiRuntime {
   const options = {
     agents: [agent],
     host: target.host,
@@ -82,7 +82,7 @@ function newRuntime(target: Target): PiAgentRuntime {
     defaultModel: paced.model,
     ...(PROGRESS !== undefined && { settings: { progress: PROGRESS } }),
   };
-  return createAgentRuntime(options as Parameters<typeof createAgentRuntime>[0]);
+  return createPiRuntime(options as Parameters<typeof createPiRuntime>[0]);
 }
 
 const quietMs = (target: Target) => Math.max(40, 4 * (target.rttMs ?? 0));
@@ -131,7 +131,7 @@ async function measure(
 
 async function turn(
   target: Target,
-  session: AgentSession,
+  session: MotokoSession,
   reader: Reader,
   kind: "plain" | "tools" | "approval",
   samples: Sample[],
@@ -232,7 +232,7 @@ async function sessionScenarios(target: Target, samples: Sample[], rep: number) 
 async function concurrentTurns(target: Target, samples: Sample[], rep: number) {
   const runtime = newRuntime(target);
   try {
-    const sessions: { session: AgentSession; reader: Reader }[] = [];
+    const sessions: { session: MotokoSession; reader: Reader }[] = [];
     for (let i = 0; i < CONCURRENT; i++) {
       const instance = runtime.get(agent, `${target.prefix}-c${rep}-${i}`);
       const session = instance.session((await instance.createSession()).id);
@@ -351,7 +351,7 @@ async function readScenarios(target: Target, samples: Sample[], rep: number) {
 
 async function idleLeases(pool: pg.Pool, prefix: string, samples: Sample[]) {
   const store = createPostgresStore(meter.pool(pool), { ttlMs: 3_000 });
-  const runtime = createAgentRuntime({
+  const runtime = createPiRuntime({
     agents: [agent],
     host: processHost(store),
     models,
@@ -446,7 +446,7 @@ async function main() {
       });
     }
     if (BACKENDS.has("sqlite")) {
-      const directory = await mkdtemp(join(tmpdir(), "agent-runtime-bench-"));
+      const directory = await mkdtemp(join(tmpdir(), "motoko-bench-"));
       cleanups.push(() => rm(directory, { recursive: true, force: true }));
       const open = sqliteStorage({ directory });
       const host = processHost({
@@ -460,7 +460,7 @@ async function main() {
     if (DATABASE_URL !== undefined && (BACKENDS.has("postgres") || BACKENDS.has("direct"))) {
       const admin = new pg.Client({ connectionString: DATABASE_URL });
       await admin.connect();
-      const name = `agent_runtime_bench_${Date.now().toString(36)}`;
+      const name = `motoko_bench_${Date.now().toString(36)}`;
       machine.postgres = (await admin.query<{ version: string }>("SELECT version()")).rows[0]?.version;
       await admin.query(`CREATE DATABASE "${name}"`);
       await admin.end();
@@ -515,7 +515,7 @@ async function main() {
 
       const store = createPostgresStore(meter.pool(direct));
       const proxiedStore = createPostgresStore(meter.pool(pool));
-      const hostOf = (s: typeof store): AgentHost =>
+      const hostOf = (s: typeof store): MotokoHost =>
         processHost({ ...s, storage: async (scope, lease) => meter.storage(await s.storage(scope, lease)) });
       if (BACKENDS.has("direct")) {
         targets.push({

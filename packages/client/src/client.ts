@@ -1,5 +1,5 @@
 import { applyEvent, callSchemas, emptySessionView } from "@chia1104/motoko-wire";
-import type { AgentSessionView, CallMethod, CallParams, CallResult, Cursor, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoSessionView, CallMethod, CallParams, CallResult, Cursor, StreamItem } from "@chia1104/motoko-wire";
 import type { MotokoErrorCode } from "@chia1104/motoko-wire/socket";
 
 export type SessionInfo = CallResult<"createSession">;
@@ -81,7 +81,7 @@ export interface MotokoTransport {
 export type MotokoSessionStatus = "connecting" | "live" | "ended";
 
 export interface MotokoSessionState {
-  readonly view: AgentSessionView;
+  readonly view: MotokoSessionView;
   /** The cursor right after the last event folded; a reconnect resumes from it. */
   readonly cursor?: Cursor;
   readonly status: MotokoSessionStatus;

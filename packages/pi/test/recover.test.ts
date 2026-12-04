@@ -6,8 +6,8 @@ import * as z from "zod";
 import { defineAgent, defineTool, scopeKey } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime, Lease } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime, Lease } from "../src/index.ts";
 
 import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryPlace, readUntil } from "./helpers.ts";
 import type { MemoryPlace } from "./helpers.ts";
@@ -30,7 +30,7 @@ const wait = defineTool({
 
 const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [wait] });
 
-const runtimes: PiAgentRuntime[] = [];
+const runtimes: PiRuntime[] = [];
 afterEach(async () => {
   blocking = true;
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
@@ -39,7 +39,7 @@ afterEach(async () => {
 function recordingHost(place: MemoryPlace, extra: StorageScope[] = []) {
   const left = new Map<string, { scope: StorageScope; wake: Wake | undefined; released: boolean }>();
   const base = durableMemoryHost(place);
-  const host: AgentHost = {
+  const host: MotokoHost = {
     ...base,
     async lease(scope): Promise<Lease> {
       const lease = await base.lease(scope);
@@ -62,9 +62,9 @@ function recordingHost(place: MemoryPlace, extra: StorageScope[] = []) {
   return { host, left };
 }
 
-function setup(host: AgentHost, closeIdleAfterMs?: number) {
+function setup(host: MotokoHost, closeIdleAfterMs?: number) {
   const { faux, models, model } = fauxModels();
-  const runtime = createAgentRuntime({
+  const runtime = createPiRuntime({
     agents: [agent],
     host,
     models,
@@ -139,7 +139,7 @@ describe("recover", () => {
       { kind: "worker", name: "broken" },
       { kind: "worker", name: "fine" },
     ]);
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...recording,
       async storage(scope, lease) {
         if (scope.name === "broken") throw new Error("disk gone");
@@ -173,7 +173,7 @@ describe("recover", () => {
         return name === undefined ? { done: true, value: undefined } : { done: false, value: { kind: "worker", name } };
       },
     };
-    const host: AgentHost = { ...durableMemoryHost(), unfinished: () => ({ [Symbol.asyncIterator]: () => scopes }) };
+    const host: MotokoHost = { ...durableMemoryHost(), unfinished: () => ({ [Symbol.asyncIterator]: () => scopes }) };
     const { runtime } = setup(host);
     const result = await runtime.recover();
     expect(result.opened.map(({ name }) => name).sort()).toEqual(names);

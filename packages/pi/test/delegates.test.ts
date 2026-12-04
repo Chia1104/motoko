@@ -19,12 +19,12 @@ import {
   SessionNotFoundError,
   SessionOwnedError,
 } from "@chia1104/motoko-core";
-import type { AgentSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
+import type { MotokoSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { delegateOf, foldEvents } from "@chia1104/motoko-wire";
-import type { AgentSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
+import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime, AgentRuntimeOptions } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime, PiRuntimeOptions } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -96,7 +96,7 @@ const notes = defineAgent<Ports>({
   tools: [note, research],
 });
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -153,12 +153,12 @@ function held(text: string) {
 
 const lastOf = (requests: Message[][], index: number) => requests[index]?.at(-1);
 
-const fold = (items: readonly StreamItem[]): AgentSessionView => foldEvents(items.map((item) => item.event));
+const fold = (items: readonly StreamItem[]): MotokoSessionView => foldEvents(items.map((item) => item.event));
 
-const toolItem = (view: AgentSessionView, toolCallId: string) =>
+const toolItem = (view: MotokoSessionView, toolCallId: string) =>
   view.items.find((item): item is ToolItem => item.kind === "tool" && item.toolCallId === toolCallId);
 
-async function withChild(parent: AgentSession, toolCallId = "d-1"): Promise<AgentSessionView> {
+async function withChild(parent: MotokoSession, toolCallId = "d-1"): Promise<MotokoSessionView> {
   return fold(
     await readUntil(parent, (_event, read) => {
       const item = toolItem(fold(read), toolCallId);
@@ -167,14 +167,14 @@ async function withChild(parent: AgentSession, toolCallId = "d-1"): Promise<Agen
   );
 }
 
-const childOf = async (parent: AgentSession, toolCallId = "d-1") =>
+const childOf = async (parent: MotokoSession, toolCallId = "d-1") =>
   delegateOf(toolItem(await withChild(parent, toolCallId), toolCallId)!)!.sessionId;
 
 type Models = ReturnType<typeof fauxModels>;
 
-function start(host: AgentHost, models: Models, settings?: AgentRuntimeOptions<Ports>["settings"]) {
+function start(host: MotokoHost, models: Models, settings?: PiRuntimeOptions<Ports>["settings"]) {
   const ports: Ports = { deleted: [] };
-  runtime = createAgentRuntime({
+  runtime = createPiRuntime({
     agents: [notes],
     host,
     models: models.models,
@@ -185,7 +185,7 @@ function start(host: AgentHost, models: Models, settings?: AgentRuntimeOptions<P
   return { ports, runtime, instance: runtime.get(notes, "alice") };
 }
 
-function setup(options: { host?: AgentHost; settings?: AgentRuntimeOptions<Ports>["settings"] } = {}) {
+function setup(options: { host?: MotokoHost; settings?: PiRuntimeOptions<Ports>["settings"] } = {}) {
   const models = fauxModels();
   return { faux: models.faux, models, ...start(options.host ?? memoryHost(), models, options.settings) };
 }
@@ -259,7 +259,7 @@ describe("a delegate", () => {
       instructions: "You keep brief notes.",
       tools: [defineDelegate({ name: "research", description: "Research", tier: "delegate", agent: pinned })],
     });
-    runtime = createAgentRuntime({ agents: [notes, brief], host: memoryHost(), models, ports: { deleted: [] } });
+    runtime = createPiRuntime({ agents: [notes, brief], host: memoryHost(), models, ports: { deleted: [] } });
     const used: string[] = [];
     const reply =
       (text: string): FauxResponseFactory =>
@@ -527,7 +527,7 @@ describe("a delegate", () => {
       instructions: "You hand notes out.",
       tools: [defineDelegate({ name: "assign", description: "Assign notes", tier: "delegate", agent: notes })],
     });
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [chief],
       host,
       models: models.models,
@@ -566,18 +566,18 @@ describe("an instance's agents", () => {
       instructions: "You keep other notes.",
       tools: [defineDelegate({ name: "research", description: "Research", tier: "delegate", agent: impostor })],
     });
-    expect(() => createAgentRuntime({ ...options, agents: [notes, other] })).toThrow(
+    expect(() => createPiRuntime({ ...options, agents: [notes, other] })).toThrow(
       new TypeError("Two agent definitions of kind `researcher`"),
     );
-    expect(() => createAgentRuntime({ ...options, agents: [notes, impostor] })).toThrow(/`researcher`/);
+    expect(() => createPiRuntime({ ...options, agents: [notes, impostor] })).toThrow(/`researcher`/);
     const twice = defineAgent<Ports>({ kind: "twice", instructions: "", tools: [research] });
-    expect(() => createAgentRuntime({ ...options, agents: [notes, twice, researcher] })).not.toThrow();
+    expect(() => createPiRuntime({ ...options, agents: [notes, twice, researcher] })).not.toThrow();
   });
 });
 
 function erasingHost(place = memoryPlace()) {
   const asked: ConversationId[][] = [];
-  const host: AgentHost = {
+  const host: MotokoHost = {
     ...durableMemoryHost(place),
     async erase(_scope: StorageScope, _lease, conversations) {
       asked.push([...conversations]);
@@ -597,7 +597,7 @@ async function stored(place: MemoryPlace, agent: { kind: string }, name: string)
   return { children: children.length, submissions };
 }
 
-function crashingHost(place: MemoryPlace, crashes: (writes: readonly StorageWrite[]) => boolean): AgentHost {
+function crashingHost(place: MemoryPlace, crashes: (writes: readonly StorageWrite[]) => boolean): MotokoHost {
   const base = durableMemoryHost(place);
   let crashed = false;
   return {

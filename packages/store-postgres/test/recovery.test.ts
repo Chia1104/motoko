@@ -5,8 +5,8 @@ import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
-import type { PiAgentRuntime } from "@chia1104/motoko-pi";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
+import type { PiRuntime } from "@chia1104/motoko-pi";
 
 import { backendFactories, uniqueName, until } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
@@ -55,7 +55,7 @@ for (const factory of backendFactories) {
       const faux = fauxProvider();
       const models = createModels();
       models.setProvider(faux.provider);
-      const runtime: PiAgentRuntime = createAgentRuntime({
+      const runtime: PiRuntime = createPiRuntime({
         agents: [agent],
         host: processHost(backend.store),
         models,

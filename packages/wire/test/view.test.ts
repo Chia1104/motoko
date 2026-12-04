@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  agentWireEventSchema,
+  motokoEventSchema,
   applyEvent,
   canContinue,
   cursorSchema,
@@ -12,9 +12,9 @@ import {
   foldEvents,
   isBusy,
 } from "../src/index.ts";
-import type { AgentSessionView, AgentWireEvent, ToolItem } from "../src/index.ts";
+import type { MotokoSessionView, MotokoEvent, ToolItem } from "../src/index.ts";
 
-const live: AgentWireEvent[] = [
+const live: MotokoEvent[] = [
   { type: "run:start" },
   { type: "user", messageId: "1", text: "hi", at: 1 },
   { type: "assistant:start", messageId: "stream:2:1" },
@@ -32,7 +32,7 @@ const live: AgentWireEvent[] = [
   { type: "run:end", reason: "done" },
 ];
 
-const replayed: AgentWireEvent[] = [
+const replayed: MotokoEvent[] = [
   { type: "run:start" },
   { type: "user", messageId: "1", text: "hi", at: 1 },
   { type: "assistant:end", messageId: "4", text: "Let me check.", stopReason: "toolUse", at: 2 },
@@ -67,7 +67,7 @@ describe("applyEvent", () => {
 
   it("shows a call with the arguments its question carries, which the call runs with", () => {
     const rewritten = { path: "/x", at: "noon" };
-    const question: AgentWireEvent = {
+    const question: MotokoEvent = {
       type: "approval:request",
       toolCallId: "c1",
       toolName: "rm",
@@ -99,9 +99,9 @@ describe("applyEvent", () => {
 
   it("validates every event with the zod schema", () => {
     for (const event of [...live, ...replayed]) {
-      expect(agentWireEventSchema.parse(event)).toEqual(event);
+      expect(motokoEventSchema.parse(event)).toEqual(event);
     }
-    expect(agentWireEventSchema.safeParse({ type: "tool:end", toolCallId: "x" }).success).toBe(false);
+    expect(motokoEventSchema.safeParse({ type: "tool:end", toolCallId: "x" }).success).toBe(false);
   });
 });
 
@@ -171,18 +171,18 @@ describe("the queue", () => {
   });
 
   it("validates the queue and a steer with the zod schema", () => {
-    const events: AgentWireEvent[] = [
+    const events: MotokoEvent[] = [
       { type: "queue", items: waiting },
       { type: "user", messageId: "9", text: "This way", steer: true },
     ];
-    for (const event of events) expect(agentWireEventSchema.parse(event)).toEqual(event);
+    for (const event of events) expect(motokoEventSchema.parse(event)).toEqual(event);
     const unknown = { type: "queue", items: [{ submissionId: "5", text: "x", whenBusy: "reject" }] };
-    expect(agentWireEventSchema.safeParse(unknown).success).toBe(false);
+    expect(motokoEventSchema.safeParse(unknown).success).toBe(false);
   });
 });
 
 describe("a deferred call", () => {
-  const start: AgentWireEvent = {
+  const start: MotokoEvent = {
     type: "tool:start",
     toolCallId: "a1",
     toolName: "ask",
@@ -190,8 +190,8 @@ describe("a deferred call", () => {
     tier: "ask",
     args: { question: "Why?" },
   };
-  const wait: AgentWireEvent = { type: "reply:wait", toolCallId: "a1", until: 5_000 };
-  const tool = (view: AgentSessionView) => view.items.find((item): item is ToolItem => item.kind === "tool")!;
+  const wait: MotokoEvent = { type: "reply:wait", toolCallId: "a1", until: 5_000 };
+  const tool = (view: MotokoSessionView) => view.items.find((item): item is ToolItem => item.kind === "tool")!;
 
   it("awaits its reply until its deadline, runs again once the reply resumes it, then ends", () => {
     const waiting = foldEvents([{ type: "run:start" }, start, wait]);
@@ -209,7 +209,7 @@ describe("a deferred call", () => {
     const direct = applyEvent(waiting, { type: "tool:end", toolCallId: "a1", toolName: "ask", status: "ok" });
     expect(direct).toEqual(ended);
     expect(applyEvent(ended, wait)).toEqual(ended);
-    expect(agentWireEventSchema.parse(wait)).toEqual(wait);
+    expect(motokoEventSchema.parse(wait)).toEqual(wait);
   });
 
   it("ends aborted with a run that ends while it waits", () => {
@@ -224,7 +224,7 @@ describe("a deferred call", () => {
 });
 
 describe("a nested call's question", () => {
-  const start: AgentWireEvent = {
+  const start: MotokoEvent = {
     type: "tool:start",
     toolCallId: "cm-1",
     toolName: "codemode",
@@ -232,7 +232,7 @@ describe("a nested call's question", () => {
     tier: "exec",
     args: { code: "..." },
   };
-  const question: AgentWireEvent = {
+  const question: MotokoEvent = {
     type: "approval:request",
     toolCallId: "cm-1/c1",
     toolName: "remove",
@@ -240,14 +240,14 @@ describe("a nested call's question", () => {
     args: { key: "a" },
     parentToolCallId: "cm-1",
   };
-  const decision: AgentWireEvent = { type: "approval:resolved", toolCallId: "cm-1/c1", approved: false, comment: "no" };
-  const end = (status: "ok" | "aborted"): AgentWireEvent => ({
+  const decision: MotokoEvent = { type: "approval:resolved", toolCallId: "cm-1/c1", approved: false, comment: "no" };
+  const end = (status: "ok" | "aborted"): MotokoEvent => ({
     type: "tool:end",
     toolCallId: "cm-1",
     toolName: "codemode",
     status,
   });
-  const script = (view: AgentSessionView) => view.items.find((item): item is ToolItem => item.kind === "tool")!;
+  const script = (view: MotokoSessionView) => view.items.find((item): item is ToolItem => item.kind === "tool")!;
   const asked = foldEvents([{ type: "run:start" }, start, question]);
 
   it("waits under the call it was made under, which runs on, until it is decided", () => {
@@ -284,29 +284,29 @@ describe("a nested call's question", () => {
   it("is dropped when the view does not hold the call it was made under", () => {
     const view = foldEvents([{ type: "run:start" }]);
     expect(applyEvent(view, question)).toEqual(view);
-    expect(agentWireEventSchema.parse(question)).toEqual(question);
+    expect(motokoEventSchema.parse(question)).toEqual(question);
   });
 });
 
 describe("a compaction", () => {
   it("shows while it goes on, then nothing, or why it failed until one succeeds; whatever it ran alongside", () => {
-    const start: AgentWireEvent = { type: "compaction:start", reason: "manual" };
-    const compacted: AgentWireEvent = { type: "session:compacted", messageId: "5", summary: "Earlier.", at: 4 };
-    const failed: AgentWireEvent = { type: "compaction:end", error: "Summarization failed: overloaded" };
+    const start: MotokoEvent = { type: "compaction:start", reason: "manual" };
+    const compacted: MotokoEvent = { type: "session:compacted", messageId: "5", summary: "Earlier.", at: 4 };
+    const failed: MotokoEvent = { type: "compaction:end", error: "Summarization failed: overloaded" };
     expect(foldEvents([start]).compaction).toEqual({ status: "running", reason: "manual" });
     expect(foldEvents([start, compacted, { type: "compaction:end" }]).compaction).toBeUndefined();
     const view = foldEvents([start, failed]);
     expect(view.compaction).toEqual({ status: "failed", error: "Summarization failed: overloaded" });
     expect(foldEvents([...live, failed], view)).toEqual(foldEvents(live, view));
     expect(foldEvents([start, compacted, { type: "compaction:end" }], view).compaction).toBeUndefined();
-    expect(() => agentWireEventSchema.parse({ type: "compaction:start", reason: "bored" })).toThrow();
+    expect(() => motokoEventSchema.parse({ type: "compaction:start", reason: "bored" })).toThrow();
   });
 });
 
 describe("a wrap-up", () => {
   it("shows from its start after the run's end until its end, which a next run's start does not stand for", () => {
-    const start: AgentWireEvent = { type: "wrapup:start" };
-    const end: AgentWireEvent = { type: "wrapup:end" };
+    const start: MotokoEvent = { type: "wrapup:start" };
+    const end: MotokoEvent = { type: "wrapup:end" };
     const wrapping = foldEvents([...live, start]);
     expect(wrapping).toEqual({ ...foldEvents(live), wrappingUp: true });
     expect(applyEvent(wrapping, end)).toEqual(foldEvents(live));
@@ -315,13 +315,13 @@ describe("a wrap-up", () => {
     expect(applyEvent(wrapping, { type: "run:start" })).toMatchObject({ status: "running", wrappingUp: true });
     expect(foldEvents([end, { type: "run:start" }], wrapping)).not.toHaveProperty("wrappingUp");
     expect(applyEvent(wrapping, { type: "stream:reset" })).toEqual(emptySessionView());
-    expect(agentWireEventSchema.parse(start)).toEqual(start);
-    expect(agentWireEventSchema.parse(end)).toEqual(end);
+    expect(motokoEventSchema.parse(start)).toEqual(start);
+    expect(motokoEventSchema.parse(end)).toEqual(end);
   });
 });
 
 describe("isBusy and canContinue", () => {
-  const unanswered: AgentWireEvent[] = [
+  const unanswered: MotokoEvent[] = [
     { type: "run:start" },
     { type: "user", messageId: "1", text: "Count to a hundred", at: 1 },
     { type: "run:end", reason: "error", code: "turn_limit" },
@@ -350,16 +350,16 @@ describe("isBusy and canContinue", () => {
     expect(canContinue(compacted)).toBe(true);
     expect(canContinue(foldEvents([...unanswered, { type: "run:start" }]))).toBe(false);
     expect(canContinue(foldEvents([...unanswered, { type: "wrapup:start" }]))).toBe(false);
-    const nothing: AgentWireEvent = { type: "run:end", reason: "error", code: "nothing_to_answer" };
+    const nothing: MotokoEvent = { type: "run:end", reason: "error", code: "nothing_to_answer" };
     expect(canContinue(foldEvents([...unanswered, { type: "run:start" }, nothing]))).toBe(false);
-    const aborted: AgentWireEvent = { type: "run:end", reason: "aborted", code: "aborted" };
+    const aborted: MotokoEvent = { type: "run:end", reason: "aborted", code: "aborted" };
     expect(canContinue(foldEvents([...unanswered.slice(0, 2), aborted]))).toBe(true);
   });
 });
 
 describe("delegateOf", () => {
   it("names the child session a delegate's call runs, from its start through its end", () => {
-    const start: AgentWireEvent = {
+    const start: MotokoEvent = {
       type: "tool:start",
       toolCallId: "d1",
       toolName: "research",
@@ -369,7 +369,7 @@ describe("delegateOf", () => {
     };
     const details = { sessionId: "12", agent: "researcher" };
     const running = foldEvents([{ type: "run:start" }, start, { type: "tool:update", toolCallId: "d1", details }]);
-    const tool = (view: AgentSessionView) => view.items.find((item): item is ToolItem => item.kind === "tool")!;
+    const tool = (view: MotokoSessionView) => view.items.find((item): item is ToolItem => item.kind === "tool")!;
     expect(delegateOf(tool(running))).toEqual(details);
     const ended = applyEvent(running, {
       type: "tool:end",

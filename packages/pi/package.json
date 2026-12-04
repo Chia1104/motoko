@@ -1,7 +1,7 @@
 {
   "name": "@chia1104/motoko-pi",
   "version": "0.1.0",
-  "description": "Motoko's runtime on pi-durable: createAgentRuntime, the host contract and the shared-database store.",
+  "description": "Motoko's runtime on pi-durable: createPiRuntime, the host contract and the shared-database store.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,

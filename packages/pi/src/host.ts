@@ -22,7 +22,7 @@ export interface Lease {
  * - `alarm` is for an evictable host, such as a Durable Object. The runtime passes pi-durable's `onWake` through to
  *   `arm`. From before every call that can start work until the call is done, it arms only `{ active: true }`, also
  *   while other calls end and runs finish, so a host that dies is woken to recover that work. Once no such call is
- *   under way, it arms what is due. The host calls `AgentInstance.resume()` when its alarm fires.
+ *   under way, it arms what is due. The host calls `MotokoInstance.resume()` when its alarm fires.
  */
 export type HostWake =
   | { readonly kind: "process" }
@@ -36,7 +36,7 @@ export type HostWake =
  * The storage and the lease a database supplies for each instance. They always come as one pair, so a storage that
  * fences its commits with its own lease is only ever handed that lease.
  */
-export interface AgentStore {
+export interface MotokoStore {
   /**
    * Acquires the single-writer lease for a scope. Rejects with `LeaseHeldError` while another writer
    * holds it. The runtime holds the lease for as long as the instance is open.
@@ -66,7 +66,7 @@ export interface AgentStore {
 }
 
 /** What the runtime takes, a store plus the environment's wake-ups. */
-export interface AgentHost extends AgentStore {
+export interface MotokoHost extends MotokoStore {
   readonly wake: HostWake;
 }
 
@@ -102,15 +102,15 @@ export function inProcessLeases(): (scope: StorageScope) => Promise<Lease> {
 export const processLeases: (scope: StorageScope) => Promise<Lease> = inProcessLeases();
 
 /**
- * A store as `processHost` takes it. It is an `AgentStore`, or a storage alone that takes any lease and gets
+ * A store as `processHost` takes it. It is a `MotokoStore`, or a storage alone that takes any lease and gets
  * `processLeases`. `L` is the store's own lease, and only that lease reaches its storage and `erase`. A storage that
  * takes a narrower lease than `Lease` comes with the `lease` that makes it.
  */
 export type ProcessStore<L extends Lease = Lease> = {
   readonly storage: (scope: StorageScope, lease: NoInfer<L>) => Promise<Storage>;
-  /** The scopes that may have unfinished work, for `runtime.recover()`. See `AgentStore.unfinished`. */
+  /** The scopes that may have unfinished work, for `runtime.recover()`. See `MotokoStore.unfinished`. */
   readonly unfinished?: () => AsyncIterable<StorageScope>;
-  /** Erases deleted sessions from a scope's storage. See `AgentStore.erase`. */
+  /** Erases deleted sessions from a scope's storage. See `MotokoStore.erase`. */
   readonly erase?: (scope: StorageScope, lease: NoInfer<L>, conversations: readonly ConversationId[]) => Promise<void>;
 } & (Lease extends L
   ? {
@@ -124,7 +124,7 @@ export type ProcessStore<L extends Lease = Lease> = {
  * of the store's members as a method of `store`. pi-durable's own timers wake sleeping work, and the runtime carries on
  * unfinished work when it opens an instance.
  */
-export function processHost<L extends Lease>(store: ProcessStore<L>): AgentHost {
+export function processHost<L extends Lease>(store: ProcessStore<L>): MotokoHost {
   return {
     wake: { kind: "process" },
     lease: store.lease?.bind(store) ?? processLeases,

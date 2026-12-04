@@ -1,13 +1,13 @@
 ---
 title: "The runtime"
-description: "createAgentRuntime's options, the lifecycle its instances add to the session contract, how a busy session takes inputs, and what it reports."
+description: "createPiRuntime's options, the lifecycle its instances add to the session contract, how a busy session takes inputs, and what it reports."
 ---
 
 ```ts
-createAgentRuntime(options): PiAgentRuntime
-runtime.get(agent, name): PiAgentInstance     // lazily opened, one per scope per runtime
+createPiRuntime(options): PiRuntime
+runtime.get(agent, name): PiInstance     // lazily opened, one per scope per runtime
 runtime.recover({ concurrency? })             // open the scopes the host lists as unfinished
-runtime.inspect(): AgentRuntimeInspection     // what the runtime holds: { open, instances }
+runtime.inspect(): PiRuntimeInspection     // what the runtime holds: { open, instances }
 instance.state                                // dormant · opening · open · closing · closed · lease_lost · failed
 instance.open() · resume() · refreshModels() · refreshExtensions() · close()
 ```
@@ -17,7 +17,7 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
   type={{
     agents: { type: "AgentDefinition[]", description: "The agents whose instances it runs.", required: true },
     host: {
-      type: "AgentHost",
+      type: "MotokoHost",
       description: "A store plus wake-ups.",
       typeDescriptionLink: "/docs/pi/the-host-contract",
       required: true,
@@ -100,7 +100,7 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
   }}
 />
 
-`PiAgentRuntime` and `PiAgentInstance` are core's `AgentRuntime` and `AgentInstance` with pi-durable's lifecycle on
+`PiRuntime` and `PiInstance` are core's `MotokoRuntime` and `MotokoInstance` with pi-durable's lifecycle on
 top: `recover`, `inspect`, `state`, `open`, `resume`, `refreshModels`, `refreshExtensions` and `close`. `runtime.get`
 and `runtime.close`, an instance's `createSession`, `listSessions` and `session`, and every method of a session are
 [the session contract](/docs/core/the-session-contract)'s.

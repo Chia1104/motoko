@@ -18,10 +18,10 @@ import {
   InvalidRequestError,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
-import { createAgentRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
-import type { PiAgentRuntime } from "@chia1104/motoko-pi";
+import { createPiRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
+import type { PiRuntime } from "@chia1104/motoko-pi";
 import { delegateOf, encodeCursor, foldEvents, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
-import type { AgentWireEvent } from "@chia1104/motoko-wire";
+import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { motokoHandler, sessionEventStream, statusOf } from "../src/http.ts";
 import type { HttpCall, MotokoHandlerOptions, MotokoTarget } from "../src/http.ts";
@@ -53,11 +53,11 @@ const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id }
 
 let directory: string;
 let reported: unknown[];
-const runtimes: PiAgentRuntime[] = [];
+const runtimes: PiRuntime[] = [];
 const servers: (() => Promise<void>)[] = [];
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), "agent-runtime-http-"));
+  directory = await mkdtemp(join(tmpdir(), "motoko-http-"));
   reported = [];
 });
 afterEach(async () => {
@@ -67,7 +67,7 @@ afterEach(async () => {
 });
 
 function runtimeOf(options: { closeIdleAfterMs?: number; leases?: ReturnType<typeof inProcessLeases> } = {}) {
-  const runtime = createAgentRuntime({
+  const runtime = createPiRuntime({
     agents: [agent],
     host: processHost({
       storage: sqliteStorage({ directory }),
@@ -82,7 +82,7 @@ function runtimeOf(options: { closeIdleAfterMs?: number; leases?: ReturnType<typ
   return runtime;
 }
 
-function handlerOf(runtime: PiAgentRuntime, options: Partial<MotokoHandlerOptions<MotokoTarget>> = {}) {
+function handlerOf(runtime: PiRuntime, options: Partial<MotokoHandlerOptions<MotokoTarget>> = {}) {
   return motokoHandler(runtime, {
     basePath: "/motoko",
     resolve: () => ({ agent, name: "a" }),
@@ -159,10 +159,10 @@ async function openFollow(base: string, sessionId: string, options: { lastEventI
 interface Received {
   readonly id: string | undefined;
   readonly cursor: string;
-  readonly event: AgentWireEvent;
+  readonly event: MotokoEvent;
 }
 
-async function readUntil(frames: AsyncGenerator<Frame>, until: (event: AgentWireEvent) => boolean) {
+async function readUntil(frames: AsyncGenerator<Frame>, until: (event: MotokoEvent) => boolean) {
   const received: Received[] = [];
   for (;;) {
     const { done, value } = await frames.next();
@@ -175,9 +175,8 @@ async function readUntil(frames: AsyncGenerator<Frame>, until: (event: AgentWire
   }
 }
 
-const isRunEnd = (event: AgentWireEvent) => event.type === "run:end";
-const readersOf = (runtime: PiAgentRuntime) =>
-  runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
+const isRunEnd = (event: MotokoEvent) => event.type === "run:end";
+const readersOf = (runtime: PiRuntime) => runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
 const items = (received: readonly Received[]) => received.map(({ cursor, event }) => ({ cursor, event }));
 
 function gatedReply(text: string) {
@@ -288,7 +287,7 @@ describe("calls", () => {
   });
 
   it("answers an error that is not the runtime's as internal, with no detail, and reports it", async () => {
-    const runtime = createAgentRuntime({
+    const runtime = createPiRuntime({
       agents: [agent],
       host: processHost({ storage: sqliteStorage({ directory }) }),
       models,

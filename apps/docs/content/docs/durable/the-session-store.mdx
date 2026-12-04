@@ -17,7 +17,7 @@ interface LiveChannel {
   publish(topic, notice: LiveNotice): void | Promise<void>
   subscribe(topic, listener): () => void                         // returns the unsubscribe
 }
-type LiveNotice = { type: "changed" } | { type: "live"; head: number; event: AgentWireEvent }
+type LiveNotice = { type: "changed" } | { type: "live"; head: number; event: MotokoEvent }
 memorySessionStore(): SessionStore
 memoryLiveChannel(): LiveChannel
 topicOf(scope, sessionId): string

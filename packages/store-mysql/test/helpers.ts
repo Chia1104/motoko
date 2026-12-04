@@ -74,7 +74,7 @@ export function newPool(url: string, max = 4, program?: string): Pool {
 }
 
 export async function temporaryDatabase(url: string): Promise<{ url: string; drop(): Promise<void> }> {
-  const name = uniqueName("agent_runtime_test");
+  const name = uniqueName("motoko_test");
   const admin = await mysql.createConnection({ uri: url });
   try {
     await admin.query(`CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4`);
@@ -141,14 +141,14 @@ export const statementsOf = (text: string | undefined): string[] =>
 
 export const statements = {
   commitRead: /^SELECT s\.next_id/,
-  commitWrite: /^START TRANSACTION;\nUPDATE `agent_runtime_scopes` SET next_seq/,
+  commitWrite: /^START TRANSACTION;\nUPDATE `motoko_scopes` SET next_seq/,
   documentRead: /^SELECT d\.record/,
 } as const;
 
 const writeStatements = {
-  guard: /^UPDATE `agent_runtime_scopes` SET next_seq/,
-  insert: /^INSERT INTO `agent_runtime_([a-z_]+)`/,
-  deleteRevisions: /^DELETE FROM `agent_runtime_document_revisions`/,
+  guard: /^UPDATE `motoko_scopes` SET next_seq/,
+  insert: /^INSERT INTO `motoko_([a-z_]+)`/,
+  deleteRevisions: /^DELETE FROM `motoko_document_revisions`/,
   outcome: /^SELECT CASE WHEN s\.scope_id IS NULL THEN 'deleted'/,
 } as const;
 
@@ -169,7 +169,7 @@ export function writeOf(text: string | undefined): (string | undefined)[] {
 
 export const forceExpire = (backend: Backend, scope: { kind: string; name: string }): Promise<unknown> =>
   backend.query(
-    `UPDATE agent_runtime_scopes SET lease_expires_at = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND
+    `UPDATE motoko_scopes SET lease_expires_at = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND
       WHERE scope_key = UNHEX(SHA2(CONCAT(?, X'00', ?), 256))`,
     [scope.kind, scope.name],
   );

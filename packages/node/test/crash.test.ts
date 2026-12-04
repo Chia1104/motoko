@@ -8,10 +8,10 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import type { AgentRuntime, AgentSession } from "@chia1104/motoko-core";
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import type { MotokoRuntime, MotokoSession } from "@chia1104/motoko-core";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import { sqliteStorage } from "../src/index.ts";
 
@@ -54,14 +54,14 @@ async function crashAfterReady(
 }
 
 let directory: string;
-let runtime: AgentRuntime | undefined;
+let runtime: MotokoRuntime | undefined;
 const ports: CrashPorts = { log: [] };
 const faux = fauxProvider();
 const models = createModels();
 models.setProvider(faux.provider);
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), "agent-runtime-crash-"));
+  directory = await mkdtemp(join(tmpdir(), "motoko-crash-"));
   ports.log.length = 0;
   indexEnd.finish = false;
   delete indexEnd.release;
@@ -74,7 +74,7 @@ afterEach(async () => {
 });
 
 function reopen() {
-  runtime = createAgentRuntime({
+  runtime = createPiRuntime({
     agents: [crashAgent],
     host: processHost({ storage: sqliteStorage({ directory }) }),
     models,
@@ -84,13 +84,13 @@ function reopen() {
   return runtime.get(crashAgent, "c1");
 }
 
-const readUntil = (session: AgentSession, until: (event: AgentWireEvent) => boolean) =>
+const readUntil = (session: MotokoSession, until: (event: MotokoEvent) => boolean) =>
   readFrom(session, undefined, until);
 
 async function readFrom(
-  session: AgentSession,
+  session: MotokoSession,
   from: string | undefined,
-  until: (event: AgentWireEvent) => boolean,
+  until: (event: MotokoEvent) => boolean,
 ): Promise<StreamItem[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);

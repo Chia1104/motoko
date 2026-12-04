@@ -1,12 +1,12 @@
 import type { StorageScope } from "./scope.ts";
 
 /** Base class of the errors the runtime throws on purpose. */
-export class AgentRuntimeError extends Error {
-  override readonly name: string = "AgentRuntimeError";
+export class MotokoRuntimeError extends Error {
+  override readonly name: string = "MotokoRuntimeError";
 }
 
 /** Acquiring a scope's lease fails with this while another writer holds it. */
-export class LeaseHeldError extends AgentRuntimeError {
+export class LeaseHeldError extends MotokoRuntimeError {
   override readonly name = "LeaseHeldError";
   readonly scope: StorageScope;
   constructor(scope: StorageScope) {
@@ -16,7 +16,7 @@ export class LeaseHeldError extends AgentRuntimeError {
 }
 
 /** The instance lost its lease, or the runtime was closed, so nothing is written through it any more. */
-export class InstanceClosedError extends AgentRuntimeError {
+export class InstanceClosedError extends MotokoRuntimeError {
   override readonly name = "InstanceClosedError";
   readonly scope: StorageScope;
   readonly reason: "closed" | "lease_lost" | "failed";
@@ -28,7 +28,7 @@ export class InstanceClosedError extends AgentRuntimeError {
   }
 }
 
-export class SessionNotFoundError extends AgentRuntimeError {
+export class SessionNotFoundError extends MotokoRuntimeError {
   override readonly name = "SessionNotFoundError";
   readonly sessionId: string;
   constructor(sessionId: string) {
@@ -40,7 +40,7 @@ export class SessionNotFoundError extends AgentRuntimeError {
 /**
  * A `submit`, `configure` or `delete` of a child session. Only its delegate submits to it, and it goes with its parent.
  */
-export class SessionOwnedError extends AgentRuntimeError {
+export class SessionOwnedError extends MotokoRuntimeError {
   override readonly name = "SessionOwnedError";
   readonly sessionId: string;
   constructor(sessionId: string) {
@@ -50,7 +50,7 @@ export class SessionOwnedError extends AgentRuntimeError {
 }
 
 /** A `submit` with `whenBusy: "reject"` while a run is going, or after its answer while its `afterRun` tasks run. */
-export class SessionBusyError extends AgentRuntimeError {
+export class SessionBusyError extends MotokoRuntimeError {
   override readonly name = "SessionBusyError";
   readonly sessionId: string;
   constructor(sessionId: string) {
@@ -60,12 +60,12 @@ export class SessionBusyError extends AgentRuntimeError {
 }
 
 /** A call's input the runtime refuses as it is, as a transport refuses one that does not parse. */
-export class InvalidRequestError extends AgentRuntimeError {
+export class InvalidRequestError extends MotokoRuntimeError {
   override readonly name = "InvalidRequestError";
 }
 
 /** A decision for a call that is not waiting for one. */
-export class ApprovalNotPendingError extends AgentRuntimeError {
+export class ApprovalNotPendingError extends MotokoRuntimeError {
   override readonly name = "ApprovalNotPendingError";
   readonly toolCallId: string;
   constructor(toolCallId: string) {
@@ -75,7 +75,7 @@ export class ApprovalNotPendingError extends AgentRuntimeError {
 }
 
 /** A reply to a call that waits for none, or with a token that is not the call's. The two are not told apart. */
-export class ReplyNotPendingError extends AgentRuntimeError {
+export class ReplyNotPendingError extends MotokoRuntimeError {
   override readonly name = "ReplyNotPendingError";
   readonly toolCallId: string;
   constructor(toolCallId: string) {
@@ -88,7 +88,7 @@ export class ReplyNotPendingError extends AgentRuntimeError {
  * The app's `modelsFor` threw or rejected for an instance, so a model request had no model access. The run it served
  * ends with this message. The cause is in `cause` and in the instance's reports.
  */
-export class ModelsUnavailableError extends AgentRuntimeError {
+export class ModelsUnavailableError extends MotokoRuntimeError {
   override readonly name = "ModelsUnavailableError";
   readonly scope: StorageScope;
   constructor(scope: StorageScope, cause: unknown) {
@@ -103,7 +103,7 @@ export class ModelsUnavailableError extends AgentRuntimeError {
  * The app's `portsFor` threw or rejected for one tool call. The call ends with this message as its error result, which
  * the model reads. The cause is in `cause` and in the instance's reports.
  */
-export class PortsUnavailableError extends AgentRuntimeError {
+export class PortsUnavailableError extends MotokoRuntimeError {
   override readonly name = "PortsUnavailableError";
   readonly toolName: string;
   constructor(toolName: string, cause: unknown) {
@@ -112,7 +112,7 @@ export class PortsUnavailableError extends AgentRuntimeError {
   }
 }
 
-export class InvalidCursorError extends AgentRuntimeError {
+export class InvalidCursorError extends MotokoRuntimeError {
   override readonly name = "InvalidCursorError";
   readonly cursor: string;
   constructor(cursor: string) {

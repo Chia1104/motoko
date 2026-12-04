@@ -24,7 +24,7 @@ connection follows.
 | `motoko:call`   | client → server | `id`, `method`, `params`                                  |
 | `motoko:result` | server → client | `id`, `result`                                            |
 | `motoko:error`  | server → client | `id`, `error: { code, message }`                          |
-| `motoko:event`  | server → client | `sessionId`, `cursor`, `event` (an `AgentWireEvent`)      |
+| `motoko:event`  | server → client | `sessionId`, `cursor`, `event` (a `MotokoEvent`)          |
 | `motoko:ended`  | server → client | `sessionId`, `error: { code, message }`: the follow ended |
 
 ## The socket's own calls

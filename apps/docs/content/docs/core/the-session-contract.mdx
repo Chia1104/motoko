@@ -4,7 +4,7 @@ description: "The runtime, instance and session calls every Motoko runtime imple
 ---
 
 ```ts
-runtime.get(agent, name): AgentInstance         // the instance `name` of `agent`
+runtime.get(agent, name): MotokoInstance         // the instance `name` of `agent`
 runtime.close()                                 // lets go of what it holds; calls on its instances reject afterwards
 instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, metadata?, requestId? })
 instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }], oldest first
@@ -22,7 +22,7 @@ session.rename(title | null)                    // its title; null puts back its
 session.delete()                                // with its child sessions
 ```
 
-The types are `AgentRuntime`, `AgentInstance` and `AgentSession`, with their inputs and results. A
+The types are `MotokoRuntime`, `MotokoInstance` and `MotokoSession`, with their inputs and results. A
 runtime package implements them: [`@chia1104/motoko-pi`](/docs/pi/the-runtime) on pi-durable, and
 [`@chia1104/motoko-durable`](/docs/durable) on a server's own durable engine. Code that only
 drives sessions takes these types, as `runCall` and node's `motokoHandler` do, so it works with any

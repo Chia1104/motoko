@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "e8852baf-7cd8-48e9-8c81-2041cad6c648",
+  "id": "cf063d05-4b73-478f-9b09-da762a924071",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -11,764 +11,839 @@
       "statementType": "create_schema",
       "statementTarget": [
         "schema",
-        "agent_runtime"
+        "motoko"
       ],
       "writes": [
-        "s|sch|agent_runtime",
-        "n|sch|agent_runtime",
-        "e|sch|agent_runtime"
+        "s|sch|motoko",
+        "n|sch|motoko",
+        "e|sch|motoko"
       ]
     },
     {
       "statementType": "create_table",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "conversations"
       ],
       "writes": [
-        "s|tbl|agent_runtime.conversations",
-        "n|tbl|agent_runtime.conversations",
-        "e|tbl|agent_runtime.conversations",
-        "n|rel|agent_runtime.conversations",
-        "n|type|agent_runtime.conversations",
-        "n|rel|agent_runtime.conversations_pkey"
+        "s|tbl|motoko.conversations",
+        "n|tbl|motoko.conversations",
+        "e|tbl|motoko.conversations",
+        "n|rel|motoko.conversations",
+        "n|type|motoko.conversations",
+        "n|rel|motoko.conversations_pkey"
       ],
       "reads": [
-        "n|sch|agent_runtime"
+        "n|sch|motoko"
       ]
     },
     {
       "statementType": "create_table",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "document_revisions"
       ],
       "writes": [
-        "s|tbl|agent_runtime.document_revisions",
-        "n|tbl|agent_runtime.document_revisions",
-        "e|tbl|agent_runtime.document_revisions",
-        "n|rel|agent_runtime.document_revisions",
-        "n|type|agent_runtime.document_revisions",
-        "n|rel|agent_runtime.document_revisions_pkey"
+        "s|tbl|motoko.document_revisions",
+        "n|tbl|motoko.document_revisions",
+        "e|tbl|motoko.document_revisions",
+        "n|rel|motoko.document_revisions",
+        "n|type|motoko.document_revisions",
+        "n|rel|motoko.document_revisions_pkey"
       ],
       "reads": [
-        "n|sch|agent_runtime"
+        "n|sch|motoko"
       ]
     },
     {
       "statementType": "create_table",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "documents"
       ],
       "writes": [
-        "s|tbl|agent_runtime.documents",
-        "n|tbl|agent_runtime.documents",
-        "e|tbl|agent_runtime.documents",
-        "n|rel|agent_runtime.documents",
-        "n|type|agent_runtime.documents",
-        "n|rel|agent_runtime.documents_pkey"
+        "s|tbl|motoko.documents",
+        "n|tbl|motoko.documents",
+        "e|tbl|motoko.documents",
+        "n|rel|motoko.documents",
+        "n|type|motoko.documents",
+        "n|rel|motoko.documents_pkey"
       ],
       "reads": [
-        "n|sch|agent_runtime"
+        "n|sch|motoko"
       ]
     },
     {
       "statementType": "create_table",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
+        "durable_entries"
+      ],
+      "writes": [
+        "s|tbl|motoko.durable_entries",
+        "n|tbl|motoko.durable_entries",
+        "e|tbl|motoko.durable_entries",
+        "n|rel|motoko.durable_entries",
+        "n|type|motoko.durable_entries",
+        "n|rel|motoko.durable_entries_pkey"
+      ],
+      "reads": [
+        "n|sch|motoko"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "motoko",
+        "durable_sessions"
+      ],
+      "writes": [
+        "s|tbl|motoko.durable_sessions",
+        "n|tbl|motoko.durable_sessions",
+        "e|tbl|motoko.durable_sessions",
+        "n|rel|motoko.durable_sessions",
+        "n|type|motoko.durable_sessions",
+        "n|rel|motoko.durable_sessions_pkey",
+        "n|rel|motoko.durable_sessions_id",
+        "n|rel|motoko.durable_sessions_request"
+      ],
+      "reads": [
+        "n|sch|motoko"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "motoko",
         "entries"
       ],
       "writes": [
-        "s|tbl|agent_runtime.entries",
-        "n|tbl|agent_runtime.entries",
-        "e|tbl|agent_runtime.entries",
-        "n|rel|agent_runtime.entries",
-        "n|type|agent_runtime.entries",
-        "n|rel|agent_runtime.entries_pkey"
+        "s|tbl|motoko.entries",
+        "n|tbl|motoko.entries",
+        "e|tbl|motoko.entries",
+        "n|rel|motoko.entries",
+        "n|type|motoko.entries",
+        "n|rel|motoko.entries_pkey"
       ],
       "reads": [
-        "n|sch|agent_runtime"
+        "n|sch|motoko"
       ]
     },
     {
       "statementType": "create_table",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "record_ids"
       ],
       "writes": [
-        "s|tbl|agent_runtime.record_ids",
-        "n|tbl|agent_runtime.record_ids",
-        "e|tbl|agent_runtime.record_ids",
-        "n|rel|agent_runtime.record_ids",
-        "n|type|agent_runtime.record_ids",
-        "n|rel|agent_runtime.record_ids_pkey"
+        "s|tbl|motoko.record_ids",
+        "n|tbl|motoko.record_ids",
+        "e|tbl|motoko.record_ids",
+        "n|rel|motoko.record_ids",
+        "n|type|motoko.record_ids",
+        "n|rel|motoko.record_ids_pkey"
       ],
       "reads": [
-        "n|sch|agent_runtime"
+        "n|sch|motoko"
       ]
     },
     {
       "statementType": "create_table",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "scopes"
       ],
       "writes": [
-        "s|tbl|agent_runtime.scopes",
-        "n|tbl|agent_runtime.scopes",
-        "e|tbl|agent_runtime.scopes",
-        "n|rel|agent_runtime.scopes",
-        "n|type|agent_runtime.scopes",
-        "n|rel|agent_runtime.scopes_pkey",
-        "n|rel|agent_runtime.scopes_kind_name"
+        "s|tbl|motoko.scopes",
+        "n|tbl|motoko.scopes",
+        "e|tbl|motoko.scopes",
+        "n|rel|motoko.scopes",
+        "n|type|motoko.scopes",
+        "n|rel|motoko.scopes_pkey",
+        "n|rel|motoko.scopes_kind_name"
       ],
       "reads": [
-        "n|sch|agent_runtime"
+        "n|sch|motoko"
       ]
     },
     {
       "statementType": "create_table",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "submissions"
       ],
       "writes": [
-        "s|tbl|agent_runtime.submissions",
-        "n|tbl|agent_runtime.submissions",
-        "e|tbl|agent_runtime.submissions",
-        "n|rel|agent_runtime.submissions",
-        "n|type|agent_runtime.submissions",
-        "n|rel|agent_runtime.submissions_pkey"
+        "s|tbl|motoko.submissions",
+        "n|tbl|motoko.submissions",
+        "e|tbl|motoko.submissions",
+        "n|rel|motoko.submissions",
+        "n|type|motoko.submissions",
+        "n|rel|motoko.submissions_pkey"
       ],
       "reads": [
-        "n|sch|agent_runtime"
+        "n|sch|motoko"
       ]
     },
     {
       "statementType": "create_table",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "tasks"
       ],
       "writes": [
-        "s|tbl|agent_runtime.tasks",
-        "n|tbl|agent_runtime.tasks",
-        "e|tbl|agent_runtime.tasks",
-        "n|rel|agent_runtime.tasks",
-        "n|type|agent_runtime.tasks",
-        "n|rel|agent_runtime.tasks_pkey"
+        "s|tbl|motoko.tasks",
+        "n|tbl|motoko.tasks",
+        "e|tbl|motoko.tasks",
+        "n|rel|motoko.tasks",
+        "n|type|motoko.tasks",
+        "n|rel|motoko.tasks_pkey"
       ],
       "reads": [
-        "n|sch|agent_runtime"
+        "n|sch|motoko"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "conversations",
         "conversations_by_owner_conversation"
       ],
       "writes": [
-        "s|idx|agent_runtime.conversations_by_owner_conversation",
-        "n|idx|agent_runtime.conversations_by_owner_conversation",
-        "e|idx|agent_runtime.conversations_by_owner_conversation",
-        "n|rel|agent_runtime.conversations_by_owner_conversation"
+        "s|idx|motoko.conversations_by_owner_conversation",
+        "n|idx|motoko.conversations_by_owner_conversation",
+        "e|idx|motoko.conversations_by_owner_conversation",
+        "n|rel|motoko.conversations_by_owner_conversation"
       ],
       "reads": [
-        "n|tbl|agent_runtime.conversations",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.conversations.scope_id",
-        "n|col|agent_runtime.conversations.owner_conversation_id",
-        "n|col|agent_runtime.conversations.id"
+        "n|tbl|motoko.conversations",
+        "n|sch|motoko",
+        "n|col|motoko.conversations.scope_id",
+        "n|col|motoko.conversations.owner_conversation_id",
+        "n|col|motoko.conversations.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "conversations",
         "conversations_by_owner_task"
       ],
       "writes": [
-        "s|idx|agent_runtime.conversations_by_owner_task",
-        "n|idx|agent_runtime.conversations_by_owner_task",
-        "e|idx|agent_runtime.conversations_by_owner_task",
-        "n|rel|agent_runtime.conversations_by_owner_task"
+        "s|idx|motoko.conversations_by_owner_task",
+        "n|idx|motoko.conversations_by_owner_task",
+        "e|idx|motoko.conversations_by_owner_task",
+        "n|rel|motoko.conversations_by_owner_task"
       ],
       "reads": [
-        "n|tbl|agent_runtime.conversations",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.conversations.scope_id",
-        "n|col|agent_runtime.conversations.owner_task_id",
-        "n|col|agent_runtime.conversations.id"
+        "n|tbl|motoko.conversations",
+        "n|sch|motoko",
+        "n|col|motoko.conversations.scope_id",
+        "n|col|motoko.conversations.owner_task_id",
+        "n|col|motoko.conversations.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "document_revisions",
         "document_revisions_by_kind"
       ],
       "writes": [
-        "s|idx|agent_runtime.document_revisions_by_kind",
-        "n|idx|agent_runtime.document_revisions_by_kind",
-        "e|idx|agent_runtime.document_revisions_by_kind",
-        "n|rel|agent_runtime.document_revisions_by_kind"
+        "s|idx|motoko.document_revisions_by_kind",
+        "n|idx|motoko.document_revisions_by_kind",
+        "e|idx|motoko.document_revisions_by_kind",
+        "n|rel|motoko.document_revisions_by_kind"
       ],
       "reads": [
-        "n|tbl|agent_runtime.document_revisions",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.document_revisions.scope_id",
-        "n|col|agent_runtime.document_revisions.document_id",
-        "n|col|agent_runtime.document_revisions.kind",
-        "n|col|agent_runtime.document_revisions.seq"
+        "n|tbl|motoko.document_revisions",
+        "n|sch|motoko",
+        "n|col|motoko.document_revisions.scope_id",
+        "n|col|motoko.document_revisions.document_id",
+        "n|col|motoko.document_revisions.kind",
+        "n|col|motoko.document_revisions.seq"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "documents",
         "documents_by_address"
       ],
       "writes": [
-        "s|idx|agent_runtime.documents_by_address",
-        "n|idx|agent_runtime.documents_by_address",
-        "e|idx|agent_runtime.documents_by_address",
-        "n|rel|agent_runtime.documents_by_address"
+        "s|idx|motoko.documents_by_address",
+        "n|idx|motoko.documents_by_address",
+        "e|idx|motoko.documents_by_address",
+        "n|rel|motoko.documents_by_address"
       ],
       "reads": [
-        "n|tbl|agent_runtime.documents",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.documents.scope_id",
-        "n|col|agent_runtime.documents.kind",
-        "n|col|agent_runtime.documents.scope_kind",
-        "n|col|agent_runtime.documents.owner_id",
-        "n|col|agent_runtime.documents.family",
-        "n|col|agent_runtime.documents.key_value",
-        "n|col|agent_runtime.documents.created_at"
+        "n|tbl|motoko.documents",
+        "n|sch|motoko",
+        "n|col|motoko.documents.scope_id",
+        "n|col|motoko.documents.kind",
+        "n|col|motoko.documents.scope_kind",
+        "n|col|motoko.documents.owner_id",
+        "n|col|motoko.documents.family",
+        "n|col|motoko.documents.key_value",
+        "n|col|motoko.documents.created_at"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "documents",
         "documents_by_scope"
       ],
       "writes": [
-        "s|idx|agent_runtime.documents_by_scope",
-        "n|idx|agent_runtime.documents_by_scope",
-        "e|idx|agent_runtime.documents_by_scope",
-        "n|rel|agent_runtime.documents_by_scope"
+        "s|idx|motoko.documents_by_scope",
+        "n|idx|motoko.documents_by_scope",
+        "e|idx|motoko.documents_by_scope",
+        "n|rel|motoko.documents_by_scope"
       ],
       "reads": [
-        "n|tbl|agent_runtime.documents",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.documents.scope_id",
-        "n|col|agent_runtime.documents.scope_kind",
-        "n|col|agent_runtime.documents.owner_id",
-        "n|col|agent_runtime.documents.id"
+        "n|tbl|motoko.documents",
+        "n|sch|motoko",
+        "n|col|motoko.documents.scope_id",
+        "n|col|motoko.documents.scope_kind",
+        "n|col|motoko.documents.owner_id",
+        "n|col|motoko.documents.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "documents",
         "documents_by_scope_kind"
       ],
       "writes": [
-        "s|idx|agent_runtime.documents_by_scope_kind",
-        "n|idx|agent_runtime.documents_by_scope_kind",
-        "e|idx|agent_runtime.documents_by_scope_kind",
-        "n|rel|agent_runtime.documents_by_scope_kind"
+        "s|idx|motoko.documents_by_scope_kind",
+        "n|idx|motoko.documents_by_scope_kind",
+        "e|idx|motoko.documents_by_scope_kind",
+        "n|rel|motoko.documents_by_scope_kind"
       ],
       "reads": [
-        "n|tbl|agent_runtime.documents",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.documents.scope_id",
-        "n|col|agent_runtime.documents.scope_kind",
-        "n|col|agent_runtime.documents.owner_id",
-        "n|col|agent_runtime.documents.kind",
-        "n|col|agent_runtime.documents.id"
+        "n|tbl|motoko.documents",
+        "n|sch|motoko",
+        "n|col|motoko.documents.scope_id",
+        "n|col|motoko.documents.scope_kind",
+        "n|col|motoko.documents.owner_id",
+        "n|col|motoko.documents.kind",
+        "n|col|motoko.documents.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "entries",
         "entries_by_conversation"
       ],
       "writes": [
-        "s|idx|agent_runtime.entries_by_conversation",
-        "n|idx|agent_runtime.entries_by_conversation",
-        "e|idx|agent_runtime.entries_by_conversation",
-        "n|rel|agent_runtime.entries_by_conversation"
+        "s|idx|motoko.entries_by_conversation",
+        "n|idx|motoko.entries_by_conversation",
+        "e|idx|motoko.entries_by_conversation",
+        "n|rel|motoko.entries_by_conversation"
       ],
       "reads": [
-        "n|tbl|agent_runtime.entries",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.entries.scope_id",
-        "n|col|agent_runtime.entries.conversation_id",
-        "n|col|agent_runtime.entries.id"
+        "n|tbl|motoko.entries",
+        "n|sch|motoko",
+        "n|col|motoko.entries.scope_id",
+        "n|col|motoko.entries.conversation_id",
+        "n|col|motoko.entries.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "entries",
         "entry_heads_by_conversation"
       ],
       "writes": [
-        "s|idx|agent_runtime.entry_heads_by_conversation",
-        "n|idx|agent_runtime.entry_heads_by_conversation",
-        "e|idx|agent_runtime.entry_heads_by_conversation",
-        "n|rel|agent_runtime.entry_heads_by_conversation"
+        "s|idx|motoko.entry_heads_by_conversation",
+        "n|idx|motoko.entry_heads_by_conversation",
+        "e|idx|motoko.entry_heads_by_conversation",
+        "n|rel|motoko.entry_heads_by_conversation"
       ],
       "reads": [
-        "n|tbl|agent_runtime.entries",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.entries.scope_id",
-        "n|col|agent_runtime.entries.conversation_id",
-        "n|col|agent_runtime.entries.id"
+        "n|tbl|motoko.entries",
+        "n|sch|motoko",
+        "n|col|motoko.entries.scope_id",
+        "n|col|motoko.entries.conversation_id",
+        "n|col|motoko.entries.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "scopes",
         "scopes_unfinished"
       ],
       "writes": [
-        "s|idx|agent_runtime.scopes_unfinished",
-        "n|idx|agent_runtime.scopes_unfinished",
-        "e|idx|agent_runtime.scopes_unfinished",
-        "n|rel|agent_runtime.scopes_unfinished"
+        "s|idx|motoko.scopes_unfinished",
+        "n|idx|motoko.scopes_unfinished",
+        "e|idx|motoko.scopes_unfinished",
+        "n|rel|motoko.scopes_unfinished"
       ],
       "reads": [
-        "n|tbl|agent_runtime.scopes",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.scopes.scope_id"
+        "n|tbl|motoko.scopes",
+        "n|sch|motoko",
+        "n|col|motoko.scopes.scope_id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "submissions",
         "submissions_by_request"
       ],
       "writes": [
-        "s|idx|agent_runtime.submissions_by_request",
-        "n|idx|agent_runtime.submissions_by_request",
-        "e|idx|agent_runtime.submissions_by_request",
-        "n|rel|agent_runtime.submissions_by_request"
+        "s|idx|motoko.submissions_by_request",
+        "n|idx|motoko.submissions_by_request",
+        "e|idx|motoko.submissions_by_request",
+        "n|rel|motoko.submissions_by_request"
       ],
       "reads": [
-        "n|tbl|agent_runtime.submissions",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.submissions.scope_id",
-        "n|col|agent_runtime.submissions.conversation_id",
-        "n|col|agent_runtime.submissions.request_id"
+        "n|tbl|motoko.submissions",
+        "n|sch|motoko",
+        "n|col|motoko.submissions.scope_id",
+        "n|col|motoko.submissions.conversation_id",
+        "n|col|motoko.submissions.request_id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "submissions",
         "submissions_by_conversation"
       ],
       "writes": [
-        "s|idx|agent_runtime.submissions_by_conversation",
-        "n|idx|agent_runtime.submissions_by_conversation",
-        "e|idx|agent_runtime.submissions_by_conversation",
-        "n|rel|agent_runtime.submissions_by_conversation"
+        "s|idx|motoko.submissions_by_conversation",
+        "n|idx|motoko.submissions_by_conversation",
+        "e|idx|motoko.submissions_by_conversation",
+        "n|rel|motoko.submissions_by_conversation"
       ],
       "reads": [
-        "n|tbl|agent_runtime.submissions",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.submissions.scope_id",
-        "n|col|agent_runtime.submissions.conversation_id",
-        "n|col|agent_runtime.submissions.id"
+        "n|tbl|motoko.submissions",
+        "n|sch|motoko",
+        "n|col|motoko.submissions.scope_id",
+        "n|col|motoko.submissions.conversation_id",
+        "n|col|motoko.submissions.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "submissions",
         "submissions_by_status"
       ],
       "writes": [
-        "s|idx|agent_runtime.submissions_by_status",
-        "n|idx|agent_runtime.submissions_by_status",
-        "e|idx|agent_runtime.submissions_by_status",
-        "n|rel|agent_runtime.submissions_by_status"
+        "s|idx|motoko.submissions_by_status",
+        "n|idx|motoko.submissions_by_status",
+        "e|idx|motoko.submissions_by_status",
+        "n|rel|motoko.submissions_by_status"
       ],
       "reads": [
-        "n|tbl|agent_runtime.submissions",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.submissions.scope_id",
-        "n|col|agent_runtime.submissions.status",
-        "n|col|agent_runtime.submissions.id"
+        "n|tbl|motoko.submissions",
+        "n|sch|motoko",
+        "n|col|motoko.submissions.scope_id",
+        "n|col|motoko.submissions.status",
+        "n|col|motoko.submissions.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "tasks",
         "tasks_by_status"
       ],
       "writes": [
-        "s|idx|agent_runtime.tasks_by_status",
-        "n|idx|agent_runtime.tasks_by_status",
-        "e|idx|agent_runtime.tasks_by_status",
-        "n|rel|agent_runtime.tasks_by_status"
+        "s|idx|motoko.tasks_by_status",
+        "n|idx|motoko.tasks_by_status",
+        "e|idx|motoko.tasks_by_status",
+        "n|rel|motoko.tasks_by_status"
       ],
       "reads": [
-        "n|tbl|agent_runtime.tasks",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.tasks.scope_id",
-        "n|col|agent_runtime.tasks.status",
-        "n|col|agent_runtime.tasks.id"
+        "n|tbl|motoko.tasks",
+        "n|sch|motoko",
+        "n|col|motoko.tasks.scope_id",
+        "n|col|motoko.tasks.status",
+        "n|col|motoko.tasks.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "tasks",
         "tasks_by_conversation"
       ],
       "writes": [
-        "s|idx|agent_runtime.tasks_by_conversation",
-        "n|idx|agent_runtime.tasks_by_conversation",
-        "e|idx|agent_runtime.tasks_by_conversation",
-        "n|rel|agent_runtime.tasks_by_conversation"
+        "s|idx|motoko.tasks_by_conversation",
+        "n|idx|motoko.tasks_by_conversation",
+        "e|idx|motoko.tasks_by_conversation",
+        "n|rel|motoko.tasks_by_conversation"
       ],
       "reads": [
-        "n|tbl|agent_runtime.tasks",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.tasks.scope_id",
-        "n|col|agent_runtime.tasks.conversation_id",
-        "n|col|agent_runtime.tasks.id"
+        "n|tbl|motoko.tasks",
+        "n|sch|motoko",
+        "n|col|motoko.tasks.scope_id",
+        "n|col|motoko.tasks.conversation_id",
+        "n|col|motoko.tasks.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "tasks",
         "tasks_by_kind"
       ],
       "writes": [
-        "s|idx|agent_runtime.tasks_by_kind",
-        "n|idx|agent_runtime.tasks_by_kind",
-        "e|idx|agent_runtime.tasks_by_kind",
-        "n|rel|agent_runtime.tasks_by_kind"
+        "s|idx|motoko.tasks_by_kind",
+        "n|idx|motoko.tasks_by_kind",
+        "e|idx|motoko.tasks_by_kind",
+        "n|rel|motoko.tasks_by_kind"
       ],
       "reads": [
-        "n|tbl|agent_runtime.tasks",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.tasks.scope_id",
-        "n|col|agent_runtime.tasks.kind",
-        "n|col|agent_runtime.tasks.id"
+        "n|tbl|motoko.tasks",
+        "n|sch|motoko",
+        "n|col|motoko.tasks.scope_id",
+        "n|col|motoko.tasks.kind",
+        "n|col|motoko.tasks.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "tasks",
         "tasks_by_abort_requested"
       ],
       "writes": [
-        "s|idx|agent_runtime.tasks_by_abort_requested",
-        "n|idx|agent_runtime.tasks_by_abort_requested",
-        "e|idx|agent_runtime.tasks_by_abort_requested",
-        "n|rel|agent_runtime.tasks_by_abort_requested"
+        "s|idx|motoko.tasks_by_abort_requested",
+        "n|idx|motoko.tasks_by_abort_requested",
+        "e|idx|motoko.tasks_by_abort_requested",
+        "n|rel|motoko.tasks_by_abort_requested"
       ],
       "reads": [
-        "n|tbl|agent_runtime.tasks",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.tasks.scope_id",
-        "n|col|agent_runtime.tasks.abort_requested",
-        "n|col|agent_runtime.tasks.id"
+        "n|tbl|motoko.tasks",
+        "n|sch|motoko",
+        "n|col|motoko.tasks.scope_id",
+        "n|col|motoko.tasks.abort_requested",
+        "n|col|motoko.tasks.id"
       ]
     },
     {
       "statementType": "create_index",
       "statementTarget": [
         "index",
-        "agent_runtime",
+        "motoko",
         "tasks",
         "tasks_by_background"
       ],
       "writes": [
-        "s|idx|agent_runtime.tasks_by_background",
-        "n|idx|agent_runtime.tasks_by_background",
-        "e|idx|agent_runtime.tasks_by_background",
-        "n|rel|agent_runtime.tasks_by_background"
+        "s|idx|motoko.tasks_by_background",
+        "n|idx|motoko.tasks_by_background",
+        "e|idx|motoko.tasks_by_background",
+        "n|rel|motoko.tasks_by_background"
       ],
       "reads": [
-        "n|tbl|agent_runtime.tasks",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.tasks.scope_id",
-        "n|col|agent_runtime.tasks.background",
-        "n|col|agent_runtime.tasks.id"
+        "n|tbl|motoko.tasks",
+        "n|sch|motoko",
+        "n|col|motoko.tasks.scope_id",
+        "n|col|motoko.tasks.background",
+        "n|col|motoko.tasks.id"
       ]
     },
     {
       "statementType": "create_fk",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "conversations"
       ],
       "writes": [
-        "s|fk|agent_runtime.conversations.conversations_scope_id_scopes_scope_id_fkey",
-        "n|fk|agent_runtime.conversations.conversations_scope_id_scopes_scope_id_fkey",
-        "e|fk|agent_runtime.conversations.conversations_scope_id_scopes_scope_id_fkey",
-        "n|con|agent_runtime.conversations.conversations_scope_id_scopes_scope_id_fkey"
+        "s|fk|motoko.conversations.conversations_scope_id_scopes_scope_id_fkey",
+        "n|fk|motoko.conversations.conversations_scope_id_scopes_scope_id_fkey",
+        "e|fk|motoko.conversations.conversations_scope_id_scopes_scope_id_fkey",
+        "n|con|motoko.conversations.conversations_scope_id_scopes_scope_id_fkey"
       ],
       "reads": [
-        "n|tbl|agent_runtime.conversations",
-        "n|sch|agent_runtime",
-        "n|tbl|agent_runtime.scopes",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.conversations.scope_id",
-        "n|col|agent_runtime.scopes.scope_id",
-        "e|uniqueness|agent_runtime.scopes.scope_id"
+        "n|tbl|motoko.conversations",
+        "n|sch|motoko",
+        "n|tbl|motoko.scopes",
+        "n|sch|motoko",
+        "n|col|motoko.conversations.scope_id",
+        "n|col|motoko.scopes.scope_id",
+        "e|uniqueness|motoko.scopes.scope_id"
       ]
     },
     {
       "statementType": "create_fk",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "document_revisions"
       ],
       "writes": [
-        "s|fk|agent_runtime.document_revisions.document_revisions_scope_id_scopes_scope_id_fkey",
-        "n|fk|agent_runtime.document_revisions.document_revisions_scope_id_scopes_scope_id_fkey",
-        "e|fk|agent_runtime.document_revisions.document_revisions_scope_id_scopes_scope_id_fkey",
-        "n|con|agent_runtime.document_revisions.document_revisions_scope_id_scopes_scope_id_fkey"
+        "s|fk|motoko.document_revisions.document_revisions_scope_id_scopes_scope_id_fkey",
+        "n|fk|motoko.document_revisions.document_revisions_scope_id_scopes_scope_id_fkey",
+        "e|fk|motoko.document_revisions.document_revisions_scope_id_scopes_scope_id_fkey",
+        "n|con|motoko.document_revisions.document_revisions_scope_id_scopes_scope_id_fkey"
       ],
       "reads": [
-        "n|tbl|agent_runtime.document_revisions",
-        "n|sch|agent_runtime",
-        "n|tbl|agent_runtime.scopes",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.document_revisions.scope_id",
-        "n|col|agent_runtime.scopes.scope_id",
-        "e|uniqueness|agent_runtime.scopes.scope_id"
+        "n|tbl|motoko.document_revisions",
+        "n|sch|motoko",
+        "n|tbl|motoko.scopes",
+        "n|sch|motoko",
+        "n|col|motoko.document_revisions.scope_id",
+        "n|col|motoko.scopes.scope_id",
+        "e|uniqueness|motoko.scopes.scope_id"
       ]
     },
     {
       "statementType": "create_fk",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "documents"
       ],
       "writes": [
-        "s|fk|agent_runtime.documents.documents_scope_id_scopes_scope_id_fkey",
-        "n|fk|agent_runtime.documents.documents_scope_id_scopes_scope_id_fkey",
-        "e|fk|agent_runtime.documents.documents_scope_id_scopes_scope_id_fkey",
-        "n|con|agent_runtime.documents.documents_scope_id_scopes_scope_id_fkey"
+        "s|fk|motoko.documents.documents_scope_id_scopes_scope_id_fkey",
+        "n|fk|motoko.documents.documents_scope_id_scopes_scope_id_fkey",
+        "e|fk|motoko.documents.documents_scope_id_scopes_scope_id_fkey",
+        "n|con|motoko.documents.documents_scope_id_scopes_scope_id_fkey"
       ],
       "reads": [
-        "n|tbl|agent_runtime.documents",
-        "n|sch|agent_runtime",
-        "n|tbl|agent_runtime.scopes",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.documents.scope_id",
-        "n|col|agent_runtime.scopes.scope_id",
-        "e|uniqueness|agent_runtime.scopes.scope_id"
+        "n|tbl|motoko.documents",
+        "n|sch|motoko",
+        "n|tbl|motoko.scopes",
+        "n|sch|motoko",
+        "n|col|motoko.documents.scope_id",
+        "n|col|motoko.scopes.scope_id",
+        "e|uniqueness|motoko.scopes.scope_id"
       ]
     },
     {
       "statementType": "create_fk",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
+        "durable_entries"
+      ],
+      "writes": [
+        "s|fk|motoko.durable_entries.durable_entries_session_durable_sessions_position_fkey",
+        "n|fk|motoko.durable_entries.durable_entries_session_durable_sessions_position_fkey",
+        "e|fk|motoko.durable_entries.durable_entries_session_durable_sessions_position_fkey",
+        "n|con|motoko.durable_entries.durable_entries_session_durable_sessions_position_fkey"
+      ],
+      "reads": [
+        "n|tbl|motoko.durable_entries",
+        "n|sch|motoko",
+        "n|tbl|motoko.durable_sessions",
+        "n|sch|motoko",
+        "n|col|motoko.durable_entries.session",
+        "n|col|motoko.durable_sessions.position",
+        "e|uniqueness|motoko.durable_sessions.position"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "motoko",
         "entries"
       ],
       "writes": [
-        "s|fk|agent_runtime.entries.entries_scope_id_scopes_scope_id_fkey",
-        "n|fk|agent_runtime.entries.entries_scope_id_scopes_scope_id_fkey",
-        "e|fk|agent_runtime.entries.entries_scope_id_scopes_scope_id_fkey",
-        "n|con|agent_runtime.entries.entries_scope_id_scopes_scope_id_fkey"
+        "s|fk|motoko.entries.entries_scope_id_scopes_scope_id_fkey",
+        "n|fk|motoko.entries.entries_scope_id_scopes_scope_id_fkey",
+        "e|fk|motoko.entries.entries_scope_id_scopes_scope_id_fkey",
+        "n|con|motoko.entries.entries_scope_id_scopes_scope_id_fkey"
       ],
       "reads": [
-        "n|tbl|agent_runtime.entries",
-        "n|sch|agent_runtime",
-        "n|tbl|agent_runtime.scopes",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.entries.scope_id",
-        "n|col|agent_runtime.scopes.scope_id",
-        "e|uniqueness|agent_runtime.scopes.scope_id"
+        "n|tbl|motoko.entries",
+        "n|sch|motoko",
+        "n|tbl|motoko.scopes",
+        "n|sch|motoko",
+        "n|col|motoko.entries.scope_id",
+        "n|col|motoko.scopes.scope_id",
+        "e|uniqueness|motoko.scopes.scope_id"
       ]
     },
     {
       "statementType": "create_fk",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "record_ids"
       ],
       "writes": [
-        "s|fk|agent_runtime.record_ids.record_ids_scope_id_scopes_scope_id_fkey",
-        "n|fk|agent_runtime.record_ids.record_ids_scope_id_scopes_scope_id_fkey",
-        "e|fk|agent_runtime.record_ids.record_ids_scope_id_scopes_scope_id_fkey",
-        "n|con|agent_runtime.record_ids.record_ids_scope_id_scopes_scope_id_fkey"
+        "s|fk|motoko.record_ids.record_ids_scope_id_scopes_scope_id_fkey",
+        "n|fk|motoko.record_ids.record_ids_scope_id_scopes_scope_id_fkey",
+        "e|fk|motoko.record_ids.record_ids_scope_id_scopes_scope_id_fkey",
+        "n|con|motoko.record_ids.record_ids_scope_id_scopes_scope_id_fkey"
       ],
       "reads": [
-        "n|tbl|agent_runtime.record_ids",
-        "n|sch|agent_runtime",
-        "n|tbl|agent_runtime.scopes",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.record_ids.scope_id",
-        "n|col|agent_runtime.scopes.scope_id",
-        "e|uniqueness|agent_runtime.scopes.scope_id"
+        "n|tbl|motoko.record_ids",
+        "n|sch|motoko",
+        "n|tbl|motoko.scopes",
+        "n|sch|motoko",
+        "n|col|motoko.record_ids.scope_id",
+        "n|col|motoko.scopes.scope_id",
+        "e|uniqueness|motoko.scopes.scope_id"
       ]
     },
     {
       "statementType": "create_fk",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "submissions"
       ],
       "writes": [
-        "s|fk|agent_runtime.submissions.submissions_scope_id_scopes_scope_id_fkey",
-        "n|fk|agent_runtime.submissions.submissions_scope_id_scopes_scope_id_fkey",
-        "e|fk|agent_runtime.submissions.submissions_scope_id_scopes_scope_id_fkey",
-        "n|con|agent_runtime.submissions.submissions_scope_id_scopes_scope_id_fkey"
+        "s|fk|motoko.submissions.submissions_scope_id_scopes_scope_id_fkey",
+        "n|fk|motoko.submissions.submissions_scope_id_scopes_scope_id_fkey",
+        "e|fk|motoko.submissions.submissions_scope_id_scopes_scope_id_fkey",
+        "n|con|motoko.submissions.submissions_scope_id_scopes_scope_id_fkey"
       ],
       "reads": [
-        "n|tbl|agent_runtime.submissions",
-        "n|sch|agent_runtime",
-        "n|tbl|agent_runtime.scopes",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.submissions.scope_id",
-        "n|col|agent_runtime.scopes.scope_id",
-        "e|uniqueness|agent_runtime.scopes.scope_id"
+        "n|tbl|motoko.submissions",
+        "n|sch|motoko",
+        "n|tbl|motoko.scopes",
+        "n|sch|motoko",
+        "n|col|motoko.submissions.scope_id",
+        "n|col|motoko.scopes.scope_id",
+        "e|uniqueness|motoko.scopes.scope_id"
       ]
     },
     {
       "statementType": "create_fk",
       "statementTarget": [
         "table",
-        "agent_runtime",
+        "motoko",
         "tasks"
       ],
       "writes": [
-        "s|fk|agent_runtime.tasks.tasks_scope_id_scopes_scope_id_fkey",
-        "n|fk|agent_runtime.tasks.tasks_scope_id_scopes_scope_id_fkey",
-        "e|fk|agent_runtime.tasks.tasks_scope_id_scopes_scope_id_fkey",
-        "n|con|agent_runtime.tasks.tasks_scope_id_scopes_scope_id_fkey"
+        "s|fk|motoko.tasks.tasks_scope_id_scopes_scope_id_fkey",
+        "n|fk|motoko.tasks.tasks_scope_id_scopes_scope_id_fkey",
+        "e|fk|motoko.tasks.tasks_scope_id_scopes_scope_id_fkey",
+        "n|con|motoko.tasks.tasks_scope_id_scopes_scope_id_fkey"
       ],
       "reads": [
-        "n|tbl|agent_runtime.tasks",
-        "n|sch|agent_runtime",
-        "n|tbl|agent_runtime.scopes",
-        "n|sch|agent_runtime",
-        "n|col|agent_runtime.tasks.scope_id",
-        "n|col|agent_runtime.scopes.scope_id",
-        "e|uniqueness|agent_runtime.scopes.scope_id"
+        "n|tbl|motoko.tasks",
+        "n|sch|motoko",
+        "n|tbl|motoko.scopes",
+        "n|sch|motoko",
+        "n|col|motoko.tasks.scope_id",
+        "n|col|motoko.scopes.scope_id",
+        "e|uniqueness|motoko.scopes.scope_id"
       ]
     }
   ],
   "ddl": [
     {
-      "name": "agent_runtime",
+      "name": "motoko",
       "entityType": "schemas"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "name": "conversations",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "name": "document_revisions",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "name": "documents",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
+      "name": "durable_entries",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "motoko",
+      "name": "durable_sessions",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "motoko",
       "name": "entries",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "name": "record_ids",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "name": "scopes",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "name": "submissions",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "name": "tasks",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "scope_id",
       "type": "bigint",
@@ -781,7 +856,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "id",
       "type": "bigint",
@@ -794,7 +869,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "owner_conversation_id",
       "type": "bigint",
@@ -807,7 +882,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "owner_task_id",
       "type": "bigint",
@@ -820,7 +895,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "parent_conversation_id",
       "type": "bigint",
@@ -833,7 +908,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "parent_at",
       "type": "bigint",
@@ -846,7 +921,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "record",
       "type": "text",
@@ -859,7 +934,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "document_revisions",
       "name": "scope_id",
       "type": "bigint",
@@ -872,7 +947,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "document_revisions",
       "name": "document_id",
       "type": "bigint",
@@ -885,7 +960,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "document_revisions",
       "name": "seq",
       "type": "bigint",
@@ -898,7 +973,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "document_revisions",
       "name": "kind",
       "type": "text",
@@ -911,7 +986,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "document_revisions",
       "name": "version",
       "type": "bigint",
@@ -924,7 +999,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "document_revisions",
       "name": "content",
       "type": "text",
@@ -937,7 +1012,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "scope_id",
       "type": "bigint",
@@ -950,7 +1025,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "id",
       "type": "bigint",
@@ -963,7 +1038,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "kind",
       "type": "text COLLATE \"C\"",
@@ -976,7 +1051,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "family",
       "type": "smallint",
@@ -989,7 +1064,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "key_value",
       "type": "text COLLATE \"C\"",
@@ -1002,7 +1077,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "scope_kind",
       "type": "text",
@@ -1015,7 +1090,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "owner_id",
       "type": "bigint",
@@ -1028,7 +1103,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "created_at",
       "type": "bigint",
@@ -1041,7 +1116,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "retired_at",
       "type": "bigint",
@@ -1054,7 +1129,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "record",
       "type": "text",
@@ -1067,7 +1142,172 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
+      "table": "durable_entries",
+      "name": "session",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_entries",
+      "name": "seq",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_entries",
+      "name": "entry",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "position",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": {
+        "type": "always",
+        "name": "durable_sessions_position_seq",
+        "increment": "1",
+        "startWith": "1",
+        "minValue": "1",
+        "maxValue": "9223372036854775807",
+        "cache": 1,
+        "cycle": false
+      },
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "scope_kind",
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "scope_name",
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "scope_key",
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "id",
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "request_id",
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "request_hash",
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "version",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "doc",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
       "table": "entries",
       "name": "scope_id",
       "type": "bigint",
@@ -1080,7 +1320,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "entries",
       "name": "id",
       "type": "bigint",
@@ -1093,7 +1333,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "entries",
       "name": "conversation_id",
       "type": "bigint",
@@ -1106,7 +1346,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "entries",
       "name": "head",
       "type": "bigint",
@@ -1119,7 +1359,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "entries",
       "name": "commit_seq",
       "type": "bigint",
@@ -1132,7 +1372,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "entries",
       "name": "record",
       "type": "text",
@@ -1145,7 +1385,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "record_ids",
       "name": "scope_id",
       "type": "bigint",
@@ -1158,7 +1398,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "record_ids",
       "name": "id",
       "type": "bigint",
@@ -1171,7 +1411,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "record_ids",
       "name": "record_type",
       "type": "text",
@@ -1184,7 +1424,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "scope_id",
       "type": "bigint",
@@ -1206,7 +1446,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "kind",
       "type": "text COLLATE \"C\"",
@@ -1219,7 +1459,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "name",
       "type": "text COLLATE \"C\"",
@@ -1232,7 +1472,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "next_id",
       "type": "bigint",
@@ -1245,7 +1485,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "next_seq",
       "type": "bigint",
@@ -1258,7 +1498,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "lease_token",
       "type": "bigint",
@@ -1271,7 +1511,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "lease_holder",
       "type": "text",
@@ -1284,7 +1524,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "lease_expires_at",
       "type": "timestamp with time zone",
@@ -1297,7 +1537,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "wake_active",
       "type": "boolean",
@@ -1310,7 +1550,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "wake_at",
       "type": "bigint",
@@ -1323,7 +1563,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "created_at",
       "type": "timestamp with time zone",
@@ -1336,7 +1576,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "scope_id",
       "type": "bigint",
@@ -1349,7 +1589,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "id",
       "type": "bigint",
@@ -1362,7 +1602,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "conversation_id",
       "type": "bigint",
@@ -1375,7 +1615,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "request_id",
       "type": "text COLLATE \"C\"",
@@ -1388,7 +1628,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "status",
       "type": "text",
@@ -1401,7 +1641,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "record",
       "type": "text",
@@ -1414,7 +1654,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "scope_id",
       "type": "bigint",
@@ -1427,7 +1667,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "id",
       "type": "bigint",
@@ -1440,7 +1680,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "conversation_id",
       "type": "bigint",
@@ -1453,7 +1693,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "kind",
       "type": "text COLLATE \"C\"",
@@ -1466,7 +1706,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "status",
       "type": "text",
@@ -1479,7 +1719,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "abort_requested",
       "type": "boolean",
@@ -1492,7 +1732,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "background",
       "type": "boolean",
@@ -1505,7 +1745,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "record",
       "type": "text",
@@ -1518,7 +1758,7 @@
       "entityType": "columns"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "conversations_by_owner_conversation",
       "nameExplicit": true,
@@ -1552,7 +1792,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "conversations_by_owner_task",
       "nameExplicit": true,
@@ -1586,7 +1826,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "document_revisions",
       "name": "document_revisions_by_kind",
       "nameExplicit": true,
@@ -1627,7 +1867,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "documents_by_address",
       "nameExplicit": true,
@@ -1689,7 +1929,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "documents_by_scope",
       "nameExplicit": true,
@@ -1730,7 +1970,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "documents_by_scope_kind",
       "nameExplicit": true,
@@ -1778,7 +2018,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "entries",
       "name": "entries_by_conversation",
       "nameExplicit": true,
@@ -1812,7 +2052,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "entries",
       "name": "entry_heads_by_conversation",
       "nameExplicit": true,
@@ -1846,7 +2086,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "scopes",
       "name": "scopes_unfinished",
       "nameExplicit": true,
@@ -1866,7 +2106,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "submissions_by_request",
       "nameExplicit": true,
@@ -1900,7 +2140,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "submissions_by_conversation",
       "nameExplicit": true,
@@ -1934,7 +2174,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "submissions_by_status",
       "nameExplicit": true,
@@ -1968,7 +2208,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "tasks_by_status",
       "nameExplicit": true,
@@ -2002,7 +2242,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "tasks_by_conversation",
       "nameExplicit": true,
@@ -2036,7 +2276,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "tasks_by_kind",
       "nameExplicit": true,
@@ -2070,7 +2310,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "tasks_by_abort_requested",
       "nameExplicit": true,
@@ -2104,7 +2344,7 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "tasks_by_background",
       "nameExplicit": true,
@@ -2138,14 +2378,14 @@
       "entityType": "indexes"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "conversations_scope_id_scopes_scope_id_fkey",
       "nameExplicit": false,
       "columns": [
         "scope_id"
       ],
-      "schemaTo": "agent_runtime",
+      "schemaTo": "motoko",
       "tableTo": "scopes",
       "columnsTo": [
         "scope_id"
@@ -2155,14 +2395,14 @@
       "entityType": "fks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "document_revisions",
       "name": "document_revisions_scope_id_scopes_scope_id_fkey",
       "nameExplicit": false,
       "columns": [
         "scope_id"
       ],
-      "schemaTo": "agent_runtime",
+      "schemaTo": "motoko",
       "tableTo": "scopes",
       "columnsTo": [
         "scope_id"
@@ -2172,14 +2412,14 @@
       "entityType": "fks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "documents_scope_id_scopes_scope_id_fkey",
       "nameExplicit": false,
       "columns": [
         "scope_id"
       ],
-      "schemaTo": "agent_runtime",
+      "schemaTo": "motoko",
       "tableTo": "scopes",
       "columnsTo": [
         "scope_id"
@@ -2189,14 +2429,31 @@
       "entityType": "fks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
+      "table": "durable_entries",
+      "name": "durable_entries_session_durable_sessions_position_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "session"
+      ],
+      "schemaTo": "motoko",
+      "tableTo": "durable_sessions",
+      "columnsTo": [
+        "position"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "motoko",
       "table": "entries",
       "name": "entries_scope_id_scopes_scope_id_fkey",
       "nameExplicit": false,
       "columns": [
         "scope_id"
       ],
-      "schemaTo": "agent_runtime",
+      "schemaTo": "motoko",
       "tableTo": "scopes",
       "columnsTo": [
         "scope_id"
@@ -2206,14 +2463,14 @@
       "entityType": "fks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "record_ids",
       "name": "record_ids_scope_id_scopes_scope_id_fkey",
       "nameExplicit": false,
       "columns": [
         "scope_id"
       ],
-      "schemaTo": "agent_runtime",
+      "schemaTo": "motoko",
       "tableTo": "scopes",
       "columnsTo": [
         "scope_id"
@@ -2223,14 +2480,14 @@
       "entityType": "fks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "submissions_scope_id_scopes_scope_id_fkey",
       "nameExplicit": false,
       "columns": [
         "scope_id"
       ],
-      "schemaTo": "agent_runtime",
+      "schemaTo": "motoko",
       "tableTo": "scopes",
       "columnsTo": [
         "scope_id"
@@ -2240,14 +2497,14 @@
       "entityType": "fks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "tasks_scope_id_scopes_scope_id_fkey",
       "nameExplicit": false,
       "columns": [
         "scope_id"
       ],
-      "schemaTo": "agent_runtime",
+      "schemaTo": "motoko",
       "tableTo": "scopes",
       "columnsTo": [
         "scope_id"
@@ -2257,7 +2514,7 @@
       "entityType": "fks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "conversations",
       "name": "conversations_pkey",
       "columns": [
@@ -2268,7 +2525,7 @@
       "entityType": "pks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "document_revisions",
       "name": "document_revisions_pkey",
       "columns": [
@@ -2280,7 +2537,7 @@
       "entityType": "pks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "documents_pkey",
       "columns": [
@@ -2291,7 +2548,18 @@
       "entityType": "pks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
+      "table": "durable_entries",
+      "name": "durable_entries_pkey",
+      "columns": [
+        "session",
+        "seq"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "motoko",
       "table": "entries",
       "name": "entries_pkey",
       "columns": [
@@ -2302,7 +2570,7 @@
       "entityType": "pks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "record_ids",
       "name": "record_ids_pkey",
       "columns": [
@@ -2313,7 +2581,7 @@
       "entityType": "pks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "submissions_pkey",
       "columns": [
@@ -2324,7 +2592,7 @@
       "entityType": "pks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "tasks_pkey",
       "columns": [
@@ -2335,7 +2603,17 @@
       "entityType": "pks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "durable_sessions_pkey",
+      "columns": [
+        "position"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "motoko",
       "table": "scopes",
       "name": "scopes_pkey",
       "columns": [
@@ -2345,7 +2623,31 @@
       "entityType": "pks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "durable_sessions_id",
+      "nameExplicit": true,
+      "columns": [
+        "scope_key",
+        "id"
+      ],
+      "nullsNotDistinct": false,
+      "entityType": "uniques"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "durable_sessions_request",
+      "nameExplicit": true,
+      "columns": [
+        "scope_key",
+        "request_hash"
+      ],
+      "nullsNotDistinct": false,
+      "entityType": "uniques"
+    },
+    {
+      "schema": "motoko",
       "table": "scopes",
       "name": "scopes_kind_name",
       "nameExplicit": true,
@@ -2357,42 +2659,42 @@
       "entityType": "uniques"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "document_revisions",
       "name": "document_revisions_kind",
       "value": "\"kind\" IN ('base', 'delta')",
       "entityType": "checks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "documents_family",
       "value": "\"family\" IN (0, 1)",
       "entityType": "checks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "documents",
       "name": "documents_scope_kind",
       "value": "\"scope_kind\" IN ('session', 'conversation', 'task')",
       "entityType": "checks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "record_ids",
       "name": "record_ids_record_type",
       "value": "\"record_type\" IN ('conversation', 'entry', 'task', 'submission', 'document')",
       "entityType": "checks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "submissions",
       "name": "submissions_status",
       "value": "\"status\" IN ('queued', 'placed', 'done', 'unanswered')",
       "entityType": "checks"
     },
     {
-      "schema": "agent_runtime",
+      "schema": "motoko",
       "table": "tasks",
       "name": "tasks_status",
       "value": "\"status\" IN ('pending', 'running', 'waiting', 'sleeping', 'completing', 'terminal')",

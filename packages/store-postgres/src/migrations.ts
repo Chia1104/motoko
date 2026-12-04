@@ -10,8 +10,8 @@ import { errorCode, INVALID_SCHEMA_NAME, UNDEFINED_TABLE } from "./database.ts";
 import type { ConnectionDatabase, Database } from "./database.ts";
 import { SHIPPED_MIGRATIONS } from "./shipped.ts";
 
-/** The Postgres schema of the runtime's migrations journal. The runtime's tables are in `agent_runtime`. */
-export const MIGRATIONS_SCHEMA = "agent_runtime_drizzle";
+/** The Postgres schema of the runtime's migrations journal. The runtime's tables are in `motoko`. */
+export const MIGRATIONS_SCHEMA = "motoko_drizzle";
 /** The journal table in `MIGRATIONS_SCHEMA`, as Drizzle's migrator creates it. */
 export const MIGRATIONS_TABLE = "migrations";
 
@@ -134,7 +134,7 @@ export interface MigrateResult {
   readonly applied: readonly string[];
 }
 
-const LOCK = sql`hashtext('agent-runtime-storage-postgres:migrate')`;
+const LOCK = sql`hashtext('motoko-store-postgres:migrate')`;
 
 export async function migrateOn(db: ConnectionDatabase): Promise<MigrateResult> {
   await db.execute(sql`SELECT pg_advisory_lock(${LOCK})`);

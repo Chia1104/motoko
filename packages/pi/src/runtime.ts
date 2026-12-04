@@ -40,9 +40,9 @@ import type {
   ModelRef,
   JsonObject,
   StorageScope,
-  AgentInstance,
-  AgentRuntime,
-  AgentSession,
+  MotokoInstance,
+  MotokoRuntime,
+  MotokoSession,
   ApprovalDecision,
   ApprovalOutcome,
   ApprovalRule,
@@ -83,7 +83,7 @@ import type { SessionRecord } from "./engine/sessions.ts";
 import { ContinueEntry } from "./engine/transcriber.ts";
 import type { ToolInfo } from "./engine/transcriber.ts";
 import { SessionWatch } from "./engine/watch.ts";
-import type { AgentHost, HostWake, Lease } from "./host.ts";
+import type { MotokoHost, HostWake, Lease } from "./host.ts";
 import { idFromNumber } from "./ids.ts";
 import { serialPulls } from "./serial-pulls.ts";
 
@@ -99,7 +99,7 @@ interface SessionsState {
  * `modelsFor` failing for an instance, a reopen for a due sleep that failed, or the host failing to erase deleted
  * sessions, which the runtime tries again at the instance's next close.
  */
-export type AgentRuntimeReportKind =
+export type PiReportKind =
   | "listener_error"
   | "close_failed"
   | "lease_release_failed"
@@ -124,7 +124,7 @@ export type InstanceReport =
   | {
       readonly source: "runtime";
       readonly scope: StorageScope;
-      readonly kind: AgentRuntimeReportKind;
+      readonly kind: PiReportKind;
       readonly error: unknown;
     }
   | {
@@ -146,9 +146,9 @@ export type InstanceReport =
     }
   | ({ readonly source: "runtime"; readonly scope: StorageScope; readonly kind: "reply_failed" } & ReplyFailure);
 
-interface AgentRuntimeCommonOptions<Ports> {
+interface PiRuntimeCommonOptions<Ports> {
   readonly agents: readonly AgentDefinition<Ports>[];
-  readonly host: AgentHost;
+  readonly host: MotokoHost;
   /** The model of a new session that names none and whose agent names none. */
   readonly defaultModel?: ModelRef;
   /**
@@ -210,7 +210,7 @@ interface AgentRuntimeCommonOptions<Ports> {
  * Model access, either one `models` for every instance or `modelsFor`, resolved per instance from its scope so each
  * instance runs on its own caller's credentials.
  */
-export type AgentRuntimeModelsOption =
+export type PiModelsOption =
   | {
       /** pi-ai model access for every instance, passed to pi-durable's `HarnessOptions.models` as is. */
       readonly models: ModelsSource;
@@ -229,7 +229,7 @@ export type AgentRuntimeModelsOption =
     };
 
 /** Ports, either one object for every tool call or `portsFor`, resolved for each call from where it runs. */
-export type AgentRuntimePortsOption<Ports> =
+export type PiPortsOption<Ports> =
   | {
       /** Handed to every tool call as `context.ports`. */
       readonly ports: Ports;
@@ -245,12 +245,10 @@ export type AgentRuntimePortsOption<Ports> =
       readonly ports?: never;
     };
 
-export type AgentRuntimeOptions<Ports> = AgentRuntimeCommonOptions<Ports> &
-  AgentRuntimeModelsOption &
-  AgentRuntimePortsOption<Ports>;
+export type PiRuntimeOptions<Ports> = PiRuntimeCommonOptions<Ports> & PiModelsOption & PiPortsOption<Ports>;
 
 /** One named instance of the pi runtime, which is one open Harness over its scope's storage. */
-export interface PiAgentInstance extends AgentInstance {
+export interface PiInstance extends MotokoInstance {
   readonly state: InstanceState;
   /**
    * Opens the instance now rather than at first use. Rejects with `LeaseHeldError`. With `closeIdleAfterMs` it may
@@ -277,7 +275,7 @@ export interface PiAgentInstance extends AgentInstance {
   close(): Promise<void>;
 }
 
-export interface AgentRuntimeInspection {
+export interface PiRuntimeInspection {
   /** Instances that hold, or are acquiring or releasing, their scope's lease. */
   readonly open: number;
   /** Every instance the runtime holds: the open ones, and those closed for idleness that it reopens for a due sleep. */
@@ -300,12 +298,12 @@ export interface RecoverResult {
   readonly failed: readonly { readonly scope: StorageScope; readonly error: unknown }[];
 }
 
-export interface PiAgentRuntime extends AgentRuntime {
+export interface PiRuntime extends MotokoRuntime {
   /**
    * The instance `name` of `agent`, opened lazily. A runtime has one per scope. While the app holds a handle, `get`
    * returns that same handle, also after an idle close.
    */
-  get(agent: AgentDefinition | string, name: string): PiAgentInstance;
+  get(agent: AgentDefinition | string, name: string): PiInstance;
   /**
    * Opens every instance the host's `unfinished()` lists, so the run, call or sleep that a crashed or closed process
    * left carries on without waiting for a call. With `closeIdleAfterMs`, those with nothing to do close again once
@@ -314,7 +312,7 @@ export interface PiAgentRuntime extends AgentRuntime {
    */
   recover(options?: RecoverOptions): Promise<RecoverResult>;
   /** What the runtime holds now. */
-  inspect(): AgentRuntimeInspection;
+  inspect(): PiRuntimeInspection;
 }
 
 const SESSION_ID = /^[1-9]\d{0,15}$/;
@@ -339,7 +337,7 @@ interface Opened {
 }
 
 interface RuntimeCore {
-  readonly options: AgentRuntimeOptions<unknown>;
+  readonly options: PiRuntimeOptions<unknown>;
   readonly clock: Clock;
   courier: CourierTiming;
   hold(instance: Instance): void;
@@ -399,11 +397,11 @@ function makeCurrentThenInstall(opened: Opened, app: AppExtensions): void {
   for (const extension of app.installed) opened.registry.install(extension);
 }
 
-class Instance implements PiAgentInstance {
+class Instance implements PiInstance {
   readonly scope: StorageScope;
   readonly agent: AgentDefinition;
   readonly #agents: ReadonlyMap<string, AgentDefinition>;
-  readonly #options: AgentRuntimeOptions<unknown>;
+  readonly #options: PiRuntimeOptions<unknown>;
   readonly #courierTiming: () => CourierTiming;
   readonly #lifecycle: InstanceLifecycle<Opened>;
   readonly #watches = new Map<ConversationId, SessionWatch>();
@@ -451,7 +449,7 @@ class Instance implements PiAgentInstance {
     }
   }
 
-  #runtimeReport(kind: AgentRuntimeReportKind, error: unknown) {
+  #runtimeReport(kind: PiReportKind, error: unknown) {
     this.#report({ source: "runtime", scope: this.scope, kind, error });
   }
 
@@ -902,7 +900,7 @@ class Instance implements PiAgentInstance {
     });
   }
 
-  session(id: string): AgentSession {
+  session(id: string): MotokoSession {
     return new Session(this, id);
   }
 
@@ -1204,7 +1202,7 @@ class Instance implements PiAgentInstance {
   }
 }
 
-class Session implements AgentSession {
+class Session implements MotokoSession {
   readonly #instance: Instance;
   readonly id: string;
 
@@ -1264,7 +1262,7 @@ class Session implements AgentSession {
 
 const HOUR = 60 * 60 * 1000;
 
-const nestedApprovalTimeoutOf = (options: AgentRuntimeOptions<unknown>) => options.nestedApprovalTimeoutMs ?? HOUR;
+const nestedApprovalTimeoutOf = (options: PiRuntimeOptions<unknown>) => options.nestedApprovalTimeoutMs ?? HOUR;
 
 function assertOneDefinitionPerKind(roots: readonly AgentDefinition[]): void {
   agentsOf(roots);
@@ -1276,7 +1274,7 @@ function assertOneDefinitionPerKind(roots: readonly AgentDefinition[]): void {
  * is held under the host's single-writer lease until it closes. It closes on `close()`, a lost lease, a failed
  * storage, or once idle with `closeIdleAfterMs`, and its next call opens it again.
  */
-export function createAgentRuntime<Ports>(options: AgentRuntimeOptions<Ports>): PiAgentRuntime {
+export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRuntime {
   const agents = new Map<string, AgentDefinition>();
   for (const agent of options.agents) {
     if (agents.has(agent.kind)) throw new TypeError(`Two agents of kind \`${agent.kind}\``);
@@ -1304,14 +1302,14 @@ export function createAgentRuntime<Ports>(options: AgentRuntimeOptions<Ports>): 
   });
   const held = new Set<Instance>();
   const core: RuntimeCore = {
-    options: options as AgentRuntimeOptions<unknown>,
+    options: options as PiRuntimeOptions<unknown>,
     clock: systemClock,
     courier: COURIER_TIMING,
     hold: (instance) => void held.add(instance),
     letGo: (instance) => void held.delete(instance),
   };
 
-  const runtime: PiAgentRuntime = {
+  const runtime: PiRuntime = {
     get(agent, name) {
       if (closed) throw new TypeError("The runtime is closed");
       const kind = typeof agent === "string" ? agent : agent.kind;
@@ -1380,15 +1378,15 @@ export function createAgentRuntime<Ports>(options: AgentRuntimeOptions<Ports>): 
   return runtime;
 }
 
-const cores = new WeakMap<AgentRuntime, RuntimeCore>();
+const cores = new WeakMap<MotokoRuntime, RuntimeCore>();
 
-export function setCourierTimingForTests(runtime: PiAgentRuntime, timing: Partial<CourierTiming>): void {
+export function setCourierTimingForTests(runtime: PiRuntime, timing: Partial<CourierTiming>): void {
   const core = cores.get(runtime);
-  if (core === undefined) throw new TypeError("Not a runtime made by createAgentRuntime");
+  if (core === undefined) throw new TypeError("Not a runtime made by createPiRuntime");
   core.courier = { ...core.courier, ...timing };
 }
 
-export function heldStreams(instance: PiAgentInstance): ReturnType<Instance["heldStreams"]> {
-  if (!(instance instanceof Instance)) throw new TypeError("Not an instance made by createAgentRuntime");
+export function heldStreams(instance: PiInstance): ReturnType<Instance["heldStreams"]> {
+  if (!(instance instanceof Instance)) throw new TypeError("Not an instance made by createPiRuntime");
   return instance.heldStreams();
 }

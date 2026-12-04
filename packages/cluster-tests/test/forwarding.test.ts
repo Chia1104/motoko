@@ -5,7 +5,7 @@ import { httpTransport, motokoClient, MotokoError } from "@chia1104/motoko-clien
 import type { MotokoTransport } from "@chia1104/motoko-client";
 import { scopeKey } from "@chia1104/motoko-core";
 import { FORWARDED_BY } from "@chia1104/motoko-node";
-import type { PiAgentRuntime } from "@chia1104/motoko-pi";
+import type { PiRuntime } from "@chia1104/motoko-pi";
 import { decodeCursor, foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
@@ -20,8 +20,7 @@ const databases = [
   { name: "Postgres", open: () => postgresDatabase(DATABASE_URL!), skip: DATABASE_URL === undefined },
 ];
 
-const readersOf = (runtime: PiAgentRuntime) =>
-  runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
+const readersOf = (runtime: PiRuntime) => runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
 const types = (items: readonly StreamItem[]) => items.map((item) => item.event.type);
 const committed = (items: readonly StreamItem[]) =>
   items.map(({ cursor, event }) => {
@@ -29,7 +28,7 @@ const committed = (items: readonly StreamItem[]) =>
     return { position, event };
   });
 
-function reader(runtime: PiAgentRuntime, name: string, sessionId: string, from?: string) {
+function reader(runtime: PiRuntime, name: string, sessionId: string, from?: string) {
   const controller = new AbortController();
   const items: StreamItem[] = [];
   const session = runtime.get(agent, name).session(sessionId);
@@ -407,7 +406,7 @@ for (const { name, open, skip } of databases) {
 }
 
 async function readDirectUntilRunEnd(
-  runtime: PiAgentRuntime,
+  runtime: PiRuntime,
   name: string,
   sessionId: string,
   from: string | undefined,

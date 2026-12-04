@@ -10,8 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
-import type { AgentRuntime, StorageScope } from "@chia1104/motoko-core";
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import type { MotokoRuntime, StorageScope } from "@chia1104/motoko-core";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import type { InstanceReport } from "@chia1104/motoko-pi";
 
 import { eraseSqliteConversations, scopeFile, sqliteScopes, sqliteStore } from "../src/index.ts";
@@ -37,9 +37,9 @@ const wait = defineTool({
 const agent = defineAgent({ kind: "chat", instructions: "Chat.", tools: [wait] });
 
 let directory: string;
-const runtimes: AgentRuntime[] = [];
+const runtimes: MotokoRuntime[] = [];
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), "agent-runtime-sqlite-host-"));
+  directory = await mkdtemp(join(tmpdir(), "motoko-sqlite-host-"));
 });
 afterEach(async () => {
   blocking = true;
@@ -51,7 +51,7 @@ function runtimeOn(reports: InstanceReport[] = []) {
   const faux = fauxProvider();
   const models = createModels();
   models.setProvider(faux.provider);
-  const runtime = createAgentRuntime({
+  const runtime = createPiRuntime({
     agents: [agent],
     host: processHost(sqliteStore({ directory })),
     models,

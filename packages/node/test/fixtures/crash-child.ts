@@ -1,7 +1,7 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { sqliteStorage } from "../../src/index.ts";
@@ -22,7 +22,7 @@ faux.setResponses([
     : fauxAssistantMessage(fauxToolCall("publish", { slug: "launch" }, { id: "pub-1" }), { stopReason: "toolUse" }),
 ]);
 
-const runtime = createAgentRuntime({
+const runtime = createPiRuntime({
   agents: [crashAgent],
   host: processHost({ storage: sqliteStorage({ directory }) }),
   models,

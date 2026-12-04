@@ -1,7 +1,7 @@
 # Motoko on a remote Postgres
 
 What a turn costs when the database is a network hop away, where the time goes, and what to set. The
-benchmark drives the runtime's public API (`createAgentRuntime` over `processHost`) on MemoryStorage, SQLite and
+benchmark drives the runtime's public API (`createPiRuntime` over `processHost`) on MemoryStorage, SQLite and
 Postgres, the last through a proxy that delays every byte by a set time each way. The model is pi-ai's
 faux provider, streaming at a set rate: no keys, no network.
 
@@ -17,18 +17,18 @@ Without the URL only MemoryStorage and SQLite run. A run of the defaults takes a
 prints the tables below (Markdown) and writes every sample as JSON to `bench/results/`. Options are
 environment variables:
 
-| variable             | default                          | what                                                                                                                                                     |
-| -------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BENCH_DATABASE_URL` | none                             | A Postgres URL, of any database. The benchmark creates a database of its own and drops it. Without it, only MemoryStorage and SQLite run.                |
-| `BENCH_RTTS`         | `0,2,10,40`                      | The round trips to simulate, in ms.                                                                                                                      |
-| `BENCH_REPS`         | 7                                | Measured repetitions per scenario. One more unmeasured warm-up runs first.                                                                               |
-| `BENCH_BACKENDS`     | `memory,sqlite,direct,postgres`  | The backends to run. `direct` is Postgres without the proxy.                                                                                             |
-| `BENCH_TPS`          | 100                              | Tokens per second the model streams at.                                                                                                                  |
-| `BENCH_PROGRESS`     | pi-durable's                     | pi-durable `settings.progress` for the runtime, such as `partialIntervalMs=500,persistWithinMs=1000`, passed through `createAgentRuntime({ settings })`. |
-| `BENCH_POOL_MAX`     | 10, pg's default                 | The pg pool's size.                                                                                                                                      |
-| `BENCH_OUT`          | `bench/results/<timestamp>.json` | Where to write the JSON results.                                                                                                                         |
-| `BENCH_ONLY`         | all scenarios                    | Comma-separated scenario prefixes to run.                                                                                                                |
-| `BENCH_CONCURRENT`   | 0, not run                       | Also run that many instances streaming a turn at once.                                                                                                   |
+| variable             | default                          | what                                                                                                                                                  |
+| -------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BENCH_DATABASE_URL` | none                             | A Postgres URL, of any database. The benchmark creates a database of its own and drops it. Without it, only MemoryStorage and SQLite run.             |
+| `BENCH_RTTS`         | `0,2,10,40`                      | The round trips to simulate, in ms.                                                                                                                   |
+| `BENCH_REPS`         | 7                                | Measured repetitions per scenario. One more unmeasured warm-up runs first.                                                                            |
+| `BENCH_BACKENDS`     | `memory,sqlite,direct,postgres`  | The backends to run. `direct` is Postgres without the proxy.                                                                                          |
+| `BENCH_TPS`          | 100                              | Tokens per second the model streams at.                                                                                                               |
+| `BENCH_PROGRESS`     | pi-durable's                     | pi-durable `settings.progress` for the runtime, such as `partialIntervalMs=500,persistWithinMs=1000`, passed through `createPiRuntime({ settings })`. |
+| `BENCH_POOL_MAX`     | 10, pg's default                 | The pg pool's size.                                                                                                                                   |
+| `BENCH_OUT`          | `bench/results/<timestamp>.json` | Where to write the JSON results.                                                                                                                      |
+| `BENCH_ONLY`         | all scenarios                    | Comma-separated scenario prefixes to run.                                                                                                             |
+| `BENCH_CONCURRENT`   | 0, not run                       | Also run that many instances streaming a turn at once.                                                                                                |
 
 `node --conditions=@chia1104/motoko-source bench/report.ts a.json [b.json]` prints a saved run again, or
 compares two.
@@ -248,7 +248,7 @@ measurements; all three are applied.
 
 | patch | what                                                                                                                                                                                                                                | effect                                                                                    |
 | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| C1    | `createAgentRuntime({ settings })`: pi-durable's `HarnessOptions.settings`, passed to every Harness. Without it a host cannot set `settings.progress` (or anything else in `settings`) at all.                                      | No change by itself; it enables `persistWithinMs` (16 → 10 statements per 300-token turn) |
+| C1    | `createPiRuntime({ settings })`: pi-durable's `HarnessOptions.settings`, passed to every Harness. Without it a host cannot set `settings.progress` (or anything else in `settings`) at all.                                         | No change by itself; it enables `persistWithinMs` (16 → 10 statements per 300-token turn) |
 | C2    | `listSessions` loads every session's document inside one transaction, where pi-durable runs the loads concurrently, and throws its result out, so the transaction writes nothing. A missing document still reads as `createdAt: 0`. | 50 sessions, after S3: 2200 → 265 ms at 40 ms (68.8 ms at 10 ms)                          |
 | C3    | The watch's catch-up reads the approvals document and the run endings at once instead of one after the other.                                                                                                                       | New session attach 130 → 87 ms; history attach 486 → 441 ms at 40 ms                      |
 
@@ -264,7 +264,7 @@ measurements; all three are applied.
   one costs about 3 RTT here (127 ms at 40 ms) and about 7 RTT with TLS and SCRAM (inferred, about
   280 ms). Set `idleTimeoutMillis` to 60 s or more (or 0), `min` to the usual number of concurrent
   turns, and `keepAlive: true`.
-- **`settings.progress`** (`createAgentRuntime({ settings })`): leave `partialIntervalMs` at 100. Raising it saves no statement
+- **`settings.progress`** (`createPiRuntime({ settings })`): leave `partialIntervalMs` at 100. Raising it saves no statement
   and makes the stream choppy (585 ms gaps at 500). Raise `persistWithinMs` to 3000 to 5000 if losing
   that much of a partial answer in a crash is acceptable: a 300-token turn goes from 16 statements to
   10 at 5000, with no latency change.

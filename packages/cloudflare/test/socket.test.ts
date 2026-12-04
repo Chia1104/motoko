@@ -5,7 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { motokoClient, webSocketTransport } from "@chia1104/motoko-client";
 import type { MotokoClient, MotokoSessionState, MotokoSocket } from "@chia1104/motoko-client";
 import { delegateOf, emptySessionView, foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, Cursor, ToolItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, Cursor, ToolItem } from "@chia1104/motoko-wire";
 
 import { eventually, unhandledRejections } from "./helpers.ts";
 import { objectName } from "./worker.ts";
@@ -15,7 +15,7 @@ const CLOSED = 3;
 
 class TestSocket extends EventTarget implements MotokoSocket {
   readyState = CLOSED;
-  readonly events: { readonly sessionId: string; readonly cursor: Cursor; readonly event: AgentWireEvent }[] = [];
+  readonly events: { readonly sessionId: string; readonly cursor: Cursor; readonly event: MotokoEvent }[] = [];
   readonly frames: Record<string, unknown>[] = [];
   #ws: WebSocket | undefined;
   /** A stub of the object for each connection, because a stub fails once the object instance it reached is gone. */
@@ -67,7 +67,7 @@ class TestSocket extends EventTarget implements MotokoSocket {
     this.#ws.send(data);
   }
 
-  eventsOf(sessionId: string, start = 0): AgentWireEvent[] {
+  eventsOf(sessionId: string, start = 0): MotokoEvent[] {
     return this.events
       .filter((item) => item.sessionId === sessionId)
       .slice(start)

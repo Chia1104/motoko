@@ -1,8 +1,8 @@
-import type { AgentSession } from "@chia1104/motoko-core";
+import type { MotokoSession } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentSessionView, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoSessionView, StreamItem } from "@chia1104/motoko-wire";
 
-export function follow(session: AgentSession, from?: string) {
+export function follow(session: MotokoSession, from?: string) {
   const controller = new AbortController();
   const items: StreamItem[] = [];
   const done = (async () => {
@@ -29,7 +29,7 @@ export async function eventually(condition: () => boolean, timeoutMs = 10_000): 
 
 export const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
-export const fold = (...lists: (readonly StreamItem[])[]): AgentSessionView =>
+export const fold = (...lists: (readonly StreamItem[])[]): MotokoSessionView =>
   foldEvents(lists.flat().map((item) => item.event));
 
 export const has = (items: readonly StreamItem[], type: string) => items.some((item) => item.event.type === type);

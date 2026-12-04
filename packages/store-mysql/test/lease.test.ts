@@ -74,7 +74,7 @@ describe.skipIf(MYSQL_URL === undefined)("lease on MySQL", () => {
     await sleep(600);
     expect(lease.signal.aborted).toBe(false);
     expect(recording.statements.length).toBeGreaterThan(3);
-    for (const sql of recording.statements) expect(sql).toMatch(/^UPDATE `agent_runtime_scopes` SET lease_expires_at/);
+    for (const sql of recording.statements) expect(sql).toMatch(/^UPDATE `motoko_scopes` SET lease_expires_at/);
     await lease.release();
   });
 

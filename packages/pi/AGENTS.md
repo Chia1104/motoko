@@ -1,6 +1,6 @@
 # @chia1104/motoko-pi
 
-The runtime on pi-durable: `createAgentRuntime`, which implements core's session API, and the host contract.
+The runtime on pi-durable: `createPiRuntime`, which implements core's session API, and the host contract.
 `src/engine/` holds the moving parts, and `src/store/` the shared-database store that store-postgres and store-mysql
 build on.
 

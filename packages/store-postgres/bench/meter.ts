@@ -32,10 +32,10 @@ export interface StorageCallRecord {
 
 const SQL_KINDS: readonly [RegExp, string][] = [
   [/^WITH journal AS/, "lease.acquire"],
-  [/^SELECT ARRAY\(SELECT coalesce\("agent_runtime_drizzle"/, "storage.open"],
+  [/^SELECT ARRAY\(SELECT coalesce\("motoko_drizzle"/, "storage.open"],
   [/^select "lease_holder", "lease_expires_at"/, "lease.heldBy"],
   [/^with "renewed" as/, "lease.renew"],
-  [/^update "agent_runtime"\."scopes" set "lease_holder"/, "lease.release"],
+  [/^update "motoko"\."scopes" set "lease_holder"/, "lease.release"],
   [/^SELECT "s"\."next_id"/, "commit.read"],
   [/^WITH guard AS/, "commit.write"],
   [/^WITH b AS/, "document.read"],
@@ -43,9 +43,9 @@ const SQL_KINDS: readonly [RegExp, string][] = [
 ];
 
 const SQL_KINDS_BEFORE_ROUND_TRIP_FIXES: readonly [RegExp, string][] = [
-  [/^select "name" from "agent_runtime_drizzle"\."migrations"/, "schema.check"],
+  [/^select "name" from "motoko_drizzle"\."migrations"/, "schema.check"],
   [/^WITH existing AS/, "scope.ensure"],
-  [/^update "agent_runtime"\."scopes" set "lease_token"/, "lease.acquire"],
+  [/^update "motoko"\."scopes" set "lease_token"/, "lease.acquire"],
   [/^select "next_seq", "lease_token"/, "commit.readSeq"],
 ];
 

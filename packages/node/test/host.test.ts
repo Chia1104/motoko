@@ -8,8 +8,8 @@ import { MemoryStorage } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { defineAgent, InstanceClosedError, LeaseHeldError } from "@chia1104/motoko-core";
-import type { AgentRuntime } from "@chia1104/motoko-core";
-import { createAgentRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
+import type { MotokoRuntime } from "@chia1104/motoko-core";
+import { createPiRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
 import type { Lease } from "@chia1104/motoko-pi";
 
 import { scopeFile, scopeFileSegment, sqliteStorage } from "../src/index.ts";
@@ -23,9 +23,9 @@ models.setProvider(faux.provider);
 const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
 
 let directory: string;
-const runtimes: AgentRuntime[] = [];
+const runtimes: MotokoRuntime[] = [];
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), "agent-runtime-host-"));
+  directory = await mkdtemp(join(tmpdir(), "motoko-host-"));
 });
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
@@ -33,7 +33,7 @@ afterEach(async () => {
 });
 
 function runtimeOn(host: ReturnType<typeof processHost>) {
-  const runtime = createAgentRuntime({ agents: [agent], host, models, ports: {}, defaultModel });
+  const runtime = createPiRuntime({ agents: [agent], host, models, ports: {}, defaultModel });
   runtimes.push(runtime);
   return runtime;
 }
@@ -109,7 +109,7 @@ describe("storage", () => {
 describe("idle instances on SQLite", () => {
   it("close and release the lease to another runtime; a held handle reopens the same file", async () => {
     const leases = inProcessLeases();
-    const idleRuntime = createAgentRuntime({
+    const idleRuntime = createPiRuntime({
       agents: [agent],
       host: processHost({ storage: sqliteStorage({ directory }), lease: leases }),
       models,
@@ -141,7 +141,7 @@ describe("idle instances on SQLite", () => {
 });
 
 async function readUntil(
-  session: ReturnType<ReturnType<AgentRuntime["get"]>["session"]>,
+  session: ReturnType<ReturnType<MotokoRuntime["get"]>["session"]>,
   until: (type: string, runEnds: number) => boolean,
 ): Promise<string[]> {
   const controller = new AbortController();

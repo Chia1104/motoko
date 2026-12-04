@@ -21,7 +21,7 @@ import type {
   ToolSlot,
 } from "@earendil-works/pi-durable";
 
-import type { AgentWireEvent, AgentWireEventOf, CursorPosition, QueuedInput, Usage } from "@chia1104/motoko-wire";
+import type { MotokoEvent, MotokoEventOf, CursorPosition, QueuedInput, Usage } from "@chia1104/motoko-wire";
 
 import { NO_DECISION_IN_TIME } from "./approvals.ts";
 import type { Decisions } from "./approvals.ts";
@@ -47,7 +47,7 @@ export interface Endings {
 export type Position = Pick<CursorPosition, "entry" | "run">;
 
 export interface Transcribed {
-  readonly event: AgentWireEvent;
+  readonly event: MotokoEvent;
   readonly position: Position;
 }
 
@@ -64,10 +64,10 @@ export interface History {
 type GateArgs = ReadonlyMap<string, JsonObject>;
 const NO_GATE_ARGS: GateArgs = new Map();
 
-type RunEnd = AgentWireEventOf<"run:end">;
-type Compaction = AgentWireEventOf<"compaction:start" | "compaction:end">;
-type Wrapup = AgentWireEventOf<"wrapup:start" | "wrapup:end">;
-type Batch = { event: AgentWireEvent; run: CursorPosition["run"] }[];
+type RunEnd = MotokoEventOf<"run:end">;
+type Compaction = MotokoEventOf<"compaction:start" | "compaction:end">;
+type Wrapup = MotokoEventOf<"wrapup:start" | "wrapup:end">;
+type Batch = { event: MotokoEvent; run: CursorPosition["run"] }[];
 type Block = AssistantMessage["content"][number];
 
 const clip = (text: string, max = 500) => (text.length > max ? `${text.slice(0, max)}…` : text);
@@ -155,7 +155,7 @@ const wrapupOf = (live: LiveState | undefined): Wrapup => ({
 
 const UNFINISHED = new Set(["aborted", "abandoned", "interrupted"]);
 
-function toolEndOf(entry: EntryRecord, message: ToolResultMessage): AgentWireEventOf<"tool:end"> {
+function toolEndOf(entry: EntryRecord, message: ToolResultMessage): MotokoEventOf<"tool:end"> {
   const diagnostics = ToolResultEntry.is(entry) ? entry.data.diagnostics : [];
   const unfinished = diagnostics.some((diagnostic) => UNFINISHED.has(diagnostic.code ?? ""));
   const status = unfinished ? "aborted" : message.isError ? "error" : "ok";
@@ -506,7 +506,7 @@ export class Transcriber {
     return out;
   }
 
-  #emit(event: AgentWireEvent) {
+  #emit(event: MotokoEvent) {
     if (this.#batch) this.#batch.push({ event, run: this.#run() });
     else this.#out?.push({ event, position: this.position });
   }

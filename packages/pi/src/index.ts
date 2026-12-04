@@ -1,15 +1,15 @@
 export { inProcessLeases, processHost, processLeases } from "./host.ts";
-export type { AgentHost, AgentStore, HostWake, Lease, ProcessStore } from "./host.ts";
-export { createAgentRuntime } from "./runtime.ts";
+export type { MotokoHost, MotokoStore, HostWake, Lease, ProcessStore } from "./host.ts";
+export { createPiRuntime } from "./runtime.ts";
 export type {
-  AgentRuntimeInspection,
-  AgentRuntimeModelsOption,
-  AgentRuntimeOptions,
-  AgentRuntimePortsOption,
-  AgentRuntimeReportKind,
+  PiRuntimeInspection,
+  PiModelsOption,
+  PiRuntimeOptions,
+  PiPortsOption,
+  PiReportKind,
   InstanceReport,
-  PiAgentInstance,
-  PiAgentRuntime,
+  PiInstance,
+  PiRuntime,
   RecoverOptions,
   RecoverResult,
 } from "./runtime.ts";

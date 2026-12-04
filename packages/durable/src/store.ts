@@ -2,7 +2,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
 import type { JsonObject, ModelRef, StorageScope, StoredApprovalRule } from "@chia1104/motoko-core";
 import { scopeKey } from "@chia1104/motoko-core";
-import type { AgentWireEvent, CompactionReason, ReplyAddress } from "@chia1104/motoko-wire";
+import type { MotokoEvent, CompactionReason, ReplyAddress } from "@chia1104/motoko-wire";
 
 import type { LoggedEntry } from "./log.ts";
 
@@ -143,7 +143,7 @@ export interface SessionStore {
  */
 export type LiveNotice =
   | { readonly type: "changed" }
-  | { readonly type: "live"; readonly head: number; readonly event: AgentWireEvent };
+  | { readonly type: "live"; readonly head: number; readonly event: MotokoEvent };
 
 /**
  * Carries notices between the processes that serve a session: the one whose step streams and the ones whose readers

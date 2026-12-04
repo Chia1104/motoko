@@ -89,7 +89,7 @@ export function newPool(url: string, max = 4, applicationName?: string): pg.Pool
 }
 
 export async function temporaryDatabase(url: string): Promise<{ url: string; drop(): Promise<void> }> {
-  const name = uniqueName("agent_runtime_test");
+  const name = uniqueName("motoko_test");
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
   try {
@@ -162,7 +162,7 @@ export const statements = {
 
 export const forceExpire = (backend: Backend, scope: { kind: string; name: string }): Promise<unknown> =>
   backend.query(
-    `UPDATE agent_runtime.scopes SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE kind = $1 AND name = $2`,
+    `UPDATE motoko.scopes SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE kind = $1 AND name = $2`,
     [scope.kind, scope.name],
   );
 

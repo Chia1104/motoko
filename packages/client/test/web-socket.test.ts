@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent } from "@chia1104/motoko-wire";
+import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { motokoClient, MotokoError, webSocketTransport } from "../src/index.ts";
 import type { MotokoSessionState, MotokoSocket } from "../src/index.ts";
@@ -11,7 +11,7 @@ import { uncaughtErrors } from "./uncaught.ts";
 
 const clientOf = (socket: MotokoSocket) => motokoClient(webSocketTransport(socket));
 
-const run: readonly (readonly [string, AgentWireEvent])[] = [
+const run: readonly (readonly [string, MotokoEvent])[] = [
   ["7.0.*", { type: "run:start" }],
   ["7.1.1", { type: "user", messageId: "1", text: "Hi" }],
   ["7.2.1", { type: "assistant:end", messageId: "2", text: "Hello.", stopReason: "stop" }],

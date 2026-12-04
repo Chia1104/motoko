@@ -1,9 +1,9 @@
 ---
 title: "@chia1104/motoko-pi"
-description: "Motoko's runtime on pi-durable: createAgentRuntime, the host contract, the shared-database store base and the SQLite helpers."
+description: "Motoko's runtime on pi-durable: createPiRuntime, the host contract, the shared-database store base and the SQLite helpers."
 ---
 
-Motoko's runtime on pi-durable. `createAgentRuntime` runs named agent instances of
+Motoko's runtime on pi-durable. `createPiRuntime` runs named agent instances of
 [`@chia1104/motoko-core`](/docs/core)'s definitions and implements its
 [session contract](/docs/core/the-session-contract), with pi-durable's lifecycle on top. Beside it are:
 
@@ -35,7 +35,7 @@ Motoko exports what it adds:
 - `defineTool` (zod parameters, ports, tiers), `defineDelegate`, `defineDeferredTool` and `defineAgent`;
 - the host contract with `assertScope`, `scopeKey`, `inProcessLeases`, `processHost` and the
   `@chia1104/motoko-pi/testing` suite;
-- `createAgentRuntime`, and the session, approval, reply and recovery API;
+- `createPiRuntime`, and the session, approval, reply and recovery API;
 - `runInputs` and `locateInputs` for the app's hooks;
 - the error classes, which hide pi's own, such as `ConversationBusy`;
 - the wire events;
@@ -52,7 +52,7 @@ Everything else is pi's and comes from `@earendil-works/*`:
 
 <Cards>
   <Card title="The runtime" href="/docs/pi/the-runtime">
-    `createAgentRuntime`'s options, the instance's lifecycle and what it reports.
+    `createPiRuntime`'s options, the instance's lifecycle and what it reports.
   </Card>
   <Card title="The host contract" href="/docs/pi/the-host-contract">
     What a store and a host supply per instance, and the suites that check them.

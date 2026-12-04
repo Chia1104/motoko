@@ -20,7 +20,7 @@ nodeListener(handler, { onError? }?): (req: IncomingMessage, res: ServerResponse
 nodeCluster(options: ClusterOptions): MotokoCluster       // experimental
 FORWARDED_BY = "motoko-forwarded-by"                      // the header a forward sets
 
-sqliteStore({ directory } | { path }, lease?): AgentStore // sqliteStorage with unfinished and erase
+sqliteStore({ directory } | { path }, lease?): MotokoStore // sqliteStorage with unfinished and erase
 sqliteStorage({ directory } | { path }): StorageFactory
 sqliteScopes(directory): AsyncIterable<StorageScope>     // every scope with a file under directory
 eraseSqliteConversations(file, conversations, { prefix? })
