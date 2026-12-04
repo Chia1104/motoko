@@ -1,3 +1,14 @@
 {
-  "pages": ["index", "---Packages---", "core", "node", "cloudflare", "client", "wire", "store-postgres", "store-mysql"]
+  "pages": [
+    "index",
+    "---Packages---",
+    "core",
+    "pi",
+    "node",
+    "cloudflare",
+    "client",
+    "wire",
+    "store-postgres",
+    "store-mysql"
+  ]
 }

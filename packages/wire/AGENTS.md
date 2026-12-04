@@ -6,5 +6,5 @@ The contract between a Motoko server and its clients: the wire events and their 
 - It imports only `zod`.
 - `applyEvent` is pure: live events, replayed history and a resumed stream fold to the same view, so an event gives the
   same result whichever way it arrives.
-- Core's transcriber (`core/src/engine/transcriber.ts`) produces the events, node and cloudflare serve them, and client
+- motoko-pi's transcriber (`pi/src/engine/transcriber.ts`) produces the events, node and cloudflare serve them, and client
   consumes them. A change here updates those packages and their tests in the same change.

@@ -9,11 +9,13 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { callErrorOf, createAgentRuntime, defineAgent, defineTool, processHost, runCall } from "@chia1104/motoko-core";
-import type { AgentRuntime, AgentSession } from "@chia1104/motoko-core";
+import { callErrorOf, defineAgent, defineTool, runCall } from "@chia1104/motoko-core";
+import type { AgentSession } from "@chia1104/motoko-core";
 import { nodeListener, sqliteStorage } from "@chia1104/motoko-node";
 import { motokoHandler, sessionEventStream, statusOf } from "@chia1104/motoko-node/http";
 import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node/http";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import type { PiAgentRuntime } from "@chia1104/motoko-pi";
 import { callSchemas, encodeCursor, foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, Call, CallMethod, StreamItem } from "@chia1104/motoko-wire";
 
@@ -43,7 +45,7 @@ models.setProvider(faux.provider);
 const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
 
 let directory: string;
-const runtimes: AgentRuntime[] = [];
+const runtimes: PiAgentRuntime[] = [];
 const servers: (() => Promise<void>)[] = [];
 const stops: (() => void)[] = [];
 
@@ -57,7 +59,7 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function runtimeOf(): AgentRuntime {
+function runtimeOf(): PiAgentRuntime {
   const runtime = createAgentRuntime({
     agents: [agent],
     host: processHost({ storage: sqliteStorage({ directory }) }),
@@ -69,7 +71,7 @@ function runtimeOf(): AgentRuntime {
   return runtime;
 }
 
-async function serve(runtime: AgentRuntime, options: Partial<MotokoHandlerOptions<MotokoTarget>> = {}) {
+async function serve(runtime: PiAgentRuntime, options: Partial<MotokoHandlerOptions<MotokoTarget>> = {}) {
   const handler = motokoHandler(runtime, { basePath: "/motoko", resolve: () => ({ agent, name: "a" }), ...options });
   const server = createServer(nodeListener(handler));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -88,7 +90,7 @@ function parsedCall<M extends CallMethod>(method: M, params: unknown): Call<M> {
   return call;
 }
 
-async function serveOwnRoutes(runtime: AgentRuntime) {
+async function serveOwnRoutes(runtime: PiAgentRuntime) {
   const instance = runtime.get(agent, "a");
   const requests: string[] = [];
   const refusal = (error: unknown) => {
@@ -185,7 +187,8 @@ async function eventually(condition: () => boolean, timeoutMs = 10_000): Promise
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const has = (items: readonly StreamItem[], type: AgentWireEvent["type"]) =>
   items.some(({ event }) => event.type === type);
-const readersOf = (runtime: AgentRuntime) => runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
+const readersOf = (runtime: PiAgentRuntime) =>
+  runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
 const status = (client: MotokoClient, sessionId: string) => client.sessionState(sessionId).status;
 const events = (items: readonly StreamItem[]) => items.map(({ event }) => event);
 

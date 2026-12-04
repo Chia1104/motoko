@@ -1,9 +1,9 @@
-import type { JsonValue } from "@earendil-works/chord/json";
-import type { JsonObject } from "@earendil-works/pi-durable";
 import * as z from "zod";
 
+import type { JsonObject, JsonValue } from "./json.ts";
+
 /**
- * zod parameters as the JSON Schema that pi-durable validates and coerces a call's arguments against.
+ * zod parameters as the JSON Schema that the runtime validates and coerces a call's arguments against.
  *
  * Optional parameters are offered to the model as nullable, and a `null` it sends for one is dropped before
  * validation. Otherwise a model that fills every field invents a value for one it meant to leave out. A parameter that

@@ -2,8 +2,8 @@ import { sql } from "drizzle-orm";
 import type { ResultSetHeader } from "mysql2";
 
 import type { StorageScope } from "@chia1104/motoko-core";
-import { toNumber } from "@chia1104/motoko-core/store";
-import type { LeaseHolder, LeaseRow } from "@chia1104/motoko-core/store";
+import { toNumber } from "@chia1104/motoko-pi/store";
+import type { LeaseHolder, LeaseRow } from "@chia1104/motoko-pi/store";
 
 import { epochMs, now, packet } from "./database.ts";
 import type { PoolDatabase } from "./database.ts";

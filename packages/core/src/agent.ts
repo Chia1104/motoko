@@ -1,7 +1,11 @@
-import type { ModelRef } from "@earendil-works/pi-durable";
-
-import { scopePartProblem } from "./host.ts";
+import { scopePartProblem } from "./scope.ts";
 import type { ToolDefinition } from "./tool.ts";
+
+/** A model by its provider and the provider's id for it, which the app's `Models` resolves. Never a credential. */
+export interface ModelRef {
+  readonly provider: string;
+  readonly modelId: string;
+}
 
 export interface AgentPolicy {
   /** Whether a call of a tool of `tier` waits for an operator's decision before it runs. */
@@ -16,7 +20,7 @@ export interface AgentDefinitionInput<Ports> {
   readonly tools: readonly ToolDefinition<Ports>[];
   /** The tiers that need approval, or a function that decides it. By default no tier needs approval. */
   readonly policy?: { readonly requiresApproval: readonly string[] | AgentPolicy["requiresApproval"] };
-  /** The model a new session uses unless it names one. It is pi-durable's `ModelRef`, never a credential. */
+  /** The model a new session uses unless it names one. */
   readonly model?: ModelRef;
 }
 

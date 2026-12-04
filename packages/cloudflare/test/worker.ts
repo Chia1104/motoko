@@ -17,7 +17,8 @@ import {
   ReplyNotPendingError,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
-import type { AgentInstance, AgentStore, OutgoingReply, ReplyAddress, ReplyInput } from "@chia1104/motoko-core";
+import type { OutgoingReply, ReplyAddress, ReplyInput } from "@chia1104/motoko-core";
+import type { PiAgentInstance, AgentStore } from "@chia1104/motoko-pi";
 import type { AgentWireEvent } from "@chia1104/motoko-wire";
 
 import { setWakeTimingForTests } from "../src/capability.ts";
@@ -168,7 +169,7 @@ export interface Transcript {
 }
 
 async function readUntil<T>(
-  instance: AgentInstance,
+  instance: PiAgentInstance,
   sessionId: string,
   until: (event: AgentWireEvent) => T | undefined,
   timeoutMs = 10_000,
@@ -182,7 +183,7 @@ async function readUntil<T>(
   throw new Error(`The stream ended first; read: ${events.map((event) => event.type).join(", ")}`);
 }
 
-async function transcript(instance: AgentInstance, sessionId: string): Promise<Transcript> {
+async function transcript(instance: PiAgentInstance, sessionId: string): Promise<Transcript> {
   const { events, found } = await readUntil(instance, sessionId, (event) =>
     event.type === "run:end"
       ? { reason: event.reason, ...(event.code !== undefined && { code: event.code }) }

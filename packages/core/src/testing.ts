@@ -1,261 +1,478 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Models } from "@earendil-works/pi-ai/models";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { commitWrites, createExpectAssertions } from "@earendil-works/pi-durable/testing";
-import type { StorageConformanceRunner } from "@earendil-works/pi-durable/testing";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
+import * as z from "zod";
+
+import { foldEvents } from "@chia1104/motoko-wire";
+import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import { defineAgent } from "./agent.ts";
-import { LeaseHeldError } from "./errors.ts";
-import type { AgentHost, StorageScope } from "./host.ts";
-import { createAgentRuntime } from "./runtime.ts";
-import type { InstanceReport } from "./runtime.ts";
+import type { AgentDefinition, ModelRef } from "./agent.ts";
+import { ApprovalNotPendingError, SessionBusyError, SessionNotFoundError } from "./errors.ts";
+import type { AgentInstance, AgentRuntime, AgentSession } from "./session.ts";
+import { defineTool } from "./tool.ts";
 
-/** Calls `use` once with a host, then cleans up whatever the host holds, such as a directory or a database. */
-export type HostConformanceProvider = (use: (host: AgentHost) => Promise<void>) => Promise<void>;
+/** The test runner's `describe` and `it`, such as Vitest's. */
+export interface ConformanceRunner {
+  readonly describe: (name: string, body: () => void) => void;
+  readonly it: (name: string, body: () => Promise<void>) => void;
+}
 
 /**
- * Calls `use` once with a fresh host that serves one scope alone and with that scope, then cleans up. The scope is one
- * no earlier case used, as a fresh Durable Object's is.
+ * What a runtime under test serves: the suite's agents, and pi-ai model access whose replies the suite scripts. Give
+ * a new session `defaultModel` when neither it nor its agent names one. The suite's tools use no ports.
  */
-export type SingleScopeHostConformanceProvider = (
-  use: (host: AgentHost, scope: StorageScope) => Promise<void>,
+export interface RuntimeConformanceSetup {
+  readonly agents: readonly AgentDefinition[];
+  readonly models: Models;
+  readonly defaultModel: ModelRef;
+}
+
+/** Calls `use` once with a runtime made from `setup`, then closes it and cleans up whatever it holds. */
+export type RuntimeConformanceProvider = (
+  setup: RuntimeConformanceSetup,
+  use: (runtime: AgentRuntime) => Promise<void>,
 ) => Promise<void>;
 
-const context = BACKGROUND_CONTEXT;
+const TIMEOUT_MS = 10_000;
 
-const freshScope = (): StorageScope => ({ kind: "conformance", name: crypto.randomUUID() });
+function fail(message: string): never {
+  throw new Error(message);
+}
 
-async function failureOf(operation: () => Promise<unknown>): Promise<unknown> {
+const show = (value: unknown) => JSON.stringify(value) ?? String(value);
+
+/** Structural equality of JSON-like values, where a property set to `undefined` counts as absent. */
+function same(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const entries = (value: object) => Object.entries(value).filter(([, item]) => item !== undefined);
+  const left = entries(a);
+  const right = new Map(entries(b));
+  return left.length === right.size && left.every(([key, item]) => right.has(key) && same(item, right.get(key)));
+}
+
+function assertEqual(actual: unknown, expected: unknown, what: string): void {
+  if (!same(actual, expected)) fail(`${what}: expected ${show(expected)}, got ${show(actual)}`);
+}
+
+async function assertRejects(
+  operation: () => Promise<unknown>,
+  type: abstract new (...args: never[]) => Error,
+  what: string,
+): Promise<void> {
   try {
     await operation();
   } catch (error) {
-    return error;
+    if (error instanceof type) return;
+    fail(`${what}: expected a ${type.name}, got ${String(error)}`);
   }
-  return undefined;
+  fail(`${what}: expected a ${type.name}, but it resolved`);
 }
 
-async function listed(host: AgentHost): Promise<StorageScope[]> {
-  const scopes: StorageScope[] = [];
-  for await (const scope of host.unfinished!()) scopes.push(scope);
-  return scopes;
+/** The session's stream from `from`, read until `until` holds for an event. */
+async function readUntil(
+  session: AgentSession,
+  until: (event: AgentWireEvent) => boolean,
+  from?: string,
+): Promise<StreamItem[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const items: StreamItem[] = [];
+  try {
+    for await (const item of session.events({ ...(from !== undefined && { from }), signal: controller.signal })) {
+      items.push(item);
+      if (until(item.event)) return items;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  return fail(`The stream ended first; read ${show(items.map((item) => item.event.type))}`);
 }
 
-const sameScope = (a: StorageScope) => (b: StorageScope) => a.kind === b.kind && a.name === b.name;
+const isRunEnd = (event: AgentWireEvent) => event.type === "run:end";
+const runEnds = (count: number) => {
+  let seen = 0;
+  return (event: AgentWireEvent) => isRunEnd(event) && ++seen === count;
+};
 
-type HostCase = (host: AgentHost, fresh: () => StorageScope) => Promise<void>;
+/** The events that a replay shows too: what streams live only is left out. */
+const settled = (items: readonly StreamItem[]) =>
+  items
+    .map((item) => item.event)
+    .filter(
+      (event) =>
+        event.type !== "assistant:start" &&
+        event.type !== "assistant:delta" &&
+        event.type !== "tool:draft" &&
+        event.type !== "tool:update" &&
+        event.type !== "queue",
+    );
 
-function hostCases(runner: StorageConformanceRunner, single: boolean): Record<string, HostCase> {
-  const assert = createExpectAssertions(runner.expect);
-  const assertHeld = (error: unknown) =>
-    assert.ok(error instanceof LeaseHeldError, `Expected a LeaseHeldError, got ${String(error)}`);
+const typesOf = (items: readonly StreamItem[]) => settled(items).map((event) => event.type);
 
-  return {
-    async "refuses a second lease on a held scope with LeaseHeldError, and the holder keeps it"(host, fresh) {
-      const scope = fresh();
-      const holder = await host.lease(scope);
-      assertHeld(await failureOf(() => host.lease(scope)));
-      assert.strictEqual(holder.signal.aborted, false);
-      await holder.release();
-    },
+const eventOf = <T extends AgentWireEvent["type"]>(items: readonly StreamItem[], type: T) =>
+  items.map((item) => item.event).find((event): event is Extract<AgentWireEvent, { type: T }> => event.type === type);
 
-    async "frees the scope on release, so the next lease succeeds"(host, fresh) {
-      const scope = fresh();
-      const first = await host.lease(scope);
-      await first.release();
-      const second = await host.lease(scope);
-      assert.strictEqual(second.signal.aborted, false);
-      await second.release();
-    },
-
-    async "releases once: a stale second release does not free the scope's next holder"(host, fresh) {
-      const scope = fresh();
-      const stale = await host.lease(scope);
-      await stale.release();
-      const holder = await host.lease(scope);
-      await stale.release();
-      assertHeld(await failureOf(() => host.lease(scope)));
-      assert.strictEqual(holder.signal.aborted, false);
-      await holder.release();
-    },
-
-    ...(single
-      ? {
-          async "refuses every scope but its own with a TypeError, also one a `/` away"(host, fresh) {
-            const scope = fresh();
-            for (const other of [
-              { kind: scope.kind, name: `${scope.name}/x` },
-              { kind: `${scope.kind}/x`, name: scope.name },
-            ]) {
-              const error = await failureOf(() => host.lease(other));
-              assert.ok(
-                error instanceof TypeError,
-                `Expected a TypeError for ${JSON.stringify(other)}, got ${String(error)}`,
-              );
-            }
-            const lease = await host.lease(scope);
-            assert.strictEqual(lease.signal.aborted, false);
-            await lease.release();
-          },
-        }
-      : {
-          async "keeps apart two scopes that differ only in where a `/` falls"(host) {
-            const id = crypto.randomUUID();
-            const left = { kind: `${id}/x`, name: "y" };
-            const right = { kind: id, name: "x/y" };
-            const leftLease = await host.lease(left);
-            const rightLease = await host.lease(right);
-            const leftStorage = await host.storage(left, leftLease);
-            try {
-              await commitWrites(leftStorage, [{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }], context);
-            } finally {
-              await leftStorage.close(context);
-            }
-            const rightStorage = await host.storage(right, rightLease);
-            try {
-              assert.strictEqual(await rightStorage.conversation(ROOT_CONVERSATION_ID, context), undefined);
-            } finally {
-              await rightStorage.close(context);
-            }
-            await leftLease.release();
-            await rightLease.release();
-          },
-        }),
-
-    async "rejects an invalid scope with a TypeError"(host) {
-      for (const scope of [
-        { kind: "", name: "x" },
-        { kind: "conformance", name: "a\0b" },
-      ]) {
-        const error = await failureOf(() => host.lease(scope));
-        assert.ok(
-          error instanceof TypeError,
-          `Expected a TypeError for ${JSON.stringify(scope)}, got ${String(error)}`,
-        );
-      }
-    },
-
-    async "opens a usable storage under a held lease, whose signal stays unaborted"(host, fresh) {
-      const scope = fresh();
-      const lease = await host.lease(scope);
-      const storage = await host.storage(scope, lease);
-      try {
-        await commitWrites(storage, [{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }], context);
-        assert.partialDeepEqual(await storage.conversation(ROOT_CONVERSATION_ID, context), {
-          id: ROOT_CONVERSATION_ID,
-        });
-        assert.strictEqual(lease.signal.aborted, false);
-      } finally {
-        await storage.close(context);
-      }
-      await lease.release();
-    },
-
-    async "takes what an instance left at release, and frees the scope"(host, fresh) {
-      const scope = fresh();
-      const lease = await host.lease(scope);
-      await lease.release({ active: true, at: Date.now() + 60_000 });
-      const next = await host.lease(scope);
-      assert.strictEqual(next.signal.aborted, false);
-      await next.release({ active: false });
-    },
-
-    async "lists, with `unfinished`, a scope whose last open left work that can run, or a sleep"(host, fresh) {
-      if (host.unfinished === undefined) return;
-      const running = fresh();
-      const sleeping = fresh();
-      for (const [scope, wake] of [
-        [running, { active: true }],
-        [sleeping, { active: false, at: Date.now() + 60_000 }],
-      ] as const) {
-        const lease = await host.lease(scope);
-        const storage = await host.storage(scope, lease);
-        try {
-          await commitWrites(storage, [{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }], context);
-        } finally {
-          await storage.close(context);
-        }
-        await lease.release(wake);
-      }
-      const scopes = await listed(host);
-      assert.ok(scopes.some(sameScope(running)), "Expected the scope left with work that can run");
-      assert.ok(scopes.some(sameScope(sleeping)), "Expected the scope left with a sleep");
-    },
-
-    async "erases, with `erase`, a deleted session and what it owns, and keeps the others"(host, fresh) {
-      if (host.erase === undefined) return;
-      const reports: InstanceReport[] = [];
-      const { kind, name } = fresh();
-      const agent = defineAgent({ kind, instructions: "You answer.", tools: [] });
-      const runtime = createAgentRuntime({
-        agents: [agent],
-        host,
-        models: createModels(),
-        ports: {},
-        defaultModel: { provider: "conformance", modelId: "none" },
-        onReport: (report) => reports.push(report),
-      });
-      let keptId = "";
-      try {
-        const instance = runtime.get(agent, name);
-        const kept = await instance.createSession();
-        keptId = kept.id;
-        const doomed = await instance.createSession();
-        await instance.session(doomed.id).delete();
-        await instance.close();
-        assert.deepEqual(reports, []);
-        assert.deepEqual(await runtime.get(agent, name).listSessions(), [kept]);
-        await runtime.get(agent, name).close();
-      } finally {
-        await runtime.close();
-      }
-      const scope = { kind, name };
-      const lease = await host.lease(scope);
-      const storage = await host.storage(scope, lease);
-      try {
-        const ids = (await storage.scanConversations({}, 10, undefined, context)).items.map((record) =>
-          String(record.id),
-        );
-        assert.deepEqual(ids, [keptId]);
-      } finally {
-        await storage.close(context);
-        await lease.release();
-      }
-    },
-  };
+/** What one case works with: a fresh instance of the suite's agent, the tools' log, and the model's script. */
+interface Case {
+  readonly instance: AgentInstance;
+  readonly agent: AgentDefinition;
+  /** What the tools ran, as `name key`. */
+  readonly ran: string[];
+  /** Each reply the model gives, in order. A function reads what the model was sent. */
+  script(steps: readonly FauxResponseStep[]): void;
+  /** The text of the last message of each request the model was sent, in order. */
+  readonly sent: string[];
+  readonly defaultModel: ModelRef;
 }
 
-/**
- * Registers the cases of the host contract under `name`. The contract is `AgentHost` and `Lease` in `host.ts`. The
- * cases cover the single-writer lease, its release, scope validation, storage opened under a held lease, and
- * `unfinished()` and `erase()` for a host that has them. They test only what every host must do. An adapter's own
- * guarantees, such as expiry, other processes and fencing, stay in its own tests. Each case runs on scopes of its own,
- * so one host may serve every case.
- */
-export function registerHostConformance(
-  runner: StorageConformanceRunner,
-  name: string,
-  withHost: HostConformanceProvider,
-): void {
-  const cases = hostCases(runner, false);
-  runner.describe(name, () => {
-    for (const [title, run] of Object.entries(cases)) runner.it(title, () => withHost((host) => run(host, freshScope)));
+function caseAgent(ran: string[]): AgentDefinition {
+  const lookup = defineTool({
+    name: "lookup",
+    description: "Look up a note",
+    tier: "read",
+    parameters: z.object({ key: z.string() }),
+    async execute({ key }) {
+      ran.push(`lookup ${key}`);
+      return { text: `note ${key}: apples` };
+    },
+  });
+  const remove = defineTool({
+    name: "remove",
+    description: "Delete a note",
+    tier: "write",
+    parameters: z.object({ key: z.string() }),
+    async execute({ key }) {
+      ran.push(`remove ${key}`);
+      return { text: `deleted ${key}` };
+    },
+  });
+  const wait = defineTool({
+    name: "wait",
+    description: "Wait until stopped",
+    tier: "read",
+    parameters: z.object({}),
+    async execute(_args, { signal }) {
+      ran.push("wait");
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      throw new Error("stopped");
+    },
+  });
+  return defineAgent({
+    kind: "conformance",
+    instructions: "You keep notes.",
+    tools: [lookup, remove, wait],
+    policy: { requiresApproval: ["write"] },
   });
 }
 
+const callTool = (name: string, args: Record<string, string>, id: string): FauxResponseStep =>
+  fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
+
+type RuntimeCase = (test: Case) => Promise<void>;
+
+const cases: Record<string, RuntimeCase> = {
+  async "answers a message with run:start, user, assistant:end and run:end done"({ instance, script }) {
+    script([fauxAssistantMessage("Hello there.")]);
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Hi", requestId: "m1" });
+    const items = await readUntil(instance.session(id), isRunEnd);
+    assertEqual(typesOf(items), ["run:start", "user", "assistant:end", "run:end"], "the run's events");
+    assertEqual(eventOf(items, "user")?.text, "Hi", "the user event's text");
+    assertEqual(eventOf(items, "assistant:end")?.text, "Hello there.", "the answer");
+    assertEqual(eventOf(items, "run:end"), { type: "run:end", reason: "done" }, "the run's end");
+  },
+
+  async "creates one session per requestId, and lists sessions oldest first, titled by their first message"({
+    instance,
+    script,
+  }) {
+    script([fauxAssistantMessage("Noted.")]);
+    const first = await instance.createSession({ requestId: "create-1" });
+    assertEqual(await instance.createSession({ requestId: "create-1" }), first, "a retried createSession");
+    const second = await instance.createSession({ metadata: { project: "p" } });
+    if (second.id === first.id) fail("two createSession calls without a requestId made one session");
+    await instance.session(first.id).submit({ text: "Buy apples", requestId: "m1" });
+    await readUntil(instance.session(first.id), isRunEnd);
+    const listed = await instance.listSessions();
+    assertEqual(
+      listed.map(({ id, title, metadata }) => ({ id, title, metadata })),
+      [
+        { id: first.id, title: "Buy apples" },
+        { id: second.id, metadata: { project: "p" } },
+      ],
+      "the listed sessions",
+    );
+  },
+
+  async "admits one submission per requestId, so a retry starts no second run"({ instance, script }) {
+    script([fauxAssistantMessage("One."), fauxAssistantMessage("Two.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const submitted = await session.submit({ text: "Hi", requestId: "m1" });
+    assertEqual(await session.submit({ text: "Hi", requestId: "m1" }), submitted, "a retried submit");
+    await readUntil(session, isRunEnd);
+    await session.submit({ text: "Next", requestId: "m2" });
+    const items = await readUntil(session, runEnds(2));
+    assertEqual(
+      settled(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      ["Hi", "Next"],
+      "the inputs the runs took",
+    );
+  },
+
+  async "runs a tool call and hands its result to the model"({ instance, script, ran, sent }) {
+    script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "What is a?", requestId: "m1" });
+    const items = await readUntil(instance.session(id), isRunEnd);
+    assertEqual(
+      typesOf(items),
+      ["run:start", "user", "assistant:end", "tool:start", "tool:end", "assistant:end", "run:end"],
+      "the run's events",
+    );
+    assertEqual(eventOf(items, "tool:start")?.args, { key: "a" }, "the call's arguments");
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+    assertEqual(ran, ["lookup a"], "what the tools ran");
+    if (!sent.at(-1)?.includes("note a: apples")) fail(`the model never read the result; it read ${show(sent)}`);
+  },
+
+  async "parks a gated call until it is approved, then runs it once"({ instance, script, ran }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    const asked = await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(
+      eventOf(asked, "approval:request"),
+      { type: "approval:request", toolCallId: "rm-1", toolName: "remove", tier: "write", args: { key: "a" } },
+      "the question",
+    );
+    assertEqual(ran, [], "what ran before the decision");
+    assertEqual(
+      await session.approve([{ toolCallId: "rm-1", approved: true }]),
+      [{ toolCallId: "rm-1", outcome: "applied" }],
+      "the decision",
+    );
+    assertEqual(
+      await session.approve([{ toolCallId: "rm-1", approved: false }]),
+      [{ toolCallId: "rm-1", outcome: "already_decided" }],
+      "a second decision",
+    );
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "approval:resolved")?.approved, true, "the resolved question");
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "keeps a declined call from running and hands the model the operator's comment"({
+    instance,
+    script,
+    ran,
+    sent,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Kept it.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.approve([{ toolCallId: "rm-1", approved: false, comment: "Keep the apples." }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(
+      eventOf(items, "approval:resolved"),
+      { type: "approval:resolved", toolCallId: "rm-1", approved: false, comment: "Keep the apples." },
+      "the resolved question",
+    );
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    assertEqual(ran, [], "what the tools ran");
+    if (!sent.at(-1)?.includes("Keep the apples.")) fail(`the model never read the comment; it read ${show(sent)}`);
+  },
+
+  async "refuses a batch with a call that is not waiting with ApprovalNotPendingError, and decides none of it"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await assertRejects(
+      () =>
+        session.approve([
+          { toolCallId: "rm-1", approved: false },
+          { toolCallId: "no-such-call", approved: true },
+        ]),
+      ApprovalNotPendingError,
+      "a batch with a call that is not waiting",
+    );
+    assertEqual(
+      await session.approve([{ toolCallId: "rm-1", approved: true }]),
+      [{ toolCallId: "rm-1", outcome: "applied" }],
+      "the call the refused batch left waiting",
+    );
+    await readUntil(session, isRunEnd);
+    assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "refuses an input with whenBusy reject during a run, withdraws a queued one, and abort ends the run"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([callTool("wait", {}, "w-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Wait", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await assertRejects(
+      () => session.submit({ text: "Now", requestId: "m2", whenBusy: "reject" }),
+      SessionBusyError,
+      "an input with whenBusy reject",
+    );
+    const queued = await session.submit({ text: "Later", requestId: "m3" });
+    assertEqual(await session.withdraw(queued.submissionId), { outcome: "withdrawn" }, "the withdrawn input");
+    await session.abort();
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "run:end")?.reason, "aborted", "the run's end");
+    assertEqual(
+      settled(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      ["Wait"],
+      "the inputs a run took",
+    );
+    assertEqual(ran, ["wait"], "what the tools ran");
+  },
+
+  async "resumes from any cursor of its stream without replaying it, into the view a reader there all along folds"({
+    instance,
+    script,
+  }) {
+    script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "What is a?", requestId: "m1" });
+    const live = await readUntil(session, isRunEnd);
+    const view = foldEvents(live.map((item) => item.event));
+    const asked = live.findIndex((item) => item.event.type === "user");
+    for (const [index, { cursor, event }] of live.slice(0, -1).entries()) {
+      const back = await readUntil(session, isRunEnd, cursor);
+      // A fold forgives an event sent twice, and a resumed stream need not send the events a reader there all along got.
+      // It sends what was committed after the cursor, though, never the session again from its start.
+      if (index >= asked && back.some((item) => item.event.type === "user")) {
+        fail(`resuming after ${event.type} sent the input again`);
+      }
+      assertEqual(
+        foldEvents([...live.slice(0, index + 1), ...back].map((item) => item.event)),
+        view,
+        `the view resumed after ${event.type}`,
+      );
+    }
+  },
+
+  async "configures what a session runs with, and null puts back the defaults"({ instance, agent, defaultModel }) {
+    const { id } = await instance.createSession({ maxTurns: 3, tools: ["lookup"], metadata: { project: "p" } });
+    const session = instance.session(id);
+    const before = await session.settings();
+    assertEqual(
+      { model: before.model, maxTurns: before.maxTurns, tools: before.tools, metadata: before.metadata },
+      { model: defaultModel, maxTurns: 3, tools: ["lookup"], metadata: { project: "p" } },
+      "the settings it was created with",
+    );
+    await session.configure({ maxTurns: null, tools: null, metadata: null });
+    const after = await session.settings();
+    assertEqual(
+      { maxTurns: after.maxTurns, tools: after.tools, metadata: after.metadata },
+      { tools: agent.tools.map((tool) => tool.name) },
+      "the settings after null",
+    );
+  },
+
+  async "renames a session, and null puts back its first message as the title"({ instance, script }) {
+    script([fauxAssistantMessage("Noted.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Buy apples", requestId: "m1" });
+    await readUntil(session, isRunEnd);
+    assertEqual((await session.rename("Groceries")).title, "Groceries", "the renamed session");
+    assertEqual(
+      (await instance.listSessions()).map((info) => info.title),
+      ["Groceries"],
+      "the listed title",
+    );
+    assertEqual((await session.rename(null)).title, "Buy apples", "the title after null");
+  },
+
+  async "deletes a session, so it leaves the list and its calls reject with SessionNotFoundError"({ instance }) {
+    const kept = await instance.createSession();
+    const doomed = await instance.createSession();
+    await instance.session(doomed.id).delete();
+    assertEqual(
+      (await instance.listSessions()).map((info) => info.id),
+      [kept.id],
+      "the sessions listed after the delete",
+    );
+    await assertRejects(
+      () => instance.session(doomed.id).submit({ text: "Hi", requestId: "m1" }),
+      SessionNotFoundError,
+      "a submit to the deleted session",
+    );
+    await assertRejects(() => instance.session(doomed.id).settings(), SessionNotFoundError, "its settings");
+  },
+
+  async "rejects calls on a session the instance does not hold with SessionNotFoundError"({ instance }) {
+    await assertRejects(
+      () => instance.session("999").submit({ text: "Hi", requestId: "m1" }),
+      SessionNotFoundError,
+      "a submit",
+    );
+    await assertRejects(() => instance.session("999").abort(), SessionNotFoundError, "an abort");
+    await assertRejects(
+      () => instance.session("999").approve([{ toolCallId: "x", approved: true }]),
+      SessionNotFoundError,
+      "a decision",
+    );
+  },
+};
+
 /**
- * Registers the same cases for a host that serves one scope alone, as a Durable Object's host serves the object's own.
- * Every case runs on a fresh host and its scope. The host must refuse every other scope with a `TypeError` in place of
- * keeping two scopes apart.
+ * Registers the cases of the session contract under `name`. The contract is `AgentRuntime`, `AgentInstance` and
+ * `AgentSession` in `session.ts`. Each case makes a fresh runtime with `withRuntime` and works on an instance whose
+ * name no other case uses, so cases never share data, even on a shared database. The model is pi-ai's faux provider,
+ * so the cases run offline. They test only what every runtime must do; a runtime's own lifecycle stays in its own
+ * tests.
  */
-export function registerSingleScopeHostConformance(
-  runner: StorageConformanceRunner,
+export function registerRuntimeConformance(
+  runner: ConformanceRunner,
   name: string,
-  withHost: SingleScopeHostConformanceProvider,
+  withRuntime: RuntimeConformanceProvider,
 ): void {
-  const cases = hostCases(runner, true);
   runner.describe(name, () => {
     for (const [title, run] of Object.entries(cases)) {
-      runner.it(title, () => withHost((host, scope) => run(host, () => scope)));
+      runner.it(title, async () => {
+        const faux = fauxProvider();
+        const models = createModels();
+        models.setProvider(faux.provider);
+        const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
+        const sent: string[] = [];
+        const ran: string[] = [];
+        const agent = caseAgent(ran);
+        const script = (steps: readonly FauxResponseStep[]) =>
+          faux.setResponses(
+            steps.map((step): FauxResponseStep => async (context, options, state, model) => {
+              sent.push(show(context.messages.at(-1)));
+              return typeof step === "function" ? step(context, options, state, model) : step;
+            }),
+          );
+        await withRuntime({ agents: [agent], models, defaultModel }, async (runtime) => {
+          const instance = runtime.get(agent, crypto.randomUUID());
+          await run({ instance, agent, ran, script, sent, defaultModel });
+        });
+      });
     }
   });
 }

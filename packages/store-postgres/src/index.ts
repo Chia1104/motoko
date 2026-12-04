@@ -23,7 +23,7 @@ export {
   LeaseLostError,
   type LeaseOptions,
   ScopeDeletedError,
-} from "@chia1104/motoko-core/store";
+} from "@chia1104/motoko-pi/store";
 export type { PostgresStorage } from "./storage.ts";
 export type { PostgresLease, PostgresStore, PostgresStoreOptions } from "./store.ts";
 

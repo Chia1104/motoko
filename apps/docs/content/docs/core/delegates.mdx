@@ -43,7 +43,7 @@ why, and the parent's run goes on.
   extension selection (`settings.extensions`) to the instance's agent, after the app extensions that
   select it, so a top-level session, also one made before its agent had delegates, never sees a
   sub-agent's. A child session selects the app extensions that name its sub-agent's kind, then the
-  sub-agent's own: by default none of the app's ([App extensions](/docs/core/app-extensions)).
+  sub-agent's own: by default none of the app's ([App extensions](/docs/pi/app-extensions)).
 - Sub-agents have no instances of their own. `createAgentRuntime` throws a `TypeError` for two
   definitions of one kind among its agents and the sub-agents their delegates reach. A definition is
   frozen once made, so delegates never loop.

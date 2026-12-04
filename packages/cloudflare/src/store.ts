@@ -3,9 +3,11 @@ import {
   openDurableObjectSqliteStorage,
 } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 
-import { assertScope, inProcessLeases, scopeKey } from "@chia1104/motoko-core";
-import type { AgentStore, StorageScope } from "@chia1104/motoko-core";
-import { eraseConversations } from "@chia1104/motoko-core/sqlite";
+import { assertScope, scopeKey } from "@chia1104/motoko-core";
+import type { StorageScope } from "@chia1104/motoko-core";
+import { inProcessLeases } from "@chia1104/motoko-pi";
+import type { AgentStore } from "@chia1104/motoko-pi";
+import { eraseConversations } from "@chia1104/motoko-pi/sqlite";
 
 export interface DurableObjectStoreOptions {
   /**

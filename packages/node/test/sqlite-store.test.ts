@@ -9,8 +9,10 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
-import type { AgentRuntime, InstanceReport, StorageScope } from "@chia1104/motoko-core";
+import { defineAgent, defineTool } from "@chia1104/motoko-core";
+import type { AgentRuntime, StorageScope } from "@chia1104/motoko-core";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import type { InstanceReport } from "@chia1104/motoko-pi";
 
 import { eraseSqliteConversations, scopeFile, sqliteScopes, sqliteStore } from "../src/index.ts";
 

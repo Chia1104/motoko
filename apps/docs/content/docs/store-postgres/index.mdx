@@ -8,22 +8,22 @@ share one fixed set of tables in the `agent_runtime` schema; each instance (a sc
 its own pi-durable `Storage`, and opening a new one is a row, never DDL.
 
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-store-postgres pg
+pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-postgres pg
 ```
 
 `drizzle-orm` is this package's own dependency, so it works whatever Drizzle version the app uses. The
 app hands over the `pg` `Pool` it already has.
 
 It is a shared-database store of
-[`@chia1104/motoko-core/store`](/docs/core/the-host-contract#shared-database-stores): the lease, the commit protocol and
-the store's rules are the core's, and this package writes their Postgres statements, the storage's
-reads, the schema and the migrations. Its error classes are the core's, so `instanceof` holds across
+[`@chia1104/motoko-pi/store`](/docs/pi/the-host-contract#shared-database-stores): the lease, the commit protocol and
+the store's rules are motoko-pi's, and this package writes their Postgres statements, the storage's
+reads, the schema and the migrations. Its error classes are motoko-pi's, so `instanceof` holds across
 every such store.
 
 ## Use
 
 ```ts
-import { createAgentRuntime, processHost } from "@chia1104/motoko-core";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
 import { createPostgresStore } from "@chia1104/motoko-store-postgres";
 import pg from "pg";
 
@@ -35,7 +35,7 @@ const runtime = createAgentRuntime({ agents, host: processHost(store), models, p
 await runtime.recover();
 ```
 
-`store` is a Motoko store, and `processHost(store)` of `@chia1104/motoko-core` makes it the host of a
+`store` is a Motoko store, and `processHost(store)` of `@chia1104/motoko-pi` makes it the host of a
 long-lived process (`wake: { kind: "process" }`), in Node, Bun or Deno. To answer a browser, mount
 `motokoHandler` of `@chia1104/motoko-node/http` in the app's framework. Its lease and storage come only as a pair: the
 storage fences every commit with the lease's row, so a lease from anywhere else would fence nothing,

@@ -1,7 +1,7 @@
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { sql } from "drizzle-orm";
 
-import type { LeaseRow } from "@chia1104/motoko-core/store";
+import type { LeaseRow } from "@chia1104/motoko-pi/store";
 
 import { rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";

@@ -7,8 +7,9 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { createAgentRuntime, defineAgent, defineTool, processHost } from "@chia1104/motoko-core";
+import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { AgentRuntime, AgentSession, ToolContext } from "@chia1104/motoko-core";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
 

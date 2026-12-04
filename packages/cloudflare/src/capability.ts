@@ -2,18 +2,18 @@ import type { Wake } from "@earendil-works/pi-durable";
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome, WSMessage } from "agents/lifecycle";
 
-import { createAgentRuntime, scopeKey } from "@chia1104/motoko-core";
+import { scopeKey } from "@chia1104/motoko-core";
+import type { AgentDefinition, StorageScope } from "@chia1104/motoko-core";
+import { createAgentRuntime } from "@chia1104/motoko-pi";
 import type {
-  AgentDefinition,
   AgentHost,
-  AgentInstance,
-  AgentRuntime,
+  PiAgentInstance,
+  PiAgentRuntime,
   AgentRuntimeModelsOption,
   AgentRuntimeOptions,
   AgentRuntimePortsOption,
   AgentStore,
-  StorageScope,
-} from "@chia1104/motoko-core";
+} from "@chia1104/motoko-pi";
 
 import { MotokoSockets } from "./socket.ts";
 import type { MotokoAuthorize, MotokoConnections, MotokoSessionOptions } from "./socket.ts";
@@ -81,7 +81,7 @@ export function setWakeTimingForTests(capability: MotokoCapability, timing: Part
 export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
   readonly #options: MotokoCapabilityOptions<Ports>;
   #host: AgentHost | undefined;
-  #runtime: AgentRuntime | undefined;
+  #runtime: PiAgentRuntime | undefined;
   readonly #wakeLoop = new WakeLoop({
     runtime: () => this.#runtime,
     instance: () => this.#instance(),
@@ -132,12 +132,12 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
   }
 
   /** This object's instance, with its sessions, submissions and decisions. Waits until the object has started. */
-  async instance(): Promise<AgentInstance> {
+  async instance(): Promise<PiAgentInstance> {
     await this.lifecycle.ready();
     return this.#instance();
   }
 
-  #instance(): AgentInstance {
+  #instance(): PiAgentInstance {
     if (this.#runtime === undefined) {
       const { agent, store: _store, ...options } = this.#options;
       this.#runtime = createAgentRuntime({ ...options, agents: [agent], host: this.host });

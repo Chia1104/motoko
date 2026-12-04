@@ -11,7 +11,7 @@ with many instances per file directory pays one open each at every `recover()`.
 `eraseSqliteConversations(file, conversations)` is what `sqliteStore` erases deleted sessions with:
 each conversation, the conversations its tasks made, and their entries, tasks, submissions and
 documents, in one transaction on a connection of its own, while the instance's storage is closed.
-The statements are `eraseConversations` of `@chia1104/motoko-core/sqlite`, which write pi-durable's
+The statements are `eraseConversations` of `@chia1104/motoko-pi/sqlite`, which write pi-durable's
 tables directly, against its SQLite schema version 2 (pi-durable 1.6), and refuse a file in any other
 version, changing nothing. Around them it turns on SQLite's `secure_delete` and truncates the
 write-ahead log, so the erased text is overwritten in the file, not only unlinked. The deleted

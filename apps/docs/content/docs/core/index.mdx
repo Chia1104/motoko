@@ -1,20 +1,19 @@
 ---
 title: "@chia1104/motoko-core"
-description: "Motoko's runtime: agent definitions, the host contract and createAgentRuntime, on pi-durable."
+description: "Motoko's contract: agent definitions, the session contract, runCall and the errors, with no runtime."
 ---
 
-The Motoko runtime on pi-durable: agent definitions, the host contract, and `createAgentRuntime`, which runs
-named agent instances. It uses no Node built-ins, so it can run in a Node process, Electron or a
-Durable Object. `processHost(store)` is the host of a long-lived process on any store, such as
-`@chia1104/motoko-node`'s SQLite files or `@chia1104/motoko-store-postgres`'s database.
+Motoko's contract, free of any runtime: agent definitions (`defineAgent`, `defineTool`, `defineDelegate`
+and `defineDeferredTool`), the [session contract](/docs/core/the-session-contract) a runtime implements,
+`runCall`, which runs a wire call on an instance, with `callErrorOf`, which maps the runtime's errors to
+the call protocol's codes, and the error classes. It holds no runtime and never imports pi-durable, so
+code that defines agents or drives sessions depends on it alone. It uses no Node built-ins, so it runs
+in a browser, Electron or a Durable Object.
 
-pi is a peer dependency: install `@earendil-works/pi-durable`, `pi-ai`, `chord` and `pi-schema` at
-`~1.6.0` beside the runtime, and import models, providers and storages from them.
+Its one pi peer is `@earendil-works/pi-ai` at `~1.6.0`, for types:
 
-## Usage
+```bash
+pnpm add @chia1104/motoko-core @earendil-works/pi-ai@~1.6.0
+```
 
-The host here is written out to show the contract; `processHost(store)` makes the same from a store.
-
-<include>../../../../../packages/core/examples/notes-agent.ts</include>
-
-(`examples/notes-agent.ts`, typechecked with the package.)
+A runtime runs the definitions: [`@chia1104/motoko-pi`](/docs/pi) is Motoko's runtime on pi-durable.

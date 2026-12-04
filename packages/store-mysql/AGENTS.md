@@ -25,6 +25,6 @@ drizzle-kit writes `migrations/`. To change the schema:
 
 Without `TEST_MYSQL_URL`, `vp run test` checks only the migration files and the CLI's usage. With a server, they run
 pi-durable's storage conformance suite unmodified, Motoko's host suite, and the shared-database store suite of
-`@chia1104/motoko-core/store/testing`, with its other-process case; each test file creates and drops a database of its
+`@chia1104/motoko-pi/store/testing`, with its other-process case; each test file creates and drops a database of its
 own. `test/round-trips.test.ts` pins the round trips the table on the docs' index page states, so a changed statement
 updates both. After `vp run build`, `vp run check:package` checks the built package as an app sees it.

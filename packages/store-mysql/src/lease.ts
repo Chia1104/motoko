@@ -7,8 +7,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 
 import type { StorageScope } from "@chia1104/motoko-core";
-import { toNumber } from "@chia1104/motoko-core/store";
-import type { LeaseHolder, LeaseRow, Renewal } from "@chia1104/motoko-core/store";
+import { toNumber } from "@chia1104/motoko-pi/store";
+import type { LeaseHolder, LeaseRow, Renewal } from "@chia1104/motoko-pi/store";
 
 import { epochMs, expiryIn, fencedTransaction, now, rowsOf, run } from "./database.ts";
 import type { Database, PoolDatabase } from "./database.ts";

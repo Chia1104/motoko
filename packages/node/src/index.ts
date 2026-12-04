@@ -6,8 +6,10 @@ import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
 import type { Storage } from "@earendil-works/pi-durable";
 import type { NodeSqliteStorageOptions } from "@earendil-works/pi-durable/storage/sqlite/node";
 
-import { assertScope, processLeases } from "@chia1104/motoko-core";
-import type { AgentStore, Lease, StorageScope } from "@chia1104/motoko-core";
+import { assertScope } from "@chia1104/motoko-core";
+import type { StorageScope } from "@chia1104/motoko-core";
+import { processLeases } from "@chia1104/motoko-pi";
+import type { AgentStore, Lease } from "@chia1104/motoko-pi";
 
 import { eraseSqliteConversations } from "./erase.ts";
 

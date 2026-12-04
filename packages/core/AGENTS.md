@@ -1,19 +1,19 @@
 # @chia1104/motoko-core
 
-The runtime: `defineAgent`, `defineTool`, the host contract and `createAgentRuntime`. `src/engine/` holds the moving
-parts, and `src/store/` the shared-database store that store-postgres and store-mysql build on.
+Motoko's contract: `defineAgent`, `defineTool` and the other definitions, the session API every runtime implements
+(`src/session.ts`), `runCall`, which serves a wire call on that API, and the errors. It holds no runtime;
+`@chia1104/motoko-pi` is the runtime on pi-durable.
 
 ## Invariants
 
-- Everything a client sees comes from committed state, through the transcriber. What only `pi.live` shows (a streaming
-  reply, a retry wait) is superseded by the stored events that follow it.
-- A wait parks in committed state and holds no process, so an idle close, a restart or an evicted Durable Object loses
-  nothing. The one exception is a nested call's approval, which holds its process until it is decided or
-  `nestedApprovalTimeoutMs` passes.
-- Whatever core needs from Node, it reaches through a host.
+- Core imports nothing of pi but pi-ai's types, with `import type`, so an app implements the session API on any durable
+  engine without installing pi-durable. `packages/node/test/workspace.test.ts` checks it.
+- motoko-pi's `PiAgentRuntime` and `PiAgentInstance` extend the session API, so a change to it typechecks only once
+  motoko-pi follows it. Its pages in `apps/docs/content/docs/pi` change with it.
 - A new `exports` entry also goes in `pack.entry` in `vite.config.ts` and in `packages/node/test/workspace.test.ts`.
 
 ## Tests
 
-`/testing` (the host conformance suite) and `/store/testing` (the shared-database store suite) run inside node,
-cloudflare, store-postgres and store-mysql. After changing either, run those packages' tests too.
+`/testing` holds the session contract's conformance suite, `registerRuntimeConformance`, which `packages/pi` runs
+against its runtime. It is the one module of core that loads pi-ai at runtime, for the faux provider. After changing
+it or the contract, run pi's tests too.

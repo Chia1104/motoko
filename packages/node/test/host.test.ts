@@ -7,15 +7,10 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/provid
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import {
-  createAgentRuntime,
-  defineAgent,
-  inProcessLeases,
-  InstanceClosedError,
-  LeaseHeldError,
-  processHost,
-} from "@chia1104/motoko-core";
-import type { AgentRuntime, Lease } from "@chia1104/motoko-core";
+import { defineAgent, InstanceClosedError, LeaseHeldError } from "@chia1104/motoko-core";
+import type { AgentRuntime } from "@chia1104/motoko-core";
+import { createAgentRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
+import type { Lease } from "@chia1104/motoko-pi";
 
 import { scopeFile, scopeFileSegment, sqliteStorage } from "../src/index.ts";
 

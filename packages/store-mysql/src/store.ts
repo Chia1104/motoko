@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 
-import { createSharedStore } from "@chia1104/motoko-core/store";
-import type { FencedLease, SharedStore, SharedStoreOptions } from "@chia1104/motoko-core/store";
+import { createSharedStore } from "@chia1104/motoko-pi/store";
+import type { FencedLease, SharedStore, SharedStoreOptions } from "@chia1104/motoko-pi/store";
 
 import type { PoolDatabase } from "./database.ts";
 import { deleteScope } from "./delete-scope.ts";

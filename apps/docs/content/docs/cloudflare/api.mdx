@@ -13,7 +13,7 @@ new MotokoCapability<Ports>({
   authorize?,                                // (connection, call: MotokoCall) => boolean | Promise<boolean>
   sessionOptions?,                           // (connection) => what a session createSession makes runs with
 })
-capability.instance(): Promise<AgentInstance>  // waits for the object's startup; core's AgentInstance
+capability.instance(): Promise<PiAgentInstance>  // waits for the object's startup; motoko-pi's PiAgentInstance
 capability.scope: StorageScope                 // { kind: agent.kind, name: <the object's name> }
 capability.host: AgentHost                     // the store, with wake: { kind: "alarm", arm }
 capability.dispose(): Promise<void>            // the Lifecycle's teardown: closes the runtime, keeps the data
@@ -24,11 +24,11 @@ type MotokoCall = { method: "subscribe", params: { sessionId, from? } } | { meth
 MAX_SUBSCRIPTIONS                              // 8: the sessions one connection may follow
 ```
 
-The options are `createAgentRuntime`'s for one agent, typed by `@chia1104/motoko-core`
+The options are `createAgentRuntime`'s for one agent, typed by `@chia1104/motoko-pi`
 (`AgentRuntimeModelsOption`, `AgentRuntimePortsOption`), so `modelsFor(scope)` and
 `portsFor({ scope, sessionId, ... })` work as there, with this object's scope. `instance()` resolves to
-core's `AgentInstance`: `createSession`, `listSessions`, `session(id)` with `submit`, `events`,
-`approve`, `reply`, `abort`, `configure`, `rename` and `delete`, as `@chia1104/motoko-core`'s README describes them.
+motoko-pi's `PiAgentInstance`: `createSession`, `listSessions`, `session(id)` with `submit`, `events`,
+`approve`, `reply`, `abort`, `configure`, `rename` and `delete`, as [the session contract](/docs/core/the-session-contract) describes them.
 
 Install it on an `Agent` in the constructor, after `super()`: `this.lifecycle.use(this.motoko)`, with
 `connections: this`. On a plain Durable Object, declare it before the `lifecycle` field, with the

@@ -9,7 +9,7 @@ import type {
   SessionOptions,
   StorageScope,
 } from "@chia1104/motoko-core";
-import { LeaseHeldError } from "@chia1104/motoko-core/store";
+import { LeaseHeldError } from "@chia1104/motoko-pi/store";
 import { callSchemas, cursorSchema, decodeCursor, sessionIdSchema } from "@chia1104/motoko-wire";
 import type { Call, CallError, CallErrorCode, CallMethod, CallResult, Cursor } from "@chia1104/motoko-wire";
 

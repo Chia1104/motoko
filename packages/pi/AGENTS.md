@@ -1,0 +1,20 @@
+# @chia1104/motoko-pi
+
+The runtime on pi-durable: `createAgentRuntime`, which implements core's session API, and the host contract.
+`src/engine/` holds the moving parts, and `src/store/` the shared-database store that store-postgres and store-mysql
+build on.
+
+## Invariants
+
+- Everything a client sees comes from committed state, through the transcriber. What only `pi.live` shows (a streaming
+  reply, a retry wait) is superseded by the stored events that follow it.
+- A wait parks in committed state and holds no process, so an idle close, a restart or an evicted Durable Object loses
+  nothing. The one exception is a nested call's approval, which holds its process until it is decided or
+  `nestedApprovalTimeoutMs` passes.
+- Whatever this package needs from Node, it reaches through a host.
+- A new `exports` entry also goes in `pack.entry` in `vite.config.ts` and in `packages/node/test/workspace.test.ts`.
+
+## Tests
+
+`/testing` (the host conformance suite) and `/store/testing` (the shared-database store suite) run inside node,
+cloudflare, store-postgres and store-mysql. After changing either, run those packages' tests too.

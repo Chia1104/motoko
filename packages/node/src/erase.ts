@@ -3,7 +3,7 @@ import { access } from "node:fs/promises";
 import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
 import type { ConversationId } from "@earendil-works/pi-durable";
 
-import { eraseConversations } from "@chia1104/motoko-core/sqlite";
+import { eraseConversations } from "@chia1104/motoko-pi/sqlite";
 
 /**
  * Erases `conversations` from pi-durable's SQLite file `file`, each with what it owns, in one transaction, while no

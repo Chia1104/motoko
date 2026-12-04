@@ -4,7 +4,7 @@ import type { EntryId, Storage } from "@earendil-works/pi-durable";
 import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { processHost, processLeases } from "@chia1104/motoko-core";
+import { processHost, processLeases } from "@chia1104/motoko-pi";
 
 import { createMysqlStore, LeaseHeldError, LeaseLostError } from "../src/index.ts";
 import type { MysqlLease, MysqlStore } from "../src/index.ts";

@@ -1,5 +1,8 @@
-export { defineAgent } from "./agent.ts";
-export type { AgentDefinition, AgentDefinitionInput, AgentPolicy } from "./agent.ts";
+export { agentsOf, defineAgent } from "./agent.ts";
+export type { AgentDefinition, AgentDefinitionInput, AgentPolicy, ModelRef } from "./agent.ts";
+export type { JsonObject, JsonValue } from "./json.ts";
+export { assertScope, scopeKey } from "./scope.ts";
+export type { StorageScope } from "./scope.ts";
 export {
   AgentRuntimeError,
   ApprovalNotPendingError,
@@ -16,42 +19,32 @@ export {
 } from "./errors.ts";
 export { callErrorOf, runCall } from "./call.ts";
 export type { RunCallOptions } from "./call.ts";
-export { assertScope, inProcessLeases, processHost, processLeases, scopeKey } from "./host.ts";
-export type { AgentHost, AgentStore, HostWake, Lease, ProcessStore, StorageScope } from "./host.ts";
-export { createAgentRuntime } from "./runtime.ts";
-export type { ApprovalDecision, ApprovalOutcome } from "./engine/approvals.ts";
-export type { DeliverReply, OutgoingReply } from "./engine/asks.ts";
-export type { AppExtension, ExtensionsResolver } from "./engine/extensions.ts";
-export { locateInputs, runInputs } from "./engine/inputs.ts";
-export type { LocatedInput, RunInput } from "./engine/inputs.ts";
-export type { ApprovalRule, ToolSelection } from "./engine/sessions.ts";
-export type { InstanceInspection, InstanceState } from "./engine/lifecycle.ts";
-export type { ReplyInput, ReplyResult } from "./engine/replies.ts";
 export type { ReplyAddress } from "@chia1104/motoko-wire";
-export type { ModelsResolver } from "./engine/models.ts";
 export type {
   AgentInstance,
   AgentRuntime,
-  AgentRuntimeModelsOption,
-  AgentRuntimeOptions,
-  AgentRuntimePortsOption,
   AgentSession,
+  ApprovalDecision,
+  ApprovalOutcome,
+  ApprovalRule,
   CompactOptions,
   ContinueInput,
+  DeliverReply,
   EventsOptions,
-  InstanceReport,
-  AgentRuntimeInspection,
-  AgentRuntimeReportKind,
-  RecoverOptions,
-  RecoverResult,
+  ModelsResolver,
+  ModelsSource,
+  OutgoingReply,
+  ReplyInput,
+  ReplyResult,
   SessionChange,
   SessionInfo,
   SessionOptions,
   SessionSettings,
   SubmitInput,
   SubmitResult,
+  ToolSelection,
   WithdrawResult,
-} from "./runtime.ts";
+} from "./session.ts";
 export { defineDeferredTool, defineDelegate, defineTool } from "./tool.ts";
 export type {
   AppToolDefinition,
@@ -64,7 +57,10 @@ export type {
   PortsTarget,
   ToolContext,
   ToolDefinition,
+  ToolExecutionMode,
+  ToolReplay,
   ToolResult,
   ToolSpec,
 } from "./tool.ts";
+export { omitOfferedNulls } from "./json-schema.ts";
 export type { ToolJsonSchema } from "./json-schema.ts";

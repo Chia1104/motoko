@@ -1,13 +1,21 @@
-import type { JsonValue } from "@earendil-works/chord/json";
-import type { ToolExecutionMode, ToolRegistration } from "@earendil-works/pi-durable";
 import * as z from "zod";
 
 import type { ReplyAddress } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "./agent.ts";
-import type { StorageScope } from "./host.ts";
 import { toolJsonSchema } from "./json-schema.ts";
 import type { ToolJsonSchema } from "./json-schema.ts";
+import type { JsonValue } from "./json.ts";
+import type { StorageScope } from "./scope.ts";
+
+/**
+ * Whether a call that a crash or close cut off may run again. With `unsafe`, the model is told the call was
+ * interrupted. Declare `safe` only for a tool whose second run cannot duplicate an effect.
+ */
+export type ToolReplay = "safe" | "unsafe";
+
+/** `sequential` runs the call alone, after the round's earlier calls; `parallel` runs it beside them. */
+export type ToolExecutionMode = "parallel" | "sequential";
 
 /** Where one tool call runs, which the runtime's `portsFor` resolves the call's ports from. */
 export interface PortsTarget {
@@ -60,13 +68,8 @@ export interface ToolSpec<Ports, Params extends z.ZodType, Details extends JsonV
   readonly label?: string;
   /** The agent's policy decides from the tier whether a call needs approval. */
   readonly tier: string;
-  /**
-   * Whether a call that a crash or close cut off may run again when the instance reopens. It is pi-durable's `replay`,
-   * passed through. With `unsafe`, the default, the model is told the call was interrupted. Declare `safe` only for a
-   * tool whose second run cannot duplicate an effect.
-   */
-  readonly replay?: ToolRegistration["replay"];
-  /** pi-durable's `executionMode`. `sequential` runs the call alone, after the round's earlier calls. */
+  /** Whether a call a crash cut off may run again. It defaults to `unsafe`. */
+  readonly replay?: ToolReplay;
   readonly executionMode?: ToolExecutionMode;
   readonly parameters: Params;
   /**
@@ -85,8 +88,8 @@ export interface AppToolDefinition<
 > extends ToolSpec<Ports, Params, Details> {
   readonly kind: "app";
   readonly label: string;
-  readonly replay: NonNullable<ToolRegistration["replay"]>;
-  /** The JSON Schema pi-durable validates against, computed once. */
+  readonly replay: ToolReplay;
+  /** The JSON Schema the runtime validates a call's arguments against, computed once. */
   readonly jsonSchema: ToolJsonSchema;
 }
 
@@ -198,7 +201,7 @@ function checkTool(spec: { readonly name: string; readonly tier: string }) {
 
 /**
  * Declares a tool. The definition holds no ports, so a client or a capability listing can import it. The runtime binds
- * it to pi-durable with the instance's ports when it runs.
+ * it to the instance's ports when it runs.
  */
 export function defineTool<
   Ports = unknown,

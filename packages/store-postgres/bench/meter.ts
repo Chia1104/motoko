@@ -74,7 +74,7 @@ function frames(stack: string | undefined): { fn: string; file: string; row: str
 
 export function runtimeFrameOf(stack: string | undefined): string | undefined {
   for (const { fn, file, row } of frames(stack)) {
-    if (file.includes("/packages/core/src/")) return `${fn.replace(/^Object\./, "")} (${file.split("/").pop()}:${row})`;
+    if (file.includes("/packages/pi/src/")) return `${fn.replace(/^Object\./, "")} (${file.split("/").pop()}:${row})`;
   }
   return undefined;
 }
@@ -84,7 +84,7 @@ export function callerOf(stack: string | undefined, runtime?: string): string {
   const inTask = list.some(({ file }) => file.endsWith("/harness/scheduler.js"));
   let pi: string | undefined;
   for (const { fn, file, row } of list) {
-    if (file.includes("/packages/core/src/"))
+    if (file.includes("/packages/pi/src/"))
       return `runtime ${fn.replace(/^Object\./, "")} (${file.split("/").pop()}:${row})`;
     if (pi === undefined && file.includes("/pi-durable/dist/") && !PLUMBING.test(file)) {
       pi = `pi ${fn} (${file.split("/pi-durable/dist/")[1]}:${row})`;

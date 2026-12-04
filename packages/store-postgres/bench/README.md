@@ -241,9 +241,10 @@ Turns did not change (16, 33 and 34 statements; within ±1 % in time). New tests
 `test/round-trips.test.ts` pin the counts and the cache invalidation; three of the four fail on the code
 before the fixes.
 
-## Changes made in `@chia1104/motoko-core`
+## Changes made in the runtime
 
-Changes in `@chia1104/motoko-core` that came out of these measurements; all three are applied.
+Changes in the runtime, then `@chia1104/motoko-core` and now `@chia1104/motoko-pi`, that came out of these
+measurements; all three are applied.
 
 | patch | what                                                                                                                                                                                                                                | effect                                                                                    |
 | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |

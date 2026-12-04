@@ -6,9 +6,10 @@ import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import type { Storage } from "@earendil-works/pi-durable";
 import pg from "pg";
 
-import { createAgentRuntime, inProcessLeases, processHost } from "@chia1104/motoko-core";
-import type { AgentHost, AgentRuntime, AgentSession } from "@chia1104/motoko-core";
+import type { AgentSession } from "@chia1104/motoko-core";
 import { sqliteStorage } from "@chia1104/motoko-node";
+import { createAgentRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
+import type { AgentHost, PiAgentRuntime } from "@chia1104/motoko-pi";
 
 import { createPostgresStore, migrate } from "../src/index.ts";
 
@@ -72,7 +73,7 @@ const quantile = (values: readonly number[], q: number) => {
   return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] as number;
 };
 
-function newRuntime(target: Target): AgentRuntime {
+function newRuntime(target: Target): PiAgentRuntime {
   const options = {
     agents: [agent],
     host: target.host,

@@ -6,7 +6,7 @@ description: "Motoko for a long-lived Node or Electron process: SQLite storage p
 Motoko in a long-lived process: an Electron backend or a Node server (Node 22.19 or later, for
 `node:sqlite`). It keeps each instance in a SQLite file of its own, and answers a browser: calls
 over HTTP, and each session's events as server-sent events. `processHost` of
-`@chia1104/motoko-core` makes the SQLite store a host: pi-durable's own timers wake sleeping work,
+`@chia1104/motoko-pi` makes the SQLite store a host: pi-durable's own timers wake sleeping work,
 and opening an instance resumes whatever the previous process left unfinished: replay-safe tool
 calls run again, others are reported to the model as interrupted, and calls parked for approval stay
 decidable.

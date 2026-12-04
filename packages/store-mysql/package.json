@@ -37,6 +37,7 @@
   },
   "dependencies": {
     "@chia1104/motoko-core": "workspace:*",
+    "@chia1104/motoko-pi": "workspace:*",
     "drizzle-orm": "catalog:drizzle"
   },
   "peerDependencies": {

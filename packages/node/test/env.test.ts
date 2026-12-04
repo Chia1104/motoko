@@ -11,8 +11,9 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { createAgentRuntime, defineAgent, processHost } from "@chia1104/motoko-core";
+import { defineAgent } from "@chia1104/motoko-core";
 import type { AgentRuntime, AgentSession } from "@chia1104/motoko-core";
+import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
 import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import { sqliteStorage } from "../src/index.ts";

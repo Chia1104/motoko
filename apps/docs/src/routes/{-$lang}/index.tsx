@@ -13,7 +13,7 @@ import { GITHUB_URL } from "../../lib/links.ts";
 import { DEFAULT_LOCALE, langParam, localeOf } from "../../lib/locale.ts";
 
 /** The packages in the order the docs list them; each cell links to its docs. */
-const PACKAGES = ["core", "node", "cloudflare", "client", "wire", "store-postgres", "store-mysql"] as const;
+const PACKAGES = ["core", "pi", "node", "cloudflare", "client", "wire", "store-postgres", "store-mysql"] as const;
 
 export const Route = createFileRoute("/{-$lang}/")({
   beforeLoad: ({ params }) => {
@@ -76,15 +76,17 @@ function Home() {
                   </Link>
                 </li>
               ))}
-              {/* The eighth cell, which an odd count of packages leaves free, says where to start. */}
-              <li className="border-fd-border border-b">
+              {/* The last cell, across the row the packages fill, says where to start. */}
+              <li className="border-fd-border border-b md:col-span-2">
                 <Link
                   to="/{-$lang}/docs/$"
                   params={{ lang: langParam(locale), _splat: "" }}
                   hash="install"
                   className="hover:bg-fd-accent focus-visible:bg-fd-accent focus-visible:outline-fd-ring block px-4 py-4 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2"
                 >
-                  <code className="block font-mono text-sm font-semibold">pnpm add @chia1104/motoko-core</code>
+                  <code className="block font-mono text-sm font-semibold">
+                    pnpm add @chia1104/motoko-core @chia1104/motoko-pi
+                  </code>
                   <span className="text-fd-muted-foreground mt-1 block text-sm">{t("home.install")}</span>
                 </Link>
               </li>

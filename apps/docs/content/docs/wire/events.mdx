@@ -66,8 +66,8 @@ leaves an earlier failure standing. Both come from `pi.live`, so a stream that r
 
 ## Wrap-ups
 
-A run whose session selects an app's `afterRun` hook (see core's
-[App extensions](/docs/core/app-extensions)) answers, and its `run:end` goes out, before the tasks the
+A run whose session selects an app's `afterRun` hook (see motoko-pi's
+[App extensions](/docs/pi/app-extensions)) answers, and its `run:end` goes out, before the tasks the
 hook asks for run, such as naming the session. `wrapup:start` follows that `run:end`, and
 `wrapup:end` comes once the tasks end, before the next run's `run:start`. In between the view's
 `status` is `idle`, but the session takes no new input: `submit` with `whenBusy: "reject"` is

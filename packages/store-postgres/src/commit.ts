@@ -4,7 +4,7 @@ import type { SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 
-import { addressParts, encodeIndexedString, encodeJson, parseJson, toNumber } from "@chia1104/motoko-core/store";
+import { addressParts, encodeIndexedString, encodeJson, parseJson, toNumber } from "@chia1104/motoko-pi/store";
 import type {
   AddressParts,
   CheckQuery,
@@ -15,7 +15,7 @@ import type {
   RecordTable,
   ScopeKind,
   WriteOutcome,
-} from "@chia1104/motoko-core/store";
+} from "@chia1104/motoko-pi/store";
 
 import { isTransientError, rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";
