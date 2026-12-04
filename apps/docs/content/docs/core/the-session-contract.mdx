@@ -75,3 +75,9 @@ time that does not depend on where they differ, so a guess learns nothing, and
 `deferredRequestId(scope, sessionId, toolCallId)` is the `requestId` a deferred call's `start` and
 `cancel` get, so the work a call starts is the same on either runtime. `DROPPED_ASK_ANSWER` is the
 answer an ask gets when an abort drops its input.
+
+A compaction's summary request is pi-durable's on every runtime: `SUMMARY_SYSTEM_PROMPT` is its
+system prompt, `SUMMARY_PROMPT` follows the transcript of what it summarizes, and
+`summaryText(summary)` is the message the model reads in place of what the summary summarized. The
+conformance suite checks the whole request and that message on every runtime, so a pi-durable
+release that changes them fails motoko-pi's run until core follows it.

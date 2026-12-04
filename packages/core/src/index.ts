@@ -45,6 +45,7 @@ export type {
   ToolSelection,
   WithdrawResult,
 } from "./session.ts";
+export { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";
 export { deferredRequestId, DROPPED_ASK_ANSWER, newReplyToken, sameReplyToken } from "./replies.ts";
 export { isGated, refusedAsk, refusedTitle, selectedTools, storedRule } from "./settings.ts";
 export type { StoredApprovalRule } from "./settings.ts";

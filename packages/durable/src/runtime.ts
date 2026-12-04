@@ -26,6 +26,7 @@ import {
   SessionNotFoundError,
   SessionOwnedError,
   storedRule,
+  SUMMARY_SYSTEM_PROMPT,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
@@ -61,14 +62,7 @@ import type {
 import { decodeCursor, encodeCursor, titleOf } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, AgentWireEventOf, ReplyAddress, StreamItem, Usage } from "@chia1104/motoko-wire";
 
-import {
-  contextTokens,
-  planCompaction,
-  RESERVE_TOKENS,
-  SUMMARY_SYSTEM_PROMPT,
-  summaryOf,
-  summaryPrompt,
-} from "./compaction.ts";
+import { contextTokens, planCompaction, RESERVE_TOKENS, summaryOf, summaryPrompt } from "./compaction.ts";
 import { memoryDriver } from "./driver.ts";
 import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
 import { answerOf, callsOf, clip, endOf, eventsOf, messagesOf, nextStep, startsRun, usageOf } from "./log.ts";

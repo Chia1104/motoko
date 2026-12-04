@@ -3,6 +3,7 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
+import { getSystemMessageText } from "@earendil-works/pi-ai/utils/text";
 import * as z from "zod";
 
 import { delegateDetailsSchema, delegateOf, foldEvents } from "@chia1104/motoko-wire";
@@ -10,6 +11,7 @@ import type { AgentWireEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-
 
 import { defineAgent } from "./agent.ts";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
+import { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";
 import {
   ApprovalNotPendingError,
   InvalidRequestError,
@@ -74,6 +76,25 @@ function sameAsJson(a: unknown, b: unknown): boolean {
 function assertEqual(actual: unknown, expected: unknown, what: string): void {
   if (!sameAsJson(actual, expected)) fail(`${what}: expected ${show(expected)}, got ${show(actual)}`);
 }
+
+function assertSameText(actual: readonly string[], expected: readonly string[], what: string): void {
+  if (actual.length !== expected.length) fail(`${what}: expected ${expected.length} messages, got ${actual.length}`);
+  for (const [index, text] of expected.entries()) {
+    const got = actual[index] ?? "";
+    if (got === text) continue;
+    let at = 0;
+    while (got[at] === text[at]) at += 1;
+    const around = (value: string) => show(value.slice(Math.max(at - 40, 0), at + 40));
+    fail(`${what}: message ${index} differs at character ${at}: expected ${around(text)}, got ${around(got)}`);
+  }
+}
+
+const textOfMessage = (message: Message): string =>
+  message.role === "system"
+    ? getSystemMessageText(message)
+    : typeof message.content === "string"
+      ? message.content
+      : message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
 
 async function assertRejects(
   operation: () => Promise<unknown>,
@@ -181,7 +202,7 @@ function caseAgent(ran: string[], released: Promise<void>, asking: Asking): Agen
     parameters: z.object({ key: z.string() }),
     async execute({ key }) {
       ran.push(`lookup ${key}`);
-      return { text: `note ${key}: apples` };
+      return { text: key === "" ? "" : `note ${key}: apples` };
     },
   });
   const remove = defineTool({
@@ -1089,16 +1110,20 @@ const cases: Record<string, RuntimeCase> = {
     );
   },
 
-  async "compacts older messages into a summary that the model then reads in their place"({
+  async "compacts older messages into a summary that the model then reads in their place, as pi-durable does"({
     instance,
     script,
-    lastMessages,
   }) {
+    let summarized: readonly Message[] = [];
     let read: readonly Message[] = [];
     script([
+      callTool("lookup", { key: "" }, "l-1"),
       fauxAssistantMessage("Noted the first."),
       fauxAssistantMessage("Noted the second."),
-      fauxAssistantMessage("SUMMARY: the first note was about apples."),
+      (context) => {
+        summarized = context.messages;
+        return fauxAssistantMessage("SUMMARY: the first note was about apples.");
+      },
       (context) => {
         read = context.messages;
         return fauxAssistantMessage("Apples.");
@@ -1119,14 +1144,23 @@ const cases: Record<string, RuntimeCase> = {
     if (end !== undefined) assertEqual(end, { type: "compaction:end" }, "the compaction's end");
     const compacted = eventOf(items, "session:compacted");
     assertEqual(compacted?.summary, "SUMMARY: the first note was about apples.", "the summary");
-    const request = lastMessages[2] ?? "";
-    if (!request.includes("FIRST-NOTE") || !request.includes("Keep the fruit.") || request.includes("SECOND-NOTE")) {
-      fail(`the summary request should hold the first note and the instructions only; it was ${request.slice(0, 300)}`);
-    }
+    const transcript = [
+      `[User]: ${long("FIRST-NOTE")}`,
+      `[Assistant tool calls]: lookup(key="")`,
+      "[Assistant]: Noted the first.",
+    ].join("\n\n");
+    assertSameText(
+      summarized.map(textOfMessage),
+      [
+        SUMMARY_SYSTEM_PROMPT,
+        `<conversation>\n${transcript}\n</conversation>\n\n${SUMMARY_PROMPT}\n\nAdditional focus: Keep the fruit.`,
+      ],
+      "the summary request",
+    );
     await session.submit({ text: "Which fruit?", requestId: "m3" });
     await readUntil(session, runEnds(3));
-    const texts = read.map((message) => show(message.content));
-    const summary = texts.findIndex((text) => text.includes("SUMMARY: the first note was about apples."));
+    const texts = read.map(textOfMessage);
+    const summary = texts.indexOf(summaryText("SUMMARY: the first note was about apples."));
     const second = texts.findIndex((text) => text.includes("SECOND-NOTE"));
     if (summary === -1 || second < summary || texts.some((text) => text.includes("FIRST-NOTE"))) {
       fail(

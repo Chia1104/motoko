@@ -1,5 +1,6 @@
 import type { AssistantMessage, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
+import { summaryText } from "@chia1104/motoko-core";
 import type { AgentDefinition, JsonObject, JsonValue } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type {
@@ -235,13 +236,9 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
   return { kind: "model", run, rounds, afterTools: true, steeredThisRound, continued };
 }
 
-const PI_DURABLE_SUMMARY_PREFIX =
-  "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
-const PI_DURABLE_SUMMARY_SUFFIX = "\n</summary>";
-
 export const summaryMessage = ({ summary, at }: CompactionEntry): UserMessage => ({
   role: "user",
-  content: [{ type: "text", text: `${PI_DURABLE_SUMMARY_PREFIX}${summary}${PI_DURABLE_SUMMARY_SUFFIX}` }],
+  content: [{ type: "text", text: summaryText(summary) }],
   timestamp: at,
 });
 

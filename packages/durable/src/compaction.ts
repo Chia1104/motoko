@@ -2,51 +2,16 @@ import { isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message, UserMessage } from "@earendil-works/pi-ai";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 
+import { SUMMARY_PROMPT } from "@chia1104/motoko-core";
+
 import type { Entry, LoggedEntry } from "./log.ts";
 import { contextOf, messagesOf, messagesOfEntry, summaryMessage } from "./log.ts";
 
-// Compaction as pi-durable's harness does it, so a session reads the same on either runtime: the same prompts and the
-// same cut. `log.ts` places the summary as the same user message.
+// Compaction as pi-durable's harness does it, so a session reads the same on either runtime: the same cut and the same
+// transcript of what it summarizes, under core's prompts, which core's conformance suite holds every runtime to.
 
 export const KEEP_RECENT_TOKENS = 20_000;
 export const RESERVE_TOKENS = 16_384;
-
-export const SUMMARY_SYSTEM_PROMPT = `You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
-
-Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.`;
-
-const SUMMARIZATION_PROMPT = `The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work. If the conversation starts with an earlier summary, preserve its information and fold the newer messages into it.
-
-Use this EXACT format:
-
-## Goal
-[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
-
-## Constraints & Preferences
-- [Any constraints, preferences, or requirements mentioned by user]
-- [Or "(none)" if none were mentioned]
-
-## Progress
-### Done
-- [x] [Completed tasks/changes]
-
-### In Progress
-- [ ] [Current work]
-
-### Blocked
-- [Issues preventing progress, if any]
-
-## Key Decisions
-- **[Decision]**: [Brief rationale]
-
-## Next Steps
-1. [Ordered list of what should happen next]
-
-## Critical Context
-- [Any data, examples, or references needed to continue]
-- [Or "(none)" if not applicable]
-
-Keep each section concise. Preserve exact file paths, function names, and error messages.`;
 
 const TOOL_RESULT_CHARS = 2_000;
 
@@ -112,8 +77,10 @@ function serialize(messages: readonly Message[]): string {
   return messages
     .flatMap((message): string[] => {
       switch (message.role) {
-        case "user":
-          return [`[User]: ${textOf(message.content)}`];
+        case "user": {
+          const text = textOf(message.content);
+          return text.length > 0 ? [`[User]: ${text}`] : [];
+        }
         case "assistant": {
           const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
           const calls = message.content.flatMap((part) =>
@@ -132,6 +99,7 @@ function serialize(messages: readonly Message[]): string {
         }
         case "toolResult": {
           const text = textOf(message.content);
+          if (text.length === 0) return [];
           const cut = text.length - TOOL_RESULT_CHARS;
           return [
             `[Tool result]: ${cut > 0 ? `${text.slice(0, TOOL_RESULT_CHARS)}\n\n[... ${cut} more characters truncated]` : text}`,
@@ -151,7 +119,7 @@ export function summaryPrompt(messages: readonly Message[], instructions?: strin
     content: [
       {
         type: "text",
-        text: `<conversation>\n${serialize(messages)}\n</conversation>\n\n${SUMMARIZATION_PROMPT}${focus}`,
+        text: `<conversation>\n${serialize(messages)}\n</conversation>\n\n${SUMMARY_PROMPT}${focus}`,
       },
     ],
     timestamp: Date.now(),
