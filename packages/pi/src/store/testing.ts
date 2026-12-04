@@ -405,8 +405,6 @@ export function registerStoreConformance<S extends Storage>(
       await target.expire(scope);
       const next = await target.store.lease(scope);
       await until(() => old.signal.aborted, 2_000);
-      // A renewal that lands between the expiry and the takeover finds its own token on an expired row, and rightly
-      // reports `expired`; one after the takeover reports `taken`. The fencing below holds either way.
       assert.ok(
         ["expired", "taken"].includes(reasonOf(old.signal) ?? ""),
         `Expected the lease lost as expired or taken, got ${reasonOf(old.signal)}`,

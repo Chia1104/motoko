@@ -5,10 +5,6 @@ import type { PoolDatabase } from "./database.ts";
 import { checkSchemaOf, migrateOn } from "./migrations.ts";
 import type { MigrateResult } from "./migrations.ts";
 
-/**
- * The database of a store over `pool`, which must be created with `multipleStatements: true`, or this throws a
- * `TypeError` naming `store`, because a store sends each of its transactions as one multi-statement query.
- */
 export function storeDatabase(pool: Pool, store: string): PoolDatabase {
   // mysql2 keeps the options it resolved on the core pool, which its typings do not show.
   const resolved = (pool as { pool?: { config?: { connectionConfig?: { multipleStatements?: unknown } } } }).pool;

@@ -26,13 +26,11 @@ export type DriverProvider = (
 
 const TIMEOUT_MS = 10_000;
 
-/** The failure the suite injects. A session call that meets it is called again, as a client retries one. */
 class InjectedFault extends Error {
   override readonly name = "InjectedFault";
 }
 
-/** How a run goes wrong: each commit throws once before it lands or once after, or each start runs twice. */
-type Fault = "none" | "before" | "after" | "twice";
+type Fault = "none" | "failBeforeCommit" | "failAfterCommit" | "startTwice";
 
 function faulty(store: SessionStore, fault: Fault): SessionStore {
   const failed = new Set<string>();
@@ -45,9 +43,9 @@ function faulty(store: SessionStore, fault: Fault): SessionStore {
     delete: (scope, id) => store.delete(scope, id),
     async commit(scope, id, change) {
       const key = `${id} ${change.version}`;
-      if (fault === "before" && once(key)) throw new InjectedFault(`before commit ${key}`);
+      if (fault === "failBeforeCommit" && once(key)) throw new InjectedFault(`before commit ${key}`);
       const committed = await store.commit(scope, id, change);
-      if (fault === "after" && committed && once(key)) throw new InjectedFault(`after commit ${key}`);
+      if (fault === "failAfterCommit" && committed && once(key)) throw new InjectedFault(`after commit ${key}`);
       return committed;
     },
   };
@@ -63,7 +61,6 @@ async function retrying<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The session's events from its start, folded until `until` holds for one. */
 async function foldUntil(instance: AgentInstance, id: string, until: (event: AgentWireEvent) => boolean) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -79,7 +76,6 @@ async function foldUntil(instance: AgentInstance, id: string, until: (event: Age
   throw new Error(`The session never got there; it read ${JSON.stringify(events.map((event) => event.type))}`);
 }
 
-/** A value as JSON with its keys sorted and the properties named `skip` left out. */
 function canonical(value: unknown, skip: readonly string[] = []): string {
   return JSON.stringify(value, (key, item: unknown) => {
     if (skip.includes(key)) return undefined;
@@ -88,14 +84,9 @@ function canonical(value: unknown, skip: readonly string[] = []): string {
   });
 }
 
-/** A view as JSON, without its times, which differ between two runs. */
 const viewKey = (view: unknown) => canonical(view, ["at"]);
 
-/**
- * The model of the suite's session, which answers from what it was sent, so a request sent twice by two workers gets
- * the same reply. Its first request fails for a passing reason, which the runtime sends again after a sleep.
- */
-function responder(): FauxResponseFactory {
+function failOnceThenAnswerByLastMessage(): FauxResponseFactory {
   let failed = false;
   return (context) => {
     if (!failed) {
@@ -137,10 +128,9 @@ const agent = defineAgent({
   policy: { requiresApproval: ["write"] },
 });
 
-/** Runs the suite's session on the app's driver with `fault`, and resolves its view once its run ended. */
 async function scenario(withDriver: DriverProvider, fault: Fault): Promise<AgentSessionView> {
   const faux = fauxProvider();
-  const respond = responder();
+  const respond = failOnceThenAnswerByLastMessage();
   faux.setResponses(Array.from({ length: 20 }, () => respond));
   const models = createModels();
   models.setProvider(faux.provider);
@@ -162,7 +152,8 @@ async function scenario(withDriver: DriverProvider, fault: Fault): Promise<Agent
     await withDriver(
       (ref) => runtime.advance(ref),
       async (appStart) => {
-        start = fault === "twice" ? async (ref) => void (await Promise.all([appStart(ref), appStart(ref)])) : appStart;
+        start =
+          fault === "startTwice" ? async (ref) => void (await Promise.all([appStart(ref), appStart(ref)])) : appStart;
         const instance = runtime.get(agent, crypto.randomUUID());
         const { id } = await instance.createSession({ requestId: "s1" });
         const session = instance.session(id);
@@ -206,12 +197,11 @@ const cases: Record<string, (withDriver: DriverProvider) => Promise<void>> = {
     }
   },
   "converges to a clean run when each commit throws once before it lands": (withDriver) =>
-    sameAsClean(withDriver, "before"),
+    sameAsClean(withDriver, "failBeforeCommit"),
   "converges to a clean run when each commit throws once after it lands": (withDriver) =>
-    sameAsClean(withDriver, "after"),
-  "converges to a clean run when each start runs twice at once": (withDriver) => sameAsClean(withDriver, "twice"),
+    sameAsClean(withDriver, "failAfterCommit"),
+  "converges to a clean run when each start runs twice at once": (withDriver) => sameAsClean(withDriver, "startTwice"),
   async "steps a sleeping session again soon after a start"(withDriver) {
-    // The model request fails, and its retry sleeps for an hour. The abort's start must not wait that sleep out.
     const faux = fauxProvider();
     faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" })]);
     const models = createModels();

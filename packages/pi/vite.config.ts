@@ -22,10 +22,6 @@ export default mergeConfig(
       },
       format: "esm",
       platform: "neutral",
-      // Dependencies and peers are never bundled: the app installs pi, and its package manager resolves one instance.
-
-      // Declarations from the sources alone: the tsconfig that also checks this file would pull in the root's
-      // shared config and write its declaration beside it.
       dts: { tsconfig: "tsconfig.src.json" },
     },
   }),

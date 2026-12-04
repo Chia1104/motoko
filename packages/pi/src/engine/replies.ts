@@ -3,7 +3,7 @@ import { defineSignal, LiveDoc } from "@earendil-works/pi-durable";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import { bool, obj, str } from "@earendil-works/pi-schema";
 
-import { ReplyNotPendingError } from "@chia1104/motoko-core";
+import { ReplyNotPendingError, sameReplyToken } from "@chia1104/motoko-core";
 import type { ReplyInput, ReplyResult } from "@chia1104/motoko-core";
 
 import { CallsDoc, startedCall } from "./calls.ts";
@@ -18,18 +18,6 @@ export const ReplySignal = defineSignal({
 
 export const REPLY_KEY = "reply";
 
-export function newToken(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function constantTimeEqual(expected: string, given: string): boolean {
-  let diff = expected.length ^ given.length;
-  for (let index = 0; index < expected.length; index += 1) {
-    diff |= expected.charCodeAt(index) ^ (given.charCodeAt(index) || 0);
-  }
-  return diff === 0;
-}
-
 export async function applyReply(
   harness: Harness,
   conversationId: ConversationId,
@@ -43,7 +31,7 @@ export async function applyReply(
     // table write.
     const calls = await tx.doc(CallsDoc, conversationId);
     const record = calls.calls[toolCallId];
-    if (record?.kind !== "reply" || !constantTimeEqual(record.token, input.token))
+    if (record?.kind !== "reply" || !sameReplyToken(record.token, input.token))
       throw new ReplyNotPendingError(toolCallId);
     if (record.repliedAt !== undefined) return { outcome: "already_replied" };
     if (taskId === undefined || startedCall(calls.calls, toolCallId, taskId) !== record) {

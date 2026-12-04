@@ -14,6 +14,11 @@ pnpm add @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-p
 
 (`examples/durable-sessions.ts`, typechecked with the package.)
 
+Every process that serves the sessions makes the same runtime over the same database. A server whose
+engine steps its sessions also passes `start`, [its driver](/docs/durable/advance-and-the-driver),
+and `live`, [a channel](/docs/durable/the-session-store#the-live-channel) that reaches its other
+processes.
+
 The entry also exports the root entry's `migrate`, `checkSchema`, `SchemaVersionError`,
 `supportedMigrations` and `isTransientError`, so a server on the durable runtime imports nothing
 else of this package. [Migrations](/docs/store-postgres/migrations) are the same: one journal

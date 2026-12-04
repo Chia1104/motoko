@@ -3,11 +3,7 @@ import { MAX_TITLE_LENGTH, replyAddressSchema, titleOf } from "@chia1104/motoko-
 import type { AgentDefinition } from "./agent.ts";
 import type { ApprovalRule, SubmitInput, ToolSelection } from "./session.ts";
 
-// The checks every runtime applies to what a session runs with, so the runtimes refuse the same settings alike.
-
 /** An `ApprovalRule` as a runtime stores it: checked, and copied into plain JSON. */
-// A type alias, not an interface, so it fits JSON types that take an implicit index signature.
-// oxlint-disable-next-line typescript/consistent-type-definitions
 export type StoredApprovalRule = string[] | { add?: string[]; remove?: string[] };
 
 const isList = (value: unknown): value is readonly unknown[] => Array.isArray(value);

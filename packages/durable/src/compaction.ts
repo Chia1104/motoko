@@ -8,9 +8,7 @@ import { contextOf, messagesOf, messagesOfEntry, summaryMessage } from "./log.ts
 // Compaction as pi-durable's harness does it, so a session reads the same on either runtime: the same prompts and the
 // same cut. `log.ts` places the summary as the same user message.
 
-/** The newest context a compaction keeps, in estimated tokens. */
 export const KEEP_RECENT_TOKENS = 20_000;
-/** The room a context keeps free for the model's reply, in tokens. A summary takes at most 80% of it. */
 export const RESERVE_TOKENS = 16_384;
 
 export const SUMMARY_SYSTEM_PROMPT = `You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
@@ -52,10 +50,6 @@ Keep each section concise. Preserve exact file paths, function names, and error 
 
 const TOOL_RESULT_CHARS = 2_000;
 
-/**
- * Where a context may begin: at a reply, or at an input whose run has no tool results to come before its next reply.
- * So a cut never parts a call from its result.
- */
 function startsContext(entries: readonly LoggedEntry[], index: number): boolean {
   const { entry } = entries[index]!;
   if (entry.type === "assistant") return messagesOfEntry(entry).length > 0;
@@ -65,10 +59,6 @@ function startsContext(entries: readonly LoggedEntry[], index: number): boolean 
   return !entries.slice(index + 1, until).some(({ entry: later }) => later.type === "result");
 }
 
-/**
- * The tokens of what the model reads of `log`, as pi-durable counts them: what the provider reported for the newest
- * reply since the newest compaction, plus an estimate of every message after it.
- */
 export function contextTokens(log: readonly LoggedEntry[]): number {
   const since = log.findLastIndex(({ entry }) => entry.type === "compaction");
   const messages = messagesOf(log);
@@ -88,11 +78,6 @@ export function contextTokens(log: readonly LoggedEntry[]): number {
 const tokensOf = (entry: Entry) =>
   messagesOfEntry(entry).reduce((total, message) => total + estimateMessageTokens(message), 0);
 
-/**
- * What a compaction of `log` summarizes, and the seq of the first entry it keeps, or `undefined` when the context is
- * too small to cut. It keeps the newest `KEEP_RECENT_TOKENS` and cuts at the first place a context may begin from
- * there on, or at the last such place before it.
- */
 export function planCompaction(
   log: readonly LoggedEntry[],
 ): { readonly firstKept: number; readonly messages: readonly Message[] } | undefined {
@@ -159,7 +144,6 @@ function serialize(messages: readonly Message[]): string {
     .join("\n\n");
 }
 
-/** The one message of a summary request. */
 export function summaryPrompt(messages: readonly Message[], instructions?: string): UserMessage {
   const focus = instructions === undefined ? "" : `\n\nAdditional focus: ${instructions}`;
   return {
@@ -174,7 +158,6 @@ export function summaryPrompt(messages: readonly Message[], instructions?: strin
   };
 }
 
-/** The summary in a reply to a summary request, or why the reply holds none and whether to ask again. */
 export function summaryOf(
   message: AssistantMessage,
 ): { readonly summary: string } | { readonly error: string; readonly retryable: boolean } {

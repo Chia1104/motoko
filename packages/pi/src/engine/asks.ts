@@ -15,6 +15,7 @@ import type {
   Tx,
 } from "@earendil-works/pi-durable";
 
+import { DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
 import type { DeliverReply } from "@chia1104/motoko-core";
 import type { ReplyAddress } from "@chia1104/motoko-wire";
 
@@ -131,7 +132,7 @@ export function askCourier({ deliver, timing, failed }: CourierOptions): { couri
         const answer =
           settled !== undefined && "value" in settled
             ? await answerOf(settled.value, read, "The asked agent")
-            : { text: "The asked agent never answered.", isError: true };
+            : DROPPED_ASK_ANSWER;
         const reply = { text: answer.text, isError: answer.isError };
         await runtime.commit(
           () => ({ status: "running", checkpoint: { phase: "deliver", reply, attempt: 1, since: runtime.now() } }),

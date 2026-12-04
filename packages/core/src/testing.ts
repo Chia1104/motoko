@@ -61,19 +61,18 @@ function fail(message: string): never {
 
 const show = (value: unknown) => JSON.stringify(value) ?? String(value);
 
-/** Structural equality of JSON-like values, where a property set to `undefined` counts as absent. */
-function same(a: unknown, b: unknown): boolean {
+function sameAsJson(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   const entries = (value: object) => Object.entries(value).filter(([, item]) => item !== undefined);
   const left = entries(a);
   const right = new Map(entries(b));
-  return left.length === right.size && left.every(([key, item]) => right.has(key) && same(item, right.get(key)));
+  return left.length === right.size && left.every(([key, item]) => right.has(key) && sameAsJson(item, right.get(key)));
 }
 
 function assertEqual(actual: unknown, expected: unknown, what: string): void {
-  if (!same(actual, expected)) fail(`${what}: expected ${show(expected)}, got ${show(actual)}`);
+  if (!sameAsJson(actual, expected)) fail(`${what}: expected ${show(expected)}, got ${show(actual)}`);
 }
 
 async function assertRejects(
@@ -90,7 +89,6 @@ async function assertRejects(
   fail(`${what}: expected a ${type.name}, but it resolved`);
 }
 
-/** The session's stream from `from`, read until `until` holds for an event. */
 async function readUntil(
   session: AgentSession,
   until: (event: AgentWireEvent) => boolean,
@@ -116,8 +114,7 @@ const runEnds = (count: number) => {
   return (event: AgentWireEvent) => isRunEnd(event) && ++seen === count;
 };
 
-/** The events that a replay shows too: what streams live only is left out. */
-const settled = (items: readonly StreamItem[]) =>
+const replayedEvents = (items: readonly StreamItem[]) =>
   items
     .map((item) => item.event)
     .filter(
@@ -129,22 +126,19 @@ const settled = (items: readonly StreamItem[]) =>
         event.type !== "queue",
     );
 
-const typesOf = (items: readonly StreamItem[]) => settled(items).map((event) => event.type);
+const typesOf = (items: readonly StreamItem[]) => replayedEvents(items).map((event) => event.type);
 
-const runEndsOf = (items: readonly StreamItem[]) => settled(items).filter(isRunEnd);
+const runEndsOf = (items: readonly StreamItem[]) => replayedEvents(items).filter(isRunEnd);
 
-/** Each input a run took, with whether it joined as a steer. */
 const inputsOf = (items: readonly StreamItem[]) =>
-  settled(items).flatMap((event) => (event.type === "user" ? [{ text: event.text, steer: event.steer }] : []));
+  replayedEvents(items).flatMap((event) => (event.type === "user" ? [{ text: event.text, steer: event.steer }] : []));
 
 const eventOf = <T extends AgentWireEvent["type"]>(items: readonly StreamItem[], type: T) =>
   items.map((item) => item.event).find((event): event is Extract<AgentWireEvent, { type: T }> => event.type === type);
 
-/** Whether the event says which child session a delegate's call runs in. */
 const showsChild = (event: AgentWireEvent) =>
   event.type === "tool:update" && delegateDetailsSchema.safeParse(event.details).success;
 
-/** The child session of a delegate's call, from the events of its parent's session. */
 function childOf(items: readonly StreamItem[], toolCallId: string): string {
   const view = foldEvents(items.map((item) => item.event));
   const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === toolCallId);
@@ -152,31 +146,21 @@ function childOf(items: readonly StreamItem[], toolCallId: string): string {
   return details?.sessionId ?? fail(`call ${toolCallId} names no child session`);
 }
 
-/** What one case works with: a fresh instance of the suite's agent, the tools' log, and the model's script. */
 interface Case {
   readonly runtime: AgentRuntime;
   readonly instance: AgentInstance;
   readonly agent: AgentDefinition;
-  /** What the tools ran, as `name key`. */
   readonly ran: string[];
-  /** Each reply the model gives, in order. A function reads what the model was sent. */
   script(steps: readonly FauxResponseStep[]): void;
-  /** The text of the last message of each request the model was sent, in order. */
-  readonly sent: string[];
-  /** Lets every call of the `hold` tool return, which waits until then. */
+  readonly lastMessages: string[];
   release(): void;
   readonly defaultModel: ModelRef;
-  /** What each run of a deferred call's `start` got, in order. */
   readonly asked: Asked[];
-  /** What each run of a deferred call's `cancel` got, in order. */
   readonly cancelled: Asked[];
-  /** Runs `onStart` at the end of each `start` of a deferred call. */
   whenAsked(onStart: (asked: Asked) => Promise<void>): void;
-  /** Each ask's answer `deliverReply` was handed, in order. */
   readonly delivered: OutgoingReply[];
 }
 
-/** What a run of a deferred call's `start` or `cancel` got. */
 interface Asked {
   readonly question: string;
   readonly requestId: string;
@@ -328,7 +312,7 @@ const cases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Next", requestId: "m2" });
     const items = await readUntil(session, runEnds(2));
     assertEqual(
-      settled(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      replayedEvents(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
       ["Hi", "Next"],
       "the inputs the runs took",
     );
@@ -348,7 +332,7 @@ const cases: Record<string, RuntimeCase> = {
     assertEqual(await session.submit({ text: "Next", requestId: "__proto__" }), third, "a retried submit");
     const items = await readUntil(session, runEnds(3));
     assertEqual(
-      settled(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      replayedEvents(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
       ["Hi", "Next"],
       "the inputs the runs took",
     );
@@ -361,7 +345,6 @@ const cases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Delete a", requestId: "m1" });
     await readUntil(session, (event) => event.type === "approval:request");
-    // Removed while its call waits: the call is of a tool the session no longer has, approved or not.
     await session.configure({ tools: { remove: ["remove"] } });
     await session.approve([{ toolCallId: "call-1", approved: true }]);
     const items = await readUntil(session, isRunEnd);
@@ -373,7 +356,7 @@ const cases: Record<string, RuntimeCase> = {
   async "returns a deferred call's reply as its result, and takes no wrong token and no decision for the call"({
     instance,
     script,
-    sent,
+    lastMessages,
     asked,
   }) {
     script([callTool("ask", { question: "Why?" }, "q-1"), fauxAssistantMessage("Bob says: because.")]);
@@ -386,7 +369,7 @@ const cases: Record<string, RuntimeCase> = {
     const { token } = first.replyTo;
     assertEqual(first.replyTo, { scope: instance.scope, sessionId: id, toolCallId: "q-1", token }, "the reply address");
     if (!first.requestId.includes(id)) fail(`the request ID ${first.requestId} names no session`);
-    const view = foldEvents(settled(waiting));
+    const view = foldEvents(replayedEvents(waiting));
     const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === "q-1");
     if (call?.kind !== "tool" || call.status !== "awaiting_reply" || typeof call.replyBy !== "number") {
       fail(`the waiting call folded to ${show(call)}`);
@@ -413,7 +396,8 @@ const cases: Record<string, RuntimeCase> = {
     );
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
-    if (!sent[1]?.includes("Because.") || sent[1].includes("again")) fail(`the model read ${show(sent[1])}`);
+    if (!lastMessages[1]?.includes("Because.") || lastMessages[1].includes("again"))
+      fail(`the model read ${show(lastMessages[1])}`);
     assertEqual(asked.length, 1, "the starts");
     assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
   },
@@ -421,7 +405,7 @@ const cases: Record<string, RuntimeCase> = {
   async "ends a deferred call with an error result for a reply that says so, or a start that throws"({
     instance,
     script,
-    sent,
+    lastMessages,
     asked,
   }) {
     script([
@@ -442,10 +426,10 @@ const cases: Record<string, RuntimeCase> = {
       { type: "tool:end", toolCallId: "q-1", toolName: "ask", status: "error", error: "Bob is away." },
       "the first call's end",
     );
-    if (!sent[1]?.includes("Bob is away.")) fail(`the model read ${show(sent[1])}`);
+    if (!lastMessages[1]?.includes("Bob is away.")) fail(`the model read ${show(lastMessages[1])}`);
     await session.submit({ text: "Ask anyone", requestId: "m2" });
     const items = await readUntil(session, runEnds(2));
-    const second = settled(items).find((event) => event.type === "tool:end" && event.toolCallId === "q-2");
+    const second = replayedEvents(items).find((event) => event.type === "tool:end" && event.toolCallId === "q-2");
     assertEqual(
       second,
       { type: "tool:end", toolCallId: "q-2", toolName: "ask", status: "error", error: "Nobody to ask." },
@@ -461,7 +445,7 @@ const cases: Record<string, RuntimeCase> = {
   async "ends a deferred call with an error result once its deadline passes, and takes no reply then"({
     instance,
     script,
-    sent,
+    lastMessages,
     asked,
   }) {
     script([callTool("ask_briefly", { question: "Why?" }, "q-1"), fauxAssistantMessage("Nobody answered.")]);
@@ -470,7 +454,7 @@ const cases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Ask Bob why", requestId: "m1" });
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.error, "No reply came in time.", "the call's error");
-    if (!sent[1]?.includes("No reply came in time.")) fail(`the model read ${show(sent[1])}`);
+    if (!lastMessages[1]?.includes("No reply came in time.")) fail(`the model read ${show(lastMessages[1])}`);
     await assertRejects(
       () => session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Too late." }),
       ReplyNotPendingError,
@@ -492,9 +476,9 @@ const cases: Record<string, RuntimeCase> = {
     await session.abort();
     const items = await readUntil(session, isRunEnd);
     assertEqual(runEndsOf(items).at(-1)?.reason, "aborted", "the run's end");
-    const call = foldEvents(settled(items)).items.find((item) => item.kind === "tool");
+    const call = foldEvents(replayedEvents(items)).items.find((item) => item.kind === "tool");
     assertEqual(call?.kind === "tool" && call.status, "aborted", "the call's status");
-    if (cancelled.length === 0 || cancelled.some((each) => !same(each, asked[0]))) {
+    if (cancelled.length === 0 || cancelled.some((each) => !sameAsJson(each, asked[0]))) {
       fail(`cancel got ${show(cancelled)}, where start got ${show(asked)}`);
     }
     await assertRejects(
@@ -524,7 +508,7 @@ const cases: Record<string, RuntimeCase> = {
   async "takes a reply that comes while the deferred call's start still runs"({
     instance,
     script,
-    sent,
+    lastMessages,
     asked,
     whenAsked,
   }) {
@@ -539,11 +523,11 @@ const cases: Record<string, RuntimeCase> = {
     const items = await readUntil(session, isRunEnd);
     assertEqual(replied, { outcome: "applied" }, "the reply");
     assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
-    if (!sent[1]?.includes("Right away.")) fail(`the model read ${show(sent[1])}`);
+    if (!lastMessages[1]?.includes("Right away.")) fail(`the model read ${show(lastMessages[1])}`);
     assertEqual(asked.length, 1, "the starts");
   },
 
-  async "runs a tool call and hands its result to the model"({ instance, script, ran, sent }) {
+  async "runs a tool call and hands its result to the model"({ instance, script, ran, lastMessages }) {
     script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
     const { id } = await instance.createSession();
     await instance.session(id).submit({ text: "What is a?", requestId: "m1" });
@@ -556,7 +540,8 @@ const cases: Record<string, RuntimeCase> = {
     assertEqual(eventOf(items, "tool:start")?.args, { key: "a" }, "the call's arguments");
     assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
     assertEqual(ran, ["lookup a"], "what the tools ran");
-    if (!sent.at(-1)?.includes("note a: apples")) fail(`the model never read the result; it read ${show(sent)}`);
+    if (!lastMessages.at(-1)?.includes("note a: apples"))
+      fail(`the model never read the result; it read ${show(lastMessages)}`);
   },
 
   async "parks a gated call until it is approved, then runs it once"({ instance, script, ran }) {
@@ -592,7 +577,7 @@ const cases: Record<string, RuntimeCase> = {
     instance,
     script,
     ran,
-    sent,
+    lastMessages,
   }) {
     script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Kept it.")]);
     const { id } = await instance.createSession();
@@ -608,7 +593,8 @@ const cases: Record<string, RuntimeCase> = {
     );
     assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
     assertEqual(ran, [], "what the tools ran");
-    if (!sent.at(-1)?.includes("Keep the apples.")) fail(`the model never read the comment; it read ${show(sent)}`);
+    if (!lastMessages.at(-1)?.includes("Keep the apples."))
+      fail(`the model never read the comment; it read ${show(lastMessages)}`);
   },
 
   async "refuses a batch with a call that is not waiting with ApprovalNotPendingError, and decides none of it"({
@@ -660,7 +646,7 @@ const cases: Record<string, RuntimeCase> = {
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "run:end")?.reason, "aborted", "the run's end");
     assertEqual(
-      settled(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      replayedEvents(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
       ["Wait"],
       "the inputs a run took",
     );
@@ -677,12 +663,10 @@ const cases: Record<string, RuntimeCase> = {
     await session.submit({ text: "What is a?", requestId: "m1" });
     const live = await readUntil(session, isRunEnd);
     const view = foldEvents(live.map((item) => item.event));
-    const asked = live.findIndex((item) => item.event.type === "user");
+    const inputIndex = live.findIndex((item) => item.event.type === "user");
     for (const [index, { cursor, event }] of live.slice(0, -1).entries()) {
       const back = await readUntil(session, isRunEnd, cursor);
-      // A fold forgives an event sent twice, and a resumed stream need not send the events a reader there all along got.
-      // It sends what was committed after the cursor, though, never the session again from its start.
-      if (index >= asked && back.some((item) => item.event.type === "user")) {
+      if (index >= inputIndex && back.some((item) => item.event.type === "user")) {
         fail(`resuming after ${event.type} sent the input again`);
       }
       assertEqual(
@@ -696,7 +680,7 @@ const cases: Record<string, RuntimeCase> = {
   async "ends a run at maxTurns as turn_limit, which continue carries on from its results, and ends a continue after an answer as nothing_to_answer"({
     instance,
     script,
-    sent,
+    lastMessages,
   }) {
     script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
     const { id } = await instance.createSession({ maxTurns: 1 });
@@ -717,8 +701,9 @@ const cases: Record<string, RuntimeCase> = {
       "the runs' ends",
     );
     assertEqual(typesOf(items).filter((type) => type === "run:start").length, 3, "the runs started");
-    assertEqual(sent.length, 2, "the model requests");
-    if (!sent[1]?.includes("note a: apples")) fail(`the continued run did not read the result; it read ${show(sent)}`);
+    assertEqual(lastMessages.length, 2, "the model requests");
+    if (!lastMessages[1]?.includes("note a: apples"))
+      fail(`the continued run did not read the result; it read ${show(lastMessages)}`);
   },
 
   async "delivers an ask's answer to the call that asked once the run it starts ends, as an untitled submission"({
@@ -726,7 +711,7 @@ const cases: Record<string, RuntimeCase> = {
     agent,
     instance,
     script,
-    sent,
+    lastMessages,
     whenAsked,
     delivered,
   }) {
@@ -746,7 +731,8 @@ const cases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Ask Bob why", requestId: "m1" });
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.status, "ok", "the asking call's end");
-    if (!sent[2]?.includes("Because.")) fail(`the asking call did not return the answer; the model read ${show(sent)}`);
+    if (!lastMessages[2]?.includes("Because."))
+      fail(`the asking call did not return the answer; the model read ${show(lastMessages)}`);
     assertEqual(
       delivered.map(({ text, isError }) => ({ text, isError })),
       [{ text: "Because.", isError: false }],
@@ -849,7 +835,7 @@ const cases: Record<string, RuntimeCase> = {
     runtime,
     instance,
     script,
-    sent,
+    lastMessages,
   }) {
     script([
       callTool("research", { task: "Find the note on a" }, "d-1"),
@@ -862,8 +848,8 @@ const cases: Record<string, RuntimeCase> = {
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.status, "ok", "the delegate's call");
     assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
-    if (!sent[2]?.includes("Note a says apples."))
-      fail(`the call did not return the answer; the model read ${show(sent)}`);
+    if (!lastMessages[2]?.includes("Note a says apples."))
+      fail(`the call did not return the answer; the model read ${show(lastMessages)}`);
     const child = instance.session(childOf(items, "d-1"));
     await assertRejects(
       async () => runtime.get("conformance-researcher", "x"),
@@ -942,7 +928,7 @@ const cases: Record<string, RuntimeCase> = {
   async "joins a steer to the run going on after its tool round, and starts the next run at a queued input once it answers"({
     instance,
     script,
-    sent,
+    lastMessages,
     release,
   }) {
     script([callTool("hold", {}, "hold-1"), fauxAssistantMessage("The other way."), fauxAssistantMessage("Noted.")]);
@@ -968,15 +954,17 @@ const cases: Record<string, RuntimeCase> = {
       ["done", "done"],
       "the runs' ends",
     );
-    assertEqual(sent.length, 3, "the model requests");
-    if (!sent[1]?.includes("No, the other way")) fail(`the first run never read the steer; it read ${show(sent)}`);
-    if (!sent[2]?.includes("And note it")) fail(`the second run never read its input; it read ${show(sent)}`);
+    assertEqual(lastMessages.length, 3, "the model requests");
+    if (!lastMessages[1]?.includes("No, the other way"))
+      fail(`the first run never read the steer; it read ${show(lastMessages)}`);
+    if (!lastMessages[2]?.includes("And note it"))
+      fail(`the second run never read its input; it read ${show(lastMessages)}`);
   },
 
   async "joins one waiting steer after each tool round, each before a model request of its own"({
     instance,
     script,
-    sent,
+    lastMessages,
     release,
   }) {
     script([
@@ -1001,16 +989,17 @@ const cases: Record<string, RuntimeCase> = {
       ],
       "the inputs the run took",
     );
-    assertEqual(sent.length, 3, "the model requests");
-    if (!sent[1]?.includes("Go left")) fail(`the second request did not end at the first steer; it read ${show(sent)}`);
-    if (!sent[2]?.includes("Then right"))
-      fail(`the third request did not end at the second steer; it read ${show(sent)}`);
+    assertEqual(lastMessages.length, 3, "the model requests");
+    if (!lastMessages[1]?.includes("Go left"))
+      fail(`the second request did not end at the first steer; it read ${show(lastMessages)}`);
+    if (!lastMessages[2]?.includes("Then right"))
+      fail(`the third request did not end at the second steer; it read ${show(lastMessages)}`);
   },
 
   async "keeps the inputs a failed run left waiting, until a continue whose run starts at them"({
     instance,
     script,
-    sent,
+    lastMessages,
     release,
   }) {
     script([callTool("hold", {}, "hold-1"), fauxAssistantMessage("Noted.")]);
@@ -1032,7 +1021,8 @@ const cases: Record<string, RuntimeCase> = {
     const second = items.slice(items.findLastIndex((item) => item.event.type === "run:start"));
     assertEqual(typesOf(second), ["run:start", "user", "assistant:end", "run:end"], "the continued run's events");
     assertEqual(inputsOf(second), [{ text: "And note it", steer: undefined }], "the input it started at");
-    if (!sent[1]?.includes("And note it")) fail(`the continued run never read the input; it read ${show(sent)}`);
+    if (!lastMessages[1]?.includes("And note it"))
+      fail(`the continued run never read the input; it read ${show(lastMessages)}`);
   },
 
   async "configures what a session runs with, and null puts back the defaults"({ instance, agent, defaultModel }) {
@@ -1099,7 +1089,11 @@ const cases: Record<string, RuntimeCase> = {
     );
   },
 
-  async "compacts older messages into a summary that the model then reads in their place"({ instance, script, sent }) {
+  async "compacts older messages into a summary that the model then reads in their place"({
+    instance,
+    script,
+    lastMessages,
+  }) {
     let read: readonly Message[] = [];
     script([
       fauxAssistantMessage("Noted the first."),
@@ -1117,7 +1111,6 @@ const cases: Record<string, RuntimeCase> = {
     await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
     await readUntil(session, runEnds(2));
     await session.compact({ instructions: "Keep the fruit." });
-    // A reader sees `compaction:start` and `compaction:end` only while it reads as they happen, so neither is required.
     const items = await readUntil(session, (event) => event.type === "session:compacted");
     const start = eventOf(items, "compaction:start");
     if (start !== undefined)
@@ -1126,7 +1119,7 @@ const cases: Record<string, RuntimeCase> = {
     if (end !== undefined) assertEqual(end, { type: "compaction:end" }, "the compaction's end");
     const compacted = eventOf(items, "session:compacted");
     assertEqual(compacted?.summary, "SUMMARY: the first note was about apples.", "the summary");
-    const request = sent[2] ?? "";
+    const request = lastMessages[2] ?? "";
     if (!request.includes("FIRST-NOTE") || !request.includes("Keep the fruit.") || request.includes("SECOND-NOTE")) {
       fail(`the summary request should hold the first note and the instructions only; it was ${request.slice(0, 300)}`);
     }
@@ -1142,7 +1135,7 @@ const cases: Record<string, RuntimeCase> = {
     }
   },
 
-  async "asks for no summary when nothing is old enough to summarize"({ instance, script, sent }) {
+  async "asks for no summary when nothing is old enough to summarize"({ instance, script, lastMessages }) {
     script([fauxAssistantMessage("Hello there."), fauxAssistantMessage("Still here.")]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
@@ -1152,14 +1145,14 @@ const cases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Still there?", requestId: "m2" });
     const items = await readUntil(session, runEnds(2));
     if (typesOf(items).includes("session:compacted")) fail(`a summary was placed; read ${show(typesOf(items))}`);
-    assertEqual(sent.length, 2, "the model requests");
-    if (!sent[1]?.includes("Still there?")) fail(`the second request was ${show(sent[1])}`);
+    assertEqual(lastMessages.length, 2, "the model requests");
+    if (!lastMessages[1]?.includes("Still there?")) fail(`the second request was ${show(lastMessages[1])}`);
   },
 
   async "ends a failed compaction with its error, and the model reads the messages as they were"({
     instance,
     script,
-    sent,
+    lastMessages,
   }) {
     script([
       fauxAssistantMessage("Noted the first."),
@@ -1180,14 +1173,22 @@ const cases: Record<string, RuntimeCase> = {
     if (typesOf(items).includes("session:compacted")) fail("a failed compaction placed a summary");
     await session.submit({ text: "Which fruit?", requestId: "m3" });
     await readUntil(session, runEnds(3));
-    assertEqual(sent.length, 4, "the model requests");
-    const view = foldEvents(settled(await readUntil(session, runEnds(3))));
+    assertEqual(lastMessages.length, 4, "the model requests");
+    const view = foldEvents(replayedEvents(await readUntil(session, runEnds(3))));
     if (view.items.some((item) => item.kind === "compaction")) fail("the view shows a summary");
   },
 };
 
-/** A message long enough that a compaction keeps it, or summarizes the one before it: about 23,000 tokens. */
-const long = (marker: string) => `${marker} ${"apples and pears ".repeat(4_700)}`;
+const KEEP_RECENT_TOKENS = 20_000;
+const LONG_MESSAGE_TOKENS = KEEP_RECENT_TOKENS + 3_000;
+const CHARS_PER_TOKEN = 3.5;
+const FILLER = "apples and pears ";
+
+const long = (marker: string) =>
+  `${marker} ${FILLER.repeat(Math.ceil((LONG_MESSAGE_TOKENS * CHARS_PER_TOKEN) / FILLER.length))}`;
+
+const refusedForGood = (error: unknown) =>
+  error instanceof ReplyNotPendingError || error instanceof SessionNotFoundError;
 
 /**
  * Registers the cases of the session contract under `name`. The contract is `AgentRuntime`, `AgentInstance` and
@@ -1208,7 +1209,7 @@ export function registerRuntimeConformance(
         const models = createModels();
         models.setProvider(faux.provider);
         const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
-        const sent: string[] = [];
+        const lastMessages: string[] = [];
         const ran: string[] = [];
         let release!: () => void;
         const released = new Promise<void>((resolve) => {
@@ -1219,7 +1220,7 @@ export function registerRuntimeConformance(
         const script = (steps: readonly FauxResponseStep[]) =>
           faux.setResponses(
             steps.map((step): FauxResponseStep => async (context, options, state, model) => {
-              sent.push(show(context.messages.at(-1)));
+              lastMessages.push(show(context.messages.at(-1)));
               return typeof step === "function" ? step(context, options, state, model) : step;
             }),
           );
@@ -1232,8 +1233,7 @@ export function registerRuntimeConformance(
             const session = current!.get(to.scope.kind, to.scope.name).session(to.sessionId);
             await session.reply({ toolCallId: to.toolCallId, token: to.token, text, isError });
           } catch (error) {
-            // Refused for good, which counts as delivered.
-            if (!(error instanceof ReplyNotPendingError || error instanceof SessionNotFoundError)) throw error;
+            if (!refusedForGood(error)) throw error;
           }
         };
         await withRuntime({ agents: [agent], models, defaultModel, deliverReply }, async (runtime) => {
@@ -1245,7 +1245,7 @@ export function registerRuntimeConformance(
             agent,
             ran,
             script,
-            sent,
+            lastMessages,
             defaultModel,
             release,
             asked: asking.asked,

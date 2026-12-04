@@ -6,9 +6,7 @@ import type { AdvanceResult } from "../src/index.ts";
 describe("memoryDriver", () => {
   it("runs a start that arrives while the session's loop finishes", async () => {
     const ref = { scope: { kind: "agent", name: "one" }, sessionId: "s-1" };
-    // The second start lands that many microtasks after the loop's last step resolved, across the window where the
-    // loop has seen `done` and not yet left.
-    for (let ticks = 0; ticks <= 8; ticks++) {
+    for (let microtasksBeforeSecondStart = 0; microtasksBeforeSecondStart <= 8; microtasksBeforeSecondStart++) {
       let calls = 0;
       let finish!: (result: AdvanceResult) => void;
       const driver = memoryDriver(async () => {
@@ -19,11 +17,11 @@ describe("memoryDriver", () => {
       driver.start(ref);
       await Promise.resolve();
       finish({ kind: "done" });
-      for (let tick = 0; tick < ticks; tick++) await Promise.resolve();
+      for (let tick = 0; tick < microtasksBeforeSecondStart; tick++) await Promise.resolve();
       driver.start(ref);
       await new Promise((resolve) => setTimeout(resolve, 10));
       await driver.close();
-      expect({ ticks, calls }).toEqual({ ticks, calls: 2 });
+      expect({ microtasksBeforeSecondStart, calls }).toEqual({ microtasksBeforeSecondStart, calls: 2 });
     }
   });
 
@@ -42,9 +40,7 @@ describe("memoryDriver", () => {
 
   it("steps a session again soon after a start that arrives while a step goes to sleep", async () => {
     const ref = { scope: { kind: "agent", name: "one" }, sessionId: "s-1" };
-    // The second start lands that many microtasks after the step that sleeps for an hour resolved, before and after the
-    // loop begins its sleep.
-    for (let ticks = 0; ticks <= 8; ticks++) {
+    for (let microtasksBeforeSecondStart = 0; microtasksBeforeSecondStart <= 8; microtasksBeforeSecondStart++) {
       let calls = 0;
       let finish!: (result: AdvanceResult) => void;
       const driver = memoryDriver(async () => {
@@ -55,11 +51,11 @@ describe("memoryDriver", () => {
       driver.start(ref);
       await Promise.resolve();
       finish({ kind: "sleep", ms: 60 * 60_000 });
-      for (let tick = 0; tick < ticks; tick++) await Promise.resolve();
+      for (let tick = 0; tick < microtasksBeforeSecondStart; tick++) await Promise.resolve();
       driver.start(ref);
       await new Promise((resolve) => setTimeout(resolve, 10));
       await driver.close();
-      expect({ ticks, calls }).toEqual({ ticks, calls: 2 });
+      expect({ microtasksBeforeSecondStart, calls }).toEqual({ microtasksBeforeSecondStart, calls: 2 });
     }
   });
 });
