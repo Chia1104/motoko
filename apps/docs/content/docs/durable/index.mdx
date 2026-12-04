@@ -59,14 +59,16 @@ createDurableRuntime({
 `models_failed` for a `modelsFor` that threw, which ends the run as `model_error`,
 `ports_failed` for a `portsFor` that threw, which ends that call with an error result,
 `cancel_failed` for a deferred tool's `cancel` that threw, after which the call ends all the same,
-and `reply_failed` for a delivery of an ask's answer that failed ([Asks](#asks)).
+`usage_failed` for an `onUsage` that threw, which leaves that request unmetered, and `reply_failed`
+for a delivery of an ask's answer that failed ([Asks](#asks)).
 
 `onUsage` gets each model request the runtime sends for a session, once the request returns, to meter
 it. `purpose` is `reply` for a run's request and `compaction` for a summary's, `model` names the
 provider and model that answered, and `usage` is what wire's `assistant:end` carries. A request that
 failed, was stopped, or whose step another worker committed first is reported too, since its
 provider may have billed it, so the reports add up to what was sent. A child session's requests
-name the child. A throw of `onUsage` is ignored.
+name the child. A throw of `onUsage` changes nothing of the session's and is reported as
+`usage_failed`.
 
 ## What it runs
 

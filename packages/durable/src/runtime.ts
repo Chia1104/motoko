@@ -82,14 +82,20 @@ import type {
 /**
  * A failure that fails no call of the app's. `advance_failed` is a throw of `advance` that the in-process loop will
  * call again. `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
- * `reply_failed` names an ask whose answer `deliverReply` failed to deliver: the delivery from 1, where it went without
- * its token, and whether it was the last.
+ * `usage_failed` is a throw of `onUsage`, which leaves that request unmetered. `reply_failed` names an ask whose answer
+ * `deliverReply` failed to deliver: the delivery from 1, where it went without its token, and whether it was the last.
  */
 export type DurableReport =
   | {
       readonly scope: StorageScope;
       readonly sessionId: string;
-      readonly kind: "advance_failed" | "live_failed" | "models_failed" | "ports_failed" | "cancel_failed";
+      readonly kind:
+        | "advance_failed"
+        | "live_failed"
+        | "models_failed"
+        | "ports_failed"
+        | "cancel_failed"
+        | "usage_failed";
       readonly error: unknown;
       readonly toolCallId?: string;
     }
@@ -145,7 +151,7 @@ interface DurableRuntimeCommonOptions<Ports> {
    */
   readonly deliverReply?: DeliverReply;
   readonly onReport?: (report: DurableReport) => void;
-  /** Gets the usage of each model request, to meter it. A throw is ignored. */
+  /** Gets the usage of each model request, to meter it. A throw is reported as `usage_failed`. */
   readonly onUsage?: (usage: DurableUsage) => void;
   /**
    * How many milliseconds a run may spend in model requests and tool calls, summed, before it ends with `time_limit`,
@@ -1052,8 +1058,8 @@ class DurableEngine<Ports> implements DurableRuntime {
         model: { provider: message.provider, modelId: message.model },
         usage,
       });
-    } catch {
-      // The app's meter failing changes nothing of the session's.
+    } catch (error) {
+      this.#report({ ...ref, kind: "usage_failed", error });
     }
   }
 

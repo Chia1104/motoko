@@ -272,6 +272,26 @@ describe("the durable runtime", () => {
     });
   });
 
+  it("reports an onUsage that throws as usage_failed, and the run goes on", async () => {
+    const reports: DurableReport[] = [];
+    const broken = new Error("The meter is down");
+    const options = {
+      onUsage: () => {
+        throw broken;
+      },
+      onReport: (report: DurableReport) => void reports.push(report),
+    };
+    await withNotes([fauxAssistantMessage("Noted.")], options, async ({ session }) => {
+      await session.submit({ text: "Note apples", requestId: "m1" });
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+      expect(reports).toEqual([
+        { scope: { kind: "notes", name: "a" }, sessionId: session.id, kind: "usage_failed", error: broken },
+      ]);
+    });
+  });
+
   it("runs a compaction asked for while a retry sleeps, without waiting the sleep out", async () => {
     const unavailable = fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" });
     const replies = [noted, unavailable, fauxAssistantMessage("SUMMARY: the first note.")];
@@ -825,10 +845,12 @@ async function withNotes(
     contextWindow = 128_000,
     retry,
     onUsage,
+    onReport,
   }: {
     contextWindow?: number;
     retry?: DurableRuntimeOptions<object>["retry"];
     onUsage?: DurableRuntimeOptions<object>["onUsage"];
+    onReport?: DurableRuntimeOptions<object>["onReport"];
   },
   body: (notes: { session: Session; requests: string[] }) => Promise<void>,
 ): Promise<void> {
@@ -851,6 +873,7 @@ async function withNotes(
     ports: {},
     ...(retry !== undefined && { retry }),
     ...(onUsage !== undefined && { onUsage }),
+    ...(onReport !== undefined && { onReport }),
   });
   try {
     const instance = runtime.get(agent, "a");
