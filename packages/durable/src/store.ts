@@ -59,6 +59,10 @@ export interface SessionDoc {
   /** The start of its first message, its title until it is renamed. */
   readonly firstMessage?: string;
   readonly metadata?: JsonObject;
+  /** The kind of the sub-agent a child session runs. Absent for a session of its instance's agent. */
+  readonly agent?: string;
+  /** The session and the delegate's call that own a child session. */
+  readonly parent?: { readonly sessionId: string; readonly toolCallId: string };
   readonly model: ModelRef;
   readonly thinkingLevel?: ModelThinkingLevel;
   readonly maxTurns?: number;

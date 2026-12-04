@@ -4,13 +4,26 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineDeferredTool, defineTool, InvalidRequestError } from "@chia1104/motoko-core";
+import {
+  defineAgent,
+  defineDeferredTool,
+  defineDelegate,
+  defineTool,
+  InvalidRequestError,
+} from "@chia1104/motoko-core";
 import type { DeferredContext, DeliverReply, OutgoingReply } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, ReplyAddress } from "@chia1104/motoko-wire";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
-import type { DurableReport, DurableRuntime, DurableRuntimeOptions, SessionDoc, SessionStore } from "../src/index.ts";
+import type {
+  DurableReport,
+  DurableRuntime,
+  DurableRuntimeOptions,
+  SessionDoc,
+  SessionRef,
+  SessionStore,
+} from "../src/index.ts";
 
 describe("the durable runtime", () => {
   it("ends a run as aborted when the abort lands while the model's answer commits", async () => {
@@ -435,6 +448,50 @@ describe("the durable runtime", () => {
       await until(async () => (await pending()) === undefined);
       expect(deliveries).toEqual([{ to: ALICE, text: "The asked agent never answered.", isError: true }]);
     });
+  });
+
+  it("makes one child session for a delegate's call, and submits its task once, when two workers take each step at once", async () => {
+    const researcher = defineAgent({ kind: "researcher", instructions: "You research.", tools: [] });
+    const research = defineDelegate({ name: "research", description: "Research", tier: "read", agent: researcher });
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [research] });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("research", { task: "Look" }, { id: "d-1" }), { stopReason: "toolUse" }),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const store = memorySessionStore();
+    // The test is the parent's driver: it takes each step itself.
+    const started: SessionRef[] = [];
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: (ref) => void started.push(ref),
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      await instance.session(id).submit({ text: "Research", requestId: "m1" });
+      const ref = { scope: instance.scope, sessionId: id };
+      await runtime.advance(ref);
+      await Promise.all([runtime.advance(ref), runtime.advance(ref)]);
+      await Promise.all([runtime.advance(ref), runtime.advance(ref)]);
+      const children = (await store.list(instance.scope)).filter(({ doc }) => doc.parent !== undefined);
+      expect(children.map(({ doc }) => [doc.agent, doc.parent])).toEqual([
+        ["researcher", { sessionId: id, toolCallId: "d-1" }],
+      ]);
+      const inputs = (await store.entries(instance.scope, children[0]!.id, 0)).filter(
+        ({ entry }) => entry.type === "user",
+      );
+      expect(inputs.map(({ entry }) => entry.type === "user" && entry.text)).toEqual(["Look"]);
+      expect(children[0]!.doc.queue).toEqual([]);
+      expect(started).toContainEqual({ scope: instance.scope, sessionId: children[0]!.id });
+    } finally {
+      await runtime.close();
+    }
   });
 
   it("refuses an ask without deliverReply, as an invalid request", async () => {

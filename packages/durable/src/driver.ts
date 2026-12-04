@@ -9,8 +9,8 @@ export interface SessionRef {
 
 /**
  * What the driver does after `advance`. `continue` calls it again now, and `sleep` calls it again after `ms`. `park`
- * and `done` stop: the session waits for an operator's decision, or has nothing left to do, and the runtime starts
- * the driver again once it gets work.
+ * and `done` stop: the session waits for an operator's decision or a delegate's child session, or has nothing left to
+ * do, and the runtime starts the driver again once it gets work.
  */
 export type AdvanceResult =
   | { readonly kind: "continue" }

@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
 
-import { foldEvents } from "@chia1104/motoko-wire";
+import { delegateDetailsSchema, delegateOf, foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
 
 import { defineAgent } from "./agent.ts";
@@ -16,6 +16,7 @@ import {
   ReplyNotPendingError,
   SessionBusyError,
   SessionNotFoundError,
+  SessionOwnedError,
 } from "./errors.ts";
 import type {
   AgentInstance,
@@ -25,7 +26,7 @@ import type {
   OutgoingReply,
   SubmitResult,
 } from "./session.ts";
-import { defineDeferredTool, defineTool } from "./tool.ts";
+import { defineDeferredTool, defineDelegate, defineTool } from "./tool.ts";
 import type { DeferredContext } from "./tool.ts";
 
 /** The test runner's `describe` and `it`, such as Vitest's. */
@@ -139,6 +140,18 @@ const inputsOf = (items: readonly StreamItem[]) =>
 const eventOf = <T extends AgentWireEvent["type"]>(items: readonly StreamItem[], type: T) =>
   items.map((item) => item.event).find((event): event is Extract<AgentWireEvent, { type: T }> => event.type === type);
 
+/** Whether the event says which child session a delegate's call runs in. */
+const showsChild = (event: AgentWireEvent) =>
+  event.type === "tool:update" && delegateDetailsSchema.safeParse(event.details).success;
+
+/** The child session of a delegate's call, from the events of its parent's session. */
+function childOf(items: readonly StreamItem[], toolCallId: string): string {
+  const view = foldEvents(items.map((item) => item.event));
+  const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === toolCallId);
+  const details = call?.kind === "tool" ? delegateOf(call) : undefined;
+  return details?.sessionId ?? fail(`call ${toolCallId} names no child session`);
+}
+
 /** What one case works with: a fresh instance of the suite's agent, the tools' log, and the model's script. */
 interface Case {
   readonly runtime: AgentRuntime;
@@ -239,6 +252,12 @@ function caseAgent(ran: string[], released: Promise<void>, asking: Asking): Agen
       asking.cancelled.push(askedOf(question, context));
     },
   };
+  const researcher = defineAgent({
+    kind: "conformance-researcher",
+    instructions: "You look into the notes.",
+    tools: [lookup, remove, wait],
+    policy: { requiresApproval: ["write"] },
+  });
   return defineAgent({
     kind: "conformance",
     instructions: "You keep notes.",
@@ -247,6 +266,12 @@ function caseAgent(ran: string[], released: Promise<void>, asking: Asking): Agen
       remove,
       wait,
       hold,
+      defineDelegate({
+        name: "research",
+        description: "Hand a task to the researcher",
+        tier: "read",
+        agent: researcher,
+      }),
       defineDeferredTool(ask),
       defineDeferredTool({ ...ask, name: "ask_briefly", description: "Ask a teammate for 200 ms", timeoutMs: 200 }),
     ],
@@ -818,6 +843,98 @@ const cases: Record<string, RuntimeCase> = {
     const { submissionId } = await session.submit({ text: "Hi", requestId: "m1", replyTo });
     await assertRejects(() => session.withdraw(submissionId), InvalidRequestError, "the ask's withdrawal");
     assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "done", "the asked run's end");
+  },
+
+  async "runs a delegate's sub-agent in a child session only its call drives, and returns the sub-agent's answer"({
+    runtime,
+    instance,
+    script,
+    sent,
+  }) {
+    script([
+      callTool("research", { task: "Find the note on a" }, "d-1"),
+      fauxAssistantMessage("Note a says apples."),
+      fauxAssistantMessage("The note says apples."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Research a", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the delegate's call");
+    assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
+    if (!sent[2]?.includes("Note a says apples."))
+      fail(`the call did not return the answer; the model read ${show(sent)}`);
+    const child = instance.session(childOf(items, "d-1"));
+    await assertRejects(
+      async () => runtime.get("conformance-researcher", "x"),
+      TypeError,
+      "an instance of the sub-agent",
+    );
+    const childItems = await readUntil(child, isRunEnd);
+    assertEqual(inputsOf(childItems), [{ text: "Find the note on a", steer: undefined }], "the child's input");
+    assertEqual((await child.settings()).tools, ["lookup", "remove", "wait"], "the child's tools");
+    assertEqual(
+      (await instance.listSessions()).map((info) => info.id),
+      [id],
+      "the instance's sessions",
+    );
+    const owned: [string, () => Promise<unknown>][] = [
+      ["submit", () => child.submit({ text: "Hi", requestId: "c1" })],
+      ["continue", () => child.continue({ requestId: "c2" })],
+      ["configure", () => child.configure({ maxTurns: 2 })],
+      ["compact", () => child.compact()],
+      ["delete", () => child.delete()],
+    ];
+    for (const [what, operation] of owned) await assertRejects(operation, SessionOwnedError, `the child's ${what}`);
+    await session.delete();
+    await assertRejects(
+      () => child.settings(),
+      SessionNotFoundError,
+      "the child's settings once its parent is deleted",
+    );
+  },
+
+  async "aborts a delegate's child session with its parent's run"({ instance, script }) {
+    script([callTool("research", { task: "Wait" }, "d-1"), callTool("wait", {}, "w-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Research", requestId: "m1" });
+    const child = instance.session(childOf(await readUntil(session, showsChild), "d-1"));
+    await readUntil(child, (event) => event.type === "tool:start");
+    await session.abort();
+    assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "aborted", "the parent's run's end");
+    assertEqual(runEndsOf(await readUntil(child, isRunEnd))[0]?.reason, "aborted", "the child's run's end");
+  },
+
+  async "waits in the child session for a call its sub-agent gates, which the child's approve decides, and never gates the delegate's call once it started"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([
+      callTool("research", { task: "Remove a" }, "d-1"),
+      callTool("remove", { key: "a" }, "r-1"),
+      fauxAssistantMessage("Removed a."),
+      fauxAssistantMessage("Done."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Research", requestId: "m1" });
+    const child = instance.session(childOf(await readUntil(session, showsChild), "d-1"));
+    await readUntil(child, (event) => event.type === "approval:request");
+    await session.configure({ requiresApproval: { add: ["read"] } });
+    await assertRejects(
+      () => session.approve([{ toolCallId: "r-1", approved: true }]),
+      ApprovalNotPendingError,
+      "the parent's decision for the child's call",
+    );
+    assertEqual(
+      await child.approve([{ toolCallId: "r-1", approved: true }]),
+      [{ toolCallId: "r-1", outcome: "applied" }],
+      "the child's decision",
+    );
+    assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "done", "the parent's run's end");
+    assertEqual(ran, ["remove a"], "what the tools ran");
   },
 
   async "joins a steer to the run going on after its tool round, and starts the next run at a queued input once it answers"({

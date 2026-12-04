@@ -68,3 +68,7 @@ A child session is followed, decided in and aborted like any session, under its 
 The sessions record names a child's sub-agent (`agent`) and its parent (`parent`: the session and the
 call). A conversation document, `runtime.calls`, records each delegate's call in the commit that makes
 its child: a call listed there has started, so when it sleeps, it waits on its child, not at the gate.
+
+The durable runtime keeps the same rules for the child, its answer, ownership, abort and deletion.
+It makes the child and submits the task in two steps of `advance`, and deletes the children before
+the parent rather than in one commit ([delegates](/docs/durable#delegates)).
