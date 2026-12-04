@@ -49,6 +49,7 @@ createDurableRuntime({
   start?,                               // the app's driver; default memoryDriver in this process
   deliverReply?,                        // delivers an ask's answer; without it, submit refuses replyTo
   onReport?,                            // { scope, sessionId, kind, error, ... }
+  onUsage?,                             // { scope, sessionId, purpose, model, usage } of each model request
 }): DurableRuntime                      // the session contract's AgentRuntime, plus advance(ref)
 ```
 
@@ -58,6 +59,13 @@ createDurableRuntime({
 `ports_failed` for a `portsFor` that threw, which ends that call with an error result,
 `cancel_failed` for a deferred tool's `cancel` that threw, after which the call ends all the same,
 and `reply_failed` for a delivery of an ask's answer that failed ([Asks](#asks)).
+
+`onUsage` gets each model request the runtime sends for a session, once the request returns, to meter
+it. `purpose` is `reply` for a run's request and `compaction` for a summary's, `model` names the
+provider and model that answered, and `usage` is what wire's `assistant:end` carries. A request that
+failed, was stopped, or whose step another worker committed first is reported too, since its
+provider may have billed it, so the reports add up to what was sent. A child session's requests
+name the child. A throw of `onUsage` is ignored.
 
 ## What it runs
 

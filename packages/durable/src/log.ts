@@ -313,7 +313,8 @@ export function messagesOf(log: readonly LoggedEntry[]): Message[] {
 
 export const clip = (text: string, max = 500) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-function usageOf({ usage }: AssistantMessage): Usage | undefined {
+/** A reply's usage, as the wire carries it. */
+export function usageOf({ usage }: AssistantMessage): Usage | undefined {
   if (usage === undefined) return undefined;
   return {
     input: usage.input,

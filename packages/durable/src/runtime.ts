@@ -56,7 +56,7 @@ import type {
   WithdrawResult,
 } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor, titleOf } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, AgentWireEventOf, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
+import type { AgentWireEvent, AgentWireEventOf, ReplyAddress, StreamItem, Usage } from "@chia1104/motoko-wire";
 
 import {
   contextTokens,
@@ -68,7 +68,7 @@ import {
 } from "./compaction.ts";
 import { memoryDriver } from "./driver.ts";
 import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
-import { answerOf, clip, endOf, eventsOf, messagesOf, nextStep, startsRun } from "./log.ts";
+import { answerOf, clip, endOf, eventsOf, messagesOf, nextStep, startsRun, usageOf } from "./log.ts";
 import type { DeferEntry, EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry, Step } from "./log.ts";
 import { memoryLiveChannel, topicOf } from "./store.ts";
 import type {
@@ -107,6 +107,20 @@ export type DurableReport =
       readonly error: unknown;
     };
 
+/**
+ * One request the runtime sent a model for a session: for a reply of its run, or for a compaction's summary. It is
+ * reported once the request returns, whatever becomes of it, so a request that failed, was stopped, or whose step
+ * another worker committed first is reported too, since its provider may have billed it.
+ */
+export interface DurableUsage {
+  readonly scope: StorageScope;
+  readonly sessionId: string;
+  readonly purpose: "reply" | "compaction";
+  /** The provider and model that answered. */
+  readonly model: ModelRef;
+  readonly usage: Usage;
+}
+
 interface DurableRuntimeCommonOptions<Ports> {
   readonly agents: readonly AgentDefinition<Ports>[];
   readonly store: SessionStore;
@@ -134,6 +148,8 @@ interface DurableRuntimeCommonOptions<Ports> {
    */
   readonly deliverReply?: DeliverReply;
   readonly onReport?: (report: DurableReport) => void;
+  /** Gets the usage of each model request, to meter it. A throw is ignored. */
+  readonly onUsage?: (usage: DurableUsage) => void;
 }
 
 /** Model access, either one `models` for every instance or `modelsFor`, resolved for each model request. */
@@ -513,6 +529,7 @@ class DurableEngine<Ports> implements DurableRuntime {
     } finally {
       unwatch();
     }
+    this.#meter(ref, "reply", message);
     this.#checkOpen(ref.scope);
     // Only a compaction makes a request the window overflowed fit, so it is never sent again as it was.
     const overflow = message.stopReason === "error" && isContextOverflow(message);
@@ -608,6 +625,7 @@ class DurableEngine<Ports> implements DurableRuntime {
     } finally {
       unwatch();
     }
+    this.#meter(ref, "compaction", message);
     this.#checkOpen(ref.scope);
     // The abort's step, or the deletion, decides what becomes of the compaction.
     if (controller.signal.aborted) return CONTINUE;
@@ -1023,6 +1041,21 @@ class DurableEngine<Ports> implements DurableRuntime {
       this.#options.onReport?.(report);
     } catch {
       // The app's reporter failing reports nothing more.
+    }
+  }
+
+  #meter(ref: SessionRef, purpose: DurableUsage["purpose"], message: AssistantMessage): void {
+    const usage = usageOf(message);
+    if (usage === undefined) return;
+    try {
+      this.#options.onUsage?.({
+        ...ref,
+        purpose,
+        model: { provider: message.provider, modelId: message.model },
+        usage,
+      });
+    } catch {
+      // The app's meter failing changes nothing of the session's.
     }
   }
 
