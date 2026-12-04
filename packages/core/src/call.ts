@@ -11,7 +11,7 @@ import {
   SessionNotFoundError,
   SessionOwnedError,
 } from "./errors.ts";
-import type { AgentInstance, SessionOptions } from "./session.ts";
+import type { MotokoInstance, SessionOptions } from "./session.ts";
 
 /** What the server, not the call, decides about a call it runs. */
 export interface RunCallOptions {
@@ -24,7 +24,7 @@ export interface RunCallOptions {
 
 const handlers: {
   readonly [M in CallMethod]: (
-    instance: AgentInstance,
+    instance: MotokoInstance,
     params: Call<M>["params"],
     options: RunCallOptions,
   ) => Promise<CallResult<M>>;
@@ -68,7 +68,7 @@ const handlers: {
 
 /** Runs one parsed call on `instance`. It rejects with what the instance threw, which `callErrorOf` reads. */
 export async function runCall<M extends CallMethod>(
-  instance: AgentInstance,
+  instance: MotokoInstance,
   call: Call<M>,
   options: RunCallOptions = {},
 ): Promise<CallResult<M>> {

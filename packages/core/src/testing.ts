@@ -7,7 +7,7 @@ import { getSystemMessageText } from "@earendil-works/pi-ai/utils/text";
 import * as z from "zod";
 
 import { delegateDetailsSchema, delegateOf, foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
 
 import { defineAgent } from "./agent.ts";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
@@ -21,9 +21,9 @@ import {
   SessionOwnedError,
 } from "./errors.ts";
 import type {
-  AgentInstance,
-  AgentRuntime,
-  AgentSession,
+  MotokoInstance,
+  MotokoRuntime,
+  MotokoSession,
   DeliverReply,
   OutgoingReply,
   SubmitResult,
@@ -52,7 +52,7 @@ export interface RuntimeConformanceSetup {
 /** Calls `use` once with a runtime made from `setup`, then closes it and cleans up whatever it holds. */
 export type RuntimeConformanceProvider = (
   setup: RuntimeConformanceSetup,
-  use: (runtime: AgentRuntime) => Promise<void>,
+  use: (runtime: MotokoRuntime) => Promise<void>,
 ) => Promise<void>;
 
 const TIMEOUT_MS = 10_000;
@@ -111,8 +111,8 @@ async function assertRejects(
 }
 
 async function readUntil(
-  session: AgentSession,
-  until: (event: AgentWireEvent) => boolean,
+  session: MotokoSession,
+  until: (event: MotokoEvent) => boolean,
   from?: string,
 ): Promise<StreamItem[]> {
   const controller = new AbortController();
@@ -129,10 +129,10 @@ async function readUntil(
   return fail(`The stream ended first; read ${show(items.map((item) => item.event.type))}`);
 }
 
-const isRunEnd = (event: AgentWireEvent) => event.type === "run:end";
+const isRunEnd = (event: MotokoEvent) => event.type === "run:end";
 const runEnds = (count: number) => {
   let seen = 0;
-  return (event: AgentWireEvent) => isRunEnd(event) && ++seen === count;
+  return (event: MotokoEvent) => isRunEnd(event) && ++seen === count;
 };
 
 const replayedEvents = (items: readonly StreamItem[]) =>
@@ -154,10 +154,10 @@ const runEndsOf = (items: readonly StreamItem[]) => replayedEvents(items).filter
 const inputsOf = (items: readonly StreamItem[]) =>
   replayedEvents(items).flatMap((event) => (event.type === "user" ? [{ text: event.text, steer: event.steer }] : []));
 
-const eventOf = <T extends AgentWireEvent["type"]>(items: readonly StreamItem[], type: T) =>
-  items.map((item) => item.event).find((event): event is Extract<AgentWireEvent, { type: T }> => event.type === type);
+const eventOf = <T extends MotokoEvent["type"]>(items: readonly StreamItem[], type: T) =>
+  items.map((item) => item.event).find((event): event is Extract<MotokoEvent, { type: T }> => event.type === type);
 
-const showsChild = (event: AgentWireEvent) =>
+const showsChild = (event: MotokoEvent) =>
   event.type === "tool:update" && delegateDetailsSchema.safeParse(event.details).success;
 
 function childOf(items: readonly StreamItem[], toolCallId: string): string {
@@ -168,8 +168,8 @@ function childOf(items: readonly StreamItem[], toolCallId: string): string {
 }
 
 interface Case {
-  readonly runtime: AgentRuntime;
-  readonly instance: AgentInstance;
+  readonly runtime: MotokoRuntime;
+  readonly instance: MotokoInstance;
   readonly agent: AgentDefinition;
   readonly ran: string[];
   script(steps: readonly FauxResponseStep[]): void;
@@ -1225,8 +1225,8 @@ const refusedForGood = (error: unknown) =>
   error instanceof ReplyNotPendingError || error instanceof SessionNotFoundError;
 
 /**
- * Registers the cases of the session contract under `name`. The contract is `AgentRuntime`, `AgentInstance` and
- * `AgentSession` in `session.ts`. Each case makes a fresh runtime with `withRuntime` and works on an instance whose
+ * Registers the cases of the session contract under `name`. The contract is `MotokoRuntime`, `MotokoInstance` and
+ * `MotokoSession` in `session.ts`. Each case makes a fresh runtime with `withRuntime` and works on an instance whose
  * name no other case uses, so cases never share data, even on a shared database. The model is pi-ai's faux provider,
  * so the cases run offline. They test only what every runtime must do; a runtime's own lifecycle stays in its own
  * tests.
@@ -1258,7 +1258,7 @@ export function registerRuntimeConformance(
               return typeof step === "function" ? step(context, options, state, model) : step;
             }),
           );
-        let current: AgentRuntime | undefined;
+        let current: MotokoRuntime | undefined;
         const delivered: OutgoingReply[] = [];
         const deliverReply: DeliverReply = async (reply) => {
           delivered.push(reply);

@@ -4,8 +4,8 @@ import { summaryText } from "@chia1104/motoko-core";
 import type { AgentDefinition, JsonObject, JsonValue } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type {
-  AgentWireEvent,
-  AgentWireEventOf,
+  MotokoEvent,
+  MotokoEventOf,
   CompactionReason,
   RunEndReason,
   ToolEndStatus,
@@ -324,7 +324,7 @@ export function answerOf(
   return { text: `${who} ended without an answer (${ending.reason}${detail}).`, isError: true };
 }
 
-function assistantEnd(seq: number, message: AssistantMessage): AgentWireEventOf<"assistant:end"> {
+function assistantEnd(seq: number, message: AssistantMessage): MotokoEventOf<"assistant:end"> {
   const { text, thinking } = replyText(message);
   const usage = usageOf(message);
   return {
@@ -339,7 +339,7 @@ function assistantEnd(seq: number, message: AssistantMessage): AgentWireEventOf<
   };
 }
 
-export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): AgentWireEvent[] {
+export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): MotokoEvent[] {
   switch (entry.type) {
     case "user":
       return [
@@ -357,7 +357,7 @@ export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): A
     case "assistant":
       return [
         assistantEnd(seq, entry.message),
-        ...callsOf(entry.message).map((call): AgentWireEvent => {
+        ...callsOf(entry.message).map((call): MotokoEvent => {
           const tool = agent.tool(call.name);
           return {
             type: "tool:start",

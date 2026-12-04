@@ -3,21 +3,21 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { defineAgent, InstanceClosedError } from "@chia1104/motoko-core";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime } from "../src/index.ts";
 
 import { durableMemoryHost, eventually, fauxModels, memoryPlace } from "./helpers.ts";
 
 const agent = defineAgent({ kind: "notes", instructions: "You keep notes.", tools: [] });
 
-const runtimes: PiAgentRuntime[] = [];
+const runtimes: PiRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });
 
-function runtimeOn(host: AgentHost) {
+function runtimeOn(host: MotokoHost) {
   const { models, model } = fauxModels();
-  const runtime = createAgentRuntime({ agents: [agent], host, models, ports: {}, defaultModel: model });
+  const runtime = createPiRuntime({ agents: [agent], host, models, ports: {}, defaultModel: model });
   runtimes.push(runtime);
   return runtime;
 }
@@ -37,7 +37,7 @@ describe("close() while the instance opens", () => {
     const answered = new Promise<void>((resolve) => {
       answer = resolve;
     });
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...base,
       async storage(scope, lease) {
         asked();
@@ -70,7 +70,7 @@ describe("close() while the instance opens", () => {
     let closing: Promise<void> | undefined;
     let closeNow: () => void = () => undefined;
     const touched: string[] = [];
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...base,
       async lease(scope) {
         const lease = await base.lease(scope);
@@ -115,7 +115,7 @@ describe("a lease lost while the instance is open", () => {
     const place = memoryPlace();
     const base = durableMemoryHost(place);
     let lose: () => void = () => undefined;
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...base,
       async lease(scope) {
         const lease = await base.lease(scope);
@@ -144,7 +144,7 @@ describe("a storage that fails while the instance is open", () => {
     const place = memoryPlace();
     const base = durableMemoryHost(place);
     let failing = false;
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...base,
       async storage(scope, lease) {
         const storage = await base.storage(scope, lease);
@@ -177,7 +177,7 @@ describe("a storage that fails while the instance is open", () => {
     const base = durableMemoryHost(place);
     let failing = false;
     const released: (Wake | undefined)[] = [];
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...base,
       async lease(scope) {
         const lease = await base.lease(scope);

@@ -2,8 +2,8 @@ import * as z from "zod";
 
 import { UNKNOWN_TIER } from "./events.ts";
 import type {
-  AgentWireEvent,
-  AgentWireEventOf,
+  MotokoEvent,
+  MotokoEventOf,
   CompactionReason,
   QueuedInput,
   RunEndReason,
@@ -92,7 +92,7 @@ export type CompactionState =
   | { readonly status: "running"; readonly reason: CompactionReason }
   | { readonly status: "failed"; readonly error: string };
 
-export interface AgentSessionView {
+export interface MotokoSessionView {
   readonly items: readonly SessionViewItem[];
   /** Tool call ids waiting for a decision, in the order they asked. */
   readonly pendingApprovals: readonly string[];
@@ -107,7 +107,7 @@ export interface AgentSessionView {
   readonly wrappingUp?: true;
 }
 
-export const emptySessionView = (): AgentSessionView => ({
+export const emptySessionView = (): MotokoSessionView => ({
   items: [],
   pendingApprovals: [],
   status: "idle",
@@ -118,14 +118,14 @@ export const emptySessionView = (): AgentSessionView => ({
  * waits for it, and `submit` with `whenBusy: "reject"` and `continue` are refused (`session_busy`). A compaction going
  * on does not count: it runs beside the session's work.
  */
-export const isBusy = (view: AgentSessionView): boolean => view.status !== "idle" || view.wrappingUp === true;
+export const isBusy = (view: MotokoSessionView): boolean => view.status !== "idle" || view.wrappingUp === true;
 
 /**
  * Whether `continue` would carry the newest run on: the session is not busy, and that run ended without an answer
  * (its notice is the newest item but compaction notes), with something left to answer. Whether to offer it after the
  * user stopped the run (`reason: "aborted"`) is the UI's to decide. A child session refuses it whatever its view says.
  */
-export function canContinue(view: AgentSessionView): boolean {
+export function canContinue(view: MotokoSessionView): boolean {
   const newest = view.items.findLast((item) => item.kind !== "compaction");
   return !isBusy(view) && newest?.kind === "notice" && newest.code !== "nothing_to_answer";
 }
@@ -148,11 +148,11 @@ function statusOf(running: boolean, pending: readonly string[]): RunStatus {
 }
 
 function settle(
-  view: AgentSessionView,
+  view: MotokoSessionView,
   items: readonly SessionViewItem[],
   pendingApprovals: readonly string[] = view.pendingApprovals,
   running: boolean = view.status !== "idle",
-): AgentSessionView {
+): MotokoSessionView {
   return { ...view, items, pendingApprovals, status: statusOf(running, pendingApprovals) };
 }
 
@@ -184,7 +184,7 @@ function streamedReplyIndex(items: readonly SessionViewItem[], messageId: string
   return stored === -1 ? items.findIndex(isStreaming) : stored;
 }
 
-function assistantEnd(view: AgentSessionView, event: AgentWireEventOf<"assistant:end">) {
+function assistantEnd(view: MotokoSessionView, event: MotokoEventOf<"assistant:end">) {
   const items = withoutDrafts(view.items).slice();
   const message: MessageItem = {
     kind: "assistant",
@@ -203,7 +203,7 @@ function assistantEnd(view: AgentSessionView, event: AgentWireEventOf<"assistant
   return settle(view, items);
 }
 
-function nestedRequest(view: AgentSessionView, event: AgentWireEventOf<"approval:request">, parentToolCallId: string) {
+function nestedRequest(view: MotokoSessionView, event: MotokoEventOf<"approval:request">, parentToolCallId: string) {
   const index = view.items.findIndex((item) => isTool(item, parentToolCallId));
   const parent = view.items[index];
   if (parent?.kind !== "tool" || hasEnded(parent)) return view;
@@ -227,7 +227,7 @@ function nestedRequest(view: AgentSessionView, event: AgentWireEventOf<"approval
   return settle(view, items, pending);
 }
 
-function nestedDecision(items: SessionViewItem[], event: AgentWireEventOf<"approval:resolved">): void {
+function nestedDecision(items: SessionViewItem[], event: MotokoEventOf<"approval:resolved">): void {
   const index = items.findIndex(
     (item) => item.kind === "tool" && item.nestedApprovals?.some((nested) => nested.toolCallId === event.toolCallId),
   );
@@ -242,7 +242,7 @@ function nestedDecision(items: SessionViewItem[], event: AgentWireEventOf<"appro
   };
 }
 
-function runEnd(view: AgentSessionView, event: AgentWireEventOf<"run:end">): AgentSessionView {
+function runEnd(view: MotokoSessionView, event: MotokoEventOf<"run:end">): MotokoSessionView {
   const items: SessionViewItem[] = [];
   for (const item of view.items) {
     if (item.kind === "tool" && item.status === "drafting") continue;
@@ -274,7 +274,7 @@ function runEnd(view: AgentSessionView, event: AgentWireEventOf<"run:end">): Age
  * progress or a question for a call that already ended. So a client resuming from a cursor folds
  * into the view of a client connected all along.
  */
-export function applyEvent(view: AgentSessionView, event: AgentWireEvent): AgentSessionView {
+export function applyEvent(view: MotokoSessionView, event: MotokoEvent): MotokoSessionView {
   switch (event.type) {
     case "stream:reset":
       return emptySessionView();
@@ -483,9 +483,9 @@ export function applyEvent(view: AgentSessionView, event: AgentWireEvent): Agent
 }
 
 export const foldEvents = (
-  events: Iterable<AgentWireEvent>,
-  initial: AgentSessionView = emptySessionView(),
-): AgentSessionView => {
+  events: Iterable<MotokoEvent>,
+  initial: MotokoSessionView = emptySessionView(),
+): MotokoSessionView => {
   let view = initial;
   for (const event of events) view = applyEvent(view, event);
   return view;

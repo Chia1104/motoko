@@ -6,7 +6,7 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import mysql from "mysql2/promise";
 
 import { defineAgent, LeaseHeldError } from "@chia1104/motoko-core";
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import { createMysqlStore, migrate } from "@chia1104/motoko-store-mysql";
 
 const assistant = defineAgent({
@@ -29,7 +29,7 @@ const pool = mysql.createPool({
 // Usually the `motoko-store-mysql migrate` CLI at deploy time; idempotent, and serialized across processes.
 await migrate(pool);
 
-const runtime = createAgentRuntime({
+const runtime = createPiRuntime({
   agents: [assistant],
   host: processHost(createMysqlStore(pool, { ttlMs: 30_000 })),
   models,

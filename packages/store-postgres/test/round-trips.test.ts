@@ -31,7 +31,7 @@ for (const factory of backendFactories) {
       const scope = { kind: "agent", name: uniqueName("open") };
       const lease = await store.lease(scope);
       expect(recording.statements).toHaveLength(1);
-      expect(recording.statements[0]).toContain("agent_runtime_drizzle");
+      expect(recording.statements[0]).toContain("motoko_drizzle");
       recording.reset();
       const storage = await store.storage(scope, lease);
       expect(recording.statements).toHaveLength(1);
@@ -54,7 +54,7 @@ for (const factory of backendFactories) {
         expect(result.reason).toBeInstanceOf(LeaseHeldError);
       }
       const rows = await backend.query<{ n: number }>(
-        "SELECT count(*)::int AS n FROM agent_runtime.scopes WHERE kind = $1 AND name = $2",
+        "SELECT count(*)::int AS n FROM motoko.scopes WHERE kind = $1 AND name = $2",
         [scope.kind, scope.name],
       );
       expect(rows[0]?.n).toBe(1);
@@ -71,8 +71,7 @@ for (const factory of backendFactories) {
       for (const lease of leases) expect(lease.signal.aborted).toBe(false);
       expect(recording.statements.length).toBeGreaterThanOrEqual(3);
       expect(recording.statements.length).toBeLessThanOrEqual(8);
-      for (const sql of recording.statements)
-        expect(sql).toMatch(/^with "renewed" as \(update "agent_runtime"\."scopes"/);
+      for (const sql of recording.statements) expect(sql).toMatch(/^with "renewed" as \(update "motoko"\."scopes"/);
       await Promise.all(leases.map((lease) => lease.release()));
       recording.reset();
       await sleep(250);

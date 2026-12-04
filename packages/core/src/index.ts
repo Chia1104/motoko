@@ -4,7 +4,7 @@ export type { JsonObject, JsonValue } from "./json.ts";
 export { assertScope, scopeKey } from "./scope.ts";
 export type { StorageScope } from "./scope.ts";
 export {
-  AgentRuntimeError,
+  MotokoRuntimeError,
   ApprovalNotPendingError,
   InstanceClosedError,
   InvalidCursorError,
@@ -21,9 +21,9 @@ export { callErrorOf, runCall } from "./call.ts";
 export type { RunCallOptions } from "./call.ts";
 export type { ReplyAddress } from "@chia1104/motoko-wire";
 export type {
-  AgentInstance,
-  AgentRuntime,
-  AgentSession,
+  MotokoInstance,
+  MotokoRuntime,
+  MotokoSession,
   ApprovalDecision,
   ApprovalOutcome,
   ApprovalRule,

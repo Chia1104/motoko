@@ -35,8 +35,8 @@ import type { AnyMySqlColumn } from "drizzle-orm/mysql-core";
 
 import { scopeKeyOf } from "./expressions.ts";
 
-/** Every table is named `agent_runtime_<name>`, beside the app's own tables in its database. */
-export const runtimeTable = mysqlTableCreator((name) => `agent_runtime_${name}`);
+/** Every table is named `motoko_<name>`, beside the app's own tables in its database. */
+export const runtimeTable = mysqlTableCreator((name) => `motoko_${name}`);
 
 /** The most characters of each indexed string's JSON encoding that its indexes leave room for. */
 export const INDEXED_LENGTHS = {

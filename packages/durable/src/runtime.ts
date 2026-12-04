@@ -30,9 +30,9 @@ import {
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
-  AgentInstance,
-  AgentRuntime,
-  AgentSession,
+  MotokoInstance,
+  MotokoRuntime,
+  MotokoSession,
   ApprovalDecision,
   ApprovalOutcome,
   CompactOptions,
@@ -60,7 +60,7 @@ import type {
   WithdrawResult,
 } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor, titleOf } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, AgentWireEventOf, ReplyAddress, StreamItem, Usage } from "@chia1104/motoko-wire";
+import type { MotokoEvent, MotokoEventOf, ReplyAddress, StreamItem, Usage } from "@chia1104/motoko-wire";
 
 import { contextTokens, planCompaction, RESERVE_TOKENS, summaryOf, summaryPrompt } from "./compaction.ts";
 import { memoryDriver } from "./driver.ts";
@@ -176,7 +176,7 @@ export type DurableRuntimeOptions<Ports> = DurableRuntimeCommonOptions<Ports> &
   DurablePortsOption<Ports>;
 
 /** The session API on a `SessionStore`, and the step a driver takes. */
-export interface DurableRuntime extends AgentRuntime {
+export interface DurableRuntime extends MotokoRuntime {
   /**
    * Takes the session's next step and commits it: it takes an input, asks the model once, ends one tool call, makes or
    * submits to a delegate's child session, delivers an ask's answer, parks the run at a gated call or a delegate's call,
@@ -317,7 +317,7 @@ class DurableEngine<Ports> implements DurableRuntime {
         : undefined;
   }
 
-  get(agent: AgentDefinition | string, name: string): AgentInstance {
+  get(agent: AgentDefinition | string, name: string): MotokoInstance {
     const kind = typeof agent === "string" ? agent : agent.kind;
     const known = this.#roots.get(kind);
     if (known === undefined || (typeof agent !== "string" && agent !== known)) {
@@ -504,7 +504,7 @@ class DurableEngine<Ports> implements DurableRuntime {
         { signal: controller.signal, ...(level !== "off" && { reasoning: level as ThinkingLevel }) },
       );
       const messageId = `stream-${doc.head + 1}`;
-      const live = (event: AgentWireEvent) => this.#publish(ref, { type: "live", head: doc.head, event });
+      const live = (event: MotokoEvent) => this.#publish(ref, { type: "live", head: doc.head, event });
       for await (const event of stream) {
         if (event.type === "start") live({ type: "assistant:start", messageId });
         else if (event.type === "text_delta" || event.type === "thinking_delta") {
@@ -735,7 +735,7 @@ class DurableEngine<Ports> implements DurableRuntime {
         outcome = { status: "error", text: ports.message };
       } else {
         let output = "";
-        const update = (event: Omit<AgentWireEventOf<"tool:update">, "type" | "toolCallId">) =>
+        const update = (event: Omit<MotokoEventOf<"tool:update">, "type" | "toolCallId">) =>
           this.#publish(ref, { type: "live", head: at, event: { type: "tool:update", toolCallId: call.id, ...event } });
         const result = await tool.execute(parsed.data, {
           ports,
@@ -1129,7 +1129,7 @@ class DurableEngine<Ports> implements DurableRuntime {
     return infoOf(stored);
   }
 
-  #session(ref: SessionRef, agent: AgentDefinition): AgentSession {
+  #session(ref: SessionRef, agent: AgentDefinition): MotokoSession {
     const read = async () => {
       this.#checkOpen(ref.scope);
       const stored = await this.#store.read(ref.scope, ref.sessionId);
@@ -1424,7 +1424,7 @@ class DurableEngine<Ports> implements DurableRuntime {
     const signals = [options.signal, this.#closing.signal].filter((signal) => signal !== undefined);
     for (const signal of signals) signal.addEventListener("abort", notify);
     const stopped = () => signals.some((signal) => signal.aborted);
-    const at = (entry: number, event: AgentWireEvent): StreamItem => ({
+    const at = (entry: number, event: MotokoEvent): StreamItem => ({
       cursor: encodeCursor({ session: ref.sessionId, entry, ...(run !== undefined && { run }) }),
       event,
     });

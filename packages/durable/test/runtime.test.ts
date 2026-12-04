@@ -13,7 +13,7 @@ import {
 } from "@chia1104/motoko-core";
 import type { DeferredContext, DeliverReply, OutgoingReply, PortsResolver } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, ReplyAddress } from "@chia1104/motoko-wire";
+import type { MotokoEvent, ReplyAddress } from "@chia1104/motoko-wire";
 
 import { KEEP_RECENT_TOKENS } from "../src/compaction.ts";
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
@@ -66,7 +66,7 @@ describe("the durable runtime", () => {
       await atEnd;
       await session.abort();
       release!();
-      const events: AgentWireEvent[] = [];
+      const events: MotokoEvent[] = [];
       for await (const { event } of session.events()) {
         events.push(event);
         if (event.type === "run:end") break;
@@ -94,8 +94,8 @@ describe("the durable runtime", () => {
       ports: {},
       retry: { baseDelayMs: 60 * 60_000 },
     });
-    const readUntilRetry = async (session: { events(): AsyncIterable<{ event: AgentWireEvent }> }) => {
-      const events: AgentWireEvent[] = [];
+    const readUntilRetry = async (session: { events(): AsyncIterable<{ event: MotokoEvent }> }) => {
+      const events: MotokoEvent[] = [];
       for await (const { event } of session.events()) {
         events.push(event);
         const asked = events.some((seen) => seen.type === "user" && seen.text === "Again");
@@ -171,7 +171,7 @@ describe("the durable runtime", () => {
       const instance = runtime.get(agent, "a");
       const { id } = await instance.createSession();
       await instance.session(id).submit({ text: "Mail ada", requestId: "m1" });
-      const events: AgentWireEvent[] = [];
+      const events: MotokoEvent[] = [];
       for await (const { event } of instance.session(id).events()) {
         events.push(event);
         if (event.type === "run:end") break;
@@ -957,8 +957,8 @@ async function withNotes(
   }
 }
 
-function read(session: Session, until: (events: readonly AgentWireEvent[]) => boolean) {
-  const events: AgentWireEvent[] = [];
+function read(session: Session, until: (events: readonly MotokoEvent[]) => boolean) {
+  const events: MotokoEvent[] = [];
   const done = (async () => {
     for await (const { event } of session.events()) {
       events.push(event);
@@ -968,10 +968,10 @@ function read(session: Session, until: (events: readonly AgentWireEvent[]) => bo
   return { events, done };
 }
 
-const runEnds = (count: number) => (events: readonly AgentWireEvent[]) =>
+const runEnds = (count: number) => (events: readonly MotokoEvent[]) =>
   events.filter((event) => event.type === "run:end").length >= count;
 
-const compactionOf = (events: readonly AgentWireEvent[]) =>
+const compactionOf = (events: readonly MotokoEvent[]) =>
   events.filter((event) => event.type.startsWith("compaction:") || event.type === "session:compacted");
 
 function hangingUntilAborted(): { reply: FauxResponseStep; requested: Promise<void> } {
@@ -1001,7 +1001,7 @@ async function withAsker(
   body: (asker: {
     session: Session;
     started: Started[];
-    events: (until: (events: readonly AgentWireEvent[]) => boolean) => Promise<readonly AgentWireEvent[]>;
+    events: (until: (events: readonly MotokoEvent[]) => boolean) => Promise<readonly MotokoEvent[]>;
   }) => Promise<void>,
 ): Promise<void> {
   const started: Started[] = [];
@@ -1034,7 +1034,7 @@ async function withAsker(
   try {
     const instance = runtime.get(agent, "a");
     const session = instance.session((await instance.createSession()).id);
-    const events = async (until: (events: readonly AgentWireEvent[]) => boolean) => {
+    const events = async (until: (events: readonly MotokoEvent[]) => boolean) => {
       const reading = read(session, until);
       await reading.done;
       return reading.events;

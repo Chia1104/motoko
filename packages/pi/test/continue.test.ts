@@ -5,10 +5,10 @@ import * as z from "zod";
 
 import { callErrorOf, defineAgent, defineTool, runCall, SessionBusyError } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { PiAgentRuntime } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { PiRuntime } from "../src/index.ts";
 
 import {
   deferred,
@@ -21,7 +21,7 @@ import {
   settledTypes,
 } from "./helpers.ts";
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -54,7 +54,7 @@ const agent = defineAgent({ kind: "notes", instructions: "You keep notes.", tool
 
 function setup() {
   const { faux, models, model } = fauxModels();
-  runtime = createAgentRuntime({ agents: [agent], host: memoryHost(), models, ports: {}, defaultModel: model });
+  runtime = createPiRuntime({ agents: [agent], host: memoryHost(), models, ports: {}, defaultModel: model });
   return { faux, instance: runtime.get(agent, "n") };
 }
 
@@ -63,7 +63,7 @@ const call = (name: string, id: string, args: Record<string, string> = {}) =>
 const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
 const runEndsOf = (items: readonly StreamItem[]) =>
   items.filter((item) => item.event.type === "run:end").map((item) => item.event);
-const turnLimit: AgentWireEvent = { type: "run:end", reason: "error", code: "turn_limit", error: "1 turn" };
+const turnLimit: MotokoEvent = { type: "run:end", reason: "error", code: "turn_limit", error: "1 turn" };
 
 async function turnLimited() {
   const { faux, instance } = setup();

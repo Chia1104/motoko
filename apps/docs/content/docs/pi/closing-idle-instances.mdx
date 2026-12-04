@@ -41,7 +41,7 @@ reopens it at that time:
 
 ## Handles keep working
 
-A `PiAgentInstance` or `AgentSession` the app holds stays valid: its next call reopens the instance transparently, and
+A `PiInstance` or `MotokoSession` the app holds stays valid: its next call reopens the instance transparently, and
 `runtime.get` returns that same handle while the app holds it. `open()` does not pin an instance open. Explicit
 `close()`, `runtime.close()`, a lost lease and a failed storage keep their meaning: the instance ends and never
 reopens (its calls reject with `InstanceClosedError`; `runtime.get` makes a fresh one).

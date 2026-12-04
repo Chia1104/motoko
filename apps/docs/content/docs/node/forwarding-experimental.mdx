@@ -21,7 +21,7 @@ const self = process.env.MOTOKO_SELF!;
 const peers = process.env.MOTOKO_PEERS!.split(",");
 
 const store = createPostgresStore(pool, { holder: self, ttlMs: 5_000 }); // or createMysqlStore(pool, { ... })
-const runtime = createAgentRuntime({ agents, host: processHost(store), models, ports });
+const runtime = createPiRuntime({ agents, host: processHost(store), models, ports });
 const cluster = nodeCluster({ self, peers });
 const handler = motokoHandler(runtime, { basePath: "/motoko", resolve, authorize, cluster });
 ```

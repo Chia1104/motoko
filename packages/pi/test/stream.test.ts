@@ -13,14 +13,14 @@ import * as z from "zod";
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime } from "../src/index.ts";
 
 import { eventually, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
 
 const chat = defineAgent({ kind: "chat", instructions: "Chat.", tools: [] });
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -33,7 +33,7 @@ describe("streaming", () => {
     models.setProvider(faux.provider);
     const text = "Streaming replies arrive in pieces before the whole reply is stored as one entry.";
     faux.setResponses([fauxAssistantMessage([fauxThinking("Let me think."), fauxText(text)])]);
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [chat],
       host: memoryHost(),
       models,
@@ -67,7 +67,7 @@ describe("an alarm host", () => {
   it("arms before work and receives pi-durable's wake changes", async () => {
     const armed: Wake[] = [];
     const base = memoryHost();
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...base,
       wake: {
         kind: "alarm",
@@ -81,7 +81,7 @@ describe("an alarm host", () => {
     const models = createModels();
     models.setProvider(faux.provider);
     faux.setResponses([fauxAssistantMessage("Hi.")]);
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [chat],
       host,
       models,
@@ -123,7 +123,7 @@ describe("tool progress", () => {
       fauxAssistantMessage(fauxToolCall("build", {}, { id: "b-1" }), { stopReason: "toolUse" }),
       fauxAssistantMessage("Built."),
     ]);
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       models,

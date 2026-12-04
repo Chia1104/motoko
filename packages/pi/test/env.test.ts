@@ -9,8 +9,8 @@ import { defineAgent } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { PiAgentRuntime } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { PiRuntime } from "../src/index.ts";
 
 import { durableMemoryHost, fauxModels, isRunEnd, memoryPlace, readUntil } from "./helpers.ts";
 
@@ -33,7 +33,7 @@ const where = defineExtension({
 
 const envAt = (cwd: string) => ({ id: "test", cwd }) as Partial<ExecutionEnv> as ExecutionEnv;
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -45,7 +45,7 @@ describe("execution environment", () => {
     const { faux, models, model } = fauxModels();
     const opens: StorageScope[] = [];
     const start = () => {
-      runtime = createAgentRuntime({
+      runtime = createPiRuntime({
         agents: [agent],
         host: durableMemoryHost(place),
         models,
@@ -94,7 +94,7 @@ describe("execution environment", () => {
 
   it("gives a tool no environment without `envFor`", async () => {
     const { faux, models, model } = fauxModels();
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [agent],
       host: durableMemoryHost(),
       models,
@@ -115,7 +115,7 @@ describe("execution environment", () => {
 
   it("fails the open when `envFor` throws", async () => {
     const { models, model } = fauxModels();
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [agent],
       host: durableMemoryHost(),
       models,

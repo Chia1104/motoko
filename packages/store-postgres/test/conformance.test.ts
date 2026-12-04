@@ -66,11 +66,11 @@ function storeTarget(backend: Backend): StoreConformanceTarget<PostgresStorage> 
       await forceExpire(backend, scope);
     },
     remove: async (scope) => {
-      await backend.query("DELETE FROM agent_runtime.scopes WHERE kind = $1 AND name = $2", [scope.kind, scope.name]);
+      await backend.query("DELETE FROM motoko.scopes WHERE kind = $1 AND name = $2", [scope.kind, scope.name]);
     },
     async wake(scope) {
       const [row] = await backend.query<{ wake_active: boolean; wake_at: unknown }>(
-        "SELECT wake_active, wake_at FROM agent_runtime.scopes WHERE kind = $1 AND name = $2",
+        "SELECT wake_active, wake_at FROM motoko.scopes WHERE kind = $1 AND name = $2",
         [scope.kind, scope.name],
       );
       return row === undefined

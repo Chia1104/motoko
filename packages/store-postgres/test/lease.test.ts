@@ -74,8 +74,7 @@ describe("lease on PGlite", () => {
     await sleep(600);
     expect(lease.signal.aborted).toBe(false);
     expect(recording.statements.length).toBeGreaterThan(3);
-    for (const sql of recording.statements)
-      expect(sql).toMatch(/^with "renewed" as \(update "agent_runtime"\."scopes"/);
+    for (const sql of recording.statements) expect(sql).toMatch(/^with "renewed" as \(update "motoko"\."scopes"/);
     await lease.release();
   });
 

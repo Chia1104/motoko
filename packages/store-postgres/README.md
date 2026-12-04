@@ -1,7 +1,7 @@
 # @chia1104/motoko-store-postgres
 
 Motoko's store on Postgres: storage and a single-writer lease, built on Drizzle. Many agent instances
-share one fixed set of tables in the `agent_runtime` schema; each instance gets its own pi-durable
+share one fixed set of tables in the `motoko` schema; each instance gets its own pi-durable
 `Storage`, and opening a new one is a row, never DDL. Its `/durable` entry is the `SessionStore` of
 `@chia1104/motoko-durable`'s runtime, in the same database.
 

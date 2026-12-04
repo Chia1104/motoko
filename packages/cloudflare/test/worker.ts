@@ -18,8 +18,8 @@ import {
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
 import type { OutgoingReply, ReplyAddress, ReplyInput } from "@chia1104/motoko-core";
-import type { PiAgentInstance, AgentStore } from "@chia1104/motoko-pi";
-import type { AgentWireEvent } from "@chia1104/motoko-wire";
+import type { PiInstance, MotokoStore } from "@chia1104/motoko-pi";
+import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { setWakeTimingForTests } from "../src/capability.ts";
 import { durableObjectStore, MotokoCapability } from "../src/index.ts";
@@ -48,7 +48,7 @@ function guard(name: string): MotokoAuthorize {
 
 const heldLeases = new Set<string>();
 
-function holdable(name: string, store: AgentStore): AgentStore {
+function holdable(name: string, store: MotokoStore): MotokoStore {
   return {
     lease: (scope) => (heldLeases.has(name) ? Promise.reject(new LeaseHeldError(scope)) : store.lease(scope)),
     storage: (scope, lease) => store.storage(scope, lease),
@@ -57,7 +57,7 @@ function holdable(name: string, store: AgentStore): AgentStore {
 
 const commitGates = new Map<string, { reached: boolean; readonly opened: Promise<void>; readonly open: () => void }>();
 
-function gated(name: string, store: AgentStore): AgentStore {
+function gated(name: string, store: MotokoStore): MotokoStore {
   return {
     lease: (scope) => store.lease(scope),
     async storage(scope, lease) {
@@ -169,12 +169,12 @@ export interface Transcript {
 }
 
 async function readUntil<T>(
-  instance: PiAgentInstance,
+  instance: PiInstance,
   sessionId: string,
-  until: (event: AgentWireEvent) => T | undefined,
+  until: (event: MotokoEvent) => T | undefined,
   timeoutMs = 10_000,
-): Promise<{ readonly events: readonly AgentWireEvent[]; readonly found: T }> {
-  const events: AgentWireEvent[] = [];
+): Promise<{ readonly events: readonly MotokoEvent[]; readonly found: T }> {
+  const events: MotokoEvent[] = [];
   for await (const { event } of instance.session(sessionId).events({ signal: AbortSignal.timeout(timeoutMs) })) {
     events.push(event);
     const found = until(event);
@@ -183,7 +183,7 @@ async function readUntil<T>(
   throw new Error(`The stream ended first; read: ${events.map((event) => event.type).join(", ")}`);
 }
 
-async function transcript(instance: PiAgentInstance, sessionId: string): Promise<Transcript> {
+async function transcript(instance: PiInstance, sessionId: string): Promise<Transcript> {
   const { events, found } = await readUntil(instance, sessionId, (event) =>
     event.type === "run:end"
       ? { reason: event.reason, ...(event.code !== undefined && { code: event.code }) }
@@ -283,9 +283,9 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
     return this.#seen;
   }
 
-  async submitAndRead(sessionId: string, text: string, requestId: string, from: string): Promise<AgentWireEvent[]> {
+  async submitAndRead(sessionId: string, text: string, requestId: string, from: string): Promise<MotokoEvent[]> {
     const instance = await this.motoko.instance();
-    const events: AgentWireEvent[] = [];
+    const events: MotokoEvent[] = [];
     const read = (async () => {
       const stream = instance.session(sessionId).events({ from, signal: AbortSignal.timeout(10_000) });
       for await (const { event } of stream) {

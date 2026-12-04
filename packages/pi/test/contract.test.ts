@@ -5,12 +5,12 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { assertScope, defineAgent, LeaseHeldError } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
-import { createAgentRuntime, inProcessLeases, processHost } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime, InstanceReport, Lease, ProcessStore } from "../src/index.ts";
+import { createPiRuntime, inProcessLeases, processHost } from "../src/index.ts";
+import type { MotokoHost, PiRuntime, InstanceReport, Lease, ProcessStore } from "../src/index.ts";
 
 import { fauxModels, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -44,7 +44,7 @@ describe("assertScope", () => {
     expect(() => defineAgent({ kind: "a\0", instructions: "", tools: [] })).toThrow(/kind must not contain a NUL/);
     const agent = defineAgent({ kind: "chat", instructions: "", tools: [] });
     const { models } = fauxModels();
-    runtime = createAgentRuntime({ agents: [agent], host: memoryHost(), models, ports: {} });
+    runtime = createPiRuntime({ agents: [agent], host: memoryHost(), models, ports: {} });
     expect(() => runtime!.get(agent, "\uD800")).toThrow(/well-formed/);
   });
 });
@@ -103,7 +103,7 @@ describe("reports", () => {
     const agent = defineAgent({ kind: "r", instructions: "Answer.", tools: [] });
     const reports: InstanceReport[] = [];
     let calls = 0;
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       models: () => {
@@ -140,7 +140,7 @@ describe("reports", () => {
     const agent = defineAgent({ kind: "r", instructions: "Answer.", tools: [] });
     const reports: InstanceReport[] = [];
     let failing = false;
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...memoryHost(),
       wake: {
         kind: "alarm",
@@ -149,7 +149,7 @@ describe("reports", () => {
         },
       },
     };
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [agent],
       host,
       models,

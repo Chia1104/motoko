@@ -27,7 +27,7 @@ import type {
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent } from "@chia1104/motoko-wire";
+import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { ApprovalsDoc } from "../src/engine/approvals.ts";
 import { CallsDoc } from "../src/engine/calls.ts";
@@ -78,7 +78,7 @@ const reply = (content: Part[], stopReason: AssistantMessage["stopReason"]) => (
   timestamp: 2,
 });
 
-const events = (transcribed: readonly Transcribed[]): AgentWireEvent[] => transcribed.map(({ event }) => event);
+const events = (transcribed: readonly Transcribed[]): MotokoEvent[] => transcribed.map(({ event }) => event);
 
 const harnesses: Harness[] = [];
 afterEach(async () => {
@@ -178,7 +178,7 @@ async function follow(session: Session) {
   const sent: Transcribed[] = [];
   return {
     sent,
-    async commit(write: Write): Promise<AgentWireEvent[]> {
+    async commit(write: Write): Promise<MotokoEvent[]> {
       const { was, next } = await session.commit(write);
       const transcribed = await transcriber.commit(was, next);
       sent.push(...transcribed);
@@ -205,7 +205,7 @@ async function expectEveryResumeFolds(s: Session, sent: readonly Transcribed[]) 
   }
 }
 
-function streamIdOf(sent: readonly AgentWireEvent[]): string {
+function streamIdOf(sent: readonly MotokoEvent[]): string {
   const ids = new Set(
     sent.flatMap((event) =>
       event.type === "assistant:start" || event.type === "assistant:delta" ? [event.messageId] : [],
@@ -324,7 +324,7 @@ describe("a run orphaned without an entry saying so", () => {
       delete pi.run;
     });
 
-    const expected: AgentWireEvent[] = [
+    const expected: MotokoEvent[] = [
       { type: "run:start" },
       { type: "user", messageId: String(first), text: "First", at: 1 },
       { type: "assistant:end", messageId: String(asked), text: "", stopReason: "toolUse", usage: wireUsage, at: 2 },
@@ -1076,7 +1076,7 @@ describe("inputs placed by a generation", () => {
     };
   }
 
-  async function replayed(entries: readonly EntryRecord[], inputs: Endings["inputs"]): Promise<AgentWireEvent[]> {
+  async function replayed(entries: readonly EntryRecord[], inputs: Endings["inputs"]): Promise<MotokoEvent[]> {
     const transcriber = new Transcriber(history(entries, { inputs, continues: new Map() }), info);
     const sent: Transcribed[] = [];
     for await (const page of transcriber.replay(entries.at(-1)!.id)) sent.push(...page);

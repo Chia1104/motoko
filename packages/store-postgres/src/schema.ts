@@ -25,7 +25,7 @@ import {
 import { hasUnfinishedWork } from "./expressions.ts";
 
 /** The Postgres schema the runtime's tables live in. */
-export const runtimeSchema = pgSchema("agent_runtime");
+export const runtimeSchema = pgSchema("motoko");
 
 const textC = customType<{ data: string; driverData: string }>({
   dataType: () => 'text COLLATE "C"',

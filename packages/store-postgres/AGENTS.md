@@ -2,7 +2,7 @@
 
 A Postgres store on Drizzle, built on motoko-pi's shared-database store (`@chia1104/motoko-pi/store`). `/pglite` runs the
 same store on PGlite, and `/schema` loads no driver. `/durable` is motoko-durable's `SessionStore` (`src/sessions.ts`)
-in the same `agent_runtime` schema, and loads neither motoko-pi nor pi-durable: `scripts/check-package.mjs` and
+in the same `motoko` schema, and loads neither motoko-pi nor pi-durable: `scripts/check-package.mjs` and
 `packages/node/test/workspace.test.ts` check it.
 
 store-mysql mirrors this package file for file. A change to one store's behaviour needs the same change in the other,

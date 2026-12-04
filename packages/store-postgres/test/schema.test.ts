@@ -45,7 +45,7 @@ const refusal = async (promise: Promise<unknown>): Promise<SchemaVersionError> =
 
 describe("the shipped migrations", () => {
   it("are the SQL drizzle-kit generates from the schema module: no pending diff", async () => {
-    const out = await mkdtemp(join(tmpdir(), "agent-runtime-migrations-"));
+    const out = await mkdtemp(join(tmpdir(), "motoko-migrations-"));
     try {
       await cp(join(PACKAGE, "migrations"), out, { recursive: true });
       const before = await readdir(out);
@@ -101,7 +101,7 @@ describe("migrations and the version check on PGlite", () => {
     await checkPGlite(pglite);
     const tables = await pglite.query<{ schema: string; table: string }>(
       `SELECT table_schema AS schema, table_name AS table FROM information_schema.tables
-        WHERE table_schema IN ('agent_runtime', '${MIGRATIONS_SCHEMA}') ORDER BY 1, 2`,
+        WHERE table_schema IN ('motoko', '${MIGRATIONS_SCHEMA}') ORDER BY 1, 2`,
     );
     expect(tables.rows).toEqual([
       ...[
@@ -115,7 +115,7 @@ describe("migrations and the version check on PGlite", () => {
         "scopes",
         "submissions",
         "tasks",
-      ].map((table) => ({ schema: "agent_runtime", table })),
+      ].map((table) => ({ schema: "motoko", table })),
       { schema: MIGRATIONS_SCHEMA, table: MIGRATIONS_TABLE },
     ]);
     const store = createPGliteStore(pglite);
@@ -218,7 +218,7 @@ describe.skipIf(DATABASE_URL === undefined)("migrations on Postgres", () => {
     }
   });
 
-  it("migrates a fresh database with the CLI, from AGENT_RUNTIME_DATABASE_URL or DATABASE_URL", async () => {
+  it("migrates a fresh database with the CLI, from MOTOKO_DATABASE_URL or DATABASE_URL", async () => {
     const database = await temporaryDatabase(DATABASE_URL as string);
     const cli = (env: Record<string, string>, args: string[] = []) =>
       run(process.execPath, ["--conditions=@chia1104/motoko-source", "src/cli.ts", ...args], {
@@ -233,7 +233,7 @@ describe.skipIf(DATABASE_URL === undefined)("migrations on Postgres", () => {
       expect(unmigrated.code).toBe(1);
       expect(unmigrated.stderr).toContain("run migrate()");
       const first = await cli({
-        AGENT_RUNTIME_DATABASE_URL: database.url,
+        MOTOKO_DATABASE_URL: database.url,
         DATABASE_URL: "postgres://nowhere.invalid/none",
       });
       expect(first.code).toBe(0);
@@ -264,7 +264,7 @@ describe("the CLI without a database", () => {
         () => ({ code: 0, stderr: "" }),
         (error: { code: number; stderr: string }) => error,
       );
-    expect(await cli({})).toMatchObject({ code: 2, stderr: expect.stringContaining("AGENT_RUNTIME_DATABASE_URL") });
+    expect(await cli({})).toMatchObject({ code: 2, stderr: expect.stringContaining("MOTOKO_DATABASE_URL") });
     expect(await cli({ DATABASE_URL: "postgres://localhost/x" }, ["drop"])).toMatchObject({
       code: 2,
       stderr: expect.stringContaining("Usage"),

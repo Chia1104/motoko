@@ -30,7 +30,7 @@ One file defines a tool and an agent, makes the runtime on SQLite, and mounts `m
 
 - [`defineTool` and `defineAgent`](/docs/core/definitions) hold no ports or credentials, so a client can import the
   definition too.
-- [`createAgentRuntime`](/docs/pi/the-runtime) on `processHost(sqliteStore(...))` keeps each instance in its own file
+- [`createPiRuntime`](/docs/pi/the-runtime) on `processHost(sqliteStore(...))` keeps each instance in its own file
   under `./data` ([SQLite storage](/docs/node/sqlite-storage)), and `runtime.recover()` carries on what the previous
   process left.
 - `resolve` picks the instance for each request, one per user, and `authorize` decides each call

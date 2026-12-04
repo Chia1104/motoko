@@ -7,8 +7,8 @@ import { defineAgent, defineTool, ModelsUnavailableError, PortsUnavailableError 
 import type { PortsTarget, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { PiAgentRuntime, InstanceReport } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { PiRuntime, InstanceReport } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -54,7 +54,7 @@ const agent = defineAgent<UserPorts>({
   model: keyedModel,
 });
 
-const runtimes: PiAgentRuntime[] = [];
+const runtimes: PiRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });
@@ -81,7 +81,7 @@ describe("per-instance models and per-call ports", () => {
     const callers = new Map([...keys.keys()].map((user) => [user, keyedModels(() => keys.get(user))] as const));
     const resolvedModels: string[] = [];
     const resolvedPorts: PortsTarget[] = [];
-    const runtime = createAgentRuntime({
+    const runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       modelsFor: async (scope) => {
@@ -124,7 +124,7 @@ describe("per-instance models and per-call ports", () => {
 
   it("keeps a static ports object and a static Models working, inferred without casts", async () => {
     const { models, faux } = keyedModels(() => "house-key");
-    const runtime = createAgentRuntime({ agents: [agent], host: memoryHost(), models, ports: { user: "everyone" } });
+    const runtime = createPiRuntime({ agents: [agent], host: memoryHost(), models, ports: { user: "everyone" } });
     runtimes.push(runtime);
     faux.setResponses(callThenEcho("whoami", {}, "w"));
     const instance = runtime.get(agent, "x");
@@ -140,11 +140,11 @@ describe("per-instance models and per-call ports", () => {
     const { models } = keyedModels(() => "k");
     const base = { agents: [agent], host: memoryHost() };
     // @ts-expect-error: both `models` and `modelsFor`
-    expect(() => createAgentRuntime({ ...base, models, modelsFor: () => models, ports: { user: "u" } })).toThrow(
+    expect(() => createPiRuntime({ ...base, models, modelsFor: () => models, ports: { user: "u" } })).toThrow(
       /exactly one of `models`/,
     );
     // @ts-expect-error: neither `ports` nor `portsFor`
-    expect(() => createAgentRuntime({ ...base, models })).toThrow(/exactly one of `ports`/);
+    expect(() => createPiRuntime({ ...base, models })).toThrow(/exactly one of `ports`/);
   });
 });
 
@@ -152,7 +152,7 @@ describe("a grant withdrawn between two runs", () => {
   it("is seen by the second run, without reopening the instance", async () => {
     const granted = new Set<string>();
     const { models, faux } = keyedModels(() => "k");
-    const runtime = createAgentRuntime({
+    const runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       models,
@@ -189,7 +189,7 @@ describe("a resolver that fails", () => {
     const reports: InstanceReport[] = [];
     let failing = true;
     const { models, faux } = keyedModels(() => "k");
-    const runtime = createAgentRuntime({
+    const runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       models,
@@ -254,7 +254,7 @@ describe("a resolver that fails", () => {
     const reports: InstanceReport[] = [];
     const { models, faux } = keyedModels(() => "k");
     let failures = 2;
-    const runtime = createAgentRuntime({
+    const runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       modelsFor: async () => {
@@ -309,7 +309,7 @@ describe("a user's key changing while the instance is open", () => {
   it("takes effect at the next request through the Models' credential store, without the runtime", async () => {
     let key: string | undefined = "first-key";
     const { models, faux } = keyedModels(() => key);
-    const runtime = createAgentRuntime({
+    const runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       modelsFor: () => models,
@@ -351,7 +351,7 @@ describe("a user's key changing while the instance is open", () => {
   it("ends a run with no_credentials, which continue carries on once the key is back", async () => {
     let key: string | undefined;
     const { models, faux } = keyedModels(() => key);
-    const runtime = createAgentRuntime({
+    const runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       modelsFor: () => models,
@@ -385,7 +385,7 @@ describe("a user's key changing while the instance is open", () => {
   it("is picked up by refreshModels() for a Models the app rebuilds", async () => {
     const built: string[] = [];
     let current = "old";
-    const runtime = createAgentRuntime({
+    const runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       modelsFor: () => {
@@ -439,7 +439,7 @@ describe("a run resumed after a restart", () => {
     const worker = defineAgent<UserPorts>({ kind: "worker", instructions: "Work.", tools: [slow], model: keyedModel });
     const openRuntime = (generation: string, resolved: { models: StorageScope[]; ports: PortsTarget[] }) => {
       const access = keyedModels(() => `${generation}-key`);
-      const runtime = createAgentRuntime({
+      const runtime = createPiRuntime({
         agents: [worker],
         host: durableMemoryHost(place),
         modelsFor: (scope) => {
@@ -523,7 +523,7 @@ describe("a run resumed after a restart whose credentials cannot be resolved", (
         return fauxAssistantMessage("never seen");
       },
     ]);
-    const before = createAgentRuntime({
+    const before = createPiRuntime({
       agents: [worker],
       host: durableMemoryHost(place),
       modelsFor: () => first.models,
@@ -538,7 +538,7 @@ describe("a run resumed after a restart whose credentials cannot be resolved", (
     await closing;
 
     const reports: InstanceReport[] = [];
-    const after = createAgentRuntime({
+    const after = createPiRuntime({
       agents: [worker],
       host: durableMemoryHost(place),
       modelsFor: () => {

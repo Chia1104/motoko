@@ -59,7 +59,7 @@ const cli = (env: Record<string, string>, args: string[] = []) =>
 
 describe("the shipped migrations", () => {
   it("are the SQL drizzle-kit generates from the schema module: no pending diff", async () => {
-    const out = await mkdtemp(join(tmpdir(), "agent-runtime-mysql-migrations-"));
+    const out = await mkdtemp(join(tmpdir(), "motoko-mysql-migrations-"));
     try {
       await cp(join(PACKAGE, "migrations"), out, { recursive: true });
       const before = await readdir(out);
@@ -106,7 +106,7 @@ describe("the shipped migrations", () => {
 
 describe("the CLI without a database", () => {
   it("exits 2 with its usage when no connection string or an unknown command is given", async () => {
-    expect(await cli({})).toMatchObject({ code: 2, stderr: expect.stringContaining("AGENT_RUNTIME_DATABASE_URL") });
+    expect(await cli({})).toMatchObject({ code: 2, stderr: expect.stringContaining("MOTOKO_DATABASE_URL") });
     expect(await cli({ DATABASE_URL: "mysql://localhost/x" }, ["drop"])).toMatchObject({
       code: 2,
       stderr: expect.stringContaining("Usage"),
@@ -149,18 +149,18 @@ describe.skipIf(MYSQL_URL === undefined)("migrations and the version check on My
       "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY 1",
     );
     expect((tables as { name: string }[]).map((table) => table.name)).toEqual([
-      "agent_runtime_conversations",
-      "agent_runtime_document_revisions",
-      "agent_runtime_documents",
-      "agent_runtime_durable_entries",
-      "agent_runtime_durable_sessions",
-      "agent_runtime_entries",
-      MIGRATIONS_TABLE,
-      "agent_runtime_record_ids",
-      "agent_runtime_scopes",
-      "agent_runtime_submissions",
-      "agent_runtime_tasks",
       "app_users",
+      "motoko_conversations",
+      "motoko_document_revisions",
+      "motoko_documents",
+      "motoko_durable_entries",
+      "motoko_durable_sessions",
+      "motoko_entries",
+      MIGRATIONS_TABLE,
+      "motoko_record_ids",
+      "motoko_scopes",
+      "motoko_submissions",
+      "motoko_tasks",
     ]);
     const store = createMysqlStore(pool);
     const lease = await store.lease(scope);
@@ -171,12 +171,12 @@ describe.skipIf(MYSQL_URL === undefined)("migrations and the version check on My
 
   it("refuses tables its journal does not hold, whose tables lack what its statements name", async () => {
     await migrate(pool);
-    await pool.query("ALTER TABLE agent_runtime_scopes DROP COLUMN commit_nonce");
+    await pool.query("ALTER TABLE motoko_scopes DROP COLUMN commit_nonce");
     await pool.query(`DELETE FROM ${MIGRATIONS_TABLE}`);
     const store = createMysqlStore(pool);
     expect((await refusal(store.lease(scope))).state).toBe("missing");
     expect((await refusal(store.deleteScope(scope))).state).toBe("missing");
-    const [rows] = await pool.query("SELECT COUNT(*) AS n FROM agent_runtime_scopes");
+    const [rows] = await pool.query("SELECT COUNT(*) AS n FROM motoko_scopes");
     expect((rows as { n: number }[])[0]?.n).toBe(0);
   });
 
@@ -277,12 +277,12 @@ describe.skipIf(MYSQL_URL === undefined)("migrations and the version check on My
     }
   });
 
-  it("migrates a fresh database with the CLI, from AGENT_RUNTIME_DATABASE_URL or DATABASE_URL", async () => {
+  it("migrates a fresh database with the CLI, from MOTOKO_DATABASE_URL or DATABASE_URL", async () => {
     const unmigrated = await cli({ DATABASE_URL: database.url }, ["check"]);
     expect(unmigrated.code).toBe(1);
     expect(unmigrated.stderr).toContain("run migrate()");
     const first = await cli({
-      AGENT_RUNTIME_DATABASE_URL: database.url,
+      MOTOKO_DATABASE_URL: database.url,
       DATABASE_URL: "mysql://nowhere.invalid/none",
     });
     expect(first.code).toBe(0);
@@ -313,7 +313,7 @@ describe.skipIf(MYSQL_URL === undefined)("what the tables keep on MySQL", () => 
     for (const each of scopes) leases.push(await backend.store.lease(each));
     expect(new Set(leases.map((lease) => lease.scopeId)).size).toBe(scopes.length);
     const [row] = await backend.query<{ kind: string; name: string; key: string }>(
-      "SELECT kind, name, HEX(scope_key) AS `key` FROM agent_runtime_scopes WHERE scope_id = ?",
+      "SELECT kind, name, HEX(scope_key) AS `key` FROM motoko_scopes WHERE scope_id = ?",
       [leases[0]?.scopeId],
     );
     expect(row).toEqual({
@@ -396,7 +396,7 @@ describe.skipIf(MYSQL_URL === undefined)("what the tables keep on MySQL", () => 
       context,
     );
     const [row] = await backend.query<{ next_id: string }>(
-      "SELECT CAST(next_id AS CHAR) AS next_id FROM agent_runtime_scopes WHERE scope_id = ?",
+      "SELECT CAST(next_id AS CHAR) AS next_id FROM motoko_scopes WHERE scope_id = ?",
       [lease.scopeId],
     );
     expect(row?.next_id).toBe(String(2 ** 53));

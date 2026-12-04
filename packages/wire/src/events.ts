@@ -47,7 +47,7 @@ export const queuedInputSchema = z.object({
 });
 export type QueuedInput = z.infer<typeof queuedInputSchema>;
 
-export const agentWireEventSchema = z.discriminatedUnion("type", [
+export const motokoEventSchema = z.discriminatedUnion("type", [
   /** A run started. The agent works on an input, or carries on a run that ended unanswered after a `continue`. */
   z.object({ type: z.literal("run:start") }),
   z.object({
@@ -203,6 +203,6 @@ export const agentWireEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("stream:reset") }),
 ]);
 
-export type AgentWireEvent = z.infer<typeof agentWireEventSchema>;
-export type AgentWireEventType = AgentWireEvent["type"];
-export type AgentWireEventOf<T extends AgentWireEventType> = Extract<AgentWireEvent, { type: T }>;
+export type MotokoEvent = z.infer<typeof motokoEventSchema>;
+export type MotokoEventType = MotokoEvent["type"];
+export type MotokoEventOf<T extends MotokoEventType> = Extract<MotokoEvent, { type: T }>;

@@ -7,8 +7,8 @@ import { defineAgent, defineTool, InstanceClosedError, LeaseHeldError } from "@c
 import type { StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime, AgentRuntimeOptions, InstanceReport } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime, PiRuntimeOptions, InstanceReport } from "../src/index.ts";
 import { heldStreams } from "../src/runtime.ts";
 
 import {
@@ -63,23 +63,23 @@ const agent = defineAgent<Ports>({
   policy: { requiresApproval: ["write"] },
 });
 
-const runtimes: PiAgentRuntime[] = [];
+const runtimes: PiRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });
 
 function setup(
   options: {
-    host?: AgentHost;
+    host?: MotokoHost;
     place?: ReturnType<typeof memoryPlace>;
     reports?: InstanceReport[];
-    settings?: AgentRuntimeOptions<Ports>["settings"];
+    settings?: PiRuntimeOptions<Ports>["settings"];
   } = {},
 ) {
   const place = options.place ?? memoryPlace();
   const { faux, models, model } = fauxModels();
   const ports: Ports = { deleted: [] };
-  const runtime = createAgentRuntime({
+  const runtime = createPiRuntime({
     agents: [agent],
     host: options.host ?? durableMemoryHost(place),
     models,
@@ -109,7 +109,7 @@ describe("an idle instance", () => {
     expect(heldStreams(alice)).toEqual({ sessions: 0, events: 0, readers: 0 });
     expect(place.log).toEqual(["acquire notes/alice", "release notes/alice"]);
 
-    const other = createAgentRuntime({
+    const other = createPiRuntime({
       agents: [agent],
       host: durableMemoryHost(place),
       models,
@@ -238,7 +238,7 @@ describe("an idle instance", () => {
     await instance.session(id).submit({ text: "Hi", requestId: "1" });
     await eventually(() => instance.state === "dormant" && runtime.inspect().instances[0]?.wakeAt !== undefined);
 
-    const other = createAgentRuntime({
+    const other = createPiRuntime({
       agents: [agent],
       host: durableMemoryHost(place),
       models,
@@ -260,7 +260,7 @@ describe("an idle instance", () => {
     const reports: InstanceReport[] = [];
     const base = durableMemoryHost(place);
     let failing = false;
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...base,
       async storage(scope, lease) {
         if (failing) {
@@ -372,7 +372,7 @@ describe("with an alarm host", () => {
   it("arms the host with what is due before it closes, and resume() at the alarm reopens it", async () => {
     const place = memoryPlace();
     const arms: { scope: StorageScope; wake: Wake }[] = [];
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...durableMemoryHost(place),
       wake: {
         kind: "alarm",
@@ -408,7 +408,7 @@ describe("with an alarm host", () => {
     const place = memoryPlace();
     const reports: InstanceReport[] = [];
     let failing = false;
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...durableMemoryHost(place),
       wake: {
         kind: "alarm",
@@ -442,7 +442,7 @@ describe("with an alarm host", () => {
       arming = resolve;
     });
     let armed: () => void = () => undefined;
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...durableMemoryHost(place, {
         async releasing() {
           releasedAt = Date.now();

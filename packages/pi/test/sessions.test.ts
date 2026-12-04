@@ -16,12 +16,12 @@ import type { StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime, InstanceReport } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime, InstanceReport } from "../src/index.ts";
 
 import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -72,10 +72,10 @@ const agent = defineAgent<Ports>({
   policy: { requiresApproval: ["write"] },
 });
 
-function setup(options: { host?: AgentHost; reports?: InstanceReport[] } = {}) {
+function setup(options: { host?: MotokoHost; reports?: InstanceReport[] } = {}) {
   const { faux, models, model } = fauxModels();
   const ports: Ports = { deleted: [] };
-  runtime = createAgentRuntime({
+  runtime = createPiRuntime({
     agents: [agent],
     host: options.host ?? memoryHost(),
     models,
@@ -95,7 +95,7 @@ describe("listSessions", () => {
   it("reads the sessions record and writes nothing", async () => {
     let commits = 0;
     const base = memoryHost();
-    const host: AgentHost = {
+    const host: MotokoHost = {
       ...base,
       async storage() {
         const storage = new MemoryStorage();
@@ -459,7 +459,7 @@ describe("what a session runs with", () => {
 
   function twoModels(options: { defaultModel?: boolean } = {}) {
     const { faux, models, model } = fauxModels({ models: [{ id: "faux-1" }, { id: "faux-2" }] });
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       models,
@@ -550,7 +550,7 @@ async function nextUntil(
 
 function erasingHost(place = memoryPlace(), failing: { now: boolean } = { now: false }) {
   const asked: ConversationId[][] = [];
-  const host: AgentHost = {
+  const host: MotokoHost = {
     ...durableMemoryHost(place),
     async erase(_scope: StorageScope, lease, conversations) {
       if (lease.signal.aborted) throw new Error("erase without the lease");

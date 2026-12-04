@@ -200,7 +200,7 @@ for (const factory of backendFactories) {
       expect((error as LeaseLostError).reason).toBe("taken");
       expect(isTransientError((error as LeaseLostError).cause)).toBe(true);
       const rows = await backend.query<{ record: string }>(
-        `SELECT record FROM agent_runtime.tasks t JOIN agent_runtime.scopes s USING (scope_id) WHERE s.kind = $1 AND s.name = $2`,
+        `SELECT record FROM motoko.tasks t JOIN motoko.scopes s USING (scope_id) WHERE s.kind = $1 AND s.name = $2`,
         [scope.kind, scope.name],
       );
       expect(rows.map((row) => JSON.parse(row.record).state.checkpoint)).toEqual([0]);
@@ -221,7 +221,7 @@ for (const factory of backendFactories) {
       const { storage, recording, lease } = await streaming();
       let failures = 0;
       recording.before = (sql) => {
-        if (sql.startsWith('select "record" from "agent_runtime"."conversations"') && failures++ === 0)
+        if (sql.startsWith('select "record" from "motoko"."conversations"') && failures++ === 0)
           throw connectionReset();
       };
       expect(await storage.conversation(ROOT_CONVERSATION_ID, context)).toEqual({ id: ROOT_CONVERSATION_ID });

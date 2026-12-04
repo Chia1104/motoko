@@ -147,7 +147,7 @@ for (const factory of backendFactories) {
         value: { text: "new" },
       });
       const [{ n }] = (await backend.query<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM agent_runtime_document_revisions WHERE document_id = ? AND scope_id = ?",
+        "SELECT COUNT(*) AS n FROM motoko_document_revisions WHERE document_id = ? AND scope_id = ?",
         [documentId, storage.scopeId],
       )) as [{ n: number }];
       expect(n).toBe(1);
@@ -266,7 +266,7 @@ for (const factory of backendFactories) {
       expect((error as LeaseLostError).reason).toBe("taken");
       expect(isTransientError((error as LeaseLostError).cause)).toBe(true);
       const rows = await backend.query<{ record: string }>(
-        `SELECT t.record FROM agent_runtime_tasks t JOIN agent_runtime_scopes s USING (scope_id) WHERE s.kind = ? AND s.name = ?`,
+        `SELECT t.record FROM motoko_tasks t JOIN motoko_scopes s USING (scope_id) WHERE s.kind = ? AND s.name = ?`,
         [scope.kind, scope.name],
       );
       expect(rows.map((row) => JSON.parse(row.record).state.checkpoint)).toEqual([0]);
@@ -295,7 +295,7 @@ for (const factory of backendFactories) {
       try {
         const seq = await commitWrites(storage, chunk(1), context);
         await backend.query(
-          `INSERT INTO agent_runtime_document_revisions (scope_id, document_id, seq, kind, version, content)
+          `INSERT INTO motoko_document_revisions (scope_id, document_id, seq, kind, version, content)
             VALUES (?, ?, ?, 'delta', 1, '[]')`,
           [storage.scopeId, documentId, seq + 1],
         );
@@ -323,7 +323,7 @@ for (const factory of backendFactories) {
       const blocker = await mysql.createConnection({ uri: backend.url });
       try {
         await blocker.query("START TRANSACTION");
-        await blocker.query("SELECT id FROM agent_runtime_tasks WHERE scope_id = ? AND id = ? FOR UPDATE", [
+        await blocker.query("SELECT id FROM motoko_tasks WHERE scope_id = ? AND id = ? FOR UPDATE", [
           storage.scopeId,
           taskId,
         ]);
@@ -359,8 +359,7 @@ for (const factory of backendFactories) {
       const { storage, recording, lease } = await streaming();
       let failures = 0;
       recording.before = (sql) => {
-        if (sql.startsWith("select `record` from `agent_runtime_conversations`") && failures++ === 0)
-          throw connectionReset();
+        if (sql.startsWith("select `record` from `motoko_conversations`") && failures++ === 0) throw connectionReset();
       };
       expect(await storage.conversation(ROOT_CONVERSATION_ID, context)).toEqual({ id: ROOT_CONVERSATION_ID });
       expect(failures).toBe(2);

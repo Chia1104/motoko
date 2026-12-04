@@ -3,8 +3,8 @@ import * as z from "zod";
 import { callErrorOf, InstanceClosedError, InvalidCursorError, runCall } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
-  AgentInstance,
-  AgentRuntime,
+  MotokoInstance,
+  MotokoRuntime,
   RunCallOptions,
   SessionOptions,
   StorageScope,
@@ -196,7 +196,7 @@ export interface SessionEventStreamOptions {
  * session is followed as any session is.
  */
 export async function sessionEventStream(
-  instance: AgentInstance,
+  instance: MotokoInstance,
   sessionId: string,
   options: SessionEventStreamOptions = {},
 ): Promise<Response> {
@@ -220,7 +220,7 @@ export async function sessionEventStream(
  *   the cursor in `Last-Event-ID` or, without one, the `from` query parameter.
  */
 export function motokoHandler<T extends MotokoTarget, C = void>(
-  runtime: AgentRuntime,
+  runtime: MotokoRuntime,
   options: MotokoHandlerOptions<T, C>,
 ): MotokoHandler<C> {
   const basePath = options.basePath?.replace(/\/+$/, "") ?? "";
@@ -383,7 +383,7 @@ async function textOf(request: Request, maxBytes: number): Promise<string | unde
   }
 }
 
-async function assertFollowable(instance: AgentInstance, sessionId: string): Promise<void> {
+async function assertFollowable(instance: MotokoInstance, sessionId: string): Promise<void> {
   await instance.session(sessionId).settings();
 }
 
@@ -404,7 +404,7 @@ function cursorFor(sessionId: string, raw: string | null | undefined): Cursor | 
 }
 
 async function* framesOf(
-  instance: AgentInstance,
+  instance: MotokoInstance,
   sessionId: string,
   from: Cursor | undefined,
   signal: AbortSignal,

@@ -48,7 +48,7 @@ The docs are at [motoko.chia1104.dev](https://motoko.chia1104.dev), built from
 | Package                                                      | What                                                                                                | Runs in                                   |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | [`@chia1104/motoko-core`](packages/core)                     | Agent and tool definitions, the session contract every runtime implements, and `runCall`            | anywhere without Node built-ins           |
-| [`@chia1104/motoko-pi`](packages/pi)                         | The runtime on pi-durable: `createAgentRuntime`, the host contract and `processHost`                | anywhere without Node built-ins           |
+| [`@chia1104/motoko-pi`](packages/pi)                         | The runtime on pi-durable: `createPiRuntime`, the host contract and `processHost`                   | anywhere without Node built-ins           |
 | [`@chia1104/motoko-durable`](packages/durable)               | The runtime on the app's durable engine: `createDurableRuntime`, `advance` and `SessionStore`       | anywhere without Node built-ins           |
 | [`@chia1104/motoko-node`](packages/node)                     | SQLite per scope and Node's `http`; `/http` serves calls and SSE as a Fetch handler                 | Node ≥ 22.19; `/http` anywhere with Fetch |
 | [`@chia1104/motoko-store-postgres`](packages/store-postgres) | A Postgres store (storage and lease) on Drizzle, with migrations, and a durable `SessionStore`      | Node ≥ 22.19                              |

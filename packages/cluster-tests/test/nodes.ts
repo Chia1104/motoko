@@ -15,8 +15,8 @@ import { nodeCluster, nodeListener } from "@chia1104/motoko-node";
 import type { ClusterOptions } from "@chia1104/motoko-node";
 import { motokoHandler } from "@chia1104/motoko-node/http";
 import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node/http";
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
-import type { PiAgentRuntime } from "@chia1104/motoko-pi";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
+import type { PiRuntime } from "@chia1104/motoko-pi";
 import { createPostgresStore, migrate } from "@chia1104/motoko-store-postgres";
 import type { PostgresStore, PostgresStoreOptions } from "@chia1104/motoko-store-postgres";
 import {
@@ -92,7 +92,7 @@ export interface Database {
 }
 
 const LEASE = `SELECT lease_holder AS holder, coalesce(lease_expires_at > clock_timestamp(), false) AS held
-  FROM agent_runtime.scopes WHERE kind = $1 AND name = $2`;
+  FROM motoko.scopes WHERE kind = $1 AND name = $2`;
 
 function cuttable<C extends object>(client: C): { client: C; cut(): void; lastAt(): number } {
   let cut = false;
@@ -189,7 +189,7 @@ export interface NodeOptions {
 
 export interface ClusterNode {
   readonly url: string;
-  readonly runtime: PiAgentRuntime;
+  readonly runtime: PiRuntime;
   readonly received: Received[];
   readonly opened: string[];
   readonly reported: unknown[];
@@ -266,7 +266,7 @@ export function cluster(database: Database) {
       holder: url,
       ...(options.ttlMs !== undefined && { ttlMs: options.ttlMs }),
     });
-    const runtime = createAgentRuntime({
+    const runtime = createPiRuntime({
       agents: [agent],
       host: processHost({
         lease: (scope) => store.lease(scope),

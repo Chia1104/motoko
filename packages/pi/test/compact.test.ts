@@ -4,10 +4,10 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { defineAgent, defineDelegate, SessionOwnedError } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { PiAgentRuntime, AgentRuntimeOptions } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { PiRuntime, PiRuntimeOptions } from "../src/index.ts";
 
 import {
   committedOnly,
@@ -19,7 +19,7 @@ import {
   readUntil,
 } from "./helpers.ts";
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -27,14 +27,14 @@ afterEach(async () => {
 
 const agent = defineAgent({ kind: "chat", instructions: "You chat.", tools: [] });
 
-const settings: AgentRuntimeOptions<unknown>["settings"] = {
+const settings: PiRuntimeOptions<unknown>["settings"] = {
   compaction: { keepRecentTokens: 1 },
   retry: { enabled: false },
 };
 
 function setup() {
   const { faux, models, model } = fauxModels();
-  runtime = createAgentRuntime({
+  runtime = createPiRuntime({
     agents: [agent],
     host: memoryHost(),
     models,
@@ -57,7 +57,7 @@ async function chatted() {
 
 const types = (items: readonly StreamItem[]) => items.map((item) => item.event.type);
 const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
-const isCompactionEnd = (event: AgentWireEvent) => event.type === "compaction:end";
+const isCompactionEnd = (event: MotokoEvent) => event.type === "compaction:end";
 
 describe("compacting a session", () => {
   it("summarizes an idle session's older messages: the stream shows it start, the summary, and its end", async () => {
@@ -160,7 +160,7 @@ describe("compacting a session", () => {
       tools: [defineDelegate({ name: "ask", description: "Ask the helper", tier: "read", agent: sub })],
     });
     const { faux, models, model } = fauxModels();
-    runtime = createAgentRuntime({ agents: [parentAgent], host: memoryHost(), models, ports: {}, defaultModel: model });
+    runtime = createPiRuntime({ agents: [parentAgent], host: memoryHost(), models, ports: {}, defaultModel: model });
     const instance = runtime.get(parentAgent, "p");
     const parent = instance.session((await instance.createSession()).id);
     faux.setResponses([

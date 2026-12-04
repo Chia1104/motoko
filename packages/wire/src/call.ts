@@ -1,7 +1,7 @@
 import * as z from "zod";
 
 import { cursorSchema } from "./cursor.ts";
-import { agentWireEventSchema } from "./events.ts";
+import { motokoEventSchema } from "./events.ts";
 
 export const sessionIdSchema = z.string().min(1).max(64);
 
@@ -216,7 +216,7 @@ export type CallError = z.output<typeof callErrorSchema>;
 export const followedEventSchema = z.object({
   sessionId: sessionIdSchema,
   cursor: cursorSchema,
-  event: agentWireEventSchema,
+  event: motokoEventSchema,
 });
 
 /** The server stopped following a session for the client, because the session was deleted or cannot be read. */

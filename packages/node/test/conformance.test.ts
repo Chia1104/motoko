@@ -10,7 +10,7 @@ import { registerHostConformance } from "@chia1104/motoko-pi/testing";
 import { sqliteStorage, sqliteStore } from "../src/index.ts";
 
 registerHostConformance({ describe, expect, it }, "processHost on SQLite", async (use) => {
-  const directory = await mkdtemp(join(tmpdir(), "agent-runtime-conformance-"));
+  const directory = await mkdtemp(join(tmpdir(), "motoko-conformance-"));
   try {
     await use(processHost({ storage: sqliteStorage({ directory }) }));
   } finally {
@@ -19,7 +19,7 @@ registerHostConformance({ describe, expect, it }, "processHost on SQLite", async
 });
 
 registerHostConformance({ describe, expect, it }, "sqliteStore", async (use) => {
-  const directory = await mkdtemp(join(tmpdir(), "agent-runtime-conformance-"));
+  const directory = await mkdtemp(join(tmpdir(), "motoko-conformance-"));
   try {
     await use(processHost(sqliteStore({ directory })));
   } finally {
@@ -28,7 +28,7 @@ registerHostConformance({ describe, expect, it }, "sqliteStore", async (use) => 
 });
 
 registerHostConformance({ describe, expect, it }, "sqliteStore with a table prefix", async (use) => {
-  const directory = await mkdtemp(join(tmpdir(), "agent-runtime-conformance-"));
+  const directory = await mkdtemp(join(tmpdir(), "motoko-conformance-"));
   try {
     await use(processHost(sqliteStore({ directory, sqlite: { prefix: "pi_" } })));
   } finally {

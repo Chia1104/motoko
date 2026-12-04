@@ -1,5 +1,5 @@
 import { followedEventSchema } from "@chia1104/motoko-wire";
-import type { AgentWireEvent } from "@chia1104/motoko-wire";
+import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 export interface Answer {
   readonly status: number;
@@ -67,12 +67,12 @@ export async function follow(base: string, sessionId: string, headers: Record<st
 export interface Received {
   readonly id: string | undefined;
   readonly cursor: string;
-  readonly event: AgentWireEvent;
+  readonly event: MotokoEvent;
 }
 
 export async function readUntil(
   frames: AsyncGenerator<Frame> | undefined,
-  until: (event: AgentWireEvent) => boolean,
+  until: (event: MotokoEvent) => boolean,
 ): Promise<Received[]> {
   if (frames === undefined) throw new Error("The follow has no body");
   const received: Received[] = [];
@@ -87,7 +87,7 @@ export async function readUntil(
   }
 }
 
-export const isRunEnd = (event: AgentWireEvent): boolean => event.type === "run:end";
+export const isRunEnd = (event: MotokoEvent): boolean => event.type === "run:end";
 
 export async function eventually(condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;

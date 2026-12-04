@@ -1,5 +1,5 @@
 export {
-  agentWireEventSchema,
+  motokoEventSchema,
   compactionReasonSchema,
   deltaChannelSchema,
   queuedInputSchema,
@@ -9,9 +9,9 @@ export {
   usageSchema,
 } from "./events.ts";
 export type {
-  AgentWireEvent,
-  AgentWireEventOf,
-  AgentWireEventType,
+  MotokoEvent,
+  MotokoEventOf,
+  MotokoEventType,
   CompactionReason,
   DeltaChannel,
   QueuedInput,
@@ -31,7 +31,7 @@ export {
   isBusy,
 } from "./view.ts";
 export type {
-  AgentSessionView,
+  MotokoSessionView,
   CompactionItem,
   CompactionState,
   DelegateDetails,

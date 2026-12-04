@@ -9,8 +9,8 @@ import { defineAgent, SessionBusyError } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime } from "../src/index.ts";
 
 import {
   committedOnly,
@@ -26,15 +26,15 @@ import {
 
 const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [] });
 
-const runtimes: PiAgentRuntime[] = [];
+const runtimes: PiRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });
 
-function start(options: { host?: AgentHost; extensions?: readonly Extension[]; answers: readonly string[] }) {
+function start(options: { host?: MotokoHost; extensions?: readonly Extension[]; answers: readonly string[] }) {
   const { faux, models, model } = fauxModels();
   faux.setResponses(options.answers.map((answer) => fauxAssistantMessage(answer)));
-  const runtime = createAgentRuntime({
+  const runtime = createPiRuntime({
     agents: [desk],
     host: options.host ?? memoryHost(),
     models,

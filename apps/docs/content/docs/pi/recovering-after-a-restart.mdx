@@ -9,7 +9,7 @@ instance the host's `unfinished()` lists, so a run a closed process cut off, a c
 closed with carry on without a call:
 
 ```ts
-const runtime = createAgentRuntime({ agents, host, models, ports, closeIdleAfterMs: 60_000 });
+const runtime = createPiRuntime({ agents, host, models, ports, closeIdleAfterMs: 60_000 });
 const { opened, held, unknown, failed } = await runtime.recover({ concurrency: 4 });
 ```
 

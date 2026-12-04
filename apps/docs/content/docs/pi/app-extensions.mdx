@@ -12,7 +12,7 @@ with that error, nothing of the instance runs, and a call waiting at the gate ke
 ```ts
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 
-const runtime = createAgentRuntime({
+const runtime = createPiRuntime({
   // ...
   extensionsFor: (scope) => [
     { extension: createToolSearchExtension(), tier: () => "read" },

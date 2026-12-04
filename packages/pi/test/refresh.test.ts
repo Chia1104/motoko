@@ -19,10 +19,10 @@ import * as z from "zod";
 
 import { ApprovalNotPendingError, defineAgent, defineTool } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentSessionView, AgentWireEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
+import type { MotokoSessionView, MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { PiAgentRuntime, AppExtension, ExtensionsResolver, InstanceReport } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { PiRuntime, AppExtension, ExtensionsResolver, InstanceReport } from "../src/index.ts";
 
 import { eventually, fauxModels, isRunEnd, memoryHost, readUntil, runEnds } from "./helpers.ts";
 
@@ -97,7 +97,7 @@ function titles(progress: { napped: number; named: number }): AppExtension {
   };
 }
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -106,7 +106,7 @@ afterEach(async () => {
 function start(listed: ExtensionsResolver) {
   const models = fauxModels();
   const reports: InstanceReport[] = [];
-  runtime = createAgentRuntime({
+  runtime = createPiRuntime({
     agents: [desk],
     host: memoryHost(),
     models: models.models,
@@ -139,15 +139,15 @@ function recorded(steps: readonly FauxResponseStep[]) {
   return { requests, respond };
 }
 
-const fold = (items: readonly StreamItem[]): AgentSessionView => foldEvents(items.map((item) => item.event));
+const fold = (items: readonly StreamItem[]): MotokoSessionView => foldEvents(items.map((item) => item.event));
 
-const toolItem = (view: AgentSessionView, toolCallId: string) =>
+const toolItem = (view: MotokoSessionView, toolCallId: string) =>
   view.items.find((item): item is ToolItem => item.kind === "tool" && item.toolCallId === toolCallId);
 
 const toolEnd = (items: readonly StreamItem[], toolCallId: string) =>
   items.find(({ event }) => event.type === "tool:end" && event.toolCallId === toolCallId)?.event;
 
-const isAsked = (event: AgentWireEvent) => event.type === "approval:request";
+const isAsked = (event: MotokoEvent) => event.type === "approval:request";
 const asked = (items: readonly StreamItem[]) =>
   items.flatMap(({ event }) => (event.type === "approval:request" ? [event] : []));
 

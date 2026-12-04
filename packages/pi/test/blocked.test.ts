@@ -9,8 +9,8 @@ import { defineAgent, SessionBusyError } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { PiAgentRuntime, AppExtension, InstanceReport } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { PiRuntime, AppExtension, InstanceReport } from "../src/index.ts";
 
 import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryPlace, readUntil, runEnds } from "./helpers.ts";
 import type { MemoryPlace } from "./helpers.ts";
@@ -60,7 +60,7 @@ const titlesWith = (task: typeof title): AppExtension => ({
 
 const titles = titlesWith(title);
 
-const runtimes: PiAgentRuntime[] = [];
+const runtimes: PiRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
   napping = new Promise<void>((resolve) => (slept = resolve));
@@ -68,7 +68,7 @@ afterEach(async () => {
 
 function start(place: MemoryPlace, models: ReturnType<typeof fauxModels>, extensions: readonly AppExtension[]) {
   const reports: InstanceReport[] = [];
-  const runtime = createAgentRuntime({
+  const runtime = createPiRuntime({
     agents: [desk],
     host: durableMemoryHost(place),
     models: models.models,

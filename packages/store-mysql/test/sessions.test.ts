@@ -89,7 +89,7 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
       await store.commit(scope, "s-2", { version: 1, doc, entries: [] });
       expect(statementsOf(recording.statements[0])).toEqual([
         "START TRANSACTION",
-        expect.stringMatching(/^UPDATE `agent_runtime_durable_sessions`[^]*agent_runtime_migrations/),
+        expect.stringMatching(/^UPDATE `motoko_durable_sessions`[^]*motoko_migrations/),
         expect.stringMatching(/^SELECT \(SELECT JSON_ARRAYAGG/),
         "COMMIT",
       ]);

@@ -9,10 +9,10 @@ import * as z from "zod";
 import { ApprovalNotPendingError, defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, AgentWireEventOf, StreamItem, ToolItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, MotokoEventOf, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -65,14 +65,14 @@ afterAll(async () => {
   await sandbox.close();
 });
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
 });
 
 function start(
-  host: AgentHost,
+  host: MotokoHost,
   ports: Ports,
   {
     models = fauxModels(),
@@ -80,7 +80,7 @@ function start(
     nestedApprovalTimeoutMs,
   }: { models?: ReturnType<typeof fauxModels>; closeIdleAfterMs?: number; nestedApprovalTimeoutMs?: number } = {},
 ) {
-  runtime = createAgentRuntime({
+  runtime = createPiRuntime({
     agents: [notes],
     host,
     models: models.models,
@@ -100,8 +100,8 @@ const deleteByScript = [
   fauxAssistantMessage("Deleted a."),
 ];
 
-type Question = AgentWireEventOf<"approval:request">;
-const isAsked = (event: AgentWireEvent) => event.type === "approval:request";
+type Question = MotokoEventOf<"approval:request">;
+const isAsked = (event: MotokoEvent) => event.type === "approval:request";
 const questions = (items: readonly StreamItem[]) =>
   items.flatMap(({ event }) => (event.type === "approval:request" ? [event] : []));
 const codemodeItem = (items: readonly StreamItem[]) =>
@@ -290,7 +290,7 @@ describe("a nested call the gate holds", () => {
     const { models } = fauxModels();
     for (const nestedApprovalTimeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       const options = { agents: [notes], host: durableMemoryHost(), models, ports: { deleted: [] } };
-      expect(() => createAgentRuntime({ ...options, nestedApprovalTimeoutMs })).toThrow(TypeError);
+      expect(() => createPiRuntime({ ...options, nestedApprovalTimeoutMs })).toThrow(TypeError);
     }
   });
 

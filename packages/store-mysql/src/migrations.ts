@@ -11,7 +11,7 @@ import type { ConnectionDatabase, Database } from "./database.ts";
 import { SHIPPED_MIGRATIONS } from "./shipped.ts";
 
 /** The journal table, as Drizzle's migrator creates it in the pool's database beside the runtime's tables. */
-export const MIGRATIONS_TABLE = "agent_runtime_migrations";
+export const MIGRATIONS_TABLE = "motoko_migrations";
 
 const journal = mysqlTable(MIGRATIONS_TABLE, {
   id: serial("id"),
@@ -137,7 +137,7 @@ export interface MigrateResult {
 }
 
 /** A named lock per database. Lock names are server-wide and at most 64 characters long. */
-const LOCK: SQL = sql`CONCAT('agent_runtime_migrate:', MD5(DATABASE()))`;
+const LOCK: SQL = sql`CONCAT('motoko_migrate:', MD5(DATABASE()))`;
 
 export async function migrateOn(db: ConnectionDatabase): Promise<MigrateResult> {
   const [locked] = await rowsOf<{ locked: unknown }>(db, sql`SELECT GET_LOCK(${LOCK}, -1) AS locked`);

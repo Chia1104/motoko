@@ -9,7 +9,7 @@ import type { NodeSqliteStorageOptions } from "@earendil-works/pi-durable/storag
 import { assertScope } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 import { processLeases } from "@chia1104/motoko-pi";
-import type { AgentStore, Lease } from "@chia1104/motoko-pi";
+import type { MotokoStore, Lease } from "@chia1104/motoko-pi";
 
 import { eraseSqliteConversations } from "./erase.ts";
 
@@ -189,7 +189,7 @@ export function sqliteStorage(options: SqliteStorageOptions): StorageFactory {
  * gives `runtime.recover()` every scope it keeps a file for, through `sqliteScopes`. `processHost(sqliteStore(options))`,
  * with `processHost` from `@chia1104/motoko-core`, is its host.
  */
-export function sqliteStore(options: SqliteStorageOptions & { readonly lease?: LeaseProvider }): AgentStore {
+export function sqliteStore(options: SqliteStorageOptions & { readonly lease?: LeaseProvider }): MotokoStore {
   const fileFor = fileOf(options);
   const prefix = options.sqlite?.prefix;
   return {

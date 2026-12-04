@@ -1,4 +1,4 @@
-import type { AgentWireEvent } from "@chia1104/motoko-wire";
+import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import type { MotokoSocket } from "../src/index.ts";
 
@@ -48,7 +48,7 @@ export class FakeSocket extends EventTarget implements MotokoSocket {
     this.receive({ type: "motoko:result", id: call.id, result });
   }
 
-  event(sessionId: string, cursor: string, event: AgentWireEvent) {
+  event(sessionId: string, cursor: string, event: MotokoEvent) {
     this.receive({ type: "motoko:event", sessionId, cursor, event });
   }
 }

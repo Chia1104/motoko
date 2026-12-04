@@ -19,8 +19,8 @@ import type { RunCallOptions, ToolContext } from "@chia1104/motoko-core";
 import { callSchemas } from "@chia1104/motoko-wire";
 import type { Call, CallMethod, CallParams, CallResult } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { PiAgentInstance, PiAgentRuntime } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { PiInstance, PiRuntime } from "../src/index.ts";
 
 import { fauxModels, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
 
@@ -59,7 +59,7 @@ const notesAgent = defineAgent<Ports>({
   policy: { requiresApproval: ["write"] },
 });
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
@@ -68,12 +68,12 @@ afterEach(async () => {
 function setup() {
   const { faux, models, model } = fauxModels();
   const ports: Ports = { deleted: [] };
-  runtime = createAgentRuntime({ agents: [notesAgent], host: memoryHost(), models, ports, defaultModel: model });
+  runtime = createPiRuntime({ agents: [notesAgent], host: memoryHost(), models, ports, defaultModel: model });
   return { faux, ports, instance: runtime.get(notesAgent, "alice") };
 }
 
 async function call<M extends CallMethod>(
-  instance: PiAgentInstance,
+  instance: PiInstance,
   method: M,
   params: CallParams<M>,
   options?: RunCallOptions,

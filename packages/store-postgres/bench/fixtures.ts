@@ -4,8 +4,8 @@ import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-wo
 import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
-import type { AgentSession } from "@chia1104/motoko-core";
-import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoSession } from "@chia1104/motoko-core";
+import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 export const lookup = defineTool({
   name: "lookup",
@@ -131,7 +131,7 @@ export class Reader {
   readonly done: Promise<void>;
   error: unknown;
 
-  constructor(session: AgentSession, from?: string) {
+  constructor(session: MotokoSession, from?: string) {
     this.done = (async () => {
       try {
         for await (const item of session.events({
@@ -151,7 +151,7 @@ export class Reader {
 
   async waitFor(
     from: number,
-    match: (event: AgentWireEvent) => boolean,
+    match: (event: MotokoEvent) => boolean,
     timeoutMs = 120_000,
   ): Promise<Arrival & { index: number }> {
     const deadline = performance.now() + timeoutMs;

@@ -24,15 +24,15 @@ The entry also exports the root entry's `migrate`, `checkSchema`, `SchemaVersion
 
 ## Tables
 
-- `agent_runtime_durable_sessions` holds a row per session: its scope's kind and name and their `scope_key`, its ID,
+- `motoko_durable_sessions` holds a row per session: its scope's kind and name and their `scope_key`, its ID,
   the `requestId` that created it, its version, its document as JSON, and the nonce of its last commit. The ID and the
   `requestId` are held as their JSON encoding, at most 760 characters each (`INDEXED_LENGTHS.durableSessionId` and
   `INDEXED_LENGTHS.requestId`). A `create` with a longer one rejects before it writes. The runtime's session IDs are
   UUIDs.
-- `agent_runtime_durable_entries` holds the sessions' logs, each entry as JSON at its seq. Deleting a session deletes
+- `motoko_durable_entries` holds the sessions' logs, each entry as JSON at its seq. Deleting a session deletes
   its log.
 
-They keep no row in `agent_runtime_scopes`, so the lease store's `unfinished()` and `deleteScope` never touch them.
+They keep no row in `motoko_scopes`, so the lease store's `unfinished()` and `deleteScope` never touch them.
 
 ## Writes
 

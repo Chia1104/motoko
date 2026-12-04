@@ -20,8 +20,8 @@ import * as z from "zod";
 import { defineAgent, LeaseHeldError as RuntimeLeaseHeldError, defineTool } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
-import type { AgentHost } from "../host.ts";
-import { createAgentRuntime } from "../runtime.ts";
+import type { MotokoHost } from "../host.ts";
+import { createPiRuntime } from "../runtime.ts";
 import type { InstanceReport } from "../runtime.ts";
 
 import { ConcurrentCommitError, LeaseHeldError, LeaseLostError, ScopeDeletedError } from "./errors.ts";
@@ -311,8 +311,8 @@ function runtimeOn(store: SharedStore, reports: InstanceReport[] = []) {
   const faux = fauxProvider();
   const models = createModels();
   models.setProvider(faux.provider);
-  const host: AgentHost = { ...store, wake: { kind: "process" } };
-  const runtime = createAgentRuntime({
+  const host: MotokoHost = { ...store, wake: { kind: "process" } };
+  const runtime = createPiRuntime({
     agents: [agent],
     host,
     models,

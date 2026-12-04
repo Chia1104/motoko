@@ -31,7 +31,7 @@ client.renameSession(sessionId, title | null): Promise<SessionInfo>  // null put
 client.deleteSession(sessionId): Promise<void>
 client.close(): void                                // pending calls reject; the follows stop
 interface MotokoSessionState {
-  view: AgentSessionView;                           // motoko-wire's, folded with applyEvent
+  view: MotokoSessionView;                           // motoko-wire's, folded with applyEvent
   cursor?: Cursor;                                  // right after the last event folded
   status: "connecting" | "live" | "ended";          // the follow's; the run's is view.status
   error?: MotokoError;                              // why it ended
@@ -42,7 +42,7 @@ interface MotokoSessionsState {
   error?: MotokoError;                              // why the last listing failed, until one answers
 }
 class MotokoError extends Error { code: MotokoErrorCode | "connection_closed" }
-isBusy(view) · canContinue(view) · delegateOf(item)  // wire's, with the view's types: AgentSessionView, SessionViewItem, ...
+isBusy(view) · canContinue(view) · delegateOf(item)  // wire's, with the view's types: MotokoSessionView, SessionViewItem, ...
 
 // @chia1104/motoko-client/react
 useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & {

@@ -1,9 +1,9 @@
 import { applyEvent, emptySessionView, streamItemSchema } from "@chia1104/motoko-wire";
-import type { AgentSessionView, Cursor } from "@chia1104/motoko-wire";
+import type { MotokoSessionView, Cursor } from "@chia1104/motoko-wire";
 
 /** A client folding a session's stream, whatever the transport (SSE, WebSocket, Electron IPC). */
 export class SessionClient {
-  view: AgentSessionView = emptySessionView();
+  view: MotokoSessionView = emptySessionView();
   /** The last position folded; hand it back to resume, in this process or after a restart. */
   cursor: Cursor | undefined;
 

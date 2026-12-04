@@ -6,7 +6,7 @@ import {
 import { assertScope, scopeKey } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 import { inProcessLeases } from "@chia1104/motoko-pi";
-import type { AgentStore } from "@chia1104/motoko-pi";
+import type { MotokoStore } from "@chia1104/motoko-pi";
 import { eraseConversations } from "@chia1104/motoko-pi/sqlite";
 
 export interface DurableObjectStoreOptions {
@@ -29,7 +29,7 @@ export function durableObjectStore(
   storage: DurableObjectStorage,
   scope: StorageScope,
   options: DurableObjectStoreOptions = {},
-): AgentStore {
+): MotokoStore {
   assertScope(scope);
   const prefix = options.prefix ?? "motoko_";
   if (prefix.toLowerCase().startsWith("_cf_")) {

@@ -9,13 +9,13 @@ interface Lease {
   readonly signal: AbortSignal;                    // aborts if the lease is lost
   release(wake?: Wake): Promise<void>;             // `wake`: what the instance left (pi-durable's harness.wake())
 }
-interface AgentStore {                             // what a database supplies per instance
+interface MotokoStore {                             // what a database supplies per instance
   lease(scope: StorageScope): Promise<Lease>;      // rejects with LeaseHeldError while another writer holds it
   storage(scope: StorageScope, lease: Lease): Promise<Storage>;  // pi-durable Storage, opened under that lease
   unfinished?(): AsyncIterable<StorageScope>;      // optional: scopes that may have work, for runtime.recover()
   erase?(scope, lease, conversations): Promise<void>;  // optional: erase deleted sessions, storage closed
 }
-interface AgentHost extends AgentStore {           // what the runtime takes: a store plus wake-ups
+interface MotokoHost extends MotokoStore {           // what the runtime takes: a store plus wake-ups
   readonly wake: HostWake;
 }
 type HostWake =
@@ -25,9 +25,9 @@ assertScope(scope): void    // the one definition of a valid scope, for every ho
 scopeKey(scope): string     // a stable string for maps and lease tables
 inProcessLeases(): (scope) => Promise<Lease>  // a lease table of its own, held in this process's memory
 
-processHost(store: ProcessStore): AgentHost    // a long-lived process's host, wake: { kind: "process" }
+processHost(store: ProcessStore): MotokoHost    // a long-lived process's host, wake: { kind: "process" }
 processLeases: (scope) => Promise<Lease>       // the default, shared by every processHost of the process
-type ProcessStore<L extends Lease = Lease> = {  // an AgentStore, or a storage alone
+type ProcessStore<L extends Lease = Lease> = {  // a MotokoStore, or a storage alone
   lease: (scope: StorageScope) => Promise<L>;   // optional when L is Lease, default: processLeases
   storage: (scope: StorageScope, lease: L) => Promise<Storage>;
   unfinished?: () => AsyncIterable<StorageScope>;

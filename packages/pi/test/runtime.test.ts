@@ -11,12 +11,12 @@ import {
   InvalidCursorError,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
-import type { AgentSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
+import type { MotokoSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { PiAgentRuntime, AgentRuntimeOptions } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { PiRuntime, PiRuntimeOptions } from "../src/index.ts";
 import { heldStreams } from "../src/runtime.ts";
 
 import {
@@ -82,18 +82,16 @@ const notesAgent = defineAgent<Ports>({
 
 const textOf = (message: unknown) => JSON.stringify((message as { content?: unknown } | undefined)?.content ?? message);
 
-let runtime: PiAgentRuntime | undefined;
+let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
 });
 
-function setup(
-  options: { faux?: RegisterFauxProviderOptions; settings?: AgentRuntimeOptions<Ports>["settings"] } = {},
-) {
+function setup(options: { faux?: RegisterFauxProviderOptions; settings?: PiRuntimeOptions<Ports>["settings"] } = {}) {
   const { faux, models, model } = fauxModels(options.faux);
   const ports: Ports = { notes: new Map([["a", "apples"]]), deleted: [] };
-  runtime = createAgentRuntime({
+  runtime = createPiRuntime({
     agents: [notesAgent],
     host: memoryHost(),
     models,
@@ -373,7 +371,7 @@ describe("reconnecting with a cursor", () => {
     expect(new Set(always.items.map((item) => item.cursor)).size).toBe(always.items.length);
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 50);
-    const after: AgentWireEvent[] = [];
+    const after: MotokoEvent[] = [];
     for await (const item of session.events({ from: always.items.at(-1)!.cursor, signal: controller.signal })) {
       after.push(item.event);
     }
@@ -463,7 +461,7 @@ describe("resuming from committed state", () => {
     });
     const agent = defineAgent({ kind: "jobs", instructions: "Work.", tools: [job] });
     const { faux, models, model } = fauxModels();
-    runtime = createAgentRuntime({ agents: [agent], host: memoryHost(), models, ports: {}, defaultModel: model });
+    runtime = createPiRuntime({ agents: [agent], host: memoryHost(), models, ports: {}, defaultModel: model });
     const jobs = runtime.get(agent, "j");
     faux.setResponses([
       fauxAssistantMessage(fauxToolCall("job", {}, { id: "j-1" }), { stopReason: "toolUse" }),
@@ -542,15 +540,15 @@ describe("resuming from committed state", () => {
 
 describe("resuming at any cursor", () => {
   type Follower = ReturnType<typeof follow>;
-  const resumes = (session: AgentSession, live: Follower) => expectEveryResumeFolds(session, live.items);
-  const parked = async (session: AgentSession, live: Follower) => {
+  const resumes = (session: MotokoSession, live: Follower) => expectEveryResumeFolds(session, live.items);
+  const parked = async (session: MotokoSession, live: Follower) => {
     await live.until((items) => items.some((item) => item.event.type === "approval:request"));
     await resumes(session, live);
   };
   it.each<{
     name: string;
     responses: FauxResponseStep[];
-    run: (session: AgentSession, live: Follower) => Promise<void>;
+    run: (session: MotokoSession, live: Follower) => Promise<void>;
   }>([
     {
       name: "a tool call",
@@ -635,7 +633,7 @@ describe("a run that ended without an answer, then another run", () => {
     const { faux, models, model } = fauxModels();
     const agent = defineAgent({ kind: "flaky", instructions: "Answer.", tools: [] });
     let calls = 0;
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [agent],
       host: memoryHost(),
       models: () => {
@@ -742,7 +740,7 @@ describe("telemetry", () => {
     const { faux, models, model } = fauxModels();
     const scopes: StorageScope[] = [];
     const spans = new Map<string, string[]>();
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [notesAgent],
       host: memoryHost(),
       models,

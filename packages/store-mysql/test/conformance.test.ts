@@ -54,11 +54,11 @@ function storeTarget(backend: Backend): StoreConformanceTarget<MysqlStorage> {
       await forceExpire(backend, scope);
     },
     remove: async (scope) => {
-      await backend.query(`DELETE FROM agent_runtime_scopes WHERE ${byKey}`, [scope.kind, scope.name]);
+      await backend.query(`DELETE FROM motoko_scopes WHERE ${byKey}`, [scope.kind, scope.name]);
     },
     async wake(scope) {
       const [row] = await backend.query<{ wake_active: number; wake_at: unknown }>(
-        `SELECT wake_active, wake_at FROM agent_runtime_scopes WHERE ${byKey}`,
+        `SELECT wake_active, wake_at FROM motoko_scopes WHERE ${byKey}`,
         [scope.kind, scope.name],
       );
       return row === undefined

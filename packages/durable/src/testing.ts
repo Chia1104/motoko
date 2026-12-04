@@ -4,10 +4,10 @@ import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
-import type { AgentInstance } from "@chia1104/motoko-core";
+import type { MotokoInstance } from "@chia1104/motoko-core";
 import type { ConformanceRunner } from "@chia1104/motoko-core/testing";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { AgentSessionView, AgentWireEvent } from "@chia1104/motoko-wire";
+import type { MotokoSessionView, MotokoEvent } from "@chia1104/motoko-wire";
 
 import type { Advance, SessionRef } from "./driver.ts";
 import type { LoggedEntry } from "./log.ts";
@@ -61,10 +61,10 @@ async function retrying<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-async function foldUntil(instance: AgentInstance, id: string, until: (event: AgentWireEvent) => boolean) {
+async function foldUntil(instance: MotokoInstance, id: string, until: (event: MotokoEvent) => boolean) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  const events: AgentWireEvent[] = [];
+  const events: MotokoEvent[] = [];
   try {
     for await (const { event } of instance.session(id).events({ signal: controller.signal })) {
       events.push(event);
@@ -128,7 +128,7 @@ const agent = defineAgent({
   policy: { requiresApproval: ["write"] },
 });
 
-async function scenario(withDriver: DriverProvider, fault: Fault): Promise<AgentSessionView> {
+async function scenario(withDriver: DriverProvider, fault: Fault): Promise<MotokoSessionView> {
   const faux = fauxProvider();
   const respond = failOnceThenAnswerByLastMessage();
   faux.setResponses(Array.from({ length: 20 }, () => respond));
@@ -147,7 +147,7 @@ async function scenario(withDriver: DriverProvider, fault: Fault): Promise<Agent
       return start(ref);
     },
   });
-  let view: AgentSessionView | undefined;
+  let view: MotokoSessionView | undefined;
   try {
     await withDriver(
       (ref) => runtime.advance(ref),

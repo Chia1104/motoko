@@ -9,8 +9,8 @@ import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
 
-import { createAgentRuntime } from "../src/index.ts";
-import type { AgentHost, PiAgentRuntime } from "../src/index.ts";
+import { createPiRuntime } from "../src/index.ts";
+import type { MotokoHost, PiRuntime } from "../src/index.ts";
 
 import { durableMemoryHost, eventually, fauxModels, isRunEnd, readUntil } from "./helpers.ts";
 
@@ -32,7 +32,7 @@ const hold = defineTool({
 
 const agent = defineAgent({ kind: "alarm", instructions: "You answer.", tools: [hold] });
 
-const runtimes: PiAgentRuntime[] = [];
+const runtimes: PiRuntime[] = [];
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });
@@ -42,7 +42,7 @@ function setup() {
   const armedAtCommit: (Wake | undefined)[] = [];
   let paused: (() => Promise<void>) | undefined;
   const base = durableMemoryHost();
-  const host: AgentHost = {
+  const host: MotokoHost = {
     ...base,
     async storage(scope, lease) {
       const storage = await base.storage(scope, lease);
@@ -68,7 +68,7 @@ function setup() {
     },
   };
   const { faux, models, model } = fauxModels();
-  const runtime = createAgentRuntime({ agents: [agent], host, models, ports: {}, defaultModel: model });
+  const runtime = createPiRuntime({ agents: [agent], host, models, ports: {}, defaultModel: model });
   runtimes.push(runtime);
   const pauseNextActive = () => {
     let resume: () => void = () => undefined;

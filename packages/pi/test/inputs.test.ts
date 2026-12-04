@@ -9,11 +9,11 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool, InvalidRequestError, scopeKey } from "@chia1104/motoko-core";
-import type { AgentSession, SubmitInput } from "@chia1104/motoko-core";
+import type { MotokoSession, SubmitInput } from "@chia1104/motoko-core";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createAgentRuntime, locateInputs, runInputs } from "../src/index.ts";
-import type { PiAgentRuntime, RunInput } from "../src/index.ts";
+import { createPiRuntime, locateInputs, runInputs } from "../src/index.ts";
+import type { PiRuntime, RunInput } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -74,7 +74,7 @@ const volatile = defineExtension({
   ],
 });
 
-const runtimes: PiAgentRuntime[] = [];
+const runtimes: PiRuntime[] = [];
 afterEach(async () => {
   holding = true;
   seen = [];
@@ -83,7 +83,7 @@ afterEach(async () => {
 
 function start(place: MemoryPlace) {
   const models = fauxModels();
-  const runtime = createAgentRuntime({
+  const runtime = createPiRuntime({
     agents: [agent],
     host: durableMemoryHost(place),
     models: models.models,
@@ -95,7 +95,7 @@ function start(place: MemoryPlace) {
   return { faux: models.faux, runtime, instance: runtime.get(agent, "alice") };
 }
 
-async function storedInputs(place: MemoryPlace, session: AgentSession) {
+async function storedInputs(place: MemoryPlace, session: MotokoSession) {
   const storage = place.storages.get(scopeKey({ kind: agent.kind, name: "alice" }))!;
   const query = { conversationId: Number(session.id) as ConversationId, order: "ascending" as const };
   const { items } = await storage.scanEntries(query, 100, undefined, context);

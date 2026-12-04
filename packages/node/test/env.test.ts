@@ -12,9 +12,9 @@ import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { defineAgent } from "@chia1104/motoko-core";
-import type { AgentRuntime, AgentSession } from "@chia1104/motoko-core";
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
-import type { AgentWireEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoRuntime, MotokoSession } from "@chia1104/motoko-core";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
+import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import { sqliteStorage } from "../src/index.ts";
 
@@ -23,15 +23,15 @@ const shell = defineExtension({ name: "shell", tools: [createBashTool()] });
 
 let directory: string;
 let workspace: string;
-let runtime: AgentRuntime | undefined;
+let runtime: MotokoRuntime | undefined;
 const faux = fauxProvider();
 const models = createModels();
 models.setProvider(faux.provider);
 const model = { provider: faux.provider.id, modelId: faux.getModel().id };
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), "agent-runtime-env-"));
-  workspace = await mkdtemp(join(tmpdir(), "agent-runtime-workspace-"));
+  directory = await mkdtemp(join(tmpdir(), "motoko-env-"));
+  workspace = await mkdtemp(join(tmpdir(), "motoko-workspace-"));
 });
 
 afterEach(async () => {
@@ -41,7 +41,7 @@ afterEach(async () => {
   await rm(workspace, { recursive: true, force: true });
 });
 
-async function readUntil(session: AgentSession, until: (event: AgentWireEvent) => boolean): Promise<StreamItem[]> {
+async function readUntil(session: MotokoSession, until: (event: MotokoEvent) => boolean): Promise<StreamItem[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   const items: StreamItem[] = [];
@@ -60,7 +60,7 @@ describe("an instance's execution environment", () => {
   it("runs the app's bash in the working directory `envFor` gives the scope", async () => {
     const alice = join(workspace, "alice");
     await mkdir(alice);
-    runtime = createAgentRuntime({
+    runtime = createPiRuntime({
       agents: [agent],
       host: processHost({ storage: sqliteStorage({ directory }) }),
       models,

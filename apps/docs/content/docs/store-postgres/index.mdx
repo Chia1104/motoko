@@ -4,7 +4,7 @@ description: "Motoko's Postgres storage and lease on Drizzle: many agent instanc
 ---
 
 Motoko's store on Postgres: storage and a single-writer lease, built on Drizzle. Many agent instances share one fixed
-set of tables in the `agent_runtime` schema; each instance (a scope of `{ kind, name }`) gets its own pi-durable
+set of tables in the `motoko` schema; each instance (a scope of `{ kind, name }`) gets its own pi-durable
 `Storage`, and opening a new one is a row, never DDL.
 
 ```npm
@@ -34,14 +34,14 @@ writes these tables. The root entry never loads PGlite.
 ## Use
 
 ```ts
-import { createAgentRuntime, processHost } from "@chia1104/motoko-pi";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import { createPostgresStore } from "@chia1104/motoko-store-postgres";
 import pg from "pg";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const store = createPostgresStore(pool);
 
-const runtime = createAgentRuntime({ agents, host: processHost(store), models, ports, closeIdleAfterMs: 60_000 });
+const runtime = createPiRuntime({ agents, host: processHost(store), models, ports, closeIdleAfterMs: 60_000 });
 // Take over what a previous process left; again every lease TTL or so, for one that crashed.
 await runtime.recover();
 ```
