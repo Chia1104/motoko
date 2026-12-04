@@ -218,3 +218,43 @@ export const documentRevisions = runtimeSchema.table(
     index("document_revisions_by_kind").on(t.scopeId, t.documentId, t.kind, t.seq.desc().nullsFirst()),
   ],
 );
+
+/**
+ * One row per session of `@chia1104/motoko-durable`'s runtime, which holds no lease and keeps no row in `scopes`.
+ * `position` orders a scope's sessions by creation. `scope_key` is the SHA-256 in hex of the kind's UTF-8, a NUL, and
+ * the name's UTF-8, which the unique indexes hold, since a long scope does not fit in an index entry. `id` and
+ * `request_id` hold the JSON encoding of the session's ID and of the `requestId` that created it. `request_hash` is
+ * the SHA-256 of `request_id` in hex, which the unique index holds for the same reason. `version` changes with every
+ * commit, and `doc` is the session's document as JSON.
+ */
+export const durableSessions = runtimeSchema.table(
+  "durable_sessions",
+  {
+    position: int8("position").primaryKey().generatedAlwaysAsIdentity(),
+    scopeKind: textC("scope_kind").notNull(),
+    scopeName: textC("scope_name").notNull(),
+    scopeKey: textC("scope_key").notNull(),
+    id: textC("id").notNull(),
+    requestId: textC("request_id"),
+    requestHash: textC("request_hash"),
+    version: int8("version").notNull(),
+    doc: text("doc").notNull(),
+  },
+  (t) => [
+    unique("durable_sessions_id").on(t.scopeKey, t.id),
+    unique("durable_sessions_request").on(t.scopeKey, t.requestHash),
+  ],
+);
+
+/** A durable session's log: each entry as JSON, at its `seq` from 1. */
+export const durableEntries = runtimeSchema.table(
+  "durable_entries",
+  {
+    session: int8("session")
+      .notNull()
+      .references(() => durableSessions.position, { onDelete: "cascade" }),
+    seq: int8("seq").notNull(),
+    entry: text("entry").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.session, t.seq] })],
+);

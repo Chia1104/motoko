@@ -152,6 +152,8 @@ describe.skipIf(MYSQL_URL === undefined)("migrations and the version check on My
       "agent_runtime_conversations",
       "agent_runtime_document_revisions",
       "agent_runtime_documents",
+      "agent_runtime_durable_entries",
+      "agent_runtime_durable_sessions",
       "agent_runtime_entries",
       MIGRATIONS_TABLE,
       "agent_runtime_record_ids",

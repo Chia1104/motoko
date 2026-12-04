@@ -17,6 +17,9 @@ app hands over a mysql2 pool (`mysql2/promise`'s, or a callback pool's `.promise
 alone with `multipleStatements: true` (see [A pool of its own](/docs/store-mysql/a-pool-of-its-own)), with a `utf8mb4`
 connection character set, mysql2's default.
 
+For [`@chia1104/motoko-durable`](/docs/durable)'s runtime, the `/durable` entry is a
+`SessionStore` in the same database: see [Durable sessions](/docs/store-mysql/durable-sessions).
+
 It is a shared-database store of
 [`@chia1104/motoko-pi/store`](/docs/pi/the-host-contract#shared-database-stores), like
 [`@chia1104/motoko-store-postgres`](/docs/store-postgres): the lease, the commit protocol and the

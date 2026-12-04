@@ -10,9 +10,10 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentSessionView, AgentWireEvent } from "@chia1104/motoko-wire";
 
 import type { Advance, SessionRef } from "./driver.ts";
+import type { LoggedEntry } from "./log.ts";
 import { createDurableRuntime } from "./runtime.ts";
 import { memorySessionStore } from "./store.ts";
-import type { SessionStore } from "./store.ts";
+import type { SessionDoc, SessionStore } from "./store.ts";
 
 /**
  * Calls `use` once with the app's driver, made to call `advance` for a session: what the runtime calls as its `start`.
@@ -78,14 +79,17 @@ async function foldUntil(instance: AgentInstance, id: string, until: (event: Age
   throw new Error(`The session never got there; it read ${JSON.stringify(events.map((event) => event.type))}`);
 }
 
-/** A view as JSON with its keys sorted and its times left out, which differ between two runs. */
-function canonical(value: unknown): string {
+/** A value as JSON with its keys sorted and the properties named `skip` left out. */
+function canonical(value: unknown, skip: readonly string[] = []): string {
   return JSON.stringify(value, (key, item: unknown) => {
-    if (key === "at") return undefined;
+    if (skip.includes(key)) return undefined;
     if (typeof item !== "object" || item === null || Array.isArray(item)) return item;
     return Object.fromEntries(Object.entries(item).toSorted(([a], [b]) => a.localeCompare(b)));
   });
 }
+
+/** A view as JSON, without its times, which differ between two runs. */
+const viewKey = (view: unknown) => canonical(view, ["at"]);
 
 /**
  * The model of the suite's session, which answers from what it was sent, so a request sent twice by two workers gets
@@ -176,8 +180,8 @@ async function scenario(withDriver: DriverProvider, fault: Fault): Promise<Agent
 }
 
 async function sameAsClean(withDriver: DriverProvider, fault: Fault) {
-  const clean = canonical(await scenario(withDriver, "none"));
-  const faulted = canonical(await scenario(withDriver, fault));
+  const clean = viewKey(await scenario(withDriver, "none"));
+  const faulted = viewKey(await scenario(withDriver, fault));
   if (faulted !== clean) throw new Error(`The run folded to ${faulted}, where a clean run folds to ${clean}`);
 }
 
@@ -197,8 +201,8 @@ const cases: Record<string, (withDriver: DriverProvider) => Promise<void>> = {
       { kind: "tool", toolCallId: "erase-1", status: "ok", approved: true },
       { kind: "assistant", text: "Erased a." },
     ];
-    if (canonical(items) !== canonical(expected) || view.status !== "idle") {
-      throw new Error(`The session folded to ${canonical(view)}`);
+    if (viewKey(items) !== viewKey(expected) || view.status !== "idle") {
+      throw new Error(`The session folded to ${viewKey(view)}`);
     }
   },
   "converges to a clean run when each commit throws once before it lands": (withDriver) =>
@@ -218,5 +222,310 @@ const cases: Record<string, (withDriver: DriverProvider) => Promise<void>> = {
 export function registerDriverConformance(runner: ConformanceRunner, name: string, withDriver: DriverProvider): void {
   runner.describe(name, () => {
     for (const [title, run] of Object.entries(cases)) runner.it(title, () => run(withDriver));
+  });
+}
+
+/** Calls `use` once with the store under test, then cleans up whatever it holds. */
+export type SessionStoreProvider = (use: (store: SessionStore) => Promise<void>) => Promise<void>;
+
+function expectJson(actual: unknown, expected: unknown, what: string): void {
+  // JSON.stringify returns undefined for undefined, which its type does not say.
+  const [got, want] = [String(canonical(actual)), String(canonical(expected))];
+  if (got !== want) throw new Error(`${what}: expected ${want.slice(0, 2_000)}, got ${got.slice(0, 2_000)}`);
+}
+
+const freshScope = (kind: string) => ({ kind: `session-store-${kind}`, name: crypto.randomUUID() });
+
+const docWith = (fields: Partial<SessionDoc> = {}): SessionDoc => ({
+  createdAt: 1_000,
+  updatedAt: 1_000,
+  model: { provider: "faux", modelId: "faux-1" },
+  head: 0,
+  active: false,
+  queue: [],
+  submissions: {},
+  ...fields,
+});
+
+const userEntry = (seq: number, text: string): LoggedEntry => ({
+  seq,
+  entry: { type: "user", text, at: 2_000 + seq, submissionId: `submission-${seq}` },
+});
+
+/** Strings a store must keep as they are: escapes `jsonb` rejects, a lone surrogate, astral and combining text. */
+const AWKWARD = 'nul \u0000, lone \ud800 and \udfff, 🦊, e\u0301, \u2028, \\, "';
+
+const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> = {
+  async "creates a session at version 1 with an empty log, and reads it back"(store) {
+    const scope = freshScope("create");
+    const doc = docWith({ title: "First" });
+    const created = await store.create(scope, { id: "s-1", doc });
+    expectJson(created, { id: "s-1", version: 1, doc }, "create");
+    expectJson(await store.read(scope, "s-1"), created, "read");
+    expectJson(await store.list(scope), [created], "list");
+    expectJson(await store.entries(scope, "s-1", 0), [], "entries");
+    expectJson(await store.read(scope, "s-2"), undefined, "read of another id");
+  },
+
+  async "returns the session a requestId created, as it is now, and only within its scope"(store) {
+    const scope = freshScope("request");
+    const first = await store.create(scope, { id: "s-1", doc: docWith(), requestId: "r-1" });
+    const changed = docWith({ title: "Renamed", head: 1 });
+    if (!(await store.commit(scope, "s-1", { version: first.version, doc: changed, entries: [userEntry(1, "hi")] }))) {
+      throw new Error("The first commit was refused");
+    }
+    const again = await store.create(scope, { id: "s-2", doc: docWith({ title: "Other" }), requestId: "r-1" });
+    const now = await store.read(scope, "s-1");
+    expectJson(again, now, "a create retried with its requestId");
+    expectJson(again.doc, changed, "the retried create's document");
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["s-1"],
+      "the sessions after the retry",
+    );
+    const other = freshScope("request");
+    const elsewhere = await store.create(other, { id: "s-3", doc: docWith(), requestId: "r-1" });
+    expectJson(elsewhere.id, "s-3", "the same requestId in another scope");
+    const unnamed = await store.create(scope, { id: "s-4", doc: docWith() });
+    expectJson(unnamed.id, "s-4", "a create without a requestId");
+  },
+
+  async "creates one session when two creates with one requestId race"(store) {
+    const scope = freshScope("race");
+    const created = await Promise.all(
+      ["s-1", "s-2", "s-3"].map((id) => store.create(scope, { id, doc: docWith(), requestId: "r-1" })),
+    );
+    const ids = new Set(created.map(({ id }) => id));
+    if (ids.size !== 1) throw new Error(`Racing creates made the sessions ${[...ids].join(", ")}`);
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      [...ids],
+      "the sessions after the race",
+    );
+  },
+
+  async "tells requestIds apart by every code unit"(store) {
+    const scope = freshScope("request-units");
+    const ids = ["\ud800", "\ufffd", "a\u0000b", "a"];
+    for (const [index, requestId] of ids.entries()) {
+      const created = await store.create(scope, { id: `s-${index}`, doc: docWith(), requestId });
+      expectJson(created.id, `s-${index}`, `the create with requestId ${JSON.stringify(requestId)}`);
+    }
+    for (const [index, requestId] of ids.entries()) {
+      const again = await store.create(scope, { id: "s-new", doc: docWith(), requestId });
+      expectJson(again.id, `s-${index}`, `the retried create with requestId ${JSON.stringify(requestId)}`);
+    }
+  },
+
+  async "keeps the sessions of a scope whose kind and name are as long as a scope allows"(store) {
+    // Random ideographs do not compress: about 6 KB of scope, past what an index entry holds on some databases.
+    const ideographs = () =>
+      String.fromCodePoint(...crypto.getRandomValues(new Uint16Array(1_024)).map((value) => 0x4e00 + (value % 0x5000)));
+    const scope = { kind: ideographs(), name: ideographs() };
+    const other = { kind: scope.kind, name: `${scope.name.slice(0, -1)}.` };
+    const created = await store.create(scope, { id: "s-1", doc: docWith(), requestId: "r-1" });
+    expectJson(await store.create(scope, { id: "s-2", doc: docWith(), requestId: "r-1" }), created, "a retried create");
+    const committed = await store.commit(scope, "s-1", {
+      version: created.version,
+      doc: docWith({ head: 1 }),
+      entries: [userEntry(1, "hi")],
+    });
+    if (!committed) throw new Error("The commit was refused");
+    expectJson(await store.entries(scope, "s-1", 0), [userEntry(1, "hi")], "the log");
+    expectJson(
+      (await store.create(other, { id: "s-1", doc: docWith(), requestId: "r-1" })).version,
+      1,
+      "another scope",
+    );
+    expectJson(
+      (await store.list(scope)).map(({ id, version }) => [id, version]),
+      [["s-1", 2]],
+      "the scope's sessions",
+    );
+  },
+
+  async "lists a scope's sessions oldest first and keeps scopes apart"(store) {
+    const scope = freshScope("list");
+    const other = freshScope("list");
+    for (const id of ["c", "a", "b"]) await store.create(scope, { id, doc: docWith({ title: `here ${id}` }) });
+    await store.create(other, { id: "a", doc: docWith({ title: "there a" }) });
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["c", "a", "b"],
+      "the scope's sessions",
+    );
+    expectJson(
+      (await store.list(other)).map(({ id }) => id),
+      ["a"],
+      "the other scope's sessions",
+    );
+    const here = await store.read(scope, "a");
+    if (here === undefined) throw new Error("The scope's session a is gone");
+    const committed = await store.commit(scope, "a", {
+      version: here.version,
+      doc: docWith({ title: "here a, changed", head: 1 }),
+      entries: [userEntry(1, "here")],
+    });
+    if (!committed) throw new Error("The commit was refused");
+    expectJson((await store.read(other, "a"))?.doc.title, "there a", "the other scope's session a");
+    expectJson(await store.entries(other, "a", 0), [], "the other scope's log");
+    await store.delete(other, "a");
+    expectJson((await store.read(scope, "a"))?.doc.title, "here a, changed", "the scope's session a");
+    expectJson(await store.list(freshScope("list")), [], "a scope with no session");
+  },
+
+  async "commits a document with its entries at the version it read, and refuses a stale version"(store) {
+    const scope = freshScope("commit");
+    const created = await store.create(scope, { id: "s-1", doc: docWith() });
+    const firstDoc = docWith({ head: 2, active: true, run: 1 });
+    const first = [userEntry(1, "one"), userEntry(2, "two")];
+    if (!(await store.commit(scope, "s-1", { version: created.version, doc: firstDoc, entries: first }))) {
+      throw new Error("The commit at the created version was refused");
+    }
+    const after = await store.read(scope, "s-1");
+    if (after === undefined || after.version === created.version) {
+      throw new Error(`The commit left the version at ${after?.version}`);
+    }
+    expectJson(after.doc, firstDoc, "the committed document");
+    expectJson(await store.entries(scope, "s-1", 0), first, "the log");
+    expectJson(await store.entries(scope, "s-1", 1), first.slice(1), "the log after seq 1");
+    expectJson(await store.entries(scope, "s-1", 2), [], "the log after its head");
+    const stale = await store.commit(scope, "s-1", {
+      version: created.version,
+      doc: docWith({ title: "stale", head: 3 }),
+      entries: [userEntry(3, "stale")],
+    });
+    if (stale) throw new Error("A commit at a stale version landed");
+    expectJson(await store.read(scope, "s-1"), after, "the session after the stale commit");
+    expectJson(await store.entries(scope, "s-1", 0), first, "the log after the stale commit");
+    const secondDoc = docWith({ head: 3, active: false });
+    if (
+      !(await store.commit(scope, "s-1", { version: after.version, doc: secondDoc, entries: [userEntry(3, "three")] }))
+    ) {
+      throw new Error("The commit at the new version was refused");
+    }
+    expectJson(await store.entries(scope, "s-1", 2), [userEntry(3, "three")], "the log after seq 2");
+    const third = await store.read(scope, "s-1");
+    if (third === undefined || third.version === after.version || third.version === created.version) {
+      throw new Error(`The versions ${created.version}, ${after.version} and ${third?.version} repeat`);
+    }
+    if (!(await store.commit(scope, "s-1", { version: third.version, doc: secondDoc, entries: [] }))) {
+      throw new Error("A commit without entries was refused");
+    }
+  },
+
+  async "lands exactly one of the commits that race at one version"(store) {
+    const scope = freshScope("commit-race");
+    const created = await store.create(scope, { id: "s-1", doc: docWith() });
+    const writers = ["w-1", "w-2", "w-3", "w-4", "w-5"];
+    const landed = await Promise.all(
+      writers.map((writer) =>
+        store.commit(scope, "s-1", {
+          version: created.version,
+          doc: docWith({ title: writer, head: 2 }),
+          entries: [userEntry(1, writer), userEntry(2, writer)],
+        }),
+      ),
+    );
+    const winners = writers.filter((_, index) => landed[index]);
+    const [winner] = winners;
+    if (winners.length !== 1 || winner === undefined) {
+      throw new Error(`The writers ${winners.join(", ") || "none"} landed`);
+    }
+    expectJson((await store.read(scope, "s-1"))?.doc.title, winner, "the document");
+    expectJson(await store.entries(scope, "s-1", 0), [userEntry(1, winner), userEntry(2, winner)], "the log");
+  },
+
+  async "deletes a session with its log and refuses a commit to it"(store) {
+    const scope = freshScope("delete");
+    const gone = await store.create(scope, { id: "gone", doc: docWith(), requestId: "r-gone" });
+    const kept = await store.create(scope, { id: "kept", doc: docWith() });
+    for (const { id, version } of [gone, kept]) {
+      await store.commit(scope, id, { version, doc: docWith({ head: 1 }), entries: [userEntry(1, id)] });
+    }
+    await store.delete(scope, "gone");
+    expectJson(await store.read(scope, "gone"), undefined, "the deleted session");
+    expectJson(await store.entries(scope, "gone", 0), [], "the deleted session's log");
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["kept"],
+      "the sessions left",
+    );
+    expectJson(await store.entries(scope, "kept", 0), [userEntry(1, "kept")], "the kept session's log");
+    const refused = await store.commit(scope, "gone", { version: 2, doc: docWith(), entries: [userEntry(2, "late")] });
+    if (refused) throw new Error("A commit to a deleted session landed");
+    await store.delete(scope, "gone");
+    await store.delete(scope, "never");
+    expectJson(await store.read(scope, "gone"), undefined, "the session deleted twice");
+  },
+
+  async "finds no session under an id it never created, whatever its code units"(store) {
+    const scope = freshScope("odd-ids");
+    await store.create(scope, { id: "\ufffd", doc: docWith() });
+    for (const id of ["\ud800", "a\u0000b", "", "x".repeat(10_000)]) {
+      expectJson(await store.read(scope, id), undefined, `read of ${JSON.stringify(id.slice(0, 8))}`);
+      expectJson(await store.entries(scope, id, 0), [], `entries of ${JSON.stringify(id.slice(0, 8))}`);
+      const committed = await store.commit(scope, id, { version: 1, doc: docWith(), entries: [] });
+      if (committed) throw new Error(`A commit to ${JSON.stringify(id.slice(0, 8))} landed`);
+      await store.delete(scope, id);
+    }
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["\ufffd"],
+      "the sessions",
+    );
+  },
+
+  async "keeps documents and entries as the JSON they were, large ones too"(store) {
+    const scope = freshScope("json");
+    const large = "é".repeat(100_000);
+    const doc = docWith({
+      title: AWKWARD,
+      firstMessage: large,
+      metadata: { awkward: AWKWARD, nested: [1, 1.5, -3, 1e21, true, false, null, { [AWKWARD]: [] }] },
+      queue: [{ submissionId: "q-1", text: AWKWARD, whenBusy: "steer", at: 3_000, metadata: { n: 0 } }],
+      submissions: { [AWKWARD]: { submissionId: "q-1", title: AWKWARD } },
+      retry: { attempt: 2, at: 4_000, error: AWKWARD },
+    });
+    const created = await store.create(scope, { id: "s-1", doc, requestId: AWKWARD });
+    expectJson(created.doc, doc, "the created document");
+    const entries: LoggedEntry[] = [
+      userEntry(1, AWKWARD),
+      {
+        seq: 2,
+        entry: {
+          type: "result",
+          toolCallId: AWKWARD,
+          toolName: "note",
+          status: "ok",
+          text: large,
+          details: { awkward: AWKWARD, list: [0, -1.25, null] },
+          at: 5_000,
+        },
+      },
+    ];
+    if (!(await store.commit(scope, "s-1", { version: created.version, doc, entries }))) {
+      throw new Error("The commit was refused");
+    }
+    expectJson((await store.read(scope, "s-1"))?.doc, doc, "the read document");
+    expectJson((await store.list(scope))[0]?.doc, doc, "the listed document");
+    expectJson(await store.entries(scope, "s-1", 0), entries, "the log");
+    expectJson((await store.create(scope, { id: "s-2", doc: docWith(), requestId: AWKWARD })).id, "s-1", "the retry");
+  },
+};
+
+/**
+ * Registers the guarantees of a `SessionStore` under `name`: a create is idempotent by its requestId within a scope,
+ * also when two race; a commit lands only at the version it read, and of commits racing at one version exactly one
+ * lands; scopes are kept apart; a delete takes the log with it; and documents and entries come back as the JSON they
+ * were, whatever their strings hold.
+ */
+export function registerSessionStoreConformance(
+  runner: ConformanceRunner,
+  name: string,
+  provider: SessionStoreProvider,
+): void {
+  runner.describe(name, () => {
+    for (const [title, run] of Object.entries(sessionStoreCases)) runner.it(title, () => provider(run));
   });
 }

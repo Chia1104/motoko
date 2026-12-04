@@ -1,0 +1,372 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "c3ca5100-c505-47bd-a952-da5b5a4f3dfb",
+  "prevIds": [
+    "e8852baf-7cd8-48e9-8c81-2041cad6c648"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "agent_runtime",
+        "durable_entries"
+      ],
+      "writes": [
+        "s|tbl|agent_runtime.durable_entries",
+        "n|tbl|agent_runtime.durable_entries",
+        "e|tbl|agent_runtime.durable_entries",
+        "n|rel|agent_runtime.durable_entries",
+        "n|type|agent_runtime.durable_entries",
+        "n|rel|agent_runtime.durable_entries_pkey"
+      ],
+      "reads": [
+        "n|sch|agent_runtime"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "agent_runtime",
+        "durable_sessions"
+      ],
+      "writes": [
+        "s|tbl|agent_runtime.durable_sessions",
+        "n|tbl|agent_runtime.durable_sessions",
+        "e|tbl|agent_runtime.durable_sessions",
+        "n|rel|agent_runtime.durable_sessions",
+        "n|type|agent_runtime.durable_sessions",
+        "n|rel|agent_runtime.durable_sessions_pkey",
+        "n|rel|agent_runtime.durable_sessions_id",
+        "n|rel|agent_runtime.durable_sessions_request"
+      ],
+      "reads": [
+        "n|sch|agent_runtime"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "agent_runtime",
+        "durable_entries"
+      ],
+      "writes": [
+        "s|fk|agent_runtime.durable_entries.durable_entries_session_durable_sessions_position_fkey",
+        "n|fk|agent_runtime.durable_entries.durable_entries_session_durable_sessions_position_fkey",
+        "e|fk|agent_runtime.durable_entries.durable_entries_session_durable_sessions_position_fkey",
+        "n|con|agent_runtime.durable_entries.durable_entries_session_durable_sessions_position_fkey"
+      ],
+      "reads": [
+        "n|tbl|agent_runtime.durable_entries",
+        "n|sch|agent_runtime",
+        "n|tbl|agent_runtime.durable_sessions",
+        "n|sch|agent_runtime",
+        "n|col|agent_runtime.durable_entries.session",
+        "n|col|agent_runtime.durable_sessions.position",
+        "e|uniqueness|agent_runtime.durable_sessions.position"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "name": "durable_entries",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "name": "durable_sessions",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_entries",
+        "name": "session",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_entries",
+        "name": "seq",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_entries",
+        "name": "entry",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "position",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": {
+          "type": "always",
+          "name": "durable_sessions_position_seq",
+          "increment": "1",
+          "startWith": "1",
+          "minValue": "1",
+          "maxValue": "9223372036854775807",
+          "cache": 1,
+          "cycle": false
+        },
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "scope_kind",
+        "type": "text COLLATE \"C\"",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "scope_name",
+        "type": "text COLLATE \"C\"",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "scope_key",
+        "type": "text COLLATE \"C\"",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "id",
+        "type": "text COLLATE \"C\"",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "request_id",
+        "type": "text COLLATE \"C\"",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "request_hash",
+        "type": "text COLLATE \"C\"",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "version",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "doc",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_entries",
+        "name": "durable_entries_session_durable_sessions_position_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "session"
+        ],
+        "schemaTo": "agent_runtime",
+        "tableTo": "durable_sessions",
+        "columnsTo": [
+          "position"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_entries",
+        "name": "durable_entries_pkey",
+        "columns": [
+          "session",
+          "seq"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "durable_sessions_pkey",
+        "columns": [
+          "position"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "durable_sessions_id",
+        "nameExplicit": true,
+        "columns": [
+          "scope_key",
+          "id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "agent_runtime",
+        "table": "durable_sessions",
+        "name": "durable_sessions_request",
+        "nameExplicit": true,
+        "columns": [
+          "scope_key",
+          "request_hash"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    }
+  ]
+}

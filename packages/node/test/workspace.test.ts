@@ -90,6 +90,32 @@ describe("package boundaries", () => {
     }
   });
 
+  it("the stores' /durable entries load neither motoko-pi nor pi-durable, so a server on motoko-durable needs neither", async () => {
+    for (const pkg of ["store-postgres", "store-mysql"]) {
+      const imports = await importsOf(pkg);
+      const seen = new Set<string>();
+      const external = new Set<string>();
+      const visit = (file: string) => {
+        if (seen.has(file)) return;
+        seen.add(file);
+        for (const specifier of imports.get(file) ?? []) {
+          if (specifier.startsWith("./")) visit(join(file, "..", specifier));
+          else external.add(specifier);
+        }
+      };
+      visit(join(packages, pkg, "src", "durable.ts"));
+      expect(seen.size, `${pkg}'s /durable modules`).toBeGreaterThan(1);
+      for (const specifier of external) {
+        expect(
+          specifier.startsWith("@chia1104/motoko-pi") ||
+            specifier.startsWith("@earendil-works/pi-durable") ||
+            specifier.startsWith("@earendil-works/chord"),
+          `${pkg}'s /durable entry imports ${specifier}`,
+        ).toBe(false);
+      }
+    }
+  });
+
   it("node's /http entry uses nothing of Node, so its handler runs on any Fetch runtime", async () => {
     const file = join(packages, "node", "src", "http.ts");
     for (const specifier of (await importsOf("node")).get(file)!) {

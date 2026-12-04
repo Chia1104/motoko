@@ -21,6 +21,7 @@ import type {
 
 import { fencedTransaction, isTransientError, now, rowsOf } from "./database.ts";
 import type { Database, PoolDatabase } from "./database.ts";
+import { assertFits } from "./expressions.ts";
 import {
   conversations,
   documentRevisions,
@@ -132,13 +133,6 @@ async function readCheckState(db: Database, scopeId: number, query: CheckQuery):
       return [toNumber(document), parts] as const;
     }),
   };
-}
-
-/** A column too short for its value would reject it in a strict `sql_mode`, and truncate it in a lax one. */
-function assertFits(value: string, length: number, what: string): void {
-  if (value.length > length && [...value].length > length) {
-    throw new Error(`${what} is too long for MySQL's index: at most ${length} characters of its JSON encoding`);
-  }
 }
 
 type ScopedTable = MySqlTable & { scopeId: MySqlColumn };

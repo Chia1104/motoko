@@ -2,7 +2,7 @@
 
 import pg from "pg";
 
-import { checkSchema, migrate } from "./index.ts";
+import { checkSchema, migrate } from "./pool.ts";
 
 const USAGE = "Usage: motoko-store-postgres [migrate|check]   (connection: AGENT_RUNTIME_DATABASE_URL or DATABASE_URL)";
 

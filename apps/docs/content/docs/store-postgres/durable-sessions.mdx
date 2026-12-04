@@ -1,0 +1,57 @@
+---
+title: "Durable sessions"
+---
+
+`@chia1104/motoko-store-postgres/durable` is the [`SessionStore`](/docs/durable/the-session-store) of
+[`@chia1104/motoko-durable`](/docs/durable)'s runtime, in this package's tables. The entry loads
+neither motoko-pi nor pi-durable.
+
+```bash
+pnpm add @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-postgres pg @earendil-works/pi-ai@~1.6.0
+```
+
+<include>../../../../../packages/store-postgres/examples/durable-sessions.ts</include>
+
+(`examples/durable-sessions.ts`, typechecked with the package.)
+
+The entry also exports the root entry's `migrate`, `checkSchema`, `SchemaVersionError`,
+`supportedMigrations` and `isTransientError`, so a server on the durable runtime imports nothing
+else of this package. [Migrations](/docs/store-postgres/migrations) are the same: one journal
+creates and upgrades every table of the package.
+
+## Tables
+
+- `agent_runtime.durable_sessions` holds a row per session: its scope's kind and name and their
+  `scope_key`, its ID, the `requestId` that created it, its version, and its document as JSON. The
+  ID and the `requestId` are held as their JSON encoding, so a NUL or a lone surrogate is kept and
+  compared as it is. The unique indexes hold the SHA-256 of the scope and of the `requestId`, so a
+  scope or a `requestId` of any length fits. Every read compares the scope itself as well, and a
+  create compares the `requestId` itself.
+- `agent_runtime.durable_entries` holds the sessions' logs, each entry as JSON at its seq. Deleting
+  a session deletes its log.
+
+They keep no row in `agent_runtime.scopes`, so the lease store's `unfinished()` and `deleteScope`
+never touch them.
+
+## Writes
+
+Every write is one statement that also checks the migrations journal, and rejects with
+`SchemaVersionError` when the tables are missing, older, or migrated by a newer release. A read of
+a database never migrated rejects with it too.
+
+- `create` inserts the row, unless the scope already has a session created with its `requestId`.
+  Then it reads that session in a second statement. Of creates that race with one `requestId`, the
+  later ones wait for the first to commit, then read its session.
+- `commit` updates the row at the version it read and inserts the entries in the same statement.
+  Postgres checks the version again on the row it locks, so of commits that race at one version,
+  one lands and the rest change nothing.
+
+| Operation                 | Statements                                   |
+| ------------------------- | -------------------------------------------- |
+| `create`                  | 1 (2 when its `requestId` created a session) |
+| `read`, `list`, `entries` | 1                                            |
+| `commit`                  | 1, whatever it appends                       |
+| `delete`                  | 1                                            |
+
+The package's tests run the [store conformance suite](/docs/durable/the-session-store#testing-a-store)
+and the session contract's conformance suite on this store, on PGlite and on Postgres.

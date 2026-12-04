@@ -108,6 +108,8 @@ describe("migrations and the version check on PGlite", () => {
         "conversations",
         "document_revisions",
         "documents",
+        "durable_entries",
+        "durable_sessions",
         "entries",
         "record_ids",
         "scopes",
