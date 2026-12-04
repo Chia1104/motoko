@@ -2,9 +2,26 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
 import type { JsonObject, ModelRef, StorageScope, StoredApprovalRule } from "@chia1104/motoko-core";
 import { scopeKey } from "@chia1104/motoko-core";
-import type { AgentWireEvent } from "@chia1104/motoko-wire";
+import type { AgentWireEvent, CompactionReason } from "@chia1104/motoko-wire";
 
 import type { LoggedEntry } from "./log.ts";
+
+/**
+ * A compaction that waits for its summary, which the driver's next step asks for, or why the newest one failed. `id`
+ * tells one compaction from the next, and `retry` is when a summary request that failed for a passing reason goes
+ * again. `holds` is the run whose model request waits for it, which ends with `model_error` when no summary lands:
+ * with `overflow`, the provider's error that started it, or else with the compaction's.
+ */
+export type CompactionState =
+  | {
+      readonly status: "running";
+      readonly id: string;
+      readonly reason: CompactionReason;
+      readonly instructions?: string;
+      readonly retry?: { readonly attempt: number; readonly at: number };
+      readonly holds?: { readonly run: number; readonly overflow?: string };
+    }
+  | { readonly status: "failed"; readonly error: string };
 
 /** An input waiting for a run. */
 export interface QueuedInput {
@@ -44,6 +61,8 @@ export interface SessionDoc {
   readonly queue: readonly QueuedInput[];
   /** A failed model request that waits to be sent again: its attempt, when it goes, and why the last one failed. */
   readonly retry?: { readonly attempt: number; readonly at: number; readonly error: string };
+  /** A compaction that waits for its summary, or why the newest one failed, until a later one succeeds. */
+  readonly compaction?: CompactionState;
   /** What each `submit` and `continue` returned, by its `requestId`. */
   readonly submissions: Readonly<Record<string, { readonly submissionId: string; readonly title?: string }>>;
 }

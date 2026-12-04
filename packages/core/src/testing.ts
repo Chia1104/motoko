@@ -1,3 +1,4 @@
+import type { Message } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
@@ -616,7 +617,96 @@ const cases: Record<string, RuntimeCase> = {
       "a decision",
     );
   },
+
+  async "compacts older messages into a summary that the model then reads in their place"({ instance, script, sent }) {
+    let read: readonly Message[] = [];
+    script([
+      fauxAssistantMessage("Noted the first."),
+      fauxAssistantMessage("Noted the second."),
+      fauxAssistantMessage("SUMMARY: the first note was about apples."),
+      (context) => {
+        read = context.messages;
+        return fauxAssistantMessage("Apples.");
+      },
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+    await readUntil(session, runEnds(1));
+    await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+    await readUntil(session, runEnds(2));
+    await session.compact({ instructions: "Keep the fruit." });
+    // A reader sees `compaction:start` and `compaction:end` only while it reads as they happen, so neither is required.
+    const items = await readUntil(session, (event) => event.type === "session:compacted");
+    const start = eventOf(items, "compaction:start");
+    if (start !== undefined)
+      assertEqual(start, { type: "compaction:start", reason: "manual" }, "the compaction's start");
+    const end = eventOf(items, "compaction:end");
+    if (end !== undefined) assertEqual(end, { type: "compaction:end" }, "the compaction's end");
+    const compacted = eventOf(items, "session:compacted");
+    assertEqual(compacted?.summary, "SUMMARY: the first note was about apples.", "the summary");
+    const request = sent[2] ?? "";
+    if (!request.includes("FIRST-NOTE") || !request.includes("Keep the fruit.") || request.includes("SECOND-NOTE")) {
+      fail(`the summary request should hold the first note and the instructions only; it was ${request.slice(0, 300)}`);
+    }
+    await session.submit({ text: "Which fruit?", requestId: "m3" });
+    await readUntil(session, runEnds(3));
+    const texts = read.map((message) => show(message.content));
+    const summary = texts.findIndex((text) => text.includes("SUMMARY: the first note was about apples."));
+    const second = texts.findIndex((text) => text.includes("SECOND-NOTE"));
+    if (summary === -1 || second < summary || texts.some((text) => text.includes("FIRST-NOTE"))) {
+      fail(
+        `the model should read the summary, then the second note, and not the first; it read ${show(texts.map((text) => text.slice(0, 60)))}`,
+      );
+    }
+  },
+
+  async "asks for no summary when nothing is old enough to summarize"({ instance, script, sent }) {
+    script([fauxAssistantMessage("Hello there."), fauxAssistantMessage("Still here.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Hi", requestId: "m1" });
+    await readUntil(session, runEnds(1));
+    await session.compact();
+    await session.submit({ text: "Still there?", requestId: "m2" });
+    const items = await readUntil(session, runEnds(2));
+    if (typesOf(items).includes("session:compacted")) fail(`a summary was placed; read ${show(typesOf(items))}`);
+    assertEqual(sent.length, 2, "the model requests");
+    if (!sent[1]?.includes("Still there?")) fail(`the second request was ${show(sent[1])}`);
+  },
+
+  async "ends a failed compaction with its error, and the model reads the messages as they were"({
+    instance,
+    script,
+    sent,
+  }) {
+    script([
+      fauxAssistantMessage("Noted the first."),
+      fauxAssistantMessage("Noted the second."),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "The summary was refused" }),
+      fauxAssistantMessage("Apples."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+    await readUntil(session, runEnds(1));
+    await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+    await readUntil(session, runEnds(2));
+    await session.compact();
+    const items = await readUntil(session, (event) => event.type === "compaction:end");
+    const end = eventOf(items, "compaction:end");
+    if (end?.error?.includes("The summary was refused") !== true) fail(`the compaction ended with ${show(end)}`);
+    if (typesOf(items).includes("session:compacted")) fail("a failed compaction placed a summary");
+    await session.submit({ text: "Which fruit?", requestId: "m3" });
+    await readUntil(session, runEnds(3));
+    assertEqual(sent.length, 4, "the model requests");
+    const view = foldEvents(settled(await readUntil(session, runEnds(3))));
+    if (view.items.some((item) => item.kind === "compaction")) fail("the view shows a summary");
+  },
 };
+
+/** A message long enough that a compaction keeps it, or summarizes the one before it: about 23,000 tokens. */
+const long = (marker: string) => `${marker} ${"apples and pears ".repeat(4_700)}`;
 
 /**
  * Registers the cases of the session contract under `name`. The contract is `AgentRuntime`, `AgentInstance` and

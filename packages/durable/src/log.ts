@@ -1,8 +1,15 @@
-import type { AssistantMessage, Message, ToolCall } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
 import type { AgentDefinition, JsonObject, JsonValue } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
-import type { AgentWireEvent, AgentWireEventOf, RunEndReason, ToolEndStatus, Usage } from "@chia1104/motoko-wire";
+import type {
+  AgentWireEvent,
+  AgentWireEventOf,
+  CompactionReason,
+  RunEndReason,
+  ToolEndStatus,
+  Usage,
+} from "@chia1104/motoko-wire";
 
 // A session is one log of entries, numbered from 1 in commit order. What the model reads and what a client sees both
 // derive from it, so a reader that replays the log and one that followed it live fold to the same view.
@@ -74,6 +81,19 @@ export interface ResultEntry {
   readonly at: number;
 }
 
+/**
+ * A summary took the place of the entries before `firstKept` in what the model reads. The log keeps them, and a later
+ * compaction folds this summary into its own.
+ */
+export interface CompactionEntry {
+  readonly type: "compaction";
+  readonly summary: string;
+  /** The seq of the first entry the model still reads after the summary. */
+  readonly firstKept: number;
+  readonly reason: CompactionReason;
+  readonly at: number;
+}
+
 /** The run ended. */
 export interface EndEntry {
   readonly type: "end";
@@ -91,6 +111,7 @@ export type Entry =
   | DecisionEntry
   | ClaimEntry
   | ResultEntry
+  | CompactionEntry
   | EndEntry;
 
 /** An entry as a store holds it: its place in the session's log, from 1. */
@@ -175,30 +196,60 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
   return { kind: "model", run, rounds, afterTools: true, steered, continued };
 }
 
-/** What the model reads of a session: its messages, in order. */
+const SUMMARY_PREFIX =
+  "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
+const SUMMARY_SUFFIX = "\n</summary>";
+
+/** What the model reads in place of the entries a compaction summarized, as pi-durable places it. */
+export const summaryMessage = ({ summary, at }: CompactionEntry): UserMessage => ({
+  role: "user",
+  content: [{ type: "text", text: `${SUMMARY_PREFIX}${summary}${SUMMARY_SUFFIX}` }],
+  timestamp: at,
+});
+
+/** The newest compaction of a log, and the entries the model reads after its summary. */
+export function contextOf(log: readonly LoggedEntry[]): {
+  readonly summary?: CompactionEntry;
+  readonly entries: readonly LoggedEntry[];
+} {
+  const newest = log.findLast(({ entry }) => entry.type === "compaction")?.entry as CompactionEntry | undefined;
+  const entries = log.filter(
+    ({ seq, entry }) => entry.type !== "compaction" && (newest === undefined || seq >= newest.firstKept),
+  );
+  return { ...(newest !== undefined && { summary: newest }), entries };
+}
+
+/** What the model reads of one entry. */
+export function messagesOfEntry(entry: Entry): Message[] {
+  switch (entry.type) {
+    case "user":
+      return [{ role: "user", content: entry.text, timestamp: entry.at }];
+    case "assistant":
+      // A failed or cut-off reply may hold calls that never ended, which no provider takes back.
+      return entry.message.stopReason === "error" || entry.message.stopReason === "aborted" ? [] : [entry.message];
+    case "result":
+      return [
+        {
+          role: "toolResult",
+          toolCallId: entry.toolCallId,
+          toolName: entry.toolName,
+          content: [{ type: "text", text: entry.text }],
+          isError: entry.status !== "ok",
+          timestamp: entry.at,
+        },
+      ];
+    default:
+      return [];
+  }
+}
+
+/** What the model reads of a session: the newest summary, if any, then the messages it kept, in order. */
 export function messagesOf(log: readonly LoggedEntry[]): Message[] {
-  return log.flatMap(({ entry }): Message[] => {
-    switch (entry.type) {
-      case "user":
-        return [{ role: "user", content: entry.text, timestamp: entry.at }];
-      case "assistant":
-        // A failed or cut-off reply may hold calls that never ended, which no provider takes back.
-        return entry.message.stopReason === "error" || entry.message.stopReason === "aborted" ? [] : [entry.message];
-      case "result":
-        return [
-          {
-            role: "toolResult",
-            toolCallId: entry.toolCallId,
-            toolName: entry.toolName,
-            content: [{ type: "text", text: entry.text }],
-            isError: entry.status !== "ok",
-            timestamp: entry.at,
-          },
-        ];
-      default:
-        return [];
-    }
-  });
+  const { summary, entries } = contextOf(log);
+  return [
+    ...(summary === undefined ? [] : [summaryMessage(summary)]),
+    ...entries.flatMap(({ entry }) => messagesOfEntry(entry)),
+  ];
 }
 
 export const clip = (text: string, max = 500) => (text.length > max ? `${text.slice(0, max)}…` : text);
@@ -292,6 +343,8 @@ export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): A
       ];
     case "claim":
       return [];
+    case "compaction":
+      return [{ type: "session:compacted", messageId: String(seq), summary: entry.summary, at: entry.at }];
     case "result":
       return [
         {

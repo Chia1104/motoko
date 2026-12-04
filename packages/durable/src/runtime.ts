@@ -1,4 +1,4 @@
-import { isRetryableAssistantError, retryDelayMs } from "@earendil-works/pi-ai";
+import { isContextOverflow, isRetryableAssistantError, retryDelayMs } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ModelThinkingLevel, ThinkingLevel, Tool } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 import * as z from "zod";
@@ -29,6 +29,7 @@ import type {
   AppToolDefinition,
   ApprovalDecision,
   ApprovalOutcome,
+  CompactOptions,
   ContinueInput,
   EventsOptions,
   ModelRef,
@@ -48,12 +49,28 @@ import type {
 import { decodeCursor, encodeCursor, titleOf } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, AgentWireEventOf, StreamItem } from "@chia1104/motoko-wire";
 
+import {
+  contextTokens,
+  planCompaction,
+  RESERVE_TOKENS,
+  SUMMARY_SYSTEM_PROMPT,
+  summaryOf,
+  summaryPrompt,
+} from "./compaction.ts";
 import { memoryDriver } from "./driver.ts";
 import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
 import { clip, endOf, eventsOf, messagesOf, nextStep, startsRun } from "./log.ts";
 import type { EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry, Step } from "./log.ts";
 import { memoryLiveChannel, topicOf } from "./store.ts";
-import type { LiveChannel, LiveNotice, QueuedInput, SessionDoc, SessionStore, StoredSession } from "./store.ts";
+import type {
+  CompactionState,
+  LiveChannel,
+  LiveNotice,
+  QueuedInput,
+  SessionDoc,
+  SessionStore,
+  StoredSession,
+} from "./store.ts";
 
 /**
  * A failure that fails no call of the app's. `advance_failed` is a throw of `advance` that the in-process loop will
@@ -124,6 +141,16 @@ const STOPPED = "The run was stopped before this call ended.";
 const DECLINED = "The operator declined this call.";
 
 const now = () => Date.now();
+
+type RunningCompaction = Extract<CompactionState, { status: "running" }>;
+
+const compacting = (doc: SessionDoc) => doc.compaction?.status === "running";
+
+/** The document with its compaction state replaced, or removed when `state` is undefined. */
+function withCompaction(doc: SessionDoc, state: CompactionState | undefined): SessionDoc {
+  const { compaction: _compaction, ...rest } = doc;
+  return state === undefined ? rest : { ...rest, compaction: state };
+}
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const turns = (count: number) => `${count} turn${count === 1 ? "" : "s"}`;
 
@@ -271,10 +298,14 @@ class DurableEngine<Ports> implements DurableRuntime {
           return { doc: rest };
         }
         const stopped = open.map(({ call }) => this.#result(call.id, call.name, "aborted", STOPPED));
-        return ended(fresh, { reason: "aborted", code: "aborted" }, stopped);
+        // A compaction that holds the run up goes with it, as a child of the run's request.
+        const held = fresh.compaction?.status === "running" && fresh.compaction.holds?.run === fresh.run;
+        return ended(held ? withCompaction(fresh, undefined) : fresh, { reason: "aborted", code: "aborted" }, stopped);
       });
       return CONTINUE;
     }
+    // A compaction lands between two steps, which are a run's boundaries here, so its summary keeps every open call.
+    if (doc.compaction?.status === "running") return this.#compact(ref, doc, log, doc.compaction);
     switch (step.kind) {
       case "idle":
         return this.#idle(ref, doc);
@@ -291,7 +322,9 @@ class DurableEngine<Ports> implements DurableRuntime {
    */
   async #idle(ref: SessionRef, doc: SessionDoc): Promise<AdvanceResult> {
     if (!doc.active) return DONE;
-    const parked = await this.#commitAt(ref, doc.head, (fresh) => ({ doc: { ...fresh, active: false } }));
+    const parked = await this.#commitAt(ref, doc.head, (fresh) =>
+      compacting(fresh) ? undefined : { doc: { ...fresh, active: false } },
+    );
     return parked ? DONE : CONTINUE;
   }
 
@@ -336,6 +369,15 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (model === undefined) {
       return end({ reason: "error", code: "no_model", error: `No model ${doc.model.provider}/${doc.model.modelId}` });
     }
+    // A request whose context nears the model's window waits for a compaction first. A compaction always summarizes
+    // entries the last one kept, so a log that has not grown since finds nothing to cut and the request goes.
+    if (
+      model.contextWindow > 0 &&
+      contextTokens(log) > model.contextWindow - RESERVE_TOKENS &&
+      planCompaction(log) !== undefined
+    ) {
+      return this.#startCompaction(ref, doc.head, { reason: "threshold", holds: { run: step.run } });
+    }
     const level = doc.thinkingLevel ?? this.#options.thinkingLevel ?? "off";
     const tools: Tool[] = this.#toolsOf(agent, doc).map((tool) => ({
       name: tool.name,
@@ -365,9 +407,24 @@ class DurableEngine<Ports> implements DurableRuntime {
       unwatch();
     }
     this.#checkOpen(ref.scope);
+    // Only a compaction makes a request the window overflowed fit, so it is never sent again as it was.
+    const overflow = message.stopReason === "error" && isContextOverflow(message);
+    if (overflow && planCompaction(log) !== undefined) {
+      return this.#startCompaction(
+        ref,
+        doc.head,
+        { reason: "overflow", holds: { run: step.run, overflow: clip(message.errorMessage ?? "Context overflow") } },
+        [{ type: "assistant", message }],
+      );
+    }
     const attempt = (doc.retry?.attempt ?? 0) + 1;
     const retry = this.#options.retry;
-    if (message.stopReason === "error" && attempt <= (retry?.maxRetries ?? 3) && isRetryableAssistantError(message)) {
+    if (
+      message.stopReason === "error" &&
+      !overflow &&
+      attempt <= (retry?.maxRetries ?? 3) &&
+      isRetryableAssistantError(message)
+    ) {
       const ms = retryDelayMs({ baseDelayMs: retry?.baseDelayMs ?? 2000 }, attempt);
       const error = clip(message.errorMessage ?? "The model request failed");
       await this.#commitAt(ref, doc.head, (fresh) => ({
@@ -381,6 +438,98 @@ class DurableEngine<Ports> implements DurableRuntime {
         ? { doc: fresh, entries: [{ type: "assistant", message }] }
         : ended(fresh, ending, [{ type: "assistant", message }]),
     );
+    return CONTINUE;
+  }
+
+  /**
+   * Asks the model for the summary of what the session's context may drop, and commits it as a `compaction` entry. A
+   * context too small to cut ends the compaction without a summary. The summary lands as long as the compaction is
+   * still the one asked for, even after other commits, because the entries they add come after the cut and are kept.
+   */
+  async #compact(
+    ref: SessionRef,
+    doc: SessionDoc,
+    log: readonly LoggedEntry[],
+    compaction: RunningCompaction,
+  ): Promise<AdvanceResult> {
+    const { holds } = compaction;
+    const settle = async (state: CompactionState | undefined, entries: Entry[] = [], held?: string) => {
+      await this.#commitWith(ref, (fresh) => {
+        if (fresh.compaction?.status !== "running" || fresh.compaction.id !== compaction.id) return undefined;
+        const doc = withCompaction(fresh, state);
+        // The run it held up ends, unless it ended meanwhile.
+        return held !== undefined && fresh.run === holds?.run
+          ? ended(doc, { reason: "error", code: "model_error", error: clip(held) })
+          : { doc, entries };
+      });
+      return CONTINUE;
+    };
+    const fail = (error: string) =>
+      settle({ status: "failed", error: clip(error) }, [], holds && (holds.overflow ?? `Compaction failed: ${error}`));
+    const plan = planCompaction(log);
+    // Nothing to cut: a threshold's request may still fit, an overflowed one does not.
+    if (plan === undefined) return settle(undefined, [], holds?.overflow);
+    if (compaction.retry !== undefined && compaction.retry.at > now()) {
+      return { kind: "sleep", ms: compaction.retry.at - now() };
+    }
+    let models: Models;
+    try {
+      models = await this.#models(ref.scope);
+    } catch (error) {
+      this.#report({ ...ref, kind: "models_failed", error });
+      return fail(new ModelsUnavailableError(ref.scope, error).message);
+    }
+    const model = models.getModel(doc.model.provider, doc.model.modelId);
+    if (model === undefined) return fail(`Model ${doc.model.provider}/${doc.model.modelId} is not available`);
+    const level = doc.thinkingLevel ?? this.#options.thinkingLevel ?? "off";
+    // An abort of the run going on, the session's deletion or the runtime's close stops the request, as it stops a
+    // model request, so none of them waits for the provider.
+    const controller = new AbortController();
+    const unwatch = this.#watch(ref, doc.run, controller);
+    let message: AssistantMessage;
+    try {
+      message = await models.completeSimple(
+        model,
+        { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages: [summaryPrompt(plan.messages, compaction.instructions)] },
+        {
+          signal: controller.signal,
+          maxTokens: Math.min(Math.floor(0.8 * RESERVE_TOKENS), model.maxTokens > 0 ? model.maxTokens : Infinity),
+          cacheRetention: "none",
+          ...(level !== "off" && { reasoning: level as ThinkingLevel }),
+        },
+      );
+    } finally {
+      unwatch();
+    }
+    this.#checkOpen(ref.scope);
+    // The abort's step, or the deletion, decides what becomes of the compaction.
+    if (controller.signal.aborted) return CONTINUE;
+    const outcome = summaryOf(message);
+    if ("summary" in outcome) {
+      const { summary } = outcome;
+      return settle(undefined, [
+        { type: "compaction", summary, firstKept: plan.firstKept, reason: compaction.reason, at: now() },
+      ]);
+    }
+    const attempt = (compaction.retry?.attempt ?? 0) + 1;
+    const retry = this.#options.retry;
+    if (!outcome.retryable || attempt > (retry?.maxRetries ?? 3)) return fail(outcome.error);
+    const ms = retryDelayMs({ baseDelayMs: retry?.baseDelayMs ?? 2000 }, attempt);
+    await settle({ ...compaction, retry: { attempt, at: now() + ms } });
+    return { kind: "sleep", ms };
+  }
+
+  /** Starts a compaction of the runtime's own, with `entries`, as long as the session is still at `head`. */
+  async #startCompaction(
+    ref: SessionRef,
+    head: number,
+    { reason, holds }: { reason: "threshold" | "overflow"; holds: NonNullable<RunningCompaction["holds"]> },
+    entries: Entry[] = [],
+  ): Promise<AdvanceResult> {
+    await this.#commitAt(ref, head, (fresh) => ({
+      doc: withCompaction(fresh, { status: "running", id: crypto.randomUUID(), reason, holds }),
+      entries,
+    }));
     return CONTINUE;
   }
 
@@ -416,7 +565,7 @@ class DurableEngine<Ports> implements DurableRuntime {
       if (next.decision === undefined) {
         if (!next.asked) {
           const parked = await this.#commitAt(ref, doc.head, (fresh) =>
-            fresh.abort === undefined
+            fresh.abort === undefined && !compacting(fresh)
               ? {
                   doc: { ...fresh, active: false },
                   entries: [
@@ -429,7 +578,7 @@ class DurableEngine<Ports> implements DurableRuntime {
         }
         if (!doc.active) return PARK;
         const parked = await this.#commitAt(ref, doc.head, (fresh) =>
-          fresh.abort === undefined ? { doc: { ...fresh, active: false } } : undefined,
+          fresh.abort === undefined && !compacting(fresh) ? { doc: { ...fresh, active: false } } : undefined,
         );
         return parked ? PARK : CONTINUE;
       }
@@ -508,12 +657,12 @@ class DurableEngine<Ports> implements DurableRuntime {
     return typeof source === "function" ? source() : source;
   }
 
-  /** Aborts `controller` once the run is aborted, the session deleted, or the runtime closed. */
-  #watch(ref: SessionRef, run: number, controller: AbortController): () => void {
+  /** Aborts `controller` once the run, when there is one, is aborted, the session deleted, or the runtime closed. */
+  #watch(ref: SessionRef, run: number | undefined, controller: AbortController): () => void {
     const check = async () => {
       try {
         const stored = await this.#store.read(ref.scope, ref.sessionId);
-        if (stored === undefined || stored.doc.abort === run) controller.abort();
+        if (stored === undefined || (run !== undefined && stored.doc.abort === run)) controller.abort();
       } catch {
         // A read that failed decides nothing; the next notice reads again.
       }
@@ -536,9 +685,14 @@ class DurableEngine<Ports> implements DurableRuntime {
    * moved on, the session is gone, or `build` declines.
    */
   async #commitAt(ref: SessionRef, head: number, build: (doc: SessionDoc) => Change | undefined): Promise<boolean> {
+    return this.#commitWith(ref, (doc) => (doc.head === head ? build(doc) : undefined));
+  }
+
+  /** Commits what `build` makes of the session as it is, on a fresh read until it lands or `build` declines. */
+  async #commitWith(ref: SessionRef, build: (doc: SessionDoc) => Change | undefined): Promise<boolean> {
     for (;;) {
       const stored = await this.#store.read(ref.scope, ref.sessionId);
-      if (stored === undefined || stored.doc.head !== head) return false;
+      if (stored === undefined) return false;
       const change = build(stored.doc);
       if (change === undefined) return false;
       if (await this.#commit(ref, stored, change)) return true;
@@ -773,10 +927,18 @@ class DurableEngine<Ports> implements DurableRuntime {
           if (doc.abort === doc.run && doc.queue.length === 0) return { result: undefined, restart: true };
           return { result: undefined, change: { doc: { ...doc, abort: doc.run, queue: [], active: true } } };
         }),
-      compact: async () => {
-        await read();
-        throw new InvalidRequestError("The durable runtime does not compact sessions yet");
-      },
+      compact: (options: CompactOptions = {}) =>
+        this.#mutate<void>(ref, ({ stored: { doc } }) => {
+          // A compaction asked for while one waits is that one.
+          if (compacting(doc)) return { result: undefined, restart: true };
+          const compaction: CompactionState = {
+            status: "running",
+            id: crypto.randomUUID(),
+            reason: "manual",
+            ...(options.instructions !== undefined && { instructions: options.instructions }),
+          };
+          return { result: undefined, change: { doc: { ...withCompaction(doc, compaction), active: true } } };
+        }),
       configure: (change: SessionChange) => {
         const tiers = new Set(agent.tools.map((tool) => tool.tier));
         if (change.maxTurns !== undefined && change.maxTurns !== null) checkMaxTurns(change.maxTurns);
@@ -858,6 +1020,7 @@ class DurableEngine<Ports> implements DurableRuntime {
     // A resumed reader's client holds state the server does not know, so its first read sends the state again.
     let shownQueue = from === undefined ? "[]" : undefined;
     let shownRetry = from === undefined ? "" : undefined;
+    let shownCompaction = from === undefined ? "" : undefined;
     let dirty = true;
     let first = true;
     const pending: (LiveNotice & { type: "live" })[] = [];
@@ -893,7 +1056,7 @@ class DurableEngine<Ports> implements DurableRuntime {
           if (delivered > doc.head) {
             delivered = 0;
             run = undefined;
-            shownQueue = shownRetry = undefined;
+            shownQueue = shownRetry = shownCompaction = undefined;
             yield at(0, { type: "stream:reset" });
           }
           const entries = await this.#store.entries(ref.scope, ref.sessionId, delivered);
@@ -924,6 +1087,22 @@ class DurableEngine<Ports> implements DurableRuntime {
               doc.retry === undefined
                 ? { type: "retry:end" }
                 : { type: "retry:wait", error: doc.retry.error, at: doc.retry.at },
+            );
+          }
+          // After the entries, so a compaction's summary comes before its end. A summary request sent again is the same
+          // compaction, so its key leaves out the retry.
+          const state = doc.compaction;
+          const compaction =
+            state === undefined ? "" : state.status === "running" ? `running ${state.id}` : `failed ${state.error}`;
+          if (compaction !== shownCompaction) {
+            shownCompaction = compaction;
+            yield at(
+              delivered,
+              state?.status === "running"
+                ? { type: "compaction:start", reason: state.reason }
+                : state === undefined
+                  ? { type: "compaction:end" }
+                  : { type: "compaction:end", error: state.error },
             );
           }
         }
