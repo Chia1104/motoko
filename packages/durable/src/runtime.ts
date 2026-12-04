@@ -1225,6 +1225,7 @@ class DurableEngine<Ports> implements DurableRuntime {
       },
       withdraw: (submissionId: string) =>
         this.#mutate<WithdrawResult>(ref, async ({ stored: { doc }, log }) => {
+          if (doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
           const asked = (input: { readonly submissionId: string; readonly ask?: true }) =>
             input.submissionId === submissionId && input.ask === true;
           if (doc.queue.some(asked) || (await log()).some(({ entry }) => entry.type === "user" && asked(entry))) {
@@ -1370,6 +1371,7 @@ class DurableEngine<Ports> implements DurableRuntime {
         const refused = title === null ? undefined : refusedTitle(title);
         if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
         return this.#mutate<SessionInfo>(ref, ({ stored }) => {
+          if (stored.doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
           const { title: _title, ...rest } = stored.doc;
           const named = title === null ? undefined : titleOf(title);
           const doc = { ...rest, ...(named !== undefined && { title: named }) };

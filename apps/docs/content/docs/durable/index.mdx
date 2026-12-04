@@ -130,7 +130,8 @@ A call that went past the gate is never gated again, whatever the session's rule
 Aborting the parent aborts the children of its open calls in the abort's step, which runs again if
 the step does. Deleting the parent deletes its children and theirs first, then the parent. A crash on
 the way leaves the parent, so deleting it again deletes the rest. The child's `submit`, `continue`,
-`configure`, `compact` and `delete` reject with `SessionOwnedError`, and `listSessions` leaves it out.
+`withdraw`, `configure`, `compact`, `rename` and `delete` reject with `SessionOwnedError`, and
+`listSessions` leaves it out.
 
 ## Asks
 

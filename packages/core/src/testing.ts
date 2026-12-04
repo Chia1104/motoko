@@ -881,8 +881,10 @@ const cases: Record<string, RuntimeCase> = {
     const owned: [string, () => Promise<unknown>][] = [
       ["submit", () => child.submit({ text: "Hi", requestId: "c1" })],
       ["continue", () => child.continue({ requestId: "c2" })],
+      ["withdraw", () => child.withdraw("1")],
       ["configure", () => child.configure({ maxTurns: 2 })],
       ["compact", () => child.compact()],
+      ["rename", () => child.rename("Notes")],
       ["delete", () => child.delete()],
     ];
     for (const [what, operation] of owned) await assertRejects(operation, SessionOwnedError, `the child's ${what}`);
