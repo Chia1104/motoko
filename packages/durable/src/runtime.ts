@@ -68,7 +68,7 @@ import {
 } from "./compaction.ts";
 import { memoryDriver } from "./driver.ts";
 import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
-import { answerOf, clip, endOf, eventsOf, messagesOf, nextStep, startsRun, usageOf } from "./log.ts";
+import { answerOf, callsOf, clip, endOf, eventsOf, messagesOf, nextStep, startsRun, usageOf } from "./log.ts";
 import type { DeferEntry, EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry, Step } from "./log.ts";
 import { memoryLiveChannel, topicOf } from "./store.ts";
 import type {
@@ -495,6 +495,9 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (step.afterTools && doc.maxTurns !== undefined && step.rounds >= doc.maxTurns) {
       return end({ reason: "error", code: "turn_limit", error: turns(doc.maxTurns) });
     }
+    // A run out of time ends before it takes a steer, which then waits for the next run, as a failed run leaves inputs.
+    const time = this.#timeLeft(ref, doc);
+    if (time !== undefined && time.left <= 0) return end(timeLimit(time.limit));
     if (step.afterTools && !step.steered && doc.queue.some((input) => input.whenBusy === "steer")) {
       await this.#commitAt(ref, doc.head, (fresh) => {
         const { entries, queue } = takeInputs(fresh.queue, "round");
@@ -507,8 +510,6 @@ class DurableEngine<Ports> implements DurableRuntime {
       return end({ reason: "error", code: "nothing_to_answer" });
     }
     if (doc.retry !== undefined && doc.retry.at > now()) return { kind: "sleep", ms: doc.retry.at - now() };
-    const time = this.#timeLeft(ref, doc);
-    if (time !== undefined && time.left <= 0) return end(timeLimit(time.limit));
     let models: Models;
     try {
       models = await this.#models(ref.scope);
@@ -568,8 +569,11 @@ class DurableEngine<Ports> implements DurableRuntime {
     this.#meter(ref, "reply", message);
     this.#checkOpen(ref.scope);
     if (time !== undefined && timer.fired()) {
+      // A reply that came back whole, from a provider that ignored the stop, has calls that end unrun, or the model
+      // would later read calls without results.
+      const stopped = callsOf(message).map((call) => this.#result(call.id, call.name, "aborted", TIMED_OUT));
       await this.#commitAt(ref, doc.head, (fresh) =>
-        ended(fresh, timeLimit(time.limit), [{ type: "assistant", message }]),
+        ended(fresh, timeLimit(time.limit), [{ type: "assistant", message }, ...stopped]),
       );
       return CONTINUE;
     }
@@ -709,6 +713,9 @@ class DurableEngine<Ports> implements DurableRuntime {
     run: number,
     calls: readonly OpenCall[],
   ): Promise<AdvanceResult> {
+    // A run out of time ends before its next call: it asks for no decision, starts no deferred call and makes no child.
+    const time = this.#timeLeft(ref, doc);
+    if (time !== undefined && time.left <= 0) return this.#timeUp(ref, agent, doc.head, calls, time.limit);
     const offered = new Map(this.#toolsOf(agent, doc).map((tool) => [tool.name, tool]));
     // A call asked about keeps waiting for its decision, even after the session's rule changed, and a deferred or
     // delegate's call that went past the gate is never gated again.
@@ -772,8 +779,6 @@ class DurableEngine<Ports> implements DurableRuntime {
         finish(doc.head, status, text, details),
       );
     }
-    const time = this.#timeLeft(ref, doc);
-    if (time !== undefined && time.left <= 0) return this.#timeUp(ref, doc.head, calls, time.limit);
     let at = doc.head;
     if (tool.replay === "unsafe") {
       if (next.claimed) return finish(at, "aborted", INTERRUPTED);
@@ -788,14 +793,18 @@ class DurableEngine<Ports> implements DurableRuntime {
     const unwatch = this.#watch(ref, run, controller);
     const timer = timeout(time?.left, controller);
     const started = now();
-    const elapsed = () => (time === undefined ? 0 : now() - started);
+    // How the call ended, or undefined for a call its stop cut off.
+    let outcome: { status: ResultEntry["status"]; text: string; details?: ResultEntry["details"] } | undefined;
     try {
       const ports = await this.#portsOf(ref, call, controller.signal);
-      if (ports instanceof PortsUnavailableError) return finish(at, "error", ports.message, undefined, elapsed());
-      let output = "";
-      const update = (event: Omit<AgentWireEventOf<"tool:update">, "type" | "toolCallId">) =>
-        this.#publish(ref, { type: "live", head: at, event: { type: "tool:update", toolCallId: call.id, ...event } });
-      try {
+      // `portsFor` may resolve after the stop it ignored, and then the call does not start.
+      controller.signal.throwIfAborted();
+      if (ports instanceof PortsUnavailableError) {
+        outcome = { status: "error", text: ports.message };
+      } else {
+        let output = "";
+        const update = (event: Omit<AgentWireEventOf<"tool:update">, "type" | "toolCallId">) =>
+          this.#publish(ref, { type: "live", head: at, event: { type: "tool:update", toolCallId: call.id, ...event } });
         const result = await tool.execute(parsed.data, {
           ports,
           signal: controller.signal,
@@ -808,18 +817,22 @@ class DurableEngine<Ports> implements DurableRuntime {
           },
           update: async (details) => update({ details }),
         });
-        return finish(at, "ok", result.text, result.details, elapsed());
-      } catch (error) {
-        if (time !== undefined && timer.fired()) return this.#timeUp(ref, at, calls, time.limit);
-        // A call the abort or the close stopped is ended by the abort's step, or by the next worker to step the session.
-        if (controller.signal.aborted) return CONTINUE;
-        return finish(at, "error", messageOf(error), undefined, elapsed());
+        outcome = { status: "ok", text: result.text, details: result.details };
       }
+    } catch (error) {
+      if (!controller.signal.aborted) outcome = { status: "error", text: messageOf(error) };
     } finally {
       unwatch();
       timer.clear();
+      // A runtime that closed commits nothing more: the next worker to step the session takes the call up again.
       this.#checkOpen(ref.scope);
     }
+    if (outcome === undefined) {
+      if (time !== undefined && timer.fired()) return this.#timeUp(ref, agent, at, calls, time.limit);
+      // A call the abort stopped is ended by the abort's step.
+      return CONTINUE;
+    }
+    return finish(at, outcome.status, outcome.text, outcome.details, time === undefined ? 0 : now() - started);
   }
 
   /** What is left of the run's time limit, or undefined when its agent has none. */
@@ -828,8 +841,18 @@ class DurableEngine<Ports> implements DurableRuntime {
     return limit === undefined ? undefined : { limit, left: limit - (doc.worked ?? 0) };
   }
 
-  /** Ends the run at its time limit, with the calls of its round that have not ended. */
-  async #timeUp(ref: SessionRef, at: number, open: readonly OpenCall[], limit: number): Promise<AdvanceResult> {
+  /**
+   * Ends the run at its time limit, with the calls of its round that have not ended, whose work stops first, as an
+   * abort stops it.
+   */
+  async #timeUp(
+    ref: SessionRef,
+    agent: AgentDefinition,
+    at: number,
+    open: readonly OpenCall[],
+    limit: number,
+  ): Promise<AdvanceResult> {
+    await this.#cancel(ref, agent, open);
     await this.#commitAt(ref, at, (fresh) =>
       ended(
         fresh,
@@ -864,20 +887,24 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (waiting) return { kind: "sleep", ms: defer.until - now() };
     const controller = new AbortController();
     const unwatch = this.#watch(ref, run, controller);
+    // Why the call failed, if it did.
+    let failure: string | undefined;
     try {
       const context = await this.#deferredContext(ref, call, defer, controller.signal);
-      if (context instanceof PortsUnavailableError) return finish("error", context.message);
-      try {
-        await tool.start(args, context);
-      } catch (error) {
-        // A call the abort or the close stopped is ended by the abort's step, or by the next worker to step the session.
-        if (controller.signal.aborted) return CONTINUE;
-        return finish("error", messageOf(error));
-      }
+      // `portsFor` may resolve after the stop it ignored, and then `start` does not run.
+      controller.signal.throwIfAborted();
+      if (context instanceof PortsUnavailableError) failure = context.message;
+      else await tool.start(args, context);
+    } catch (error) {
+      // A call the abort or the close stopped is ended by the abort's step, or by the next worker to step the session.
+      if (controller.signal.aborted) return CONTINUE;
+      failure = messageOf(error);
     } finally {
       unwatch();
+      // A runtime that closed commits nothing more.
       this.#checkOpen(ref.scope);
     }
+    if (failure !== undefined) return finish("error", failure);
     // A reply that landed while `start` ran moved the head, so the call does not wait, and the next step returns it.
     await this.#commitAt(ref, head, (fresh) => ({
       doc: fresh,
@@ -936,7 +963,11 @@ class DurableEngine<Ports> implements DurableRuntime {
     }
     const log = (await this.#store.entries(child.scope, child.sessionId, 0)).filter(({ seq }) => seq <= head);
     const answer = answerOf(log, submitted.submissionId, "The sub-agent");
-    if (answer === undefined) return PARK;
+    if (answer === undefined) {
+      // The submission's commit may have landed and its start not run, as a retried `submit` starts the child again.
+      if (stored.doc.active) await this.#start(child);
+      return PARK;
+    }
     return finish(answer.isError ? "error" : "ok", answer.text, details);
   }
 
@@ -990,13 +1021,17 @@ class DurableEngine<Ports> implements DurableRuntime {
     }
   }
 
-  /** The ports for a call, or the error that ends it when `portsFor` throws, which it reports. */
+  /**
+   * The ports for a call, or the error that ends it when `portsFor` throws, which it reports. A throw once `signal`
+   * aborted is the stop's, not a failure of the ports, so it goes to the caller as it came.
+   */
   async #portsOf(ref: SessionRef, call: ToolCall, signal: AbortSignal): Promise<Ports | PortsUnavailableError> {
     const target: PortsTarget = { ...ref, toolCallId: call.id, toolName: call.name, signal };
     const options = this.#options;
     try {
       return options.portsFor === undefined ? options.ports : await options.portsFor(target);
     } catch (error) {
+      if (signal.aborted) throw error;
       this.#report({ ...ref, kind: "ports_failed", toolCallId: call.id, error });
       return new PortsUnavailableError(call.name, error);
     }

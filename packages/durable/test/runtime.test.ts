@@ -11,7 +11,7 @@ import {
   defineTool,
   InvalidRequestError,
 } from "@chia1104/motoko-core";
-import type { DeferredContext, DeliverReply, OutgoingReply } from "@chia1104/motoko-core";
+import type { DeferredContext, DeliverReply, OutgoingReply, PortsResolver } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, ReplyAddress } from "@chia1104/motoko-wire";
 
@@ -521,13 +521,102 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("starts a delegate's child session again when its start failed after the task's submission landed", async () => {
+    const researcher = defineAgent({ kind: "researcher", instructions: "You research.", tools: [] });
+    const research = defineDelegate({ name: "research", description: "Research", tier: "read", agent: researcher });
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [research] });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("research", { task: "Look" }, { id: "d-1" }), { stopReason: "toolUse" }),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const store = memorySessionStore();
+    // The test is the parent's driver, and the child's first start fails, as a queue that is down fails it.
+    let parent: string | undefined;
+    let refused = false;
+    const started: SessionRef[] = [];
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: (ref) => {
+        started.push(ref);
+        if (ref.sessionId === parent || refused) return;
+        refused = true;
+        throw new Error("The queue is down");
+      },
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      parent = (await instance.createSession()).id;
+      await instance.session(parent).submit({ text: "Research", requestId: "m1" });
+      const ref = { scope: instance.scope, sessionId: parent };
+      await runtime.advance(ref);
+      await runtime.advance(ref);
+      await expect(runtime.advance(ref)).rejects.toThrow("The queue is down");
+      expect(await runtime.advance(ref)).toEqual({ kind: "park" });
+      const child = (await store.list(instance.scope)).find(({ doc }) => doc.parent !== undefined)!;
+      expect(started.filter(({ sessionId }) => sessionId === child.id)).toHaveLength(2);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("commits nothing of a call that returns after the runtime closed, so the next worker takes it up again", async () => {
+    let entered!: () => void;
+    const entering = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let returned!: () => void;
+    const returning = new Promise<void>((resolve) => {
+      returned = resolve;
+    });
+    const stubborn = defineTool({
+      name: "stubborn",
+      description: "Take 50 ms, stopped or not",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async () => {
+        entered();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        returned();
+        return { text: "done" };
+      },
+    });
+    const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [stubborn] });
+    const faux = fauxProvider();
+    faux.setResponses([fauxAssistantMessage(fauxToolCall("stubborn", {}, { id: "t-1" }), { stopReason: "toolUse" })]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const store = memorySessionStore();
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+    });
+    const instance = runtime.get(agent, "a");
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Go", requestId: "m1" });
+    await entering;
+    await runtime.close();
+    await returning;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const entries = await store.entries(instance.scope, id, 0);
+    expect(entries.map(({ entry }) => entry.type)).toEqual(["user", "assistant", "claim"]);
+  });
+
   it("ends a run with time_limit once its requests and tool calls worked longer than its limit, stopping the call going on", async () => {
     const replies = [
       fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" }),
       fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-2" }), { stopReason: "toolUse" }),
       fauxAssistantMessage("Done."),
     ];
-    await withLimit(200, replies, async ({ session, requests }) => {
+    await withLimit(200, replies, {}, async ({ session, requests }) => {
       await session.submit({ text: "Go slow", requestId: "m1" });
       const { events, done } = read(session, runEnds(1));
       await done;
@@ -546,7 +635,7 @@ describe("the durable runtime", () => {
       fauxAssistantMessage([stubborn("t-1"), stubborn("t-2")], { stopReason: "toolUse" }),
       fauxAssistantMessage(stubborn("t-3"), { stopReason: "toolUse" }),
     ];
-    await withLimit(100, replies, async ({ session, requests, ran }) => {
+    await withLimit(100, replies, {}, async ({ session, requests, ran }) => {
       await session.submit({ text: "Go", requestId: "m1" });
       await read(session, runEnds(1)).done;
       await session.submit({ text: "Go again", requestId: "m2" });
@@ -570,7 +659,7 @@ describe("the durable runtime", () => {
       fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "r-1" }), { stopReason: "toolUse" }),
       fauxAssistantMessage("Removed a."),
     ];
-    await withLimit(100, replies, async ({ session }) => {
+    await withLimit(100, replies, {}, async ({ session }) => {
       await session.submit({ text: "Remove a", requestId: "m1" });
       await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
       await new Promise((resolve) => setTimeout(resolve, 200));
@@ -578,6 +667,96 @@ describe("the durable runtime", () => {
       const { events, done } = read(session, runEnds(1));
       await done;
       expect(events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+    });
+  });
+
+  it("asks for no approval once a run's time is spent, and ends the call that would wait for it", async () => {
+    const replies = [
+      fauxAssistantMessage(
+        [fauxToolCall("stubborn", {}, { id: "t-1" }), fauxToolCall("remove", { key: "a" }, { id: "r-1" })],
+        { stopReason: "toolUse" },
+      ),
+    ];
+    await withLimit(100, replies, {}, async ({ session, requests }) => {
+      await session.submit({ text: "Go", requestId: "m1" });
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.some((event) => event.type === "approval:request")).toBe(false);
+      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+        ["t-1", "ok"],
+        ["r-1", "aborted"],
+      ]);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "error", code: "time_limit", error: "100 ms" });
+      expect(requests()).toBe(1);
+    });
+  });
+
+  it("takes no steer into a run whose time is spent, and leaves it waiting for the next run", async () => {
+    const replies = [fauxAssistantMessage(fauxToolCall("stubborn", {}, { id: "t-1" }), { stopReason: "toolUse" })];
+    await withLimit(100, replies, {}, async ({ session, requests, ran }) => {
+      await session.submit({ text: "Go", requestId: "m1" });
+      await until(() => ran.length === 1);
+      const { submissionId } = await session.submit({ text: "Hurry", requestId: "m2", whenBusy: "steer" });
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.flatMap((event) => (event.type === "user" ? [event.text] : []))).toEqual(["Go"]);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "error", code: "time_limit", error: "100 ms" });
+      expect(requests()).toBe(1);
+      expect(await session.withdraw(submissionId)).toEqual({ outcome: "withdrawn" });
+    });
+  });
+
+  it("ends the calls of a reply that came back whole after its run's time ran out, so the model reads none unanswered", async () => {
+    const late = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" });
+    };
+    let roles: string[] = [];
+    const next: FauxResponseStep = (context) => {
+      roles = context.messages.map((message) => message.role);
+      return fauxAssistantMessage("Hello.");
+    };
+    await withLimit(100, [late, next], { deaf: true }, async ({ session }) => {
+      await session.submit({ text: "Go", requestId: "m1" });
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+        ["s-1", "aborted"],
+      ]);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "error", code: "time_limit", error: "100 ms" });
+      await session.submit({ text: "Hi", requestId: "m2" });
+      await read(session, runEnds(2)).done;
+      expect(roles).toEqual(["system", "user", "assistant", "toolResult", "user"]);
+    });
+  });
+
+  it("ends a call whose ports the time limit or an abort stopped as aborted, and reports no failure of its ports", async () => {
+    let resolving = 0;
+    const portsFor: PortsResolver<object> = ({ signal }) =>
+      new Promise((_resolve, reject) => {
+        resolving += 1;
+        signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true });
+      });
+    const replies = [
+      fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-2" }), { stopReason: "toolUse" }),
+    ];
+    await withLimit(100, replies, { portsFor }, async ({ session, reports }) => {
+      await session.submit({ text: "Go", requestId: "m1" });
+      await read(session, runEnds(1)).done;
+      await session.submit({ text: "Go again", requestId: "m2" });
+      await until(() => resolving === 2);
+      await session.abort();
+      const { events, done } = read(session, runEnds(2));
+      await done;
+      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+        ["s-1", "aborted"],
+        ["s-2", "aborted"],
+      ]);
+      expect(
+        events.filter((event) => event.type === "run:end").map((event) => event.type === "run:end" && event.code),
+      ).toEqual(["time_limit", "aborted"]);
+      expect(reports).toEqual([]);
     });
   });
 
@@ -785,12 +964,18 @@ async function withAsker(
 /**
  * Runs `body` on a new session of an agent whose runs may work `maxRunMs`, with a `slow` tool that takes 150 ms unless
  * stopped, a `stubborn` one that takes 150 ms whatever, whose calls `ran` lists, and a `remove` tool that waits for
- * approval. `requests` counts the model requests.
+ * approval. `requests` counts the model requests. With `deaf`, the model never hears a request's stop.
  */
 async function withLimit(
   maxRunMs: number,
   replies: FauxResponseStep[],
-  body: (limited: { session: Session; requests: () => number; ran: string[] }) => Promise<void>,
+  { portsFor, deaf = false }: { portsFor?: PortsResolver<object>; deaf?: boolean },
+  body: (limited: {
+    session: Session;
+    requests: () => number;
+    ran: string[];
+    reports: DurableReport[];
+  }) => Promise<void>,
 ): Promise<void> {
   const ran: string[] = [];
   const stubborn = defineTool({
@@ -832,18 +1017,28 @@ async function withLimit(
   faux.setResponses(replies);
   const models = createModels();
   models.setProvider(faux.provider);
+  const heard: typeof models = deaf
+    ? Object.assign(Object.create(models) as typeof models, {
+        streamSimple: (...[model, context, options]: Parameters<typeof models.streamSimple>) => {
+          const { signal: _signal, ...heard } = options ?? {};
+          return models.streamSimple(model, context, heard);
+        },
+      })
+    : models;
+  const reports: DurableReport[] = [];
   const runtime = createDurableRuntime({
     agents: [agent],
     store: memorySessionStore(),
-    models,
+    models: heard,
     defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    ports: {},
+    ...(portsFor === undefined ? { ports: {} } : { portsFor }),
     maxRunMs: ({ agent: kind }) => (kind === "limited" ? maxRunMs : undefined),
+    onReport: (report) => reports.push(report),
   });
   try {
     const instance = runtime.get(agent, "a");
     const session = instance.session((await instance.createSession()).id);
-    await body({ session, requests: () => faux.state.callCount, ran });
+    await body({ session, requests: () => faux.state.callCount, ran, reports });
   } finally {
     await runtime.close();
   }
