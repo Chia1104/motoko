@@ -61,8 +61,6 @@ export default defineConfig({
         },
       },
       {
-        // The wire, core, pi and durable run anywhere a host runs them: a browser, Electron, a Durable Object or a
-        // durable engine's worker.
         files: ["packages/wire/src/**", "packages/core/src/**", "packages/pi/src/**", "packages/durable/src/**"],
         rules: {
           "no-restricted-imports": [

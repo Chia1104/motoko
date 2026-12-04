@@ -59,14 +59,16 @@ createDurableRuntime({
 `models_failed` for a `modelsFor` that threw, which ends the run as `model_error`,
 `ports_failed` for a `portsFor` that threw, which ends that call with an error result,
 `cancel_failed` for a deferred tool's `cancel` that threw, after which the call ends all the same,
-and `reply_failed` for a delivery of an ask's answer that failed ([Asks](#asks)).
+`usage_failed` for an `onUsage` that threw, which leaves that request unmetered, and `reply_failed`
+for a delivery of an ask's answer that failed ([Asks](#asks)).
 
 `onUsage` gets each model request the runtime sends for a session, once the request returns, to meter
 it. `purpose` is `reply` for a run's request and `compaction` for a summary's, `model` names the
 provider and model that answered, and `usage` is what wire's `assistant:end` carries. A request that
 failed, was stopped, or whose step another worker committed first is reported too, since its
 provider may have billed it, so the reports add up to what was sent. A child session's requests
-name the child. A throw of `onUsage` is ignored.
+name the child. A throw of `onUsage` changes nothing of the session's and is reported as
+`usage_failed`.
 
 ## What it runs
 
@@ -87,7 +89,8 @@ stopped, the round's calls that have not ended end as `aborted`, and the run end
 code `time_limit`. Waits for an operator's decision, a deferred call's reply, a child session or a
 retry do not count, and neither do a compaction's summary request and a deferred call's `start`. A
 call that ignores its signal and returns late keeps its result, and the run ends before its next
-request or call. A child session's runs take the limit of its sub-agent.
+request or call, or a steer joins it, and the steer waits for the next run. A child session's runs
+take the limit of its sub-agent.
 
 ## Deferred tools
 
@@ -130,7 +133,8 @@ A call that went past the gate is never gated again, whatever the session's rule
 Aborting the parent aborts the children of its open calls in the abort's step, which runs again if
 the step does. Deleting the parent deletes its children and theirs first, then the parent. A crash on
 the way leaves the parent, so deleting it again deletes the rest. The child's `submit`, `continue`,
-`configure`, `compact` and `delete` reject with `SessionOwnedError`, and `listSessions` leaves it out.
+`withdraw`, `configure`, `compact`, `rename` and `delete` reject with `SessionOwnedError`, and
+`listSessions` leaves it out.
 
 ## Asks
 

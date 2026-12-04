@@ -20,14 +20,14 @@ import type {
   DelegateDefinition,
   PortsTarget,
 } from "@chia1104/motoko-core";
-import { PortsUnavailableError, omitOfferedNulls, scopeKey } from "@chia1104/motoko-core";
+import { deferredRequestId, newReplyToken, PortsUnavailableError, omitOfferedNulls } from "@chia1104/motoko-core";
 
 import { answerOf } from "./answers.ts";
 import type { Settled } from "./answers.ts";
 import { approvalGate } from "./approvals.ts";
 import { CallsDoc, startedCall } from "./calls.ts";
 import type { AppExtensions } from "./extensions.ts";
-import { newToken, REPLY_KEY, ReplySignal } from "./replies.ts";
+import { REPLY_KEY, ReplySignal } from "./replies.ts";
 import { SessionsDoc } from "./sessions.ts";
 
 const NEVER = new AbortController().signal;
@@ -193,7 +193,7 @@ function toDeferred(tool: DeferredDefinition, { scope, ports: portsOf, portsFail
       scope,
       sessionId,
       toolCallId: api.callId,
-      requestId: `deferred:${scopeKey(scope)}:${sessionId}:${api.callId}`,
+      requestId: deferredRequestId(scope, sessionId, api.callId),
       replyTo: { scope, sessionId, toolCallId: api.callId, token: waiting.token },
     };
   };
@@ -216,7 +216,7 @@ function toDeferred(tool: DeferredDefinition, { scope, ports: portsOf, portsFail
       }
       const waiting = await api.memo<Waiting>(
         "runtime.deferred",
-        { token: newToken(), until: api.now() + tool.timeoutMs },
+        { token: newReplyToken(), until: api.now() + tool.timeoutMs },
         context,
       );
       await api.commit(async (tx) => {

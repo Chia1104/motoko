@@ -1,4 +1,3 @@
-// pi-ai is the app's own dependency: its models and providers come from it directly.
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import * as z from "zod";
@@ -15,7 +14,7 @@ const readNote = defineTool({
   name: "read_note",
   description: "Read a note by its key",
   tier: "read",
-  replay: "safe", // reading twice duplicates nothing
+  replay: "safe",
   parameters: z.object({ key: z.string() }),
   async execute({ key }, { ports }: ToolContext<NotesPorts>) {
     return { text: ports.notes.get(key) ?? "(no such note)" };
@@ -25,7 +24,7 @@ const readNote = defineTool({
 const writeNote = defineTool({
   name: "write_note",
   description: "Write a note",
-  tier: "write", // the policy below makes it wait for an operator's decision
+  tier: "write",
   parameters: z.object({ key: z.string(), text: z.string() }),
   async execute({ key, text }, { ports }: ToolContext<NotesPorts>) {
     ports.notes.set(key, text);
@@ -43,8 +42,6 @@ const notesAgent = defineAgent({
 const models = createModels();
 models.setProvider(anthropicProvider());
 
-// Without `start`, the runtime steps each session in this process with `memoryDriver`. A server passes its own
-// `SessionStore`, such as store-postgres's, and its own driver.
 const runtime = createDurableRuntime({
   agents: [notesAgent],
   store: memorySessionStore(),

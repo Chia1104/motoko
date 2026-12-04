@@ -58,8 +58,9 @@ A child session is followed, decided in and aborted like any session, under its 
 - A call the sub-agent's policy gates waits in the child: approve it with the child session's
   `approve()`. The parent shows no question, and its `approve()` refuses the delegate's call. The
   child's `settings()` lists the sub-agent's tools.
-- Only its delegate submits to it: the child's `submit()`, `continue()`, `configure()`, `compact()`
-  and `delete()` reject with `SessionOwnedError` (`session_owned`). `listSessions()` leaves it out.
+- Only its delegate submits to it: the child's `submit()`, `continue()`, `withdraw()`, `configure()`,
+  `compact()`, `rename()` and `delete()` reject with `SessionOwnedError` (`session_owned`).
+  `listSessions()` leaves it out.
 - Aborting the parent aborts the child, through pi-durable's ownership. Aborting the child ends its
   run, and the parent's call returns an error result.
 - Deleting the parent deletes its child sessions in the same commit: their readers end, their calls

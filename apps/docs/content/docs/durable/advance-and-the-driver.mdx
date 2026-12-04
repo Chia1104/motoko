@@ -68,7 +68,9 @@ workflow never has to replay a conversation-long run.
 ## Aborting
 
 `abort` marks the run in the store. A step that runs the model or a tool for that run learns of it
-through the live channel and stops. The next step ends the run as `aborted`, and ends its open calls
+through the live channel and stops. The notice sends it to read the session, and a read that fails
+goes again after 100 ms, doubling to 5 s, until one lands or the step's work ends, so a lost read does
+not leave the work running. The next step ends the run as `aborted`, and ends its open calls
 as `aborted` too. A step that commits the run's end after the abort landed ends it as `aborted` as
 well, so no abort is lost to a step that read the session before it. The engine never has to cancel a step that is running.
 

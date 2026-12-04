@@ -32,7 +32,6 @@ export interface MemoryDriver {
 /** setTimeout's longest delay. A longer sleep wakes early, and the step after it sleeps again for what is left. */
 const MAX_DELAY = 2 ** 31 - 1;
 
-/** Resolves after `ms`, once `signal` aborts, or once `wake` is called, which it sets while it waits. */
 function delay(ms: number, signal: AbortSignal, waker?: { wake?: () => void }): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -59,7 +58,6 @@ export function memoryDriver(advance: Advance, failed?: (ref: SessionRef, error:
   const run = async (ref: SessionRef, key: string, state: { again: boolean; wake?: () => void }) => {
     let failures = 0;
     while (!closing.signal.aborted) {
-      // A start from here on asks for a step after it, so it sets `again` anew.
       state.again = false;
       let next: AdvanceResult;
       try {
@@ -73,11 +71,9 @@ export function memoryDriver(advance: Advance, failed?: (ref: SessionRef, error:
       }
       if (next.kind === "continue") continue;
       if (next.kind === "sleep") {
-        // A start during the step or the sleep cuts the sleep short: it brings work that cannot wait, such as an abort.
         if (!state.again) await delay(next.ms, closing.signal, state);
         continue;
       }
-      // The loop leaves in the same synchronous step as its last look at `again`, so a start after it begins a new loop.
       if (!state.again) {
         loops.delete(key);
         return;

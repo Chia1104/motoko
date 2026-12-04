@@ -11,10 +11,11 @@ import {
   defineTool,
   InvalidRequestError,
 } from "@chia1104/motoko-core";
-import type { DeferredContext, DeliverReply, OutgoingReply } from "@chia1104/motoko-core";
+import type { DeferredContext, DeliverReply, OutgoingReply, PortsResolver } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, ReplyAddress } from "@chia1104/motoko-wire";
 
+import { KEEP_RECENT_TOKENS } from "../src/compaction.ts";
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type {
   DurableReport,
@@ -42,7 +43,6 @@ describe("the durable runtime", () => {
     const store: SessionStore = {
       ...memory,
       async commit(scope, id, change) {
-        // The answer's commit waits until the test aborts, so it lands on a session the abort changed.
         if (release === undefined && change.entries.some(({ entry }) => entry.type === "end")) {
           await new Promise<void>((resolve) => {
             release = resolve;
@@ -147,15 +147,14 @@ describe("the durable runtime", () => {
     ]);
     const models = createModels();
     models.setProvider(faux.provider);
-    // The process stops right after the call's claim lands, before the call runs.
     const memory = memorySessionStore();
-    let cut = false;
+    let crashedAfterClaim = false;
     const store: SessionStore = {
       ...memory,
       async commit(scope, id, change) {
         const committed = await memory.commit(scope, id, change);
-        if (committed && !cut && change.entries.some(({ entry }) => entry.type === "claim")) {
-          cut = true;
+        if (committed && !crashedAfterClaim && change.entries.some(({ entry }) => entry.type === "claim")) {
+          crashedAfterClaim = true;
           throw new Error("the process stopped");
         }
         return committed;
@@ -177,7 +176,7 @@ describe("the durable runtime", () => {
         events.push(event);
         if (event.type === "run:end") break;
       }
-      expect(cut).toBe(true);
+      expect(crashedAfterClaim).toBe(true);
       expect(ran).toEqual([]);
       expect(events.find((event) => event.type === "tool:end")).toMatchObject({ status: "aborted" });
       expect(sent[0]).toContain("may or may not have taken effect");
@@ -267,9 +266,29 @@ describe("the durable runtime", () => {
           "notes",
         ]),
       );
-      // The failed request committed nothing, so only the two replies show their usage.
       const shown = events.flatMap((event) => (event.type === "assistant:end" ? [event.usage] : []));
-      expect(usages.slice(1, 3).map(({ usage }) => usage)).toEqual(shown);
+      const answeredRequests = usages.slice(1, 3);
+      expect(answeredRequests.map(({ usage }) => usage)).toEqual(shown);
+    });
+  });
+
+  it("reports an onUsage that throws as usage_failed, and the run goes on", async () => {
+    const reports: DurableReport[] = [];
+    const broken = new Error("The meter is down");
+    const options = {
+      onUsage: () => {
+        throw broken;
+      },
+      onReport: (report: DurableReport) => void reports.push(report),
+    };
+    await withNotes([fauxAssistantMessage("Noted.")], options, async ({ session }) => {
+      await session.submit({ text: "Note apples", requestId: "m1" });
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+      expect(reports).toEqual([
+        { scope: { kind: "notes", name: "a" }, sessionId: session.id, kind: "usage_failed", error: broken },
+      ]);
     });
   });
 
@@ -360,7 +379,6 @@ describe("the durable runtime", () => {
       await read(session, runEnds(2)).done;
       await session.compact();
       await summary.requested;
-      // withNotes closes the runtime once this returns, which must not wait for the provider.
     });
   });
 
@@ -388,7 +406,7 @@ describe("the durable runtime", () => {
     };
     await withAsked({ deliverReply }, async ({ session, reports, pending }) => {
       await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
-      await until(() => deliveries.length === 2);
+      await pollUntil(() => deliveries.length === 2);
       expect(deliveries[1]!.at - deliveries[0]!.at).toBeGreaterThanOrEqual(1_000);
       expect(deliveries.map(({ reply }) => reply)).toEqual([
         { to: ALICE, text: "Because.", isError: false },
@@ -407,7 +425,7 @@ describe("the durable runtime", () => {
           error: new Error("Alice's home cannot be reached"),
         },
       ]);
-      await until(async () => (await pending()) === undefined);
+      await pollUntil(async () => (await pending()) === undefined);
     });
   });
 
@@ -417,14 +435,13 @@ describe("the durable runtime", () => {
     const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
     let calls = 0;
     const deliverReply: DeliverReply = async () => {
-      // The second delivery, a second after the first, fails once a day has passed since the first.
       if (++calls === 2) skew = 24 * 60 * 60_000;
       throw new Error("Alice's home cannot be reached");
     };
     try {
       await withAsked({ deliverReply }, async ({ session, reports, pending }) => {
         await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
-        await until(() => reports.length === 2);
+        await pollUntil(() => reports.length === 2);
         expect(reports.map((report) => report.kind === "reply_failed" && [report.attempt, report.gaveUp])).toEqual([
           [1, false],
           [2, true],
@@ -450,7 +467,7 @@ describe("the durable runtime", () => {
       await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
       await session.submit({ text: "Remove a", requestId: "m2" });
       await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
-      await until(async () => (await pending()) === undefined);
+      await pollUntil(async () => (await pending()) === undefined);
       expect(deliveries).toHaveLength(2);
     });
   });
@@ -472,7 +489,7 @@ describe("the durable runtime", () => {
       await read(session, runEnds(1)).done;
       expect(deliveries).toEqual([]);
       await session.abort();
-      await until(async () => (await pending()) === undefined);
+      await pollUntil(async () => (await pending()) === undefined);
       expect(deliveries).toEqual([{ to: ALICE, text: "The asked agent never answered.", isError: true }]);
     });
   });
@@ -488,7 +505,6 @@ describe("the durable runtime", () => {
     const models = createModels();
     models.setProvider(faux.provider);
     const store = memorySessionStore();
-    // The test is the parent's driver: it takes each step itself.
     const started: SessionRef[] = [];
     const runtime = createDurableRuntime({
       agents: [agent],
@@ -521,13 +537,174 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("starts a delegate's child session again when its start failed after the task's submission landed", async () => {
+    const researcher = defineAgent({ kind: "researcher", instructions: "You research.", tools: [] });
+    const research = defineDelegate({ name: "research", description: "Research", tier: "read", agent: researcher });
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [research] });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("research", { task: "Look" }, { id: "d-1" }), { stopReason: "toolUse" }),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const store = memorySessionStore();
+    let parent: string | undefined;
+    let refused = false;
+    const started: SessionRef[] = [];
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: (ref) => {
+        started.push(ref);
+        if (ref.sessionId === parent || refused) return;
+        refused = true;
+        throw new Error("The queue is down");
+      },
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      parent = (await instance.createSession()).id;
+      await instance.session(parent).submit({ text: "Research", requestId: "m1" });
+      const ref = { scope: instance.scope, sessionId: parent };
+      await runtime.advance(ref);
+      await runtime.advance(ref);
+      await expect(runtime.advance(ref)).rejects.toThrow("The queue is down");
+      expect(await runtime.advance(ref)).toEqual({ kind: "park" });
+      const child = (await store.list(instance.scope)).find(({ doc }) => doc.parent !== undefined)!;
+      expect(started.filter(({ sessionId }) => sessionId === child.id)).toHaveLength(2);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("stops a call for an abort whose notice's read failed, by reading again", async () => {
+    let entered!: () => void;
+    const entering = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let stopped = false;
+    const slow = defineTool({
+      name: "slow",
+      description: "Take 2 s unless stopped",
+      tier: "read",
+      parameters: z.object({}),
+      execute: (_args, { signal }) =>
+        new Promise<{ text: string }>((resolve, reject) => {
+          entered();
+          const timer = setTimeout(() => resolve({ text: "done" }), 2_000);
+          const stop = () => {
+            stopped = true;
+            clearTimeout(timer);
+            reject(new Error("stopped"));
+          };
+          signal.addEventListener("abort", stop, { once: true });
+        }),
+    });
+    const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [slow] });
+    const faux = fauxProvider();
+    faux.setResponses([fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" })]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const memory = memorySessionStore();
+    let abortCommitted = false;
+    let failNextRead = false;
+    const store: SessionStore = {
+      ...memory,
+      async read(scope, id) {
+        if (failNextRead) {
+          failNextRead = false;
+          throw new Error("The database blinked");
+        }
+        return memory.read(scope, id);
+      },
+      async commit(scope, id, change) {
+        const committed = await memory.commit(scope, id, change);
+        if (committed && change.doc.abort !== undefined && !abortCommitted) {
+          abortCommitted = true;
+          failNextRead = true;
+        }
+        return committed;
+      },
+    };
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      await session.submit({ text: "Go", requestId: "m1" });
+      await entering;
+      await session.abort();
+      await pollUntil(() => abortCommitted && !failNextRead);
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(stopped).toBe(true);
+      expect(events.flatMap((event) => (event.type === "tool:end" ? [event.status] : []))).toEqual(["aborted"]);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("commits nothing of a call that returns after the runtime closed, so the next worker takes it up again", async () => {
+    let entered!: () => void;
+    const entering = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let returned!: () => void;
+    const returning = new Promise<void>((resolve) => {
+      returned = resolve;
+    });
+    const stubborn = defineTool({
+      name: "stubborn",
+      description: "Take 50 ms, stopped or not",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async () => {
+        entered();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        returned();
+        return { text: "done" };
+      },
+    });
+    const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [stubborn] });
+    const faux = fauxProvider();
+    faux.setResponses([fauxAssistantMessage(fauxToolCall("stubborn", {}, { id: "t-1" }), { stopReason: "toolUse" })]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const store = memorySessionStore();
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+    });
+    const instance = runtime.get(agent, "a");
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Go", requestId: "m1" });
+    await entering;
+    await runtime.close();
+    await returning;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const entries = await store.entries(instance.scope, id, 0);
+    expect(entries.map(({ entry }) => entry.type)).toEqual(["user", "assistant", "claim"]);
+  });
+
   it("ends a run with time_limit once its requests and tool calls worked longer than its limit, stopping the call going on", async () => {
     const replies = [
       fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" }),
       fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-2" }), { stopReason: "toolUse" }),
       fauxAssistantMessage("Done."),
     ];
-    await withLimit(200, replies, async ({ session, requests }) => {
+    await withLimit(200, replies, {}, async ({ session, requests }) => {
       await session.submit({ text: "Go slow", requestId: "m1" });
       const { events, done } = read(session, runEnds(1));
       await done;
@@ -546,7 +723,7 @@ describe("the durable runtime", () => {
       fauxAssistantMessage([stubborn("t-1"), stubborn("t-2")], { stopReason: "toolUse" }),
       fauxAssistantMessage(stubborn("t-3"), { stopReason: "toolUse" }),
     ];
-    await withLimit(100, replies, async ({ session, requests, ran }) => {
+    await withLimit(100, replies, {}, async ({ session, requests, ran }) => {
       await session.submit({ text: "Go", requestId: "m1" });
       await read(session, runEnds(1)).done;
       await session.submit({ text: "Go again", requestId: "m2" });
@@ -570,7 +747,7 @@ describe("the durable runtime", () => {
       fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "r-1" }), { stopReason: "toolUse" }),
       fauxAssistantMessage("Removed a."),
     ];
-    await withLimit(100, replies, async ({ session }) => {
+    await withLimit(100, replies, {}, async ({ session }) => {
       await session.submit({ text: "Remove a", requestId: "m1" });
       await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
       await new Promise((resolve) => setTimeout(resolve, 200));
@@ -578,6 +755,96 @@ describe("the durable runtime", () => {
       const { events, done } = read(session, runEnds(1));
       await done;
       expect(events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+    });
+  });
+
+  it("asks for no approval once a run's time is spent, and ends the call that would wait for it", async () => {
+    const replies = [
+      fauxAssistantMessage(
+        [fauxToolCall("stubborn", {}, { id: "t-1" }), fauxToolCall("remove", { key: "a" }, { id: "r-1" })],
+        { stopReason: "toolUse" },
+      ),
+    ];
+    await withLimit(100, replies, {}, async ({ session, requests }) => {
+      await session.submit({ text: "Go", requestId: "m1" });
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.some((event) => event.type === "approval:request")).toBe(false);
+      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+        ["t-1", "ok"],
+        ["r-1", "aborted"],
+      ]);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "error", code: "time_limit", error: "100 ms" });
+      expect(requests()).toBe(1);
+    });
+  });
+
+  it("takes no steer into a run whose time is spent, and leaves it waiting for the next run", async () => {
+    const replies = [fauxAssistantMessage(fauxToolCall("stubborn", {}, { id: "t-1" }), { stopReason: "toolUse" })];
+    await withLimit(100, replies, {}, async ({ session, requests, ran }) => {
+      await session.submit({ text: "Go", requestId: "m1" });
+      await pollUntil(() => ran.length === 1);
+      const { submissionId } = await session.submit({ text: "Hurry", requestId: "m2", whenBusy: "steer" });
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.flatMap((event) => (event.type === "user" ? [event.text] : []))).toEqual(["Go"]);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "error", code: "time_limit", error: "100 ms" });
+      expect(requests()).toBe(1);
+      expect(await session.withdraw(submissionId)).toEqual({ outcome: "withdrawn" });
+    });
+  });
+
+  it("ends the calls of a reply that came back whole after its run's time ran out, so the model reads none unanswered", async () => {
+    const late = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" });
+    };
+    let roles: string[] = [];
+    const next: FauxResponseStep = (context) => {
+      roles = context.messages.map((message) => message.role);
+      return fauxAssistantMessage("Hello.");
+    };
+    await withLimit(100, [late, next], { ignoresAbort: true }, async ({ session }) => {
+      await session.submit({ text: "Go", requestId: "m1" });
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+        ["s-1", "aborted"],
+      ]);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "error", code: "time_limit", error: "100 ms" });
+      await session.submit({ text: "Hi", requestId: "m2" });
+      await read(session, runEnds(2)).done;
+      expect(roles).toEqual(["system", "user", "assistant", "toolResult", "user"]);
+    });
+  });
+
+  it("ends a call whose ports the time limit or an abort stopped as aborted, and reports no failure of its ports", async () => {
+    let resolving = 0;
+    const portsFor: PortsResolver<object> = ({ signal }) =>
+      new Promise((_resolve, reject) => {
+        resolving += 1;
+        signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true });
+      });
+    const replies = [
+      fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-2" }), { stopReason: "toolUse" }),
+    ];
+    await withLimit(100, replies, { portsFor }, async ({ session, reports }) => {
+      await session.submit({ text: "Go", requestId: "m1" });
+      await read(session, runEnds(1)).done;
+      await session.submit({ text: "Go again", requestId: "m2" });
+      await pollUntil(() => resolving === 2);
+      await session.abort();
+      const { events, done } = read(session, runEnds(2));
+      await done;
+      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+        ["s-1", "aborted"],
+        ["s-2", "aborted"],
+      ]);
+      expect(
+        events.filter((event) => event.type === "run:end").map((event) => event.type === "run:end" && event.code),
+      ).toEqual(["time_limit", "aborted"]);
+      expect(reports).toEqual([]);
     });
   });
 
@@ -603,7 +870,7 @@ describe("the durable runtime", () => {
     };
     await withAsked({ deliverReply }, async ({ session }) => {
       await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
-      await until(() => calls === 1);
+      await pollUntil(() => calls === 1);
       await session.delete();
       await stop;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -633,28 +900,30 @@ describe("the durable runtime", () => {
   });
 });
 
-/** 22,832 estimated tokens: enough that a compaction keeps the newest such message and summarizes the one before. */
-const long = (marker: string) => `${marker} ${"apples and pears ".repeat(4_700)}`;
+const LONG_MESSAGE_TOKENS = KEEP_RECENT_TOKENS + 3_000;
+const CHARS_PER_TOKEN = 3.5;
+const FILLER = "apples and pears ";
+
+const long = (marker: string) =>
+  `${marker} ${FILLER.repeat(Math.ceil((LONG_MESSAGE_TOKENS * CHARS_PER_TOKEN) / FILLER.length))}`;
 const noted = fauxAssistantMessage("Noted.");
 const OVERFLOW = "prompt is too long: 213462 tokens > 200000 maximum";
 const overflowed = fauxAssistantMessage("", { stopReason: "error", errorMessage: OVERFLOW });
 
 type Session = ReturnType<ReturnType<DurableRuntime["get"]>["session"]>;
 
-/**
- * Runs `body` on a new session of a note-taking agent, on a faux model that sends `replies`. Its `contextWindow`
- * defaults to 128,000 tokens.
- */
 async function withNotes(
   replies: readonly FauxResponseStep[],
   {
     contextWindow = 128_000,
     retry,
     onUsage,
+    onReport,
   }: {
     contextWindow?: number;
     retry?: DurableRuntimeOptions<object>["retry"];
     onUsage?: DurableRuntimeOptions<object>["onUsage"];
+    onReport?: DurableRuntimeOptions<object>["onReport"];
   },
   body: (notes: { session: Session; requests: string[] }) => Promise<void>,
 ): Promise<void> {
@@ -677,6 +946,7 @@ async function withNotes(
     ports: {},
     ...(retry !== undefined && { retry }),
     ...(onUsage !== undefined && { onUsage }),
+    ...(onReport !== undefined && { onReport }),
   });
   try {
     const instance = runtime.get(agent, "a");
@@ -687,7 +957,6 @@ async function withNotes(
   }
 }
 
-/** Reads the session's events from its start until `until` holds of those read. */
 function read(session: Session, until: (events: readonly AgentWireEvent[]) => boolean) {
   const events: AgentWireEvent[] = [];
   const done = (async () => {
@@ -705,7 +974,6 @@ const runEnds = (count: number) => (events: readonly AgentWireEvent[]) =>
 const compactionOf = (events: readonly AgentWireEvent[]) =>
   events.filter((event) => event.type.startsWith("compaction:") || event.type === "session:compacted");
 
-/** A model reply that comes only once its request is aborted, and a promise of the request. */
 function hangingUntilAborted(): { reply: FauxResponseStep; requested: Promise<void> } {
   let requested!: () => void;
   return {
@@ -722,13 +990,8 @@ function hangingUntilAborted(): { reply: FauxResponseStep; requested: Promise<vo
   };
 }
 
-/** What a deferred call's `start` got: its request ID and its reply address. */
 type Started = Pick<DeferredContext, "requestId" | "replyTo">;
 
-/**
- * Runs `body` on a new session of an agent with one deferred tool, `ask`, whose `start` records what it got. The model
- * calls it once as `q-1`, then answers.
- */
 async function withAsker(
   options: {
     store?: SessionStore;
@@ -782,15 +1045,16 @@ async function withAsker(
   }
 }
 
-/**
- * Runs `body` on a new session of an agent whose runs may work `maxRunMs`, with a `slow` tool that takes 150 ms unless
- * stopped, a `stubborn` one that takes 150 ms whatever, whose calls `ran` lists, and a `remove` tool that waits for
- * approval. `requests` counts the model requests.
- */
 async function withLimit(
   maxRunMs: number,
   replies: FauxResponseStep[],
-  body: (limited: { session: Session; requests: () => number; ran: string[] }) => Promise<void>,
+  { portsFor, ignoresAbort = false }: { portsFor?: PortsResolver<object>; ignoresAbort?: boolean },
+  body: (limited: {
+    session: Session;
+    requests: () => number;
+    ran: string[];
+    reports: DurableReport[];
+  }) => Promise<void>,
 ): Promise<void> {
   const ran: string[] = [];
   const stubborn = defineTool({
@@ -832,24 +1096,33 @@ async function withLimit(
   faux.setResponses(replies);
   const models = createModels();
   models.setProvider(faux.provider);
+  const runtimeModels: typeof models = ignoresAbort
+    ? Object.assign(Object.create(models) as typeof models, {
+        streamSimple: (...[model, context, options]: Parameters<typeof models.streamSimple>) => {
+          const { signal: _signal, ...withoutSignal } = options ?? {};
+          return models.streamSimple(model, context, withoutSignal);
+        },
+      })
+    : models;
+  const reports: DurableReport[] = [];
   const runtime = createDurableRuntime({
     agents: [agent],
     store: memorySessionStore(),
-    models,
+    models: runtimeModels,
     defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    ports: {},
+    ...(portsFor === undefined ? { ports: {} } : { portsFor }),
     maxRunMs: ({ agent: kind }) => (kind === "limited" ? maxRunMs : undefined),
+    onReport: (report) => reports.push(report),
   });
   try {
     const instance = runtime.get(agent, "a");
     const session = instance.session((await instance.createSession()).id);
-    await body({ session, requests: () => faux.state.callCount, ran });
+    await body({ session, requests: () => faux.state.callCount, ran, reports });
   } finally {
     await runtime.close();
   }
 }
 
-/** The asking call an ask's answer goes to. */
 const ALICE: ReplyAddress = {
   scope: { kind: "asker", name: "alice" },
   sessionId: "s-a",
@@ -857,8 +1130,7 @@ const ALICE: ReplyAddress = {
   token: "t",
 };
 
-/** Resolves once `check` holds, checking every 5 ms, 1,000 times at most. It reads no clock, which a test may skew. */
-async function until(check: () => boolean | Promise<boolean>): Promise<void> {
+async function pollUntil(check: () => boolean | Promise<boolean>): Promise<void> {
   for (let checks = 0; checks < 1_000; checks++) {
     if (await check()) return;
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -866,11 +1138,6 @@ async function until(check: () => boolean | Promise<boolean>): Promise<void> {
   throw new Error("It never held");
 }
 
-/**
- * Runs `body` on a new session of bob, an agent with a `remove` tool that waits for approval, whose model gives
- * `replies`, by default "Because.", on a runtime with `deliverReply`. `pending` reads the session's answers that wait
- * to be delivered.
- */
 async function withAsked(
   {
     deliverReply,

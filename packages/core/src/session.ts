@@ -191,7 +191,7 @@ export interface EventsOptions {
 /**
  * One session of an instance. A child session is the one a delegate's call runs its sub-agent in. It is followed,
  * decided in and aborted like any other, under its sub-agent's tools and policy. Only its delegate submits to it, so
- * `submit`, `continue`, `withdraw`, `configure`, `compact` and `delete` reject with `SessionOwnedError`.
+ * `submit`, `continue`, `withdraw`, `configure`, `compact`, `rename` and `delete` reject with `SessionOwnedError`.
  */
 export interface AgentSession {
   readonly id: string;

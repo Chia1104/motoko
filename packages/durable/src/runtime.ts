@@ -7,22 +7,26 @@ import {
   agentsOf,
   ApprovalNotPendingError,
   assertScope,
+  deferredRequestId,
+  DROPPED_ASK_ANSWER,
   InstanceClosedError,
   InvalidCursorError,
   InvalidRequestError,
   isGated,
   ModelsUnavailableError,
+  newReplyToken,
   omitOfferedNulls,
   PortsUnavailableError,
   refusedAsk,
   refusedTitle,
   ReplyNotPendingError,
-  scopeKey,
+  sameReplyToken,
   selectedTools,
   SessionBusyError,
   SessionNotFoundError,
   SessionOwnedError,
   storedRule,
+  SUMMARY_SYSTEM_PROMPT,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
@@ -58,17 +62,10 @@ import type {
 import { decodeCursor, encodeCursor, titleOf } from "@chia1104/motoko-wire";
 import type { AgentWireEvent, AgentWireEventOf, ReplyAddress, StreamItem, Usage } from "@chia1104/motoko-wire";
 
-import {
-  contextTokens,
-  planCompaction,
-  RESERVE_TOKENS,
-  SUMMARY_SYSTEM_PROMPT,
-  summaryOf,
-  summaryPrompt,
-} from "./compaction.ts";
+import { contextTokens, planCompaction, RESERVE_TOKENS, summaryOf, summaryPrompt } from "./compaction.ts";
 import { memoryDriver } from "./driver.ts";
 import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
-import { answerOf, clip, endOf, eventsOf, messagesOf, nextStep, startsRun, usageOf } from "./log.ts";
+import { answerOf, callsOf, clip, endOf, eventsOf, messagesOf, nextStep, startsRun, usageOf } from "./log.ts";
 import type { DeferEntry, EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry, Step } from "./log.ts";
 import { memoryLiveChannel, topicOf } from "./store.ts";
 import type {
@@ -85,14 +82,20 @@ import type {
 /**
  * A failure that fails no call of the app's. `advance_failed` is a throw of `advance` that the in-process loop will
  * call again. `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
- * `reply_failed` names an ask whose answer `deliverReply` failed to deliver: the delivery from 1, where it went without
- * its token, and whether it was the last.
+ * `usage_failed` is a throw of `onUsage`, which leaves that request unmetered. `reply_failed` names an ask whose answer
+ * `deliverReply` failed to deliver: the delivery from 1, where it went without its token, and whether it was the last.
  */
 export type DurableReport =
   | {
       readonly scope: StorageScope;
       readonly sessionId: string;
-      readonly kind: "advance_failed" | "live_failed" | "models_failed" | "ports_failed" | "cancel_failed";
+      readonly kind:
+        | "advance_failed"
+        | "live_failed"
+        | "models_failed"
+        | "ports_failed"
+        | "cancel_failed"
+        | "usage_failed";
       readonly error: unknown;
       readonly toolCallId?: string;
     }
@@ -148,7 +151,7 @@ interface DurableRuntimeCommonOptions<Ports> {
    */
   readonly deliverReply?: DeliverReply;
   readonly onReport?: (report: DurableReport) => void;
-  /** Gets the usage of each model request, to meter it. A throw is ignored. */
+  /** Gets the usage of each model request, to meter it. A throw is reported as `usage_failed`. */
   readonly onUsage?: (usage: DurableUsage) => void;
   /**
    * How many milliseconds a run may spend in model requests and tool calls, summed, before it ends with `time_limit`,
@@ -183,8 +186,8 @@ export interface DurableRuntime extends AgentRuntime {
   advance(ref: SessionRef): Promise<AdvanceResult>;
 }
 
-/** When a failed delivery of an ask's answer goes again: after 1 s, doubling to at most 5 minutes, for a day. */
 const DELIVERY = { firstMs: 1_000, maxMs: 5 * 60_000, giveUpMs: 24 * 60 * 60_000 };
+const WATCH_RETRY = { firstMs: 100, maxMs: 5_000 };
 
 const CONTINUE: AdvanceResult = { kind: "continue" };
 const PARK: AdvanceResult = { kind: "park" };
@@ -198,29 +201,16 @@ const TIMED_OUT = "The run reached its time limit before this call ended.";
 const MAX_DELAY = 2 ** 31 - 1;
 const DECLINED = "The operator declined this call.";
 const NO_REPLY = "No reply came in time.";
-/** The answer to an ask whose input an abort dropped, as motoko-pi's courier gives it. */
-const NEVER_ANSWERED = { text: "The asked agent never answered.", isError: true };
 
 const now = () => Date.now();
 
-/** A deferred call's reply token: 24 random bytes in hex, as motoko-pi makes it. */
-const newToken = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-
-/** Compares a reply token in a time that does not depend on where it differs, so a guess learns nothing. */
-function sameToken(expected: string, given: string): boolean {
-  let diff = expected.length ^ given.length;
-  for (let index = 0; index < expected.length; index += 1) {
-    diff |= expected.charCodeAt(index) ^ (given.charCodeAt(index) || 0);
-  }
-  return diff === 0;
-}
+const ownSubmission = (submissions: SessionDoc["submissions"], requestId: string) =>
+  Object.hasOwn(submissions, requestId) ? submissions[requestId] : undefined;
 
 type RunningCompaction = Extract<CompactionState, { status: "running" }>;
 
 const compacting = (doc: SessionDoc) => doc.compaction?.status === "running";
 
-/** The document with its compaction state replaced, or removed when `state` is undefined. */
 function withCompaction(doc: SessionDoc, state: CompactionState | undefined): SessionDoc {
   const { compaction: _compaction, ...rest } = doc;
   return state === undefined ? rest : { ...rest, compaction: state };
@@ -234,17 +224,11 @@ function checkMaxTurns(value: unknown): asserts value is number {
   }
 }
 
-/** A change to one session, built from the session as it was read. */
 interface Change {
   readonly doc: SessionDoc;
   readonly entries?: readonly Entry[];
 }
 
-/**
- * What a session call builds from the session it read: what it returns, and the change to commit, if any. `restart`
- * starts the driver also for a session that is active already: for a retry of a call whose commit landed but whose
- * driver start may not have run, and for a change that a sleeping step must see before its sleep ends.
- */
 interface Built<T> {
   readonly result: T;
   readonly change?: Change;
@@ -253,7 +237,6 @@ interface Built<T> {
 
 interface Read {
   readonly stored: StoredSession;
-  /** The session's whole log, read once per attempt. */
   log(): Promise<LoggedEntry[]>;
 }
 
@@ -268,7 +251,6 @@ const infoOf = ({ id, doc }: StoredSession): SessionInfo => {
   };
 };
 
-/** Applies a change's entries to the session's document: its head, its open run, and the state a run holds. */
 function applied(before: SessionDoc, change: Change): { doc: SessionDoc; entries: LoggedEntry[] } {
   const entries = (change.entries ?? []).map((entry, index) => ({ seq: before.head + index + 1, entry }));
   const { run: _run, abort: changedAbort, retry: changedRetry, worked: changedWorked, ...doc } = change.doc;
@@ -294,13 +276,11 @@ function applied(before: SessionDoc, change: Change): { doc: SessionDoc; entries
   };
 }
 
-/** The document with `ms` more of work in its run. */
 const spend = (doc: SessionDoc, ms: number): SessionDoc =>
   ms === 0 ? doc : { ...doc, worked: (doc.worked ?? 0) + ms };
 
 const timeLimit = (limit: number): Ending => ({ reason: "error", code: "time_limit", error: `${limit} ms` });
 
-/** Aborts `controller` once `ms` pass, unless `clear` comes first, and says whether it did. */
 function timeout(ms: number | undefined, controller: AbortController) {
   let fired = false;
   const timer =
@@ -315,9 +295,7 @@ function timeout(ms: number | undefined, controller: AbortController) {
 
 class DurableEngine<Ports> implements DurableRuntime {
   readonly #options: DurableRuntimeOptions<Ports>;
-  /** The agents that have instances, by kind. */
   readonly #roots: ReadonlyMap<string, AgentDefinition>;
-  /** Those and the sub-agents their delegates reach, by kind. */
   readonly #agents: ReadonlyMap<string, AgentDefinition>;
   readonly #store: SessionStore;
   readonly #live: LiveChannel;
@@ -353,7 +331,6 @@ class DurableEngine<Ports> implements DurableRuntime {
       createSession: (options) => this.#createSession(scope, known, options),
       listSessions: async () => {
         this.#checkOpen(scope);
-        // A child session belongs to its delegate's call, not to the list.
         return (await this.#store.list(scope)).filter(({ doc }) => doc.parent === undefined).map(infoOf);
       },
       session: (id) => this.#session({ scope, sessionId: id }, known),
@@ -367,16 +344,12 @@ class DurableEngine<Ports> implements DurableRuntime {
 
   async advance(ref: SessionRef): Promise<AdvanceResult> {
     const { next, delivery } = await this.#step(ref);
-    // A step that commits nothing may follow one whose commit landed but whose notice was lost with its process, so a
-    // reader waiting on the session is told to read it again.
-    if (next.kind === "park" || next.kind === "done") this.#publish(ref, { type: "changed" });
-    // A delivery that backs off wakes the driver once it is due, whatever the step waits for, such as an approval.
+    if (next.kind === "park" || next.kind === "done") this.#renotifyReaders(ref);
     if (delivery === undefined || next.kind === "continue") return next;
     const ms = Math.max(delivery - now(), 0);
     return next.kind === "sleep" && next.ms <= ms ? next : { kind: "sleep", ms };
   }
 
-  /** The session's next step, and when a delivery that backs off is due, if one is. */
   async #step(ref: SessionRef): Promise<{ readonly next: AdvanceResult; readonly delivery?: number | undefined }> {
     this.#checkOpen(ref.scope);
     const stored = await this.#store.read(ref.scope, ref.sessionId);
@@ -387,17 +360,13 @@ class DurableEngine<Ports> implements DurableRuntime {
     const step = nextStep(log);
     if (doc.abort !== undefined) {
       const open = step.kind === "tools" ? step.calls : [];
-      // The work of a deferred call and a delegate's child session stop before the call ends. A step that runs again
-      // stops them again.
       if (doc.abort === doc.run) await this.#cancel(ref, agent, open);
       await this.#commitAt(ref, doc.head, (fresh) => {
         if (fresh.abort !== fresh.run) {
-          // The run it stopped has ended already.
           const { abort: _abort, ...rest } = fresh;
           return { doc: rest };
         }
         const stopped = open.map(({ call }) => this.#result(call.id, call.name, "aborted", STOPPED));
-        // A compaction that holds the run up goes with it, as a child of the run's request.
         const held = fresh.compaction?.status === "running" && fresh.compaction.holds?.run === fresh.run;
         return ended(held ? withCompaction(fresh, undefined) : fresh, { reason: "aborted", code: "aborted" }, stopped);
       });
@@ -407,12 +376,10 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (reply !== undefined && "answer" in reply)
       return { next: await this.#deliver(ref, reply.pending, reply.answer) };
     const delivery = reply?.at;
-    // A compaction lands between two steps, which are a run's boundaries here, so its summary keeps every open call.
     if (doc.compaction?.status === "running")
       return { next: await this.#compact(ref, doc, log, doc.compaction), delivery };
     switch (step.kind) {
       case "idle":
-        // The driver stays responsible for a session whose delivery backs off, so it does not go inactive.
         return { next: delivery === undefined ? await this.#idle(ref, doc) : DONE, delivery };
       case "model":
         return { next: await this.#ask(ref, agent, doc, log, step), delivery };
@@ -421,11 +388,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     }
   }
 
-  /**
-   * Delivers an ask's answer with the app's `deliverReply`. A delivery that fails is reported and goes again after a
-   * backoff, until a day after the first one, and a session deleted meanwhile sends nothing. The session's next step
-   * waits for it.
-   */
   async #deliver(
     ref: SessionRef,
     pending: PendingReply,
@@ -440,7 +402,6 @@ class DurableEngine<Ports> implements DurableRuntime {
       if (deliver === undefined) throw new Error("This runtime has no `deliverReply`");
       await deliver({ to: pending.to, ...answer }, controller.signal);
     } catch (error) {
-      // A deleted session sends nothing, and one whose runtime closed delivers when it steps again.
       if (controller.signal.aborted) return CONTINUE;
       failure = { error };
     } finally {
@@ -466,14 +427,8 @@ class DurableEngine<Ports> implements DurableRuntime {
     return CONTINUE;
   }
 
-  /**
-   * No run is going, so the driver has nothing to do. A call that gives the session work starts a run in its own
-   * commit, which moves the head, so the session goes inactive only when none did meanwhile.
-   */
   async #idle(ref: SessionRef, doc: SessionDoc): Promise<AdvanceResult> {
     if (!doc.active) return DONE;
-    // A child's run ended, so its delegate's call has its answer, which the parent's next step takes. A crash before
-    // this session goes inactive starts the parent again.
     if (doc.parent !== undefined) await this.#start({ scope: ref.scope, sessionId: doc.parent.sessionId });
     const parked = await this.#commitAt(ref, doc.head, (fresh) =>
       compacting(fresh) ? undefined : { doc: { ...fresh, active: false } },
@@ -495,7 +450,9 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (step.afterTools && doc.maxTurns !== undefined && step.rounds >= doc.maxTurns) {
       return end({ reason: "error", code: "turn_limit", error: turns(doc.maxTurns) });
     }
-    if (step.afterTools && !step.steered && doc.queue.some((input) => input.whenBusy === "steer")) {
+    const time = this.#timeLeft(ref, doc);
+    if (time !== undefined && time.left <= 0) return end(timeLimit(time.limit));
+    if (step.afterTools && !step.steeredThisRound && doc.queue.some((input) => input.whenBusy === "steer")) {
       await this.#commitAt(ref, doc.head, (fresh) => {
         const { entries, queue } = takeInputs(fresh.queue, "round");
         return entries.length === 0 ? undefined : { doc: { ...fresh, queue }, entries };
@@ -507,8 +464,6 @@ class DurableEngine<Ports> implements DurableRuntime {
       return end({ reason: "error", code: "nothing_to_answer" });
     }
     if (doc.retry !== undefined && doc.retry.at > now()) return { kind: "sleep", ms: doc.retry.at - now() };
-    const time = this.#timeLeft(ref, doc);
-    if (time !== undefined && time.left <= 0) return end(timeLimit(time.limit));
     let models: Models;
     try {
       models = await this.#models(ref.scope);
@@ -524,8 +479,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (model === undefined) {
       return end({ reason: "error", code: "no_model", error: `No model ${doc.model.provider}/${doc.model.modelId}` });
     }
-    // A request whose context nears the model's window waits for a compaction first. A compaction always summarizes
-    // entries the last one kept, so a log that has not grown since finds nothing to cut and the request goes.
     if (
       model.contextWindow > 0 &&
       contextTokens(log) > model.contextWindow - RESERVE_TOKENS &&
@@ -568,12 +521,12 @@ class DurableEngine<Ports> implements DurableRuntime {
     this.#meter(ref, "reply", message);
     this.#checkOpen(ref.scope);
     if (time !== undefined && timer.fired()) {
+      const stopped = callsOf(message).map((call) => this.#result(call.id, call.name, "aborted", TIMED_OUT));
       await this.#commitAt(ref, doc.head, (fresh) =>
-        ended(fresh, timeLimit(time.limit), [{ type: "assistant", message }]),
+        ended(fresh, timeLimit(time.limit), [{ type: "assistant", message }, ...stopped]),
       );
       return CONTINUE;
     }
-    // Only a compaction makes a request the window overflowed fit, so it is never sent again as it was.
     const overflow = message.stopReason === "error" && isContextOverflow(message);
     if (overflow && planCompaction(log) !== undefined) {
       return this.#startCompaction(
@@ -608,11 +561,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     return CONTINUE;
   }
 
-  /**
-   * Asks the model for the summary of what the session's context may drop, and commits it as a `compaction` entry. A
-   * context too small to cut ends the compaction without a summary. The summary lands as long as the compaction is
-   * still the one asked for, even after other commits, because the entries they add come after the cut and are kept.
-   */
   async #compact(
     ref: SessionRef,
     doc: SessionDoc,
@@ -624,7 +572,6 @@ class DurableEngine<Ports> implements DurableRuntime {
       await this.#commitWith(ref, (fresh) => {
         if (fresh.compaction?.status !== "running" || fresh.compaction.id !== compaction.id) return undefined;
         const doc = withCompaction(fresh, state);
-        // The run it held up ends, unless it ended meanwhile.
         return held !== undefined && fresh.run === holds?.run
           ? ended(doc, { reason: "error", code: "model_error", error: clip(held) })
           : { doc, entries };
@@ -634,7 +581,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     const fail = (error: string) =>
       settle({ status: "failed", error: clip(error) }, [], holds && (holds.overflow ?? `Compaction failed: ${error}`));
     const plan = planCompaction(log);
-    // Nothing to cut: a threshold's request may still fit, an overflowed one does not.
     if (plan === undefined) return settle(undefined, [], holds?.overflow);
     if (compaction.retry !== undefined && compaction.retry.at > now()) {
       return { kind: "sleep", ms: compaction.retry.at - now() };
@@ -649,8 +595,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     const model = models.getModel(doc.model.provider, doc.model.modelId);
     if (model === undefined) return fail(`Model ${doc.model.provider}/${doc.model.modelId} is not available`);
     const level = doc.thinkingLevel ?? this.#options.thinkingLevel ?? "off";
-    // An abort of the run going on, the session's deletion or the runtime's close stops the request, as it stops a
-    // model request, so none of them waits for the provider.
     const controller = new AbortController();
     const unwatch = this.#watch(ref, doc.run, controller);
     let message: AssistantMessage;
@@ -670,7 +614,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     }
     this.#meter(ref, "compaction", message);
     this.#checkOpen(ref.scope);
-    // The abort's step, or the deletion, decides what becomes of the compaction.
     if (controller.signal.aborted) return CONTINUE;
     const outcome = summaryOf(message);
     if ("summary" in outcome) {
@@ -687,7 +630,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     return { kind: "sleep", ms };
   }
 
-  /** Starts a compaction of the runtime's own, with `entries`, as long as the session is still at `head`. */
   async #startCompaction(
     ref: SessionRef,
     head: number,
@@ -709,16 +651,15 @@ class DurableEngine<Ports> implements DurableRuntime {
     run: number,
     calls: readonly OpenCall[],
   ): Promise<AdvanceResult> {
+    const time = this.#timeLeft(ref, doc);
+    if (time !== undefined && time.left <= 0) return this.#timeUp(ref, agent, doc.head, calls, time.limit);
     const offered = new Map(this.#toolsOf(agent, doc).map((tool) => [tool.name, tool]));
-    // A call asked about keeps waiting for its decision, even after the session's rule changed, and a deferred or
-    // delegate's call that went past the gate is never gated again.
     const gated = ({ call, asked, defer, delegate }: OpenCall) =>
       asked ||
       (defer === undefined &&
         delegate === undefined &&
         offered.has(call.name) &&
         isGated(agent, offered.get(call.name)!, doc.requiresApproval));
-    // The calls no one has to decide run first, then the gated ones, one decision at a time, in the model's order.
     const next = calls.find((call) => !gated(call)) ?? calls[0]!;
     const { call } = next;
     const finish = async (
@@ -772,8 +713,6 @@ class DurableEngine<Ports> implements DurableRuntime {
         finish(doc.head, status, text, details),
       );
     }
-    const time = this.#timeLeft(ref, doc);
-    if (time !== undefined && time.left <= 0) return this.#timeUp(ref, doc.head, calls, time.limit);
     let at = doc.head;
     if (tool.replay === "unsafe") {
       if (next.claimed) return finish(at, "aborted", INTERRUPTED);
@@ -788,14 +727,16 @@ class DurableEngine<Ports> implements DurableRuntime {
     const unwatch = this.#watch(ref, run, controller);
     const timer = timeout(time?.left, controller);
     const started = now();
-    const elapsed = () => (time === undefined ? 0 : now() - started);
+    let outcome: { status: ResultEntry["status"]; text: string; details?: ResultEntry["details"] } | undefined;
     try {
       const ports = await this.#portsOf(ref, call, controller.signal);
-      if (ports instanceof PortsUnavailableError) return finish(at, "error", ports.message, undefined, elapsed());
-      let output = "";
-      const update = (event: Omit<AgentWireEventOf<"tool:update">, "type" | "toolCallId">) =>
-        this.#publish(ref, { type: "live", head: at, event: { type: "tool:update", toolCallId: call.id, ...event } });
-      try {
+      controller.signal.throwIfAborted();
+      if (ports instanceof PortsUnavailableError) {
+        outcome = { status: "error", text: ports.message };
+      } else {
+        let output = "";
+        const update = (event: Omit<AgentWireEventOf<"tool:update">, "type" | "toolCallId">) =>
+          this.#publish(ref, { type: "live", head: at, event: { type: "tool:update", toolCallId: call.id, ...event } });
         const result = await tool.execute(parsed.data, {
           ports,
           signal: controller.signal,
@@ -808,28 +749,35 @@ class DurableEngine<Ports> implements DurableRuntime {
           },
           update: async (details) => update({ details }),
         });
-        return finish(at, "ok", result.text, result.details, elapsed());
-      } catch (error) {
-        if (time !== undefined && timer.fired()) return this.#timeUp(ref, at, calls, time.limit);
-        // A call the abort or the close stopped is ended by the abort's step, or by the next worker to step the session.
-        if (controller.signal.aborted) return CONTINUE;
-        return finish(at, "error", messageOf(error), undefined, elapsed());
+        outcome = { status: "ok", text: result.text, details: result.details };
       }
+    } catch (error) {
+      if (!controller.signal.aborted) outcome = { status: "error", text: messageOf(error) };
     } finally {
       unwatch();
       timer.clear();
       this.#checkOpen(ref.scope);
     }
+    if (outcome === undefined) {
+      if (time !== undefined && timer.fired()) return this.#timeUp(ref, agent, at, calls, time.limit);
+      return CONTINUE;
+    }
+    return finish(at, outcome.status, outcome.text, outcome.details, time === undefined ? 0 : now() - started);
   }
 
-  /** What is left of the run's time limit, or undefined when its agent has none. */
   #timeLeft(ref: SessionRef, doc: SessionDoc): { readonly limit: number; readonly left: number } | undefined {
     const limit = this.#options.maxRunMs?.({ scope: ref.scope, agent: doc.agent ?? ref.scope.kind });
     return limit === undefined ? undefined : { limit, left: limit - (doc.worked ?? 0) };
   }
 
-  /** Ends the run at its time limit, with the calls of its round that have not ended. */
-  async #timeUp(ref: SessionRef, at: number, open: readonly OpenCall[], limit: number): Promise<AdvanceResult> {
+  async #timeUp(
+    ref: SessionRef,
+    agent: AgentDefinition,
+    at: number,
+    open: readonly OpenCall[],
+    limit: number,
+  ): Promise<AdvanceResult> {
+    await this.#cancel(ref, agent, open);
     await this.#commitAt(ref, at, (fresh) =>
       ended(
         fresh,
@@ -840,10 +788,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     return CONTINUE;
   }
 
-  /**
-   * Steps a deferred call: fixes its reply address, runs `start`, then sleeps until its reply or its deadline. Where the
-   * call is comes from the log, so a crash before `start` returned runs it again, with the same address.
-   */
   async #deferred(
     ref: SessionRef,
     run: number,
@@ -855,30 +799,33 @@ class DurableEngine<Ports> implements DurableRuntime {
   ): Promise<AdvanceResult> {
     if (reply !== undefined) return finish(reply.isError ? "error" : "ok", reply.text);
     if (defer === undefined) {
-      const entry: Entry = { type: "defer", toolCallId: call.id, token: newToken(), until: now() + tool.timeoutMs };
+      const entry: Entry = {
+        type: "defer",
+        toolCallId: call.id,
+        token: newReplyToken(),
+        until: now() + tool.timeoutMs,
+      };
       await this.#commitAt(ref, head, (fresh) => ({ doc: fresh, entries: [entry] }));
       return CONTINUE;
     }
     if (now() >= defer.until) return finish("error", NO_REPLY);
-    // A reply starts the driver, which cuts this sleep short.
     if (waiting) return { kind: "sleep", ms: defer.until - now() };
     const controller = new AbortController();
     const unwatch = this.#watch(ref, run, controller);
+    let failure: string | undefined;
     try {
       const context = await this.#deferredContext(ref, call, defer, controller.signal);
-      if (context instanceof PortsUnavailableError) return finish("error", context.message);
-      try {
-        await tool.start(args, context);
-      } catch (error) {
-        // A call the abort or the close stopped is ended by the abort's step, or by the next worker to step the session.
-        if (controller.signal.aborted) return CONTINUE;
-        return finish("error", messageOf(error));
-      }
+      controller.signal.throwIfAborted();
+      if (context instanceof PortsUnavailableError) failure = context.message;
+      else await tool.start(args, context);
+    } catch (error) {
+      if (controller.signal.aborted) return CONTINUE;
+      failure = messageOf(error);
     } finally {
       unwatch();
       this.#checkOpen(ref.scope);
     }
-    // A reply that landed while `start` ran moved the head, so the call does not wait, and the next step returns it.
+    if (failure !== undefined) return finish("error", failure);
     await this.#commitAt(ref, head, (fresh) => ({
       doc: fresh,
       entries: [{ type: "wait", toolCallId: call.id, until: defer.until }],
@@ -886,11 +833,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     return CONTINUE;
   }
 
-  /**
-   * Steps a delegate's call: makes its child session, owned by the call, then submits the task to it, then parks until
-   * the child's run ends, whose idle step starts this session's driver again. The child is made with a request ID of
-   * the call's, so a step that runs again finds the same child, and the submission has one too.
-   */
   async #delegate(
     ref: SessionRef,
     doc: SessionDoc,
@@ -929,18 +871,20 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (stored === undefined) return finish("error", `The child session ${delegate.sessionId} is gone`, details);
     const requestId = `delegate:${call.id}`;
     const { submissions, head } = stored.doc;
-    const submitted = Object.hasOwn(submissions, requestId) ? submissions[requestId] : undefined;
+    const submitted = ownSubmission(submissions, requestId);
     if (submitted === undefined) {
       await this.#submit(child, { text: task, requestId }, true);
       return CONTINUE;
     }
     const log = (await this.#store.entries(child.scope, child.sessionId, 0)).filter(({ seq }) => seq <= head);
     const answer = answerOf(log, submitted.submissionId, "The sub-agent");
-    if (answer === undefined) return PARK;
+    if (answer === undefined) {
+      if (stored.doc.active) await this.#start(child);
+      return PARK;
+    }
     return finish(answer.isError ? "error" : "ok", answer.text, details);
   }
 
-  /** What a deferred call's `start` and `cancel` get, or the error that ends the call when its ports fail. */
   async #deferredContext(
     ref: SessionRef,
     call: ToolCall,
@@ -955,16 +899,11 @@ class DurableEngine<Ports> implements DurableRuntime {
       scope: ref.scope,
       sessionId: ref.sessionId,
       toolCallId: call.id,
-      // motoko-pi's request ID, so the work a call starts is the same on either runtime.
-      requestId: `deferred:${scopeKey(ref.scope)}:${ref.sessionId}:${call.id}`,
+      requestId: deferredRequestId(ref.scope, ref.sessionId, call.id),
       replyTo: { scope: ref.scope, sessionId: ref.sessionId, toolCallId: call.id, token: defer.token },
     };
   }
 
-  /**
-   * Aborts the child session of each delegate's call in `open`, and runs `cancel` for each deferred call whose address
-   * may have gone out. A throw of `cancel` is reported.
-   */
   async #cancel(ref: SessionRef, agent: AgentDefinition, open: readonly OpenCall[]): Promise<void> {
     for (const { delegate } of open) {
       if (delegate === undefined) continue;
@@ -990,13 +929,13 @@ class DurableEngine<Ports> implements DurableRuntime {
     }
   }
 
-  /** The ports for a call, or the error that ends it when `portsFor` throws, which it reports. */
   async #portsOf(ref: SessionRef, call: ToolCall, signal: AbortSignal): Promise<Ports | PortsUnavailableError> {
     const target: PortsTarget = { ...ref, toolCallId: call.id, toolName: call.name, signal };
     const options = this.#options;
     try {
       return options.portsFor === undefined ? options.ports : await options.portsFor(target);
     } catch (error) {
+      if (signal.aborted) throw error;
       this.#report({ ...ref, kind: "ports_failed", toolCallId: call.id, error });
       return new PortsUnavailableError(call.name, error);
     }
@@ -1023,14 +962,22 @@ class DurableEngine<Ports> implements DurableRuntime {
     return typeof source === "function" ? source() : source;
   }
 
-  /** Aborts `controller` once the run, when there is one, is aborted, the session deleted, or the runtime closed. */
   #watch(ref: SessionRef, run: number | undefined, controller: AbortController): () => void {
+    let watching = true;
+    let failures = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
       try {
         const stored = await this.#store.read(ref.scope, ref.sessionId);
+        failures = 0;
         if (stored === undefined || (run !== undefined && stored.doc.abort === run)) controller.abort();
       } catch {
-        // A read that failed decides nothing; the next notice reads again.
+        if (!watching || controller.signal.aborted || retry !== undefined) return;
+        const ms = Math.min(WATCH_RETRY.firstMs * 2 ** failures++, WATCH_RETRY.maxMs);
+        retry = setTimeout(() => {
+          retry = undefined;
+          void check();
+        }, ms);
       }
     };
     const unsubscribe = this.#live.subscribe(topicOf(ref.scope, ref.sessionId), (notice) => {
@@ -1040,21 +987,17 @@ class DurableEngine<Ports> implements DurableRuntime {
     this.#closing.signal.addEventListener("abort", closed, { once: true });
     void check();
     return () => {
+      watching = false;
+      clearTimeout(retry);
       unsubscribe();
       this.#closing.signal.removeEventListener("abort", closed);
     };
   }
 
-  /**
-   * Commits `build`'s change if the session's log still ends at `head`, which is what the step was taken on. A change
-   * of the document alone, such as an input queued meanwhile, is read again and built on. Resolves false when the log
-   * moved on, the session is gone, or `build` declines.
-   */
   async #commitAt(ref: SessionRef, head: number, build: (doc: SessionDoc) => Change | undefined): Promise<boolean> {
     return this.#commitWith(ref, (doc) => (doc.head === head ? build(doc) : undefined));
   }
 
-  /** Commits what `build` makes of the session as it is, on a fresh read until it lands or `build` declines. */
   async #commitWith(ref: SessionRef, build: (doc: SessionDoc) => Change | undefined): Promise<boolean> {
     for (;;) {
       const stored = await this.#store.read(ref.scope, ref.sessionId);
@@ -1073,7 +1016,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     return true;
   }
 
-  /** Runs `build` on the session as it is, and commits its change, again on a fresh read until the commit lands. */
   async #mutate<T>(ref: SessionRef, build: (read: Read) => Built<T> | Promise<Built<T>>): Promise<T> {
     for (;;) {
       this.#checkOpen(ref.scope);
@@ -1095,6 +1037,10 @@ class DurableEngine<Ports> implements DurableRuntime {
   async #start(ref: SessionRef): Promise<void> {
     if (this.#options.start !== undefined) await this.#options.start(ref);
     else this.#driver?.start(ref);
+  }
+
+  #renotifyReaders(ref: SessionRef): void {
+    this.#publish(ref, { type: "changed" });
   }
 
   #publish(ref: SessionRef, notice: LiveNotice): void {
@@ -1124,8 +1070,8 @@ class DurableEngine<Ports> implements DurableRuntime {
         model: { provider: message.provider, modelId: message.model },
         usage,
       });
-    } catch {
-      // The app's meter failing changes nothing of the session's.
+    } catch (error) {
+      this.#report({ ...ref, kind: "usage_failed", error });
     }
   }
 
@@ -1133,7 +1079,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (this.#closing.signal.aborted) throw new InstanceClosedError(scope, "closed");
   }
 
-  /** The agent a session runs: its instance's, or a child session's sub-agent. */
   #agentOf(scope: StorageScope, doc: SessionDoc): AgentDefinition {
     const kind = doc.agent ?? scope.kind;
     const agent = this.#agents.get(kind);
@@ -1197,13 +1142,11 @@ class DurableEngine<Ports> implements DurableRuntime {
       continue: async (input: ContinueInput) => {
         return this.#mutate<SubmitResult>(ref, ({ stored: { doc } }) => {
           if (doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
-          // A requestId such as `constructor` names a property every object inherits, so only an own one counts.
-          const known = Object.hasOwn(doc.submissions, input.requestId) ? doc.submissions[input.requestId] : undefined;
+          const known = ownSubmission(doc.submissions, input.requestId);
           if (known !== undefined) return { result: known, restart: true };
           if (doc.run !== undefined) throw new SessionBusyError(ref.sessionId);
           const at = now();
           const result = { submissionId: crypto.randomUUID() };
-          // The run starts at the inputs a failed run left waiting, or else on the context as it is.
           const taken = takeInputs(doc.queue, "start");
           return {
             result,
@@ -1225,6 +1168,7 @@ class DurableEngine<Ports> implements DurableRuntime {
       },
       withdraw: (submissionId: string) =>
         this.#mutate<WithdrawResult>(ref, async ({ stored: { doc }, log }) => {
+          if (doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
           const asked = (input: { readonly submissionId: string; readonly ask?: true }) =>
             input.submissionId === submissionId && input.ask === true;
           if (doc.queue.some(asked) || (await log()).some(({ entry }) => entry.type === "user" && asked(entry))) {
@@ -1280,8 +1224,7 @@ class DurableEngine<Ports> implements DurableRuntime {
           const { toolCallId } = input;
           const at = entries.findLastIndex(({ entry }) => entry.type === "defer" && entry.toolCallId === toolCallId);
           const defer = entries[at]?.entry;
-          // A wrong token, a call that never waited, one that ended and one past its deadline are told apart nowhere.
-          if (defer?.type !== "defer" || !sameToken(defer.token, input.token))
+          if (defer?.type !== "defer" || !sameReplyToken(defer.token, input.token))
             throw new ReplyNotPendingError(toolCallId);
           const later = (type: Entry["type"]) =>
             entries
@@ -1290,7 +1233,6 @@ class DurableEngine<Ports> implements DurableRuntime {
           if (later("reply")) return { result: { outcome: "already_replied" }, restart: true };
           if (later("result") || now() >= defer.until) throw new ReplyNotPendingError(toolCallId);
           const reply: Entry = { type: "reply", toolCallId, text: input.text, isError: input.isError ?? false };
-          // The call may sleep toward its deadline, which the reply cuts short.
           return {
             result: { outcome: "applied" },
             change: { doc: { ...doc, active: true }, entries: [reply] },
@@ -1301,7 +1243,6 @@ class DurableEngine<Ports> implements DurableRuntime {
       compact: (options: CompactOptions = {}) =>
         this.#mutate<void>(ref, ({ stored: { doc } }) => {
           if (doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
-          // A compaction asked for while one waits is that one.
           if (compacting(doc)) return { result: undefined, restart: true };
           const compaction: CompactionState = {
             status: "running",
@@ -1309,7 +1250,6 @@ class DurableEngine<Ports> implements DurableRuntime {
             reason: "manual",
             ...(options.instructions !== undefined && { instructions: options.instructions }),
           };
-          // A step may sleep toward a retry, and the compaction runs before the step after it.
           return {
             result: undefined,
             change: { doc: { ...withCompaction(doc, compaction), active: true } },
@@ -1329,7 +1269,6 @@ class DurableEngine<Ports> implements DurableRuntime {
         return this.#mutate<void>(ref, ({ stored: { doc } }) => {
           if (doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
           const { thinkingLevel, maxTurns, tools: current, requiresApproval, metadata, ...rest } = doc;
-          // A field left out keeps its value, and null takes it away.
           const pick = <T>(value: T | null | undefined, kept: T | undefined) =>
             value === null ? undefined : (value ?? kept);
           const next = {
@@ -1370,6 +1309,7 @@ class DurableEngine<Ports> implements DurableRuntime {
         const refused = title === null ? undefined : refusedTitle(title);
         if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
         return this.#mutate<SessionInfo>(ref, ({ stored }) => {
+          if (stored.doc.parent !== undefined) throw new SessionOwnedError(ref.sessionId);
           const { title: _title, ...rest } = stored.doc;
           const named = title === null ? undefined : titleOf(title);
           const doc = { ...rest, ...(named !== undefined && { title: named }) };
@@ -1384,15 +1324,13 @@ class DurableEngine<Ports> implements DurableRuntime {
     };
   }
 
-  /** `submit`, which a child session takes only from its delegate's call, as `delegated`. */
   async #submit(ref: SessionRef, input: SubmitInput, delegated = false): Promise<SubmitResult> {
     const { replyTo } = input;
     const refused = replyTo === undefined ? undefined : refusedAsk(input, this.#options.deliverReply !== undefined);
     if (refused !== undefined) throw new InvalidRequestError(refused);
     return this.#mutate<SubmitResult>(ref, ({ stored: { doc } }) => {
       if (doc.parent !== undefined && !delegated) throw new SessionOwnedError(ref.sessionId);
-      // A requestId such as `constructor` names a property every object inherits, so only an own one counts.
-      const known = Object.hasOwn(doc.submissions, input.requestId) ? doc.submissions[input.requestId] : undefined;
+      const known = ownSubmission(doc.submissions, input.requestId);
       if (known !== undefined) return { result: known, restart: true };
       if (doc.run !== undefined && input.whenBusy === "reject") throw new SessionBusyError(ref.sessionId);
       const at = now();
@@ -1408,7 +1346,6 @@ class DurableEngine<Ports> implements DurableRuntime {
       let admitted: SessionDoc;
       let result: SubmitResult;
       if (replyTo !== undefined) {
-        // An ask leaves the session's title and update time, and records where its answer goes, in this commit.
         result = { submissionId };
         const reply: PendingReply = { requestId: input.requestId, submissionId, to: replyTo };
         admitted = {
@@ -1427,17 +1364,12 @@ class DurableEngine<Ports> implements DurableRuntime {
           submissions: { ...doc.submissions, [input.requestId]: result },
         };
       }
-      // An input waits while a run is going. Otherwise it starts a run, behind the inputs a failed run left.
       if (doc.run !== undefined) return { result, change: { doc: { ...admitted, queue: [...doc.queue, queued] } } };
       const { entries, queue } = takeInputs([...doc.queue, queued], "start");
       return { result, change: { doc: { ...admitted, queue, active: true }, entries } };
     });
   }
 
-  /**
-   * Deletes the session and, before it, the child sessions of its delegates' calls, theirs first. A crash on the way
-   * leaves the session, so deleting it again deletes the rest.
-   */
   async #delete(ref: SessionRef): Promise<void> {
     const sessions = await this.#store.list(ref.scope);
     const remove = async (sessionId: string) => {
@@ -1450,7 +1382,6 @@ class DurableEngine<Ports> implements DurableRuntime {
 
   async #abort(ref: SessionRef): Promise<void> {
     return this.#mutate<void>(ref, ({ stored: { doc } }) => {
-      // The driver delivers the answers of the asks the abort drops.
       const asks = doc.queue.some((input) => input.ask === true);
       if (doc.run === undefined) {
         if (doc.queue.length === 0) return { result: undefined };
@@ -1458,7 +1389,6 @@ class DurableEngine<Ports> implements DurableRuntime {
         return { result: undefined, change, restart: asks };
       }
       if (doc.abort === doc.run && doc.queue.length === 0) return { result: undefined, restart: true };
-      // A step may sleep toward a retry or a deadline, which the abort cuts short.
       return {
         result: undefined,
         change: { doc: { ...withoutQueue(doc), abort: doc.run, active: true } },
@@ -1467,10 +1397,6 @@ class DurableEngine<Ports> implements DurableRuntime {
     });
   }
 
-  /**
-   * The session's events from committed entries, then live. Each read starts with the state the document holds, the
-   * queue and a retry wait, then the entries the reader has not had, then the live events made on the newest of them.
-   */
   async *#events(ref: SessionRef, options: EventsOptions = {}): AsyncGenerator<StreamItem> {
     this.#checkOpen(ref.scope);
     const from = options.from === undefined ? undefined : decodeCursor(String(options.from));
@@ -1478,7 +1404,6 @@ class DurableEngine<Ports> implements DurableRuntime {
       throw new InvalidCursorError(String(options.from));
     let delivered = from?.entry ?? 0;
     let run = typeof from?.run === "number" ? from.run : undefined;
-    // A resumed reader's client holds state the server does not know, so its first read sends the state again.
     let shownQueue = from === undefined ? "[]" : undefined;
     let shownRetry = from === undefined ? "" : undefined;
     let shownCompaction = from === undefined ? "" : undefined;
@@ -1528,13 +1453,10 @@ class DurableEngine<Ports> implements DurableRuntime {
             if (logged.entry.type === "end") run = undefined;
             const events = eventsOf(agent, logged);
             delivered = logged.seq;
-            // Each event but an entry's last leaves the entry's events unfinished, so its cursor names the entry before.
             for (const [index, event] of events.entries())
               yield at(index === events.length - 1 ? delivered : delivered - 1, event);
           }
           delivered = Math.max(delivered, doc.head);
-          // The queue and the retry are the document's at its head, so they follow the entries up to it, whose run ends
-          // would otherwise clear them in the view.
           const items = doc.queue.map(({ submissionId, text, whenBusy }) => ({ submissionId, text, whenBusy }));
           const queue = JSON.stringify(items);
           if (queue !== shownQueue) {
@@ -1551,8 +1473,6 @@ class DurableEngine<Ports> implements DurableRuntime {
                 : { type: "retry:wait", error: doc.retry.error, at: doc.retry.at },
             );
           }
-          // After the entries, so a compaction's summary comes before its end. A summary request sent again is the same
-          // compaction, so its key leaves out the retry.
           const state = doc.compaction;
           const compaction =
             state === undefined ? "" : state.status === "running" ? `running ${state.id}` : `failed ${state.error}`;
@@ -1589,11 +1509,6 @@ class DurableEngine<Ports> implements DurableRuntime {
 
 type Ending = Omit<EndEntry, "type" | "at">;
 
-/**
- * The inputs a run takes at a boundary, as pi-durable's one-at-a-time modes take them: the first steer, and, where a
- * run starts, the first queued input too, in the order they were submitted. Where a run starts, the first of them starts
- * it and the others join it. After a tool round, a steer joins the run going on.
- */
 function takeInputs(queue: readonly QueuedInput[], at: "start" | "round"): { entries: Entry[]; queue: QueuedInput[] } {
   const steer = queue.findIndex((input) => input.whenBusy === "steer");
   const next = at === "start" ? queue.findIndex((input) => input.whenBusy === "queue") : -1;
@@ -1614,10 +1529,6 @@ function takeInputs(queue: readonly QueuedInput[], at: "start" | "round"): { ent
   return { entries, queue: queue.filter((_, index) => !taken.includes(index)) };
 }
 
-/**
- * The first ask whose run ended and whose delivery is due, with its answer, or else when the next delivery is due.
- * Undefined when no answer waits to be delivered.
- */
 function nextReply(
   doc: SessionDoc,
   log: readonly LoggedEntry[],
@@ -1641,22 +1552,15 @@ const withReplies = (doc: SessionDoc, replies: readonly PendingReply[]): Session
   return replies.length === 0 ? rest : { ...rest, replies };
 };
 
-/** The session with its queue dropped, and the asks it held answered as never answered. */
 function withoutQueue(doc: SessionDoc): SessionDoc {
   const dropped = new Set(doc.queue.flatMap((input) => (input.ask === true ? [input.submissionId] : [])));
   const replies = (doc.replies ?? []).map((pending) =>
-    dropped.has(pending.submissionId) ? { ...pending, answer: NEVER_ANSWERED } : pending,
+    dropped.has(pending.submissionId) ? { ...pending, answer: DROPPED_ASK_ANSWER } : pending,
   );
   return { ...withReplies(doc, replies), queue: [] };
 }
 
-/**
- * Ends the run going on after `before`. A run that answered, or that an abort stopped, hands its place to the inputs
- * waiting, which start the next run in the same commit; a failed run leaves them waiting for the next `submit` or
- * `continue`, as pi-durable's `afterFailedRun: "keep"` does.
- */
 function ended(doc: SessionDoc, ending: Ending, before: readonly Entry[] = []): Change {
-  // An abort that landed after the step read the session marks the run, so the run ends as aborted whatever ended it.
   if (doc.abort !== undefined && doc.abort === doc.run) ending = { reason: "aborted", code: "aborted" };
   const end: Entry = { type: "end", ...ending, at: now() };
   if (ending.reason !== "done" && ending.reason !== "aborted") return { doc, entries: [...before, end] };

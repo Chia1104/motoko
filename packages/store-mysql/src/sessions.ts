@@ -24,12 +24,9 @@ const storedOf = (row: { id: string; version: unknown; doc: string }): StoredSes
   doc: JSON.parse(row.doc) as SessionDoc,
 });
 
-// A type alias, not an interface, because a packet's rows are `Record<string, unknown>`. Only an alias has the implicit
-// index signature that matches them.
 // oxlint-disable-next-line typescript/consistent-type-definitions
 type Outcome = { applied: unknown; id: string | null; version: unknown; doc: string | null; committed: unknown };
 
-/** Sends `statements` as one transaction and returns its last statement's row, once the journal it read is current. */
 async function checkedPacket(db: PoolDatabase, statements: readonly SQL[]): Promise<Outcome> {
   const results = await missingOrOlderSchemaAsVersionError(db, () => packet(db, statements));
   const [row] = results.at(-1) as Outcome[];
@@ -37,10 +34,6 @@ async function checkedPacket(db: PoolDatabase, statements: readonly SQL[]): Prom
   return row as Outcome;
 }
 
-/**
- * The durable runtime's sessions in the runtime's tables of `db`. Every write is one transaction in one round trip
- * that checks the migrations journal.
- */
 export function createSessionStore(db: PoolDatabase): SessionStore {
   const t = durableSessions;
   const e = durableEntries;
@@ -56,7 +49,6 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
       const request = requestId === undefined ? null : key(requestId);
       assertFits(sessionId, INDEXED_LENGTHS.durableSessionId, "A durable session's ID");
       if (request !== null) assertFits(request, INDEXED_LENGTHS.requestId, "A durable session's request ID");
-      // A row the requestId already created stays as it is, and the read after the insert returns it.
       const row = await checkedPacket(db, [
         sql`INSERT INTO ${t} (scope_kind, scope_name, id, request_id, version, doc)
           SELECT * FROM (SELECT ${scope.kind} AS scope_kind, ${scope.name} AS scope_name, ${sessionId} AS id,
@@ -93,7 +85,6 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
       const scopeKey = scopeKeyOf(scope.kind, scope.name);
       const sessionId = key(id);
       const ours = sql`s.scope_key = ${scopeKey} AND s.id = ${sessionId} AND s.commit_nonce = ${nonce}`;
-      // The update reads the row's latest version under its lock, so of commits racing at one version, one updates it.
       const update = sql`UPDATE ${t} AS s SET s.version = s.version + 1, s.doc = ${JSON.stringify(doc)},
           s.commit_nonce = ${nonce}
         WHERE s.scope_key = ${scopeKey} AND s.id = ${sessionId} AND s.version = ${version} AND ${journalCheck.current}`;

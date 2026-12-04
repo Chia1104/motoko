@@ -38,7 +38,6 @@ const storedOf = (row: { id: string; version: number; doc: string }): StoredSess
 
 const columns = { id: durableSessions.id, version: durableSessions.version, doc: durableSessions.doc };
 
-/** Runs `write` with the journal check, and throws `SchemaVersionError` when the journal it read is not current. */
 async function checkedWrite<Row extends Record<string, unknown>>(
   db: Database,
   write: (current: SQL) => SQL,
@@ -62,10 +61,6 @@ async function checkedWrite<Row extends Record<string, unknown>>(
  */
 const hashOf = (request: string) => sql`encode(sha256(convert_to(${request}::text, 'UTF8')), 'hex')`;
 
-/**
- * The durable runtime's sessions in the runtime's tables of `db`. Every write is one statement that checks the
- * migrations journal, so a commit costs one round trip, and so does a create unless its `requestId` was already used.
- */
 export function createSessionStore(db: Database): SessionStore {
   const t = durableSessions;
   const read = (where: SQL | undefined) =>
@@ -113,7 +108,6 @@ export function createSessionStore(db: Database): SessionStore {
     },
     async commit(scope, id, { version, doc, entries }) {
       const e = durableEntries;
-      // UPDATE re-checks the version on the row it locked, so of commits racing at one version, one updates it.
       const { committed } = await checkedWrite<{ committed: unknown }>(
         db,
         (current) => sql`, committed AS (

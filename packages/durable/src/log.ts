@@ -1,5 +1,6 @@
 import type { AssistantMessage, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
+import { summaryText } from "@chia1104/motoko-core";
 import type { AgentDefinition, JsonObject, JsonValue } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type {
@@ -10,9 +11,6 @@ import type {
   ToolEndStatus,
   Usage,
 } from "@chia1104/motoko-wire";
-
-// A session is one log of entries, numbered from 1 in commit order. What the model reads and what a client sees both
-// derive from it, so a reader that replays the log and one that followed it live fold to the same view.
 
 /** An input the session took. A run starts at it, unless it joined the run going on. */
 export interface UserEntry {
@@ -164,41 +162,27 @@ export interface LoggedEntry {
   readonly entry: Entry;
 }
 
-/** A call of the run's newest reply that has not ended, and how far it got. */
 export interface OpenCall {
   readonly call: ToolCall;
-  /** It waits, or waited, for an operator's decision. */
   readonly asked: boolean;
   readonly decision?: DecisionEntry;
-  /** It started to run and never ended. */
   readonly claimed: boolean;
-  /** A deferred call's reply address, once fixed. */
   readonly defer?: DeferEntry;
-  /** A deferred call's `start` returned. */
   readonly waiting: boolean;
-  /** The reply that reached a deferred call. */
   readonly reply?: ReplyEntry;
-  /** A delegate's call's child session, once made. */
   readonly delegate?: DelegateEntry;
 }
 
-/** What a session does next, as its log says. */
 export type Step =
-  /** No run is going. */
   | { readonly kind: "idle" }
-  /**
-   * The run asks the model. `rounds` is how many tool rounds it ran, `afterTools` says one just ended, `steered` says a
-   * steer joined since, and `continued` says a `continue` started the run.
-   */
   | {
       readonly kind: "model";
       readonly run: number;
       readonly rounds: number;
       readonly afterTools: boolean;
-      readonly steered: boolean;
+      readonly steeredThisRound: boolean;
       readonly continued: boolean;
     }
-  /** The calls of the run's newest reply that have not ended, in the order the model made them. */
   | { readonly kind: "tools"; readonly run: number; readonly calls: readonly OpenCall[] };
 
 const IDLE: Step = { kind: "idle" };
@@ -206,18 +190,15 @@ const IDLE: Step = { kind: "idle" };
 export const callsOf = (message: AssistantMessage): ToolCall[] =>
   message.stopReason === "toolUse" ? message.content.filter((part): part is ToolCall => part.type === "toolCall") : [];
 
-/** Whether an entry starts a run. */
 export const startsRun = (entry: Entry) =>
   entry.type === "continue" || (entry.type === "user" && entry.joined === undefined);
 
-/** The seq of the entry that started the run going on, or `undefined` while none is. */
 export function openRun(log: readonly LoggedEntry[]): number | undefined {
   const start = log.findLastIndex(({ entry }) => startsRun(entry));
   if (start === -1 || log.slice(start).some(({ entry }) => entry.type === "end")) return undefined;
   return log[start]!.seq;
 }
 
-/** The next step of a session whose whole log is `log`. */
 export function nextStep(log: readonly LoggedEntry[]): Step {
   const run = openRun(log);
   if (run === undefined) return IDLE;
@@ -225,7 +206,8 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
   const continued = entries[0]?.type === "continue";
   const replies = entries.filter((entry): entry is AssistantEntry => entry.type === "assistant");
   const reply = replies.at(-1);
-  if (reply === undefined) return { kind: "model", run, rounds: 0, afterTools: false, steered: false, continued };
+  if (reply === undefined)
+    return { kind: "model", run, rounds: 0, afterTools: false, steeredThisRound: false, continued };
   const after = entries.slice(entries.lastIndexOf(reply) + 1);
   const ended = new Set(after.flatMap((entry) => (entry.type === "result" ? [entry.toolCallId] : [])));
   const calls = callsOf(reply.message)
@@ -250,23 +232,16 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
     });
   if (calls.length > 0) return { kind: "tools", run, calls };
   const rounds = replies.filter((entry) => callsOf(entry.message).length > 0).length;
-  // A tool round takes one steer, which its next request reads before the round after it takes another.
-  const steered = after.some((entry) => entry.type === "user" && entry.joined === "round");
-  return { kind: "model", run, rounds, afterTools: true, steered, continued };
+  const steeredThisRound = after.some((entry) => entry.type === "user" && entry.joined === "round");
+  return { kind: "model", run, rounds, afterTools: true, steeredThisRound, continued };
 }
 
-const SUMMARY_PREFIX =
-  "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
-const SUMMARY_SUFFIX = "\n</summary>";
-
-/** What the model reads in place of the entries a compaction summarized, as pi-durable places it. */
 export const summaryMessage = ({ summary, at }: CompactionEntry): UserMessage => ({
   role: "user",
-  content: [{ type: "text", text: `${SUMMARY_PREFIX}${summary}${SUMMARY_SUFFIX}` }],
+  content: [{ type: "text", text: summaryText(summary) }],
   timestamp: at,
 });
 
-/** The newest compaction of a log, and the entries the model reads after its summary. */
 export function contextOf(log: readonly LoggedEntry[]): {
   readonly summary?: CompactionEntry;
   readonly entries: readonly LoggedEntry[];
@@ -278,7 +253,6 @@ export function contextOf(log: readonly LoggedEntry[]): {
   return { ...(newest !== undefined && { summary: newest }), entries };
 }
 
-/** What the model reads of one entry. */
 export function messagesOfEntry(entry: Entry): Message[] {
   switch (entry.type) {
     case "user":
@@ -302,7 +276,6 @@ export function messagesOfEntry(entry: Entry): Message[] {
   }
 }
 
-/** What the model reads of a session: the newest summary, if any, then the messages it kept, in order. */
 export function messagesOf(log: readonly LoggedEntry[]): Message[] {
   const { summary, entries } = contextOf(log);
   return [
@@ -313,7 +286,6 @@ export function messagesOf(log: readonly LoggedEntry[]): Message[] {
 
 export const clip = (text: string, max = 500) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-/** A reply's usage, as the wire carries it. */
 export function usageOf({ usage }: AssistantMessage): Usage | undefined {
   if (usage === undefined) return undefined;
   return {
@@ -325,7 +297,6 @@ export function usageOf({ usage }: AssistantMessage): Usage | undefined {
   };
 }
 
-/** The text and the thinking of a reply. */
 export function replyText(message: AssistantMessage): { text: string; thinking: string } {
   let text = "";
   let thinking = "";
@@ -336,10 +307,6 @@ export function replyText(message: AssistantMessage): { text: string; thinking: 
   return { text, thinking };
 }
 
-/**
- * What the run that took the input `submissionId` answered, once it ended: its last reply's text, or why it has none,
- * as an error that names the agent as `who`. Undefined while the input waits or its run goes on.
- */
 export function answerOf(
   log: readonly LoggedEntry[],
   submissionId: string,
@@ -372,7 +339,6 @@ function assistantEnd(seq: number, message: AssistantMessage): AgentWireEventOf<
   };
 }
 
-/** The wire events of one entry, which a replay and a live reader both get. */
 export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): AgentWireEvent[] {
   switch (entry.type) {
     case "user":
@@ -468,7 +434,6 @@ export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): A
 const modelErrorCode = (error: string | undefined) =>
   error?.startsWith("Provider is not configured: ") === true ? "no_credentials" : "model_error";
 
-/** How a reply ends its run, or `undefined` for one whose tool calls the run carries on with. */
 export function endOf(message: AssistantMessage): Omit<EndEntry, "type" | "at"> | undefined {
   switch (message.stopReason) {
     case "toolUse":

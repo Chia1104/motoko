@@ -68,3 +68,16 @@ order, `storedRule(kind, tiers, rule)` checks a `requiresApproval` rule against 
 tools have, `refusedTitle(title)` says why `rename` refuses a title, and `isGated(agent, tool, rule)`
 says whether a call waits for a decision under the session's rule, else the agent's policy. Each
 throws a `TypeError`, or returns the reason, that the runtime passes on as it is.
+
+Every runtime makes a deferred call's reply address and an ask's answer the same way, with what core
+exports too: `newReplyToken()` makes a reply token, `sameReplyToken(expected, given)` compares one in a
+time that does not depend on where they differ, so a guess learns nothing, and
+`deferredRequestId(scope, sessionId, toolCallId)` is the `requestId` a deferred call's `start` and
+`cancel` get, so the work a call starts is the same on either runtime. `DROPPED_ASK_ANSWER` is the
+answer an ask gets when an abort drops its input.
+
+A compaction's summary request is pi-durable's on every runtime: `SUMMARY_SYSTEM_PROMPT` is its
+system prompt, `SUMMARY_PROMPT` follows the transcript of what it summarizes, and
+`summaryText(summary)` is the message the model reads in place of what the summary summarized. The
+conformance suite checks the whole request and that message on every runtime, so a pi-durable
+release that changes them fails motoko-pi's run until core follows it.

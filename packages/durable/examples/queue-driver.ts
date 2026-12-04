@@ -8,14 +8,8 @@ export interface JobQueue {
   send(job: SessionRef, options?: { readonly delayMs?: number }): Promise<void>;
 }
 
-/** The runtime's `start`: a job per start, so a second start while one runs is only a second job. */
 export const startOn = (queue: JobQueue) => (ref: SessionRef) => queue.send(ref);
 
-/**
- * The queue's handler for a session's job. It steps the session until it parks or is done. A throw goes back to the
- * queue, which runs the job again, and `advance` picks up from what was committed. A sleep becomes a delayed job, so no
- * worker waits through it.
- */
 export async function handleJob(
   runtime: Pick<DurableRuntime, "advance">,
   queue: JobQueue,
