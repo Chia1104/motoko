@@ -6,7 +6,7 @@ import type { ConversationId } from "@earendil-works/pi-durable";
  * The pi-durable SQLite schema version the statements below are written against. pi-durable has no way to delete a
  * conversation, so these read and delete its tables directly. A database in any other version is refused unchanged.
  */
-const ERASABLE_SCHEMA_VERSION = 2;
+const ERASABLE_SCHEMA_VERSION = 3;
 
 function tablesOf(prefix: string) {
   if (prefix !== "") validateSqliteSchemaPrefix(prefix);

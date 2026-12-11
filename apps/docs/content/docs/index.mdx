@@ -46,7 +46,7 @@ stream. It runs on pi-durable, or on a server's own durable engine, such as Verc
   Object or HTTP and SSE to a Node server. `/react` adds hooks for a session and the session list.
 - **Several Node servers on one database (experimental).** An instance runs on whichever node holds its lease. A node
   refused the lease forwards the call there in one hop, with no message queue.
-- **pi stays the app's own dependency.** Every `@earendil-works/*` package is a peer dependency at exactly `1.6.1`,
+- **pi stays the app's own dependency.** Every `@earendil-works/*` package is a peer dependency at exactly `1.9.1`,
   so the app installs pi once and imports models, providers and storages from it directly. Each release runs on one
   pi version, and [upgrading pi](/docs/upgrading-pi) says which of the app's code follows pi's own changes.
 

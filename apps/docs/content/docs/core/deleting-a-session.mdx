@@ -34,6 +34,6 @@ eraseConversations(database, conversations, { prefix?, label? }): Promise<void>
 Durable Object's database. In one transaction it erases each conversation, the conversations its tasks
 made, and their entries, tasks, submissions and documents; it skips a conversation that still has
 unfinished work or that another conversation forks from. pi-durable has no way to delete a
-conversation, so it writes pi-durable's tables directly, against its SQLite schema version 2
-(pi-durable 1.6), and refuses a database in any other version, changing nothing. It deletes rows;
+conversation, so it writes pi-durable's tables directly, against its SQLite schema version 3
+(pi-durable 1.8 and later), and refuses a database in any other version, changing nothing. It deletes rows;
 overwriting their bytes (`PRAGMA secure_delete`) is the store's to arrange where its database allows it.

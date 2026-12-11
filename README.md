@@ -41,7 +41,7 @@ The docs are at [motoko.chia1104.dev](https://motoko.chia1104.dev), built from
 - **Several Node servers on one database (experimental).** An instance runs on whichever node holds
   its lease. A node refused the lease forwards the call there in one hop, with no message queue.
 - **pi stays the app's own dependency.** Every `@earendil-works/*` package is a peer dependency at
-  `~1.6.0`, so the app installs pi once and imports models, providers and storages from it directly.
+  exactly `1.9.1`, so the app installs pi once and imports models, providers and storages from it directly.
 
 ## Packages
 
@@ -61,8 +61,8 @@ The docs are at [motoko.chia1104.dev](https://motoko.chia1104.dev), built from
 
 ```bash
 pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node \
-  @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 \
-  @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
+  @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 \
+  @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
 ```
 
 ## License

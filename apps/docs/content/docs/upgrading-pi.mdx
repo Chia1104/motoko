@@ -9,7 +9,7 @@ both together.
 ## One pi version per release
 
 Every Motoko package that uses pi takes each `@earendil-works/*` package as a peer at exactly the version it is tested
-on, `1.6.1` for this release. pi changes its API even in a patch release (1.6.1 changed how a tool parks, a signal's
+on, `1.9.1` for this release. pi changes its API even in a patch release (1.6.1 changed how a tool parks, a signal's
 state and a commit's result), so a range would admit versions Motoko never ran on. To upgrade, install the Motoko
 release and the pi version it names, together.
 
@@ -34,6 +34,32 @@ Where the app hands pi's own objects to Motoko, or uses pi directly, its code fo
 | [A store of the app's own](/docs/pi/the-host-contract#stores-and-hosts)  | pi-durable's `Storage`, its `CommitResult`, and `Wake`                                     |
 | [`modelsFor`](/docs/pi/models-and-ports-per-caller)                      | pi-ai's `createModels` and providers                                                       |
 | [Storages](/docs/pi) and [SQLite options](/docs/node/sqlite-storage)     | pi-durable's `MemoryStorage`, `SqliteStorage` and their options                            |
+
+## From pi 1.6.1 to 1.9.1
+
+Where the app's code meets pi, these change:
+
+- pi-ai's OpenRouter image API on chat completions is `openrouter-chat-images` (was `openrouter-images`), and
+  `openrouter-images` is now OpenRouter's `/images` endpoint. A model of the app's own on the old name takes the new
+  one.
+- pi-durable's `FileSystem` requires `flushDir(path, context)`, so a file system of the app's own implements it.
+- A task's or a document's kind, a document's key and a submission's request ID may not hold a lone surrogate or NUL:
+  `defineTask`, `defineDoc` and `defineDocFamily` refuse such a kind.
+- In code mode, scripts look a tool up with `api(...)`, and the `codemode` section no longer lists the tools'
+  declarations (its `inlineBudget` defaults to 0). A tool may name a code mode namespace of its own
+  (`ToolRegistration.namespace`).
+
+What pi stores moves forward at its first open on 1.9.1, with no step of the app's:
+
+- pi's SQLite storage, a file of [`@chia1104/motoko-node`](/docs/node/sqlite-storage) or a Durable Object's database,
+  keeps indexed strings as plain text in its schema version 3. pi 1.6 then refuses the database as newer than it
+  supports.
+- `pi.live` is version 4: a retry's wait records when it began (`from`), and one stored before takes its `at`.
+
+The Postgres and MySQL stores keep their tables as they are. On Cloudflare, Motoko moves to Agents SDK 0.36, the
+release on pi 1.9. Since 0.35.1 its `routeAgentRequest()` routes no path with an empty segment, such as
+`//agents/notes/ada`; its [changelog](https://github.com/cloudflare/agents/blob/main/packages/agents/CHANGELOG.md)
+lists the rest.
 
 ## From pi 1.6.0 to 1.6.1
 

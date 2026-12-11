@@ -4,7 +4,7 @@ description: "How the gate parks a gated call in committed state, how approve() 
 ---
 
 A call whose tier the policy gates (the session's own rule, if it has one) is parked by a `beforeTool` hook that
-returns `{ sleep: { signals: [ApprovalSignal.key(callId)] } }`, pi-durable 1.6's gate. The park is the tool task's
+returns `{ sleep: { signals: [ApprovalSignal.key(callId)] } }`, pi-durable's gate. The park is the tool task's
 committed state; nothing waits in memory. The gate judges every call of a session, the app extensions' tools' too.
 
 A delegate's call also sleeps once it has started, while its child works, and so does a deferred call while it waits

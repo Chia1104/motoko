@@ -45,10 +45,10 @@
     "zod": "catalog:"
   },
   "peerDependencies": {
-    "@earendil-works/chord": "1.6.1",
-    "@earendil-works/pi-ai": "1.6.1",
-    "@earendil-works/pi-durable": "1.6.1",
-    "@earendil-works/pi-schema": "1.6.1"
+    "@earendil-works/chord": "1.9.1",
+    "@earendil-works/pi-ai": "1.9.1",
+    "@earendil-works/pi-durable": "1.9.1",
+    "@earendil-works/pi-schema": "1.9.1"
   },
   "devDependencies": {
     "@earendil-works/chord": "catalog:pi",
