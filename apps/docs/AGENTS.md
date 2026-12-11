@@ -8,8 +8,8 @@ Chia1104 design system's ruled sheet and hobby mode's ASCII glyphs, in the palet
 
 - The docs are the packages' spec. `content/docs/<package>` holds each package's pages, ordered by its `meta.json`;
   tests cite a page by its title. A change in a package's behaviour updates its pages in the same change.
-- The top of the tree is a reader's way in, and holds no spec of its own: the introduction, a quickstart and a page on
-  choosing packages, each pointing into the packages' pages. `content/docs/meta.json` groups the packages under
+- The top of the tree is a reader's way in, and holds no spec of its own: the introduction, a quickstart, a page on
+  choosing packages and one on upgrading pi, each pointing into the packages' pages. `content/docs/meta.json` groups the packages under
   separators: the contract, the runtimes, hosts and stores, the browser.
 - A package's index page says what the package is, installs it, lists its entries and shows its usage. Every page has
   a `description`, one plain sentence of what it covers. Pages refer to each other by link, never by "see the README"

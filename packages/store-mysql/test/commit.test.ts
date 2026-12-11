@@ -112,7 +112,7 @@ for (const factory of backendFactories) {
         (_index, seq) => seqs.push(seq),
         context,
       );
-      expect(result).toEqual({ stored: 4 });
+      expect(result).toEqual({ kind: "stored", stored: 4 });
       expect(recording.statements.map(kindOf)).toEqual(["commitRead", "commitWrite"]);
       expect(writeOf(recording.statements[1])).toEqual([
         "guard",
@@ -185,7 +185,7 @@ for (const factory of backendFactories) {
         () => undefined,
         context,
       );
-      expect(result).toEqual({ stored: 3 });
+      expect(result).toEqual({ kind: "stored", stored: 3 });
       expect(recording.statements.map(kindOf)).toEqual(["commitRead", "commitWrite", "documentRead", "commitWrite"]);
       expect(writeOf(recording.statements[1])).toEqual([
         "guard",

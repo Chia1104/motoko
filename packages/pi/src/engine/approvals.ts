@@ -99,7 +99,7 @@ export function approvalGate(
     async beforeTool(call, api, context) {
       const state = await api.readSignal(ApprovalSignal, call.id, context);
       if (state !== undefined) {
-        if ("expired" in state) {
+        if (state.kind === "expired") {
           return { block: call.parent === undefined ? "No decision arrived for this call." : NO_DECISION_IN_TIME };
         }
         if (!state.value.approved) return { block: declineText(state.value.comment) };
@@ -122,7 +122,7 @@ export function approvalGate(
     async afterTool(call, result, api, context) {
       if (!result.diagnostics?.some((diagnostic) => diagnostic.code === "blocked")) return undefined;
       const state = await api.readSignal(ApprovalSignal, call.id, context);
-      if (state === undefined || "expired" in state) {
+      if (state?.kind !== "value") {
         const until = call.parent === undefined ? undefined : await api.memo<number>(GATE_UNTIL, context);
         if (until === undefined || api.now() < until) return undefined;
         return {

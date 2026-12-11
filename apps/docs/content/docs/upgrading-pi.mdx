@@ -1,0 +1,59 @@
+---
+title: Upgrading pi
+description: Which pi version a Motoko release runs on, what an upgrade asks of the app, and which of its code follows pi's own changes.
+---
+
+Motoko runs on pi, which the app installs itself. A Motoko release runs on exactly one pi version, and an upgrade moves
+both together.
+
+## One pi version per release
+
+Every Motoko package that uses pi takes each `@earendil-works/*` package as a peer at exactly the version it is tested
+on, `1.6.1` for this release. pi changes its API even in a patch release (1.6.1 changed how a tool parks, a signal's
+state and a commit's result), so a range would admit versions Motoko never ran on. To upgrade, install the Motoko
+release and the pi version it names, together.
+
+[`@chia1104/motoko-cloudflare`](/docs/cloudflare) also takes the Agents SDK, which supports one pi minor at a time, so
+Motoko moves to a new pi minor once an Agents SDK release supports it.
+
+## What Motoko keeps the same
+
+An app that defines its agents and tools with [`@chia1104/motoko-core`](/docs/core), serves them through a host and
+reads them with [`@chia1104/motoko-client`](/docs/client) changes no code in an upgrade: Motoko follows pi's changes
+inside [`@chia1104/motoko-pi`](/docs/pi).
+
+## What follows pi
+
+Where the app hands pi's own objects to Motoko, or uses pi directly, its code follows
+[pi's changelog](https://github.com/earendil-works/pi/blob/main/packages/durable/CHANGELOG.md), as any code on pi does:
+
+| Where                                                                    | pi's API the app writes against                                                            |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| [`extensionsFor`](/docs/pi/app-extensions)                               | pi-durable's `Extension`: tools and what their `execute()` returns, hooks, wraps and tasks |
+| [`runInputs` and `locateInputs`](/docs/pi/app-extensions#input-metadata) | pi-durable's `HookApi`, and pi-ai's `Message`                                              |
+| [A store of the app's own](/docs/pi/the-host-contract#stores-and-hosts)  | pi-durable's `Storage`, its `CommitResult`, and `Wake`                                     |
+| [`modelsFor`](/docs/pi/models-and-ports-per-caller)                      | pi-ai's `createModels` and providers                                                       |
+| [Storages](/docs/pi) and [SQLite options](/docs/node/sqlite-storage)     | pi-durable's `MemoryStorage`, `SqliteStorage` and their options                            |
+
+## From pi 1.6.0 to 1.6.1
+
+pi-durable 1.6.1 tags the shapes below with a `kind`. Code of the app's that builds or reads them changes:
+
+- A tool's `execute()` parks with `{ kind: "sleep", checkpoint?, until?, signals? }` or
+  `{ kind: "wait", checkpoint?, on, policy }`, in place of `{ sleep: { ... } }` and `{ wait: { ... } }`. A result has
+  no `kind`, so `kind` tells a park from a result.
+- A wrap is `{ kind: "tool", tool, wrap }` or `{ kind: "section", section, wrap }`, as `wrapTool()` and `wrapSection()`
+  build it.
+- An `onYield` hook returns `{ kind: "continue", continue }` or `{ kind: "tasks", tasks }`, and a `beforeCompact` hook
+  `{ kind: "decline" }` or `{ kind: "summary", summary }`.
+- `readSignal()` gives `{ kind: "value", value }` or `{ kind: "expired" }`.
+- `Conversation.submit(tx, draft)`, the form inside a transaction, is `admit(tx, draft)`.
+- A `Storage`'s `commit()` returns `{ kind: "stored", stored }` or `{ kind: "refused", stored, refused }`.
+
+A `beforeTool` hook's `{ sleep }` is unchanged. What pi stores keeps its shape, so a database moves to 1.6.1 as it is.
+
+<Callout type="warn" title="Upgrade forward only">
+  pi may change what it stores in a release, as 1.6.0 did for its tool task, and an older pi then blocks the tasks a
+  newer one wrote. Do not move a database back to an older pi, and do not run two pi versions on one database at once,
+  as nodes of a cluster mid-deploy would.
+</Callout>

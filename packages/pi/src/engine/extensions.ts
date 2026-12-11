@@ -63,7 +63,7 @@ const withParksRecorded = (tool: ToolRegistration): ToolRegistration => ({
   ...tool,
   async execute(args, api, context) {
     const result = await tool.execute(args, api, context);
-    if ("sleep" in result && result.sleep !== undefined) await parkedOnItsOwn(api, context);
+    if (result.kind === "sleep") await parkedOnItsOwn(api, context);
     return result;
   },
 });

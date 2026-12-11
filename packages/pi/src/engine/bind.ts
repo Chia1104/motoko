@@ -96,7 +96,7 @@ async function delegateResult(
   agent: AgentDefinition,
   context: Context,
 ) {
-  if ("expired" in settled) return { output: text("The sub-agent never answered."), isError: true };
+  if (settled.kind === "expired") return { output: text("The sub-agent never answered."), isError: true };
   const record = settled.value;
   const details = { sessionId: String(record.conversationId), agent: agent.kind };
   const read = (id: EntryId) => api.commit((tx) => tx.entry(AssistantEntry, id), context);
@@ -160,7 +160,7 @@ function toDelegate(
         },
         context,
       );
-      return { sleep: { signals: [SubmissionSettled.key(ANSWERED)] } };
+      return { kind: "sleep", signals: [SubmissionSettled.key(ANSWERED)] };
     },
   });
 }
@@ -208,7 +208,7 @@ function toDeferred(tool: DeferredDefinition, { scope, ports: portsOf, portsFail
       const parsed = tool.parameters.safeParse(args);
       if (!parsed.success) throw new Error(z.prettifyError(parsed.error));
       const reply = await api.readSignal(ReplySignal, REPLY_KEY, context);
-      if (reply !== undefined && "value" in reply) {
+      if (reply?.kind === "value") {
         return { output: text(reply.value.text), ...(reply.value.isError && { isError: true }) };
       }
       if (reply !== undefined || api.wake?.reason === "time") {
@@ -232,7 +232,7 @@ function toDeferred(tool: DeferredDefinition, { scope, ports: portsOf, portsFail
       } catch (error) {
         return { output: text(messageOf(error)), isError: true };
       }
-      return { sleep: { signals: [ReplySignal.key(REPLY_KEY)], until: waiting.until } };
+      return { kind: "sleep", signals: [ReplySignal.key(REPLY_KEY)], until: waiting.until };
     },
     async cancel(args, api, context: Context) {
       const waiting = await api.memo<Waiting>("runtime.deferred", context);
