@@ -5,13 +5,13 @@ instance, the one whose scope is the object, on a host made of the object's SQLi
 and its alarm (the wake-up), and serves Motoko's socket protocol on the object's WebSockets, which
 `@chia1104/motoko-client`'s `webSocketTransport` speaks.
 
-The Agents SDK and pi are peers: `agents` within one minor, `>=0.34.0 <0.35.0`, and the
-`@earendil-works/*` packages at `1.6.1`.
+The Agents SDK and pi are peers: `agents` within one minor, `>=0.36.0 <0.37.0`, and the
+`@earendil-works/*` packages at `1.9.1`.
 
 ```bash
-pnpm add @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.34.0 \
-  @earendil-works/pi-durable@1.6.1 @earendil-works/pi-ai@1.6.1 \
-  @earendil-works/chord@1.6.1 @earendil-works/pi-schema@1.6.1
+pnpm add @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.36.0 \
+  @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 \
+  @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
 # the browser's side
 pnpm add @chia1104/motoko-client
 ```

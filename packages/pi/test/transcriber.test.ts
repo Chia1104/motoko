@@ -813,7 +813,7 @@ describe("a retry wait", () => {
 
     expect(
       await live.commit(async (_tx, pi) => {
-        pi.generation = { attempt: 1, retry: { at: 5_000, error: "overloaded" } };
+        pi.generation = { attempt: 1, retry: { from: 1_000, at: 5_000, error: "overloaded" } };
       }),
     ).toEqual([waiting]);
     const noQueue = { type: "queue", items: [] } as const;
@@ -858,7 +858,7 @@ describe("a retry wait", () => {
     await live.commit(async (tx, pi) => {
       input = await s.input(tx, await s.user(tx, "Hi"));
       pi.run = { taskId: TASK, inputs: [input], turns: 0 };
-      pi.generation = { attempt: 1, retry: { at: 5_000, error: "overloaded" } };
+      pi.generation = { attempt: 1, retry: { from: 1_000, at: 5_000, error: "overloaded" } };
     });
     expect(
       await live.commit(async (tx, pi) => {

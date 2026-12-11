@@ -16,7 +16,7 @@ pi-durable deletes while it is open is overwritten, not only unlinked.
 
 Any other pi-durable storage is a `StorageFactory` as it is: for tests and demos,
 `storage: async () => new MemoryStorage()` with `MemoryStorage` from `@earendil-works/pi-durable` (a fresh, empty
-storage at every open). pi-durable is a peer dependency at `1.6.1`, as for `@chia1104/motoko-pi`.
+storage at every open). pi-durable is a peer dependency at `1.9.1`, as for `@chia1104/motoko-pi`.
 
 ## Files per scope
 
@@ -88,7 +88,7 @@ connection of its own, while the instance's storage is closed. A conversation th
 another conversation forks from, is left for the next close.
 
 The statements are [`eraseConversations`](/docs/core/deleting-a-session) of `@chia1104/motoko-pi/sqlite`, which write
-pi-durable's tables directly, against its SQLite schema version 2 (pi-durable 1.6), and refuse a file in any other
+pi-durable's tables directly, against its SQLite schema version 3 (pi-durable 1.8 and later), and refuse a file in any other
 version, changing nothing. Around them it turns on SQLite's `secure_delete` and truncates the write-ahead log, so the
 erased text is overwritten in the file, not only unlinked.
 
