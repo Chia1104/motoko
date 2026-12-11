@@ -964,7 +964,7 @@ class Instance implements PiInstance {
               // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
               const known = await tx.submissionByRequest(conversation.id, requestId);
               // pi's `followUp`, its default, is what `queue` asks for. A steer to an idle session starts a run.
-              const admitted = await conversation.submit(tx, {
+              const admitted = await conversation.admit(tx, {
                 type: "input",
                 content: text,
                 requestId,
@@ -998,7 +998,7 @@ class Instance implements PiInstance {
             const id = await harness.commit(async (tx) => {
               // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
               const known = await tx.submissionByRequest(conversation.id, requestId);
-              const admitted = await conversation.submit(tx, { type: "continue", requestId });
+              const admitted = await conversation.admit(tx, { type: "continue", requestId });
               const alone = (await tx.doc(LiveDoc, conversation.id)).run?.inputs.length === 1;
               if (known === undefined && alone) {
                 await tx.appendEntry(ContinueEntry, conversation.id, { data: { submissionId: admitted } });

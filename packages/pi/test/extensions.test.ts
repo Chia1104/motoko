@@ -373,7 +373,7 @@ describe("app extensions", () => {
       async execute(_args, api) {
         if (api.wake?.reason === "time") return { output: text("rested") };
         parked();
-        return { sleep: { until: api.now() + 200 } };
+        return { kind: "sleep", until: api.now() + 200 };
       },
     });
     const { faux, instance } = start({

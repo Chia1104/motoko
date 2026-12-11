@@ -94,7 +94,7 @@ for (const factory of backendFactories) {
         (_index, seq) => seqs.push(seq),
         context,
       );
-      expect(result).toEqual({ stored: 4 });
+      expect(result).toEqual({ kind: "stored", stored: 4 });
       expect(recording.statements).toHaveLength(2);
       expect(seqs).toEqual([3, 4, 5, 6]);
       expect((await storage.document(documentId, "current", context))?.value).toEqual({ text: "4" });
@@ -132,7 +132,7 @@ for (const factory of backendFactories) {
         () => undefined,
         context,
       );
-      expect(result).toEqual({ stored: 3 });
+      expect(result).toEqual({ kind: "stored", stored: 3 });
       const kinds = recording.statements.map(
         (sql) => Object.entries(statements).find(([, pattern]) => pattern.test(sql))?.[0],
       );

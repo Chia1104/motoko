@@ -19,11 +19,11 @@ catalog:
   zod: 4.6.7
 
 catalogs:
-  # The Agents SDK supports one pi minor at a time; 0.34 supports pi ~1.6.0.
+  # The Agents SDK supports one pi minor at a time; 0.34.1 supports pi ~1.6.1.
   cloudflare:
     "@cloudflare/vitest-plugin": 1.9.0
     "@cloudflare/workers-types": 5.20261121.1
-    agents: 0.34.0
+    agents: 0.34.1
   drizzle:
     drizzle-kit: 1.0.0-rc.6
     drizzle-orm: 1.0.0-rc.6
@@ -57,13 +57,14 @@ catalogs:
     "@types/react-dom": 19.3.0
     react: 19.3.1
     react-dom: 19.3.1
+  # pi changes its API even in a patch release, so the packages take exactly the version tested here as their peer.
   pi:
-    "@earendil-works/chord": ~1.6.0
-    "@earendil-works/pi-ai": ~1.6.0
+    "@earendil-works/chord": 1.6.1
+    "@earendil-works/pi-ai": 1.6.1
     # Only pi's tests take it, to run pi-durable's code mode in a Node sandbox.
-    "@earendil-works/pi-codemode": ~1.6.0
-    "@earendil-works/pi-durable": ~1.6.0
-    "@earendil-works/pi-schema": ~1.6.0
+    "@earendil-works/pi-codemode": 1.6.1
+    "@earendil-works/pi-durable": 1.6.1
+    "@earendil-works/pi-schema": 1.6.1
 
 # pi-ai's Google SDK and protobufjs only print notices from their install scripts, as does core-js-pure (through
 # the Agents SDK's mail parser). workerd's and esbuild's check the platform binary they run.

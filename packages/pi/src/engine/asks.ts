@@ -113,7 +113,7 @@ export function askCourier({ deliver, timing, failed }: CourierOptions): { couri
             await forget(tx, conversationId, task.input.requestId);
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }
-          await conversation.submit(tx, draftDedupedByRequestId(task.input, task.id));
+          await conversation.admit(tx, draftDedupedByRequestId(task.input, task.id));
           return { status: "sleeping", signals: [SubmissionSettled.key(SETTLED)], checkpoint: { phase: "answer" } };
         }, ctx);
         if (!firstSubmittedWithoutReplyAddress) return;
@@ -130,9 +130,7 @@ export function askCourier({ deliver, timing, failed }: CourierOptions): { couri
         const settled = await runtime.readSignal(SubmissionSettled, SETTLED, ctx);
         const read = (id: EntryId) => runtime.entry(AssistantEntry, id, ctx);
         const answer =
-          settled !== undefined && "value" in settled
-            ? await answerOf(settled.value, read, "The asked agent")
-            : DROPPED_ASK_ANSWER;
+          settled?.kind === "value" ? await answerOf(settled.value, read, "The asked agent") : DROPPED_ASK_ANSWER;
         const reply = { text: answer.text, isError: answer.isError };
         await runtime.commit(
           () => ({ status: "running", checkpoint: { phase: "deliver", reply, attempt: 1, since: runtime.now() } }),

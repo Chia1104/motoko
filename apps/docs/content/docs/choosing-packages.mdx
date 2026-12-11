@@ -24,7 +24,7 @@ either.
 `processHost` of [`@chia1104/motoko-pi`](/docs/pi) wakes sleeping work with pi-durable's own timers.
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@1.6.1 @earendil-works/pi-ai@1.6.1 @earendil-works/chord@1.6.1 @earendil-works/pi-schema@1.6.1
 ```
 
 The [Quickstart](/docs/quickstart) is this setup.
@@ -38,7 +38,7 @@ host, and `motokoHandler` of [`@chia1104/motoko-node/http`](/docs/node/calls-and
 browser in any framework that speaks `Request` and `Response`.
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @chia1104/motoko-store-postgres pg @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @chia1104/motoko-store-postgres pg @earendil-works/pi-durable@1.6.1 @earendil-works/pi-ai@1.6.1 @earendil-works/chord@1.6.1 @earendil-works/pi-schema@1.6.1
 ```
 
 On MySQL 8.0.24 or later, take `@chia1104/motoko-store-mysql` and `mysql2` in place of the Postgres store and `pg`.
@@ -52,7 +52,7 @@ Several servers on one database forward each call to the instance's home:
 object's SQLite and alarm, and serves the browser on the object's WebSockets.
 
 ```npm
-npm i @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.34.0 @earendil-works/pi-durable@~1.6.0 @earendil-works/pi-ai@~1.6.0 @earendil-works/chord@~1.6.0 @earendil-works/pi-schema@~1.6.0
+npm i @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.34.0 @earendil-works/pi-durable@1.6.1 @earendil-works/pi-ai@1.6.1 @earendil-works/chord@1.6.1 @earendil-works/pi-schema@1.6.1
 ```
 
 </Tab>
@@ -64,7 +64,7 @@ driver. It needs pi-ai, not pi-durable. The `/durable` entry of
 [`@chia1104/motoko-store-mysql`](/docs/store-mysql/durable-sessions) is the store.
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-postgres pg @earendil-works/pi-ai@~1.6.0
+npm i @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-postgres pg @earendil-works/pi-ai@1.6.1
 ```
 
 On MySQL, take `@chia1104/motoko-store-mysql` and `mysql2` in their place. To answer the browser over HTTP, mount

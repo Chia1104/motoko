@@ -253,7 +253,7 @@ describe("refreshing app extensions", () => {
       async execute(_args, api) {
         if (api.wake?.reason === "time") return { output: text("rested") };
         parked();
-        return { sleep: { until: api.now() + 100 } };
+        return { kind: "sleep", until: api.now() + 100 };
       },
     });
     let listed = [search, { extension: defineExtension({ name: "naps", tools: [nap] }), tier: () => "read" }];

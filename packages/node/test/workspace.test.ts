@@ -153,14 +153,18 @@ describe("package boundaries", () => {
     }
   });
 
-  it("every package using pi takes it as a peer at ~1.6.0", async () => {
+  it("every package using pi takes it as a peer at exactly the version the workspace tests", async () => {
+    // pi changes its API even in a patch release, so a peer range would admit versions nothing here was tested on.
+    const workspace = await readFile(join(packages, "..", "pnpm-workspace.yaml"), "utf8");
+    const tested = /^ {4}"@earendil-works\/pi-ai": (\S+)$/m.exec(workspace)?.[1];
+    expect(tested, "the pi catalog's version").toMatch(/^\d+\.\d+\.\d+$/);
     for (const pkg of ["core", "durable"]) {
       const manifest = JSON.parse(await readFile(join(packages, pkg, "package.json"), "utf8")) as {
         peerDependencies?: Record<string, string>;
       };
-      expect(manifest.peerDependencies, `${pkg}'s peers`).toEqual({ "@earendil-works/pi-ai": "~1.6.0" });
+      expect(manifest.peerDependencies, `${pkg}'s peers`).toEqual({ "@earendil-works/pi-ai": tested });
     }
-    for (const pkg of ["pi", "node"]) {
+    for (const pkg of ["pi", "node", "cloudflare"]) {
       const manifest = JSON.parse(await readFile(join(packages, pkg, "package.json"), "utf8")) as {
         dependencies?: Record<string, string>;
         peerDependencies?: Record<string, string>;
@@ -173,7 +177,7 @@ describe("package boundaries", () => {
         "@earendil-works/pi-durable",
         "@earendil-works/pi-schema",
       ]) {
-        expect(manifest.peerDependencies?.[name], `${pkg} peer ${name}`).toBe("~1.6.0");
+        expect(manifest.peerDependencies?.[name], `${pkg} peer ${name}`).toBe(tested);
       }
     }
   });
