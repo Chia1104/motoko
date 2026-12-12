@@ -1,6 +1,6 @@
 # Motoko
 
-**Motoko is a portable, durable runtime for interactive AI agents.**
+[![Motoko is a portable, durable runtime for interactive AI agents.](apps/docs/public/og.png)](https://motoko.chia1104.dev)
 
 Give each user or workspace a named agent that lives inside your app. Users can steer it as it
 works, close the app, and come back to approve a tool call even after the server restarts.

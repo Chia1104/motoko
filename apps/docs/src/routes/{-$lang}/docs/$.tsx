@@ -34,13 +34,18 @@ export const Route = createFileRoute("/{-$lang}/docs/$")({
   head: ({ loaderData, params }) => {
     const { t } = translators[localeOf(params.lang) ?? DEFAULT_LOCALE];
 
+    if (!loaderData) return { meta: [] };
+
+    const title = t("meta.page-title", { title: loaderData.title });
+    const description = loaderData.description ?? "";
+
     return {
-      meta: loaderData
-        ? [
-            { title: t("meta.page-title", { title: loaderData.title }) },
-            { name: "description", content: loaderData.description ?? "" },
-          ]
-        : [],
+      meta: [
+        { title },
+        { name: "description", content: description },
+        { property: "og:title", content: title },
+        { property: "og:description", content: description },
+      ],
     };
   },
 });
