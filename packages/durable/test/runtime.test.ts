@@ -1046,6 +1046,33 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("refuses an agent whose tool takes options of another runtime", () => {
+    const count = defineTool({
+      name: "count_notes",
+      description: "Count the notes",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async () => ({ text: "3" }),
+    });
+    const notes = defineAgent({ kind: "notes", instructions: "You keep notes.", tools: [{ ...count, runtime: "pi" }] });
+    const faux = fauxProvider();
+    const models = createModels();
+    models.setProvider(faux.provider);
+    expect(() =>
+      createDurableRuntime({
+        agents: [notes],
+        store: memorySessionStore(),
+        models,
+        defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+        ports: {},
+      }),
+    ).toThrow(
+      new TypeError(
+        "Tool `count_notes` of agent `notes` takes options of the `pi` runtime, which the durable runtime cannot run",
+      ),
+    );
+  });
+
   it("stops a call whose step the runtime's close reached before the call started", async () => {
     const ran: string[] = [];
     const wait = defineTool({

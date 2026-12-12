@@ -95,6 +95,11 @@ export interface AppToolDefinition<
   readonly replay: ToolReplay;
   /** The JSON Schema the runtime validates a call's arguments against, computed once. */
   readonly jsonSchema: ToolJsonSchema;
+  /**
+   * The runtime whose own options the tool carries, set by that runtime package's definition, such as `"pi"` for
+   * motoko-pi's `definePiTool`. Any other runtime refuses an agent that has such a tool.
+   */
+  readonly runtime?: string;
 }
 
 export interface DelegateSpec<Ports> {

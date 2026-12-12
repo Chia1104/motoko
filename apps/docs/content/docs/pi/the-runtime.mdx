@@ -15,7 +15,16 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
 <TypeTable
   id="options"
   type={{
-    agents: { type: "AgentDefinition[]", description: "The agents whose instances it runs.", required: true },
+    agents: {
+      type: "AgentDefinition[]",
+      description: (
+        <>
+          The agents whose instances it runs. One with a tool of another runtime, whose <code>runtime</code> names
+          other than <code>"pi"</code>, makes it throw a <code>TypeError</code>.
+        </>
+      ),
+      required: true,
+    },
     host: {
       type: "MotokoHost",
       description: "A store plus wake-ups.",

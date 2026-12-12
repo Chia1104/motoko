@@ -56,6 +56,10 @@ A tool is one of three kinds, by `kind`:
 All three carry `name`, `description`, `label` and `tier`, so the approval gate, a session's tool selection and its
 approval rule treat them alike.
 
+A runtime package may declare app tools with options of its own, such as motoko-pi's
+[`definePiTool`](/docs/pi/tools-for-pi). Such a tool names its runtime in `runtime`, and any other runtime refuses an
+agent that has one with a `TypeError`.
+
 ## Agents
 
 ```ts

@@ -33,6 +33,11 @@
       "@chia1104/motoko-source": "./src/sqlite.ts",
       "types": "./dist/sqlite.d.ts",
       "default": "./dist/sqlite.js"
+    },
+    "./tools": {
+      "@chia1104/motoko-source": "./src/tools.ts",
+      "types": "./dist/tools.d.ts",
+      "default": "./dist/tools.js"
     }
   },
   "scripts": {

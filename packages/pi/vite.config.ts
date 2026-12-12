@@ -19,6 +19,7 @@ export default mergeConfig(
         "store/index": "src/store/index.ts",
         "store/testing": "src/store/testing.ts",
         sqlite: "src/sqlite.ts",
+        tools: "src/tools.ts",
       },
       format: "esm",
       platform: "neutral",

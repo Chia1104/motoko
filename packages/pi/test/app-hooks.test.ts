@@ -1,7 +1,7 @@
 // Each test expects what the pi docs' "App extensions" and "Durable approval" say.
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { defineExtension, defineTool as definePiTool, hook, ToolTask } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool as definePiDurableTool, hook, ToolTask } from "@earendil-works/pi-durable";
 import type { JsonObject, ToolHooks } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -25,7 +25,7 @@ const desk = defineAgent({
 function forecasting(executionMode?: "sequential") {
   const cities: string[] = [];
   const ran: JsonObject[] = [];
-  const weather = definePiTool({
+  const weather = definePiDurableTool({
     name: "weather",
     description: "The weather in a city",
     parameters: { type: "object", properties: { city: { type: "string" }, units: { type: "string" } } },

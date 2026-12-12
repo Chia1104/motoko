@@ -1,6 +1,6 @@
 ---
 title: "@chia1104/motoko-pi"
-description: "Motoko's runtime on pi-durable: createPiRuntime, the host contract, the shared-database store base and the SQLite helpers."
+description: "Motoko's runtime on pi-durable: createPiRuntime, the host contract, tools with pi-durable's own options, the shared-database store base and the SQLite helpers."
 ---
 
 Motoko's runtime on pi-durable. `createPiRuntime` runs named agent instances of
@@ -11,7 +11,8 @@ Motoko's runtime on pi-durable. `createPiRuntime` runs named agent instances of
   store, such as `@chia1104/motoko-node`'s SQLite files or `@chia1104/motoko-store-postgres`'s database;
 - `@chia1104/motoko-pi/store`, the [shared-database store](/docs/pi/the-host-contract#shared-database-stores) base
   that `@chia1104/motoko-store-postgres` and `@chia1104/motoko-store-mysql` build on;
-- `@chia1104/motoko-pi/sqlite`, the statements that erase sessions on pi-durable's SQLite schema.
+- `@chia1104/motoko-pi/sqlite`, the statements that erase sessions on pi-durable's SQLite schema;
+- `@chia1104/motoko-pi/tools`, [`definePiTool`](/docs/pi/tools-for-pi), an app's tool with pi-durable's own options.
 
 It uses no Node built-ins, so it can run in a Node process, Electron or a Durable Object.
 
@@ -32,7 +33,8 @@ The host here is written out to show the contract; `processHost(store)` makes th
 
 Motoko exports what it adds:
 
-- `defineTool` (zod parameters, ports, tiers), `defineDelegate`, `defineDeferredTool` and `defineAgent`;
+- `defineTool` (zod parameters, ports, tiers), `defineDelegate`, `defineDeferredTool` and `defineAgent`, and
+  `definePiTool` for a tool with pi-durable's own options;
 - the host contract with `assertScope`, `scopeKey`, `inProcessLeases`, `processHost` and the
   `@chia1104/motoko-pi/testing` suite;
 - `createPiRuntime`, and the session, approval, reply and recovery API;
