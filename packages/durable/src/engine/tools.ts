@@ -41,7 +41,7 @@ export async function callTools(
 ): Promise<AdvanceResult> {
   const time = engine.timeLeft(ref, doc);
   if (time !== undefined && time.left <= 0) return timeUp(engine, ref, agent, doc.head, calls, time.limit);
-  const offered = new Map(engine.toolsOf(agent, doc).map((tool) => [tool.name, tool]));
+  const offered = new Map(engine.offeredOf(agent, doc).map((tool) => [tool.name, tool]));
   const gated = ({ call, asked, defer, delegate }: OpenCall) =>
     asked ||
     (defer === undefined &&
@@ -93,6 +93,8 @@ export async function callTools(
   }
   const parsed = tool.parameters.safeParse(omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
   if (!parsed.success) return finish(doc.head, "error", z.prettifyError(parsed.error));
+  // The agent's `answer` runs no app code and takes no ports. A round of it alone ends the run.
+  if (tool === agent.answer) return finish(doc.head, "ok", "Answered.");
   if (tool.kind === "deferred") {
     return deferred(engine, ref, run, next, tool, parsed.data, doc.head, (status, text) =>
       finish(doc.head, status, text),
@@ -275,7 +277,7 @@ async function delegate(
     return CONTINUE;
   }
   const log = (await engine.store.entries(child.scope, child.sessionId, 0)).filter(({ seq }) => seq <= head);
-  const answer = answerOf(log, known.submissionId, "The sub-agent");
+  const answer = answerOf(tool.agent, log, known.submissionId, "The sub-agent");
   if (answer === undefined) {
     if (stored.doc.active) await engine.start(child);
     return PARK;

@@ -40,6 +40,8 @@ export interface ToolInfo {
   readonly label: string;
   readonly tier: string;
   readonly gated: boolean;
+  /** It is the session's agent's `answer`, whose round, called alone, ends the run when its every call is `ok`. */
+  readonly answer: boolean;
 }
 
 export interface RunEnding {
@@ -283,6 +285,13 @@ export const isInput = (entry: EntryRecord) =>
  */
 export const ContinueEntry = defineEntry<{ submissionId: number }>("motoko.continue");
 
+/**
+ * The answer of a round of the agent's `answer`, as a reply, placed after a `continue` that finds the context ending in
+ * one. pi-durable owes an answer to a context ending in tool results, so without it the continue would ask the model
+ * again. It shows no event.
+ */
+export const AnsweredEntry = defineEntry<never>("motoko.answered");
+
 export const mayStartRun = (entry: EntryRecord) => isInput(entry) || ContinueEntry.is(entry);
 
 /** A boundary gives every input it places the same time. */
@@ -352,6 +361,8 @@ export class Transcriber {
   #runEntry: number | undefined;
   #runContinue: number | undefined;
   #pending: RunEnd | undefined;
+  /** The calls of a round of the agent's `answer` alone that have yet to end. */
+  #answering: Set<string> | undefined;
   #streaming: Streaming | undefined;
   #retry: Held<string | undefined> = held(undefined);
   #endings: Endings | undefined;
@@ -619,6 +630,7 @@ export class Transcriber {
     this.#runEntry = runEntry;
     this.#runContinue = undefined;
     this.#pending = undefined;
+    this.#answering = undefined;
     this.#asked.clear();
     this.#resolved.clear();
     this.#awaiting.clear();
@@ -636,6 +648,7 @@ export class Transcriber {
     this.#runEntry = undefined;
     this.#runContinue = undefined;
     this.#pending = undefined;
+    this.#answering = undefined;
     this.#streaming = undefined;
     this.#asked.clear();
     this.#resolved.clear();
@@ -727,6 +740,11 @@ export class Transcriber {
         at: reply.timestamp,
       });
       this.#streaming = undefined;
+      const calls = reply.content.flatMap((part) => (part.type === "toolCall" ? [part] : []));
+      this.#answering =
+        calls.length > 0 && calls.every((call) => this.#info(call.name).answer)
+          ? new Set(calls.map((call) => call.id))
+          : undefined;
       if (reply.stopReason === "toolUse") {
         for (const part of reply.content) {
           if (part.type !== "toolCall") continue;
@@ -755,6 +773,12 @@ export class Transcriber {
       this.#open.delete(result.toolCallId);
       this.#awaiting.delete(result.toolCallId);
       this.#emit(end);
+      // pi-durable ends a run whose round's every call asks it to, which only the agent's `answer` does when `ok`. The
+      // run then ends where a run without a final reply ends, so a resumed stream ends it in the same place.
+      if (this.#answering?.delete(result.toolCallId) === true) {
+        if (end.status !== "ok") this.#answering = undefined;
+        else if (this.#answering.size === 0) this.#pending = { type: "run:end", reason: "done" };
+      }
       return;
     }
 

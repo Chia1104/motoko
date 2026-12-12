@@ -149,7 +149,11 @@ export function appExtensions(
 ): AppExtensions {
   if (!Array.isArray(app)) throw new TypeError("`extensionsFor` must return a list of app extensions");
   const agentTools = new Map<string, string>();
-  for (const agent of agents.values()) for (const tool of agent.tools) agentTools.set(tool.name, agent.kind);
+  for (const agent of agents.values()) {
+    for (const tool of [...agent.tools, ...(agent.answer === undefined ? [] : [agent.answer])]) {
+      agentTools.set(tool.name, agent.kind);
+    }
+  }
   const extensionNames = new Set<string>();
   const toolExtensions = new Map<string, string>();
   for (const { extension, context } of app) {
@@ -200,6 +204,9 @@ export function appExtensions(
     }
     const tiers = new Set<string>();
     for (const { tier } of tools.values()) if (tier !== undefined) tiers.add(tier);
+    // The `answer` tool's tier is no tier a rule may name, as no approval gates it.
+    const { answer } = agent;
+    if (answer !== undefined) tools.set(answer.name, { name: answer.name, label: answer.label, tier: answer.tier });
     kinds.set(agent.kind, { tools, tiers });
   }
   const none = new Set<string>();

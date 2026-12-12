@@ -83,7 +83,7 @@ export function refusedTitle(title: unknown): string | undefined {
 
 /**
  * Whether a call of `tool` waits for an operator's decision under a session's rule, or else the agent's policy. A tool
- * of no known tier always waits.
+ * of no known tier always waits, and the agent's `answer` never does.
  */
 export function isGated(
   agent: AgentDefinition,
@@ -91,6 +91,7 @@ export function isGated(
   rule?: ApprovalRule,
 ): boolean {
   const { tier, name } = tool;
+  if (name === agent.answer?.name) return false;
   if (tier === undefined) return true;
   if (rule === undefined) return agent.policy.requiresApproval(tier, name);
   if (isList(rule)) return rule.includes(tier);

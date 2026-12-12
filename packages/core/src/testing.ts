@@ -6,7 +6,8 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { ReplyNotPendingError, SessionNotFoundError } from "./errors.ts";
 import type { MotokoRuntime, DeliverReply, OutgoingReply } from "./session.ts";
-import { show, caseAgent } from "./testing/harness.ts";
+import { answersCases } from "./testing/answers.ts";
+import { show, caseAgent, extractorAgent } from "./testing/harness.ts";
 import type { Asking, RuntimeCase } from "./testing/harness.ts";
 import { inputsCases } from "./testing/inputs.ts";
 import { repliesCases } from "./testing/replies.ts";
@@ -40,7 +41,13 @@ export type RuntimeConformanceProvider = (
 const refusedForGood = (error: unknown) =>
   error instanceof ReplyNotPendingError || error instanceof SessionNotFoundError;
 
-const cases: Record<string, RuntimeCase> = { ...sessionsCases, ...toolsCases, ...repliesCases, ...inputsCases };
+const cases: Record<string, RuntimeCase> = {
+  ...sessionsCases,
+  ...toolsCases,
+  ...repliesCases,
+  ...inputsCases,
+  ...answersCases,
+};
 
 /**
  * Registers the cases of the session contract under `name`. The contract is `MotokoRuntime`, `MotokoInstance` and
@@ -66,6 +73,7 @@ export function registerRuntimeConformance(
         const { promise: released, resolve: release } = Promise.withResolvers<void>();
         const asking: Asking = { asked: [], cancelled: [] };
         const agent = caseAgent(ran, released, asking);
+        const extractor = extractorAgent(ran);
         const script = (steps: readonly FauxResponseStep[]) =>
           faux.setResponses(
             steps.map((step): FauxResponseStep => async (context, options, state, model) => {
@@ -85,13 +93,14 @@ export function registerRuntimeConformance(
             if (!refusedForGood(error)) throw error;
           }
         };
-        await withRuntime({ agents: [agent], models, defaultModel, deliverReply }, async (runtime) => {
+        await withRuntime({ agents: [agent, extractor], models, defaultModel, deliverReply }, async (runtime) => {
           current = runtime;
           const instance = runtime.get(agent, crypto.randomUUID());
           await run({
             runtime,
             instance,
             agent,
+            extractor,
             ran,
             script,
             lastMessages,

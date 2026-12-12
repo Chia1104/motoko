@@ -105,6 +105,11 @@ export class Engine {
     return agent.tools.filter((tool) => names.has(tool.name));
   }
 
+  /** The tools a session offers the model: its agent's it may use, then the agent's `answer`, which every session offers. */
+  offeredOf(agent: AgentDefinition, doc: SessionDoc): ToolDefinition[] {
+    return [...this.toolsOf(agent, doc), ...(agent.answer === undefined ? [] : [agent.answer])];
+  }
+
   thinkingLevel(doc: SessionDoc): ModelThinkingLevel {
     return doc.thinkingLevel ?? this.options.thinkingLevel ?? "off";
   }

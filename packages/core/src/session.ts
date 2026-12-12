@@ -4,7 +4,7 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import type { Cursor, Image, ReplyAddress, RunEndReason, StreamItem } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
-import type { JsonObject } from "./json.ts";
+import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
 
 /**
@@ -197,12 +197,22 @@ export interface WaitOptions {
 }
 
 /**
- * How an input settled. `answered` carries the answer of the run that took it: the text of the run's last reply.
+ * How an input settled. `answered` carries the answer of the run that took it: the text of the run's last reply, and
+ * the structured answer of an agent with an `output`.
  * `unanswered` says why it has none, as the run's `run:end` says it: its `reason`, and its `code` and `error` when it has
  * them. The reason is `withdrawn` for an input withdrawn, or dropped with an aborted run, before a run took it.
  */
 export type SubmissionOutcome =
-  | { readonly status: "answered"; readonly text: string }
+  | {
+      readonly status: "answered";
+      readonly text: string;
+      /**
+       * The answer of an agent with an `output`, as JSON the output takes: the arguments of its `answer` call, or the
+       * text of a reply that answered with such JSON. `text` is then that JSON's text. Absent for an agent without an
+       * output, and for a run that answered with neither.
+       */
+      readonly data?: JsonValue;
+    }
   | {
       readonly status: "unanswered";
       readonly reason: Exclude<RunEndReason, "done"> | "withdrawn";

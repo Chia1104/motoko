@@ -43,6 +43,7 @@ const info = (toolName: string) => ({
   label: toolName,
   tier: toolName === "remove" ? "write" : "read",
   gated: toolName === "remove",
+  answer: false,
 });
 
 const TASK = 1 as TaskId;

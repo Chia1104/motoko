@@ -1,6 +1,6 @@
 import type { AssistantMessage, ImageContent, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
-import { summaryText } from "@chia1104/motoko-core";
+import { replyAnswer, summaryText } from "@chia1104/motoko-core";
 import type { AgentDefinition, JsonObject, JsonValue } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type {
@@ -252,6 +252,23 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
   return { kind: "model", run, rounds, afterTools: true, steeredThisRound, continued };
 }
 
+/**
+ * Whether the run's last round called the agent's `answer` alone, and every call of it ended `ok`: such a round ends the
+ * run, as pi-durable ends one whose every call asks to terminate.
+ */
+export function answeredRound(agent: AgentDefinition, log: readonly LoggedEntry[], run: number): boolean {
+  const name = agent.answer?.name;
+  if (name === undefined) return false;
+  const entries = log.filter(({ seq }) => seq >= run).map(({ entry }) => entry);
+  const reply = entries.findLast((entry): entry is AssistantEntry => entry.type === "assistant");
+  const calls = reply === undefined ? [] : callsOf(reply.message);
+  if (calls.length === 0 || calls.some((call) => call.name !== name)) return false;
+  const after = entries.slice(entries.lastIndexOf(reply!) + 1);
+  return calls.every((call) =>
+    after.some((entry) => entry.type === "result" && entry.toolCallId === call.id && entry.status === "ok"),
+  );
+}
+
 export const summaryMessage = ({ summary, at }: CompactionEntry): UserMessage => ({
   role: "user",
   content: [{ type: "text", text: summaryText(summary) }],
@@ -332,7 +349,9 @@ export function replyText(message: AssistantMessage): { text: string; thinking: 
   return { text, thinking };
 }
 
+/** The answer of the run that took `submissionId`, by `agent`, as the model or agent that waits for it reads it. */
 export function answerOf(
+  agent: AgentDefinition,
   log: readonly LoggedEntry[],
   submissionId: string,
   who: string,
@@ -344,7 +363,8 @@ export function answerOf(
   if (end === -1) return undefined;
   const ending = run[end] as EndEntry;
   const reply = run.slice(0, end).findLast((entry): entry is AssistantEntry => entry.type === "assistant");
-  if (ending.reason === "done" && reply !== undefined) return { text: replyText(reply.message).text, isError: false };
+  if (ending.reason === "done" && reply !== undefined)
+    return { text: replyAnswer(agent, reply.message).text, isError: false };
   const detail = ending.error === undefined ? "" : `: ${ending.error}`;
   return { text: `${who} ended without an answer (${ending.reason}${detail}).`, isError: true };
 }
@@ -384,7 +404,7 @@ export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): M
       return [
         assistantEnd(seq, entry.message),
         ...callsOf(entry.message).map((call): MotokoEvent => {
-          const tool = agent.tool(call.name);
+          const tool = agent.tool(call.name) ?? (call.name === agent.answer?.name ? agent.answer : undefined);
           return {
             type: "tool:start",
             toolCallId: call.id,

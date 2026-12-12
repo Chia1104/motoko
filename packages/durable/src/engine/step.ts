@@ -1,13 +1,13 @@
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ThinkingLevel, Tool } from "@earendil-works/pi-ai";
 
-import { backoffMs, SUMMARY_SYSTEM_PROMPT } from "@chia1104/motoko-core";
+import { backoffMs, endsAnswered, instructionsOf, SUMMARY_SYSTEM_PROMPT } from "@chia1104/motoko-core";
 import type { AgentDefinition } from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { contextTokens, planCompaction, RESERVE_TOKENS, summaryOf, summaryPrompt } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
-import { callsOf, clip, endOf, messagesOf, nextStep } from "../log.ts";
+import { answeredRound, callsOf, clip, endOf, messagesOf, nextStep } from "../log.ts";
 import type { Entry, LoggedEntry, Step } from "../log.ts";
 import type { CompactionState, PendingReply, SessionDoc } from "../store.ts";
 
@@ -66,7 +66,7 @@ async function takeStep(
     });
     return { next: CONTINUE };
   }
-  const reply = nextReply(doc, state);
+  const reply = nextReply(agent, doc, state);
   if (reply !== undefined && "answer" in reply) {
     return { next: await deliver(engine, ref, reply.pending, reply.answer) };
   }
@@ -156,6 +156,7 @@ async function ask(
     await engine.commitAt(ref, doc.head, (fresh) => ended(fresh, ending));
     return CONTINUE;
   };
+  if (step.afterTools && answeredRound(agent, log, step.run)) return end({ reason: "done" });
   if (step.afterTools && doc.maxTurns !== undefined && step.rounds >= doc.maxTurns) {
     return end({ reason: "error", code: "turn_limit", error: turns(doc.maxTurns) });
   }
@@ -169,7 +170,9 @@ async function ask(
     return CONTINUE;
   }
   const messages = messagesOf(log);
-  if (step.continued && !step.afterTools && (messages.at(-1)?.role ?? "assistant") === "assistant") {
+  // A context that ends in an answer, a reply or a round of the agent's `answer`, has nothing to answer.
+  const answered = (messages.at(-1)?.role ?? "assistant") === "assistant" || endsAnswered(agent, messages);
+  if (step.continued && !step.afterTools && answered) {
     return end({ reason: "error", code: "nothing_to_answer" });
   }
   if (doc.retry !== undefined && doc.retry.at > Date.now()) return { kind: "sleep", ms: doc.retry.at - Date.now() };
@@ -188,7 +191,7 @@ async function ask(
     return startCompaction(engine, ref, doc.head, { reason: "threshold", holds: { run: step.run } });
   }
   const level = engine.thinkingLevel(doc);
-  const offered = engine.toolsOf(agent, doc);
+  const offered = engine.offeredOf(agent, doc);
   const tools: Tool[] = offered.map((tool) => ({
     name: tool.name,
     description: tool.description,
@@ -199,7 +202,7 @@ async function ask(
   try {
     const stream = models.streamSimple(
       model,
-      { systemPrompt: agent.instructions, messages, tools },
+      { systemPrompt: instructionsOf(agent), messages, tools },
       { signal: work.signal, ...(level !== "off" && { reasoning: level as ThinkingLevel }) },
     );
     const messageId = `stream-${doc.head + 1}`;

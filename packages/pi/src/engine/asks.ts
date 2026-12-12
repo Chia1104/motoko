@@ -16,7 +16,7 @@ import type {
 } from "@earendil-works/pi-durable";
 
 import { backoffMs, DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
-import type { DeliverReply } from "@chia1104/motoko-core";
+import type { AgentDefinition, DeliverReply } from "@chia1104/motoko-core";
 import type { ReplyAddress } from "@chia1104/motoko-wire";
 
 import { answerOf } from "./answers.ts";
@@ -72,6 +72,8 @@ type CourierState =
 export type Courier = Task<AskInput, CourierState, null, object>;
 
 interface CourierOptions {
+  /** The agent of the asked sessions. */
+  readonly agent: AgentDefinition;
   /** The context of the asked sessions' app extensions. */
   readonly contexts: () => readonly SelectedContext[];
   readonly deliver: DeliverReply | undefined;
@@ -128,7 +130,7 @@ const finish = (runtime: CourierRuntime, requestId: string, ctx: Context) =>
     return { status: "terminal", outcome: { status: "completed", result: null } };
   }, ctx);
 
-export function askCourier({ contexts, deliver, timing, failed }: CourierOptions): {
+export function askCourier({ agent, contexts, deliver, timing, failed }: CourierOptions): {
   courier: Courier;
   extension: Extension;
 } {
@@ -167,7 +169,9 @@ export function askCourier({ contexts, deliver, timing, failed }: CourierOptions
         const settled = await runtime.readSignal(SubmissionSettled, SETTLED, ctx);
         const read = (id: EntryId) => runtime.entry(AssistantEntry, id, ctx);
         const answer =
-          settled?.kind === "value" ? await answerOf(settled.value, read, "The asked agent") : DROPPED_ASK_ANSWER;
+          settled?.kind === "value"
+            ? await answerOf(agent, settled.value, read, "The asked agent")
+            : DROPPED_ASK_ANSWER;
         const reply = { text: answer.text, isError: answer.isError };
         await runtime.commit(
           () => ({ status: "running", checkpoint: { phase: "deliver", reply, attempt: 1, since: runtime.now() } }),

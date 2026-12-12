@@ -2,15 +2,16 @@ import {
   InstanceClosedError,
   InvalidCursorError,
   InvalidRequestError,
+  replyAnswer,
   SessionNotFoundError,
   untilAborted,
 } from "@chia1104/motoko-core";
-import type { EventsOptions, SubmissionOutcome } from "@chia1104/motoko-core";
+import type { AgentDefinition, EventsOptions, SubmissionOutcome } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor } from "@chia1104/motoko-wire";
 import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import type { SessionRef } from "../driver.ts";
-import { eventsOf, replyText, startsRun } from "../log.ts";
+import { eventsOf, startsRun } from "../log.ts";
 import type { AssistantEntry, EndEntry } from "../log.ts";
 import { topicOf } from "../store.ts";
 import type { LiveNotice } from "../store.ts";
@@ -101,9 +102,11 @@ class Notices {
 const stopOf = (engine: Engine, signal: AbortSignal | undefined): AbortSignal =>
   signal === undefined ? engine.closing.signal : AbortSignal.any([engine.closing.signal, signal]);
 
-function outcomeOf(end: EndEntry, reply: AssistantEntry | undefined): SubmissionOutcome {
+function outcomeOf(agent: AgentDefinition, end: EndEntry, reply: AssistantEntry | undefined): SubmissionOutcome {
   if (end.reason === "done") {
-    return { status: "answered", text: reply === undefined ? "" : replyText(reply.message).text };
+    return reply === undefined
+      ? { status: "answered", text: "" }
+      : { status: "answered", ...replyAnswer(agent, reply.message) };
   }
   return {
     status: "unanswered",
@@ -175,7 +178,7 @@ async function settled(
             } else if (entry.type === "assistant") {
               reply = entry;
             } else if (entry.type === "end") {
-              return outcomeOf(entry, reply);
+              return outcomeOf(engine.agentOf(ref.scope, doc), entry, reply);
             }
           }
           from = doc.head + 1;

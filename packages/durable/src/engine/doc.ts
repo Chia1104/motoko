@@ -1,5 +1,5 @@
 import { DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
-import type { Image, SessionInfo, SubmitResult } from "@chia1104/motoko-core";
+import type { AgentDefinition, Image, SessionInfo, SubmitResult } from "@chia1104/motoko-core";
 
 import { answerOf, startsRun } from "../log.ts";
 import type { EndEntry, Entry, LoggedEntry, ResultEntry } from "../log.ts";
@@ -215,6 +215,7 @@ export function stateStart(doc: SessionDoc): number {
 
 /** The ask whose answer is due for delivery now, or else when the next delivery is due, if any waits. */
 export function nextReply(
+  agent: AgentDefinition,
   doc: SessionDoc,
   log: readonly LoggedEntry[],
 ):
@@ -223,7 +224,7 @@ export function nextReply(
   | undefined {
   let next: number | undefined;
   for (const pending of doc.replies ?? []) {
-    const answer = pending.answer ?? answerOf(log, pending.submissionId, "The asked agent");
+    const answer = pending.answer ?? answerOf(agent, log, pending.submissionId, "The asked agent");
     if (answer === undefined) continue;
     const at = pending.failed?.at ?? 0;
     if (at <= Date.now()) return { pending, answer };
