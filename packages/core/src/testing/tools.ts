@@ -1,0 +1,280 @@
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+
+import { ApprovalNotPendingError, SessionNotFoundError, SessionOwnedError } from "../errors.ts";
+
+import {
+  fail,
+  show,
+  assertEqual,
+  assertRejects,
+  readUntil,
+  isRunEnd,
+  typesOf,
+  runEndsOf,
+  inputsOf,
+  eventOf,
+  showsChild,
+  childOf,
+  callTool,
+} from "./harness.ts";
+import type { RuntimeCase } from "./harness.ts";
+
+/** Tool calls: their results, the approval gate, a round's order, and delegates. */
+export const toolsCases: Record<string, RuntimeCase> = {
+  async "ends a call of a tool the session removed with an error, without running it"({ instance, script, ran }) {
+    script([callTool("remove", { key: "a" }, "call-1"), fauxAssistantMessage("I may not delete it.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Delete a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.configure({ tools: { remove: ["remove"] } });
+    await session.approve([{ toolCallId: "call-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
+    assertEqual(ran, [], "what the tools ran");
+    assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
+  },
+
+  async "runs a tool call and hands its result to the model"({ instance, script, ran, lastMessages }) {
+    script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "What is a?", requestId: "m1" });
+    const items = await readUntil(instance.session(id), isRunEnd);
+    assertEqual(
+      typesOf(items),
+      ["run:start", "user", "assistant:end", "tool:start", "tool:end", "assistant:end", "run:end"],
+      "the run's events",
+    );
+    assertEqual(eventOf(items, "tool:start")?.args, { key: "a" }, "the call's arguments");
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+    assertEqual(ran, ["lookup a"], "what the tools ran");
+    if (!lastMessages.at(-1)?.includes("note a: apples"))
+      fail(`the model never read the result; it read ${show(lastMessages)}`);
+  },
+
+  async "parks a gated call until it is approved, then runs it once"({ instance, script, ran }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    const asked = await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(
+      eventOf(asked, "approval:request"),
+      { type: "approval:request", toolCallId: "rm-1", toolName: "remove", tier: "write", args: { key: "a" } },
+      "the question",
+    );
+    assertEqual(ran, [], "what ran before the decision");
+    assertEqual(
+      await session.approve([{ toolCallId: "rm-1", approved: true }]),
+      [{ toolCallId: "rm-1", outcome: "applied" }],
+      "the decision",
+    );
+    assertEqual(
+      await session.approve([{ toolCallId: "rm-1", approved: false }]),
+      [{ toolCallId: "rm-1", outcome: "already_decided" }],
+      "a second decision",
+    );
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "approval:resolved")?.approved, true, "the resolved question");
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "runs a round with a sequential call in call order, so no call passes one that waits for a decision"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([
+      fauxAssistantMessage(
+        [fauxToolCall("remove", { key: "a" }, { id: "rm-1" }), fauxToolCall("report", {}, { id: "rp-1" })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Removed, then reported."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a, then report", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(ran, [], "what ran before the decision");
+    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    assertEqual(ran, ["remove a", "report"], "what the tools ran");
+  },
+
+  async "keeps a round's call order after a configure takes away the sequential tool that set it"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("report", {}, { id: "rp-1" }),
+          fauxToolCall("remove", { key: "a" }, { id: "rm-1" }),
+          fauxToolCall("lookup", { key: "a" }, { id: "lk-1" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Reported, removed, looked up."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Report, remove a, look it up", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(ran, ["report"], "what ran before the decision");
+    await session.configure({ tools: { remove: ["report"] } });
+    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    assertEqual(ran, ["report", "remove a", "lookup a"], "what the tools ran");
+  },
+
+  async "keeps a declined call from running and hands the model the operator's comment"({
+    instance,
+    script,
+    ran,
+    lastMessages,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Kept it.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.approve([{ toolCallId: "rm-1", approved: false, comment: "Keep the apples." }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(
+      eventOf(items, "approval:resolved"),
+      { type: "approval:resolved", toolCallId: "rm-1", approved: false, comment: "Keep the apples." },
+      "the resolved question",
+    );
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    assertEqual(ran, [], "what the tools ran");
+    if (!lastMessages.at(-1)?.includes("Keep the apples."))
+      fail(`the model never read the comment; it read ${show(lastMessages)}`);
+  },
+
+  async "refuses a batch with a call that is not waiting with ApprovalNotPendingError, and decides none of it"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await assertRejects(
+      () =>
+        session.approve([
+          { toolCallId: "rm-1", approved: false },
+          { toolCallId: "no-such-call", approved: true },
+        ]),
+      ApprovalNotPendingError,
+      "a batch with a call that is not waiting",
+    );
+    assertEqual(
+      await session.approve([{ toolCallId: "rm-1", approved: true }]),
+      [{ toolCallId: "rm-1", outcome: "applied" }],
+      "the call the refused batch left waiting",
+    );
+    await readUntil(session, isRunEnd);
+    assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "runs a delegate's sub-agent in a child session only its call drives, and returns the sub-agent's answer"({
+    runtime,
+    instance,
+    script,
+    lastMessages,
+  }) {
+    script([
+      callTool("research", { task: "Find the note on a" }, "d-1"),
+      fauxAssistantMessage("Note a says apples."),
+      fauxAssistantMessage("The note says apples."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Research a", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the delegate's call");
+    assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
+    if (!lastMessages[2]?.includes("Note a says apples."))
+      fail(`the call did not return the answer; the model read ${show(lastMessages)}`);
+    const child = instance.session(childOf(items, "d-1"));
+    await assertRejects(
+      async () => runtime.get("conformance-researcher", "x"),
+      TypeError,
+      "an instance of the sub-agent",
+    );
+    const childItems = await readUntil(child, isRunEnd);
+    assertEqual(inputsOf(childItems), [{ text: "Find the note on a", steer: undefined }], "the child's input");
+    assertEqual((await child.settings()).tools, ["lookup", "remove", "wait"], "the child's tools");
+    assertEqual(
+      (await instance.listSessions()).map((info) => info.id),
+      [id],
+      "the instance's sessions",
+    );
+    const owned: [string, () => Promise<unknown>][] = [
+      ["submit", () => child.submit({ text: "Hi", requestId: "c1" })],
+      ["continue", () => child.continue({ requestId: "c2" })],
+      ["withdraw", () => child.withdraw("1")],
+      ["configure", () => child.configure({ maxTurns: 2 })],
+      ["compact", () => child.compact()],
+      ["rename", () => child.rename("Notes")],
+      ["delete", () => child.delete()],
+    ];
+    for (const [what, operation] of owned) await assertRejects(operation, SessionOwnedError, `the child's ${what}`);
+    await session.delete();
+    await assertRejects(
+      () => child.settings(),
+      SessionNotFoundError,
+      "the child's settings once its parent is deleted",
+    );
+  },
+
+  async "aborts a delegate's child session with its parent's run"({ instance, script }) {
+    script([callTool("research", { task: "Wait" }, "d-1"), callTool("wait", {}, "w-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Research", requestId: "m1" });
+    const child = instance.session(childOf(await readUntil(session, showsChild), "d-1"));
+    await readUntil(child, (event) => event.type === "tool:start");
+    await session.abort();
+    assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "aborted", "the parent's run's end");
+    assertEqual(runEndsOf(await readUntil(child, isRunEnd))[0]?.reason, "aborted", "the child's run's end");
+  },
+
+  async "waits in the child session for a call its sub-agent gates, which the child's approve decides, and never gates the delegate's call once it started"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([
+      callTool("research", { task: "Remove a" }, "d-1"),
+      callTool("remove", { key: "a" }, "r-1"),
+      fauxAssistantMessage("Removed a."),
+      fauxAssistantMessage("Done."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Research", requestId: "m1" });
+    const child = instance.session(childOf(await readUntil(session, showsChild), "d-1"));
+    await readUntil(child, (event) => event.type === "approval:request");
+    await session.configure({ requiresApproval: { add: ["read"] } });
+    await assertRejects(
+      () => session.approve([{ toolCallId: "r-1", approved: true }]),
+      ApprovalNotPendingError,
+      "the parent's decision for the child's call",
+    );
+    assertEqual(
+      await child.approve([{ toolCallId: "r-1", approved: true }]),
+      [{ toolCallId: "r-1", outcome: "applied" }],
+      "the child's decision",
+    );
+    assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "done", "the parent's run's end");
+    assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+};

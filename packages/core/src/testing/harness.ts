@@ -1,0 +1,260 @@
+import type { Message } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
+import { getSystemMessageText } from "@earendil-works/pi-ai/utils/text";
+import * as z from "zod";
+
+import { delegateDetailsSchema, delegateOf, foldEvents } from "@chia1104/motoko-wire";
+import type { MotokoEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
+
+import { defineAgent } from "../agent.ts";
+import type { AgentDefinition, ModelRef } from "../agent.ts";
+import type { MotokoInstance, MotokoRuntime, MotokoSession, OutgoingReply } from "../session.ts";
+import { defineDeferredTool, defineDelegate, defineTool } from "../tool.ts";
+import type { DeferredContext } from "../tool.ts";
+
+const TIMEOUT_MS = 10_000;
+
+export function fail(message: string): never {
+  throw new Error(message);
+}
+
+export const show = (value: unknown) => JSON.stringify(value) ?? String(value);
+
+export function sameAsJson(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const entries = (value: object) => Object.entries(value).filter(([, item]) => item !== undefined);
+  const left = entries(a);
+  const right = new Map(entries(b));
+  return left.length === right.size && left.every(([key, item]) => right.has(key) && sameAsJson(item, right.get(key)));
+}
+
+export function assertEqual(actual: unknown, expected: unknown, what: string): void {
+  if (!sameAsJson(actual, expected)) fail(`${what}: expected ${show(expected)}, got ${show(actual)}`);
+}
+
+export function assertSameText(actual: readonly string[], expected: readonly string[], what: string): void {
+  if (actual.length !== expected.length) fail(`${what}: expected ${expected.length} messages, got ${actual.length}`);
+  for (const [index, text] of expected.entries()) {
+    const got = actual[index] ?? "";
+    if (got === text) continue;
+    let at = 0;
+    while (got[at] === text[at]) at += 1;
+    const around = (value: string) => show(value.slice(Math.max(at - 40, 0), at + 40));
+    fail(`${what}: message ${index} differs at character ${at}: expected ${around(text)}, got ${around(got)}`);
+  }
+}
+
+export const textOfMessage = (message: Message): string =>
+  message.role === "system"
+    ? getSystemMessageText(message)
+    : typeof message.content === "string"
+      ? message.content
+      : message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+
+export async function assertRejects(
+  operation: () => Promise<unknown>,
+  type: abstract new (...args: never[]) => Error,
+  what: string,
+): Promise<void> {
+  try {
+    await operation();
+  } catch (error) {
+    if (error instanceof type) return;
+    fail(`${what}: expected a ${type.name}, got ${String(error)}`);
+  }
+  fail(`${what}: expected a ${type.name}, but it resolved`);
+}
+
+export async function readUntil(
+  session: MotokoSession,
+  until: (event: MotokoEvent) => boolean,
+  from?: string,
+): Promise<StreamItem[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const items: StreamItem[] = [];
+  try {
+    for await (const item of session.events({ ...(from !== undefined && { from }), signal: controller.signal })) {
+      items.push(item);
+      if (until(item.event)) return items;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  return fail(`The stream ended first; read ${show(items.map((item) => item.event.type))}`);
+}
+
+export const isRunEnd = (event: MotokoEvent) => event.type === "run:end";
+export const runEnds = (count: number) => {
+  let seen = 0;
+  return (event: MotokoEvent) => isRunEnd(event) && ++seen === count;
+};
+
+export const replayedEvents = (items: readonly StreamItem[]) =>
+  items
+    .map((item) => item.event)
+    .filter(
+      (event) =>
+        event.type !== "assistant:start" &&
+        event.type !== "assistant:delta" &&
+        event.type !== "tool:draft" &&
+        event.type !== "tool:update" &&
+        event.type !== "queue",
+    );
+
+export const typesOf = (items: readonly StreamItem[]) => replayedEvents(items).map((event) => event.type);
+
+export const runEndsOf = (items: readonly StreamItem[]) => replayedEvents(items).filter(isRunEnd);
+
+export const inputsOf = (items: readonly StreamItem[]) =>
+  replayedEvents(items).flatMap((event) => (event.type === "user" ? [{ text: event.text, steer: event.steer }] : []));
+
+export const eventOf = <T extends MotokoEvent["type"]>(items: readonly StreamItem[], type: T) =>
+  items.map((item) => item.event).find((event): event is Extract<MotokoEvent, { type: T }> => event.type === type);
+
+export const showsChild = (event: MotokoEvent) =>
+  event.type === "tool:update" && delegateDetailsSchema.safeParse(event.details).success;
+
+export function childOf(items: readonly StreamItem[], toolCallId: string): string {
+  const view = foldEvents(items.map((item) => item.event));
+  const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === toolCallId);
+  const details = call?.kind === "tool" ? delegateOf(call) : undefined;
+  return details?.sessionId ?? fail(`call ${toolCallId} names no child session`);
+}
+
+interface Case {
+  readonly runtime: MotokoRuntime;
+  readonly instance: MotokoInstance;
+  readonly agent: AgentDefinition;
+  readonly ran: string[];
+  script(steps: readonly FauxResponseStep[]): void;
+  readonly lastMessages: string[];
+  release(): void;
+  readonly defaultModel: ModelRef;
+  readonly asked: Asked[];
+  readonly cancelled: Asked[];
+  whenAsked(onStart: (asked: Asked) => Promise<void>): void;
+  readonly delivered: OutgoingReply[];
+}
+
+interface Asked {
+  readonly question: string;
+  readonly requestId: string;
+  readonly replyTo: ReplyAddress;
+}
+
+export interface Asking {
+  readonly asked: Asked[];
+  readonly cancelled: Asked[];
+  onStart?: (asked: Asked) => Promise<void>;
+}
+
+export function caseAgent(ran: string[], released: Promise<void>, asking: Asking): AgentDefinition {
+  const lookup = defineTool({
+    name: "lookup",
+    description: "Look up a note",
+    tier: "read",
+    parameters: z.object({ key: z.string() }),
+    async execute({ key }) {
+      ran.push(`lookup ${key}`);
+      return { text: key === "" ? "" : `note ${key}: apples` };
+    },
+  });
+  const remove = defineTool({
+    name: "remove",
+    description: "Delete a note",
+    tier: "write",
+    parameters: z.object({ key: z.string() }),
+    async execute({ key }) {
+      ran.push(`remove ${key}`);
+      return { text: `deleted ${key}` };
+    },
+  });
+  const wait = defineTool({
+    name: "wait",
+    description: "Wait until stopped",
+    tier: "read",
+    parameters: z.object({}),
+    async execute(_args, { signal }) {
+      ran.push("wait");
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      throw new Error("stopped");
+    },
+  });
+  const hold = defineTool({
+    name: "hold",
+    description: "Wait until released",
+    tier: "read",
+    parameters: z.object({}),
+    async execute() {
+      ran.push("hold");
+      await released;
+      return { text: "released" };
+    },
+  });
+  const report = defineTool({
+    name: "report",
+    description: "Report on the notes as they are",
+    tier: "read",
+    executionMode: "sequential",
+    parameters: z.object({}),
+    async execute() {
+      ran.push("report");
+      return { text: "reported" };
+    },
+  });
+  const askedOf = (question: string, { requestId, replyTo }: DeferredContext): Asked => ({
+    question,
+    requestId,
+    replyTo,
+  });
+  const ask = {
+    name: "ask",
+    description: "Ask a teammate; the answer comes later",
+    tier: "read",
+    parameters: z.object({ question: z.string() }),
+    async start({ question }: { question: string }, context: DeferredContext) {
+      const asked = askedOf(question, context);
+      asking.asked.push(asked);
+      if (question === "unreachable") throw new Error("Nobody to ask.");
+      await asking.onStart?.(asked);
+    },
+    async cancel({ question }: { question: string }, context: DeferredContext) {
+      asking.cancelled.push(askedOf(question, context));
+    },
+  };
+  const researcher = defineAgent({
+    kind: "conformance-researcher",
+    instructions: "You look into the notes.",
+    tools: [lookup, remove, wait],
+    policy: { requiresApproval: ["write"] },
+  });
+  return defineAgent({
+    kind: "conformance",
+    instructions: "You keep notes.",
+    tools: [
+      lookup,
+      remove,
+      wait,
+      hold,
+      report,
+      defineDelegate({
+        name: "research",
+        description: "Hand a task to the researcher",
+        tier: "read",
+        agent: researcher,
+      }),
+      defineDeferredTool(ask),
+      defineDeferredTool({ ...ask, name: "ask_briefly", description: "Ask a teammate for 200 ms", timeoutMs: 200 }),
+    ],
+    policy: { requiresApproval: ["write"] },
+  });
+}
+
+export const callTool = (name: string, args: Record<string, string>, id: string): FauxResponseStep =>
+  fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
+
+export type RuntimeCase = (test: Case) => Promise<void>;

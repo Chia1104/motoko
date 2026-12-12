@@ -1,0 +1,325 @@
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+
+import { foldEvents } from "@chia1104/motoko-wire";
+
+import { ApprovalNotPendingError, InvalidRequestError, ReplyNotPendingError } from "../errors.ts";
+import type { SubmitResult } from "../session.ts";
+
+import {
+  fail,
+  show,
+  sameAsJson,
+  assertEqual,
+  assertRejects,
+  readUntil,
+  isRunEnd,
+  runEnds,
+  replayedEvents,
+  typesOf,
+  runEndsOf,
+  eventOf,
+  callTool,
+} from "./harness.ts";
+import type { RuntimeCase } from "./harness.ts";
+
+/** Deferred tools and asks: the replies that end a call, and the answers that reach an asker. */
+export const repliesCases: Record<string, RuntimeCase> = {
+  async "returns a deferred call's reply as its result, and takes no wrong token and no decision for the call"({
+    instance,
+    script,
+    lastMessages,
+    asked,
+  }) {
+    script([callTool("ask", { question: "Why?" }, "q-1"), fauxAssistantMessage("Bob says: because.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    const waiting = await readUntil(session, (event) => event.type === "reply:wait");
+    const [first] = asked;
+    if (first === undefined) return fail("the call's start never ran");
+    const { token } = first.replyTo;
+    assertEqual(first.replyTo, { scope: instance.scope, sessionId: id, toolCallId: "q-1", token }, "the reply address");
+    if (!first.requestId.includes(id)) fail(`the request ID ${first.requestId} names no session`);
+    const view = foldEvents(replayedEvents(waiting));
+    const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === "q-1");
+    if (call?.kind !== "tool" || call.status !== "awaiting_reply" || typeof call.replyBy !== "number") {
+      fail(`the waiting call folded to ${show(call)}`);
+    }
+    await assertRejects(
+      () => session.reply({ toolCallId: "q-1", token: `${token.slice(0, -1)}x`, text: "Forged." }),
+      ReplyNotPendingError,
+      "a reply with a wrong token",
+    );
+    await assertRejects(
+      () => session.approve([{ toolCallId: "q-1", approved: true }]),
+      ApprovalNotPendingError,
+      "a decision for the call",
+    );
+    assertEqual(
+      await session.reply({ toolCallId: "q-1", token, text: "Because." }),
+      { outcome: "applied" },
+      "the reply",
+    );
+    assertEqual(
+      await session.reply({ toolCallId: "q-1", token, text: "Because, again." }),
+      { outcome: "already_replied" },
+      "a second reply",
+    );
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+    if (!lastMessages[1]?.includes("Because.") || lastMessages[1].includes("again"))
+      fail(`the model read ${show(lastMessages[1])}`);
+    assertEqual(asked.length, 1, "the starts");
+    assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
+  },
+
+  async "ends a deferred call with an error result for a reply that says so, or a start that throws"({
+    instance,
+    script,
+    lastMessages,
+    asked,
+  }) {
+    script([
+      callTool("ask", { question: "Why?" }, "q-1"),
+      fauxAssistantMessage("Bob is away."),
+      callTool("ask", { question: "unreachable" }, "q-2"),
+      fauxAssistantMessage("No one to ask."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "reply:wait");
+    const { token } = asked[0]!.replyTo;
+    await session.reply({ toolCallId: "q-1", token, text: "Bob is away.", isError: true });
+    const first = await readUntil(session, isRunEnd);
+    assertEqual(
+      eventOf(first, "tool:end"),
+      { type: "tool:end", toolCallId: "q-1", toolName: "ask", status: "error", error: "Bob is away." },
+      "the first call's end",
+    );
+    if (!lastMessages[1]?.includes("Bob is away.")) fail(`the model read ${show(lastMessages[1])}`);
+    await session.submit({ text: "Ask anyone", requestId: "m2" });
+    const items = await readUntil(session, runEnds(2));
+    const second = replayedEvents(items).find((event) => event.type === "tool:end" && event.toolCallId === "q-2");
+    assertEqual(
+      second,
+      { type: "tool:end", toolCallId: "q-2", toolName: "ask", status: "error", error: "Nobody to ask." },
+      "the second call's end",
+    );
+    await assertRejects(
+      () => session.reply({ toolCallId: "q-2", token: asked[1]!.replyTo.token, text: "Too late." }),
+      ReplyNotPendingError,
+      "a reply to a call that ended without one",
+    );
+  },
+
+  async "ends a deferred call with an error result once its deadline passes, and takes no reply then"({
+    instance,
+    script,
+    lastMessages,
+    asked,
+  }) {
+    script([callTool("ask_briefly", { question: "Why?" }, "q-1"), fauxAssistantMessage("Nobody answered.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.error, "No reply came in time.", "the call's error");
+    if (!lastMessages[1]?.includes("No reply came in time.")) fail(`the model read ${show(lastMessages[1])}`);
+    await assertRejects(
+      () => session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Too late." }),
+      ReplyNotPendingError,
+      "a reply after the deadline",
+    );
+  },
+
+  async "stops a waiting deferred call with its run: cancel runs with its address, and no reply lands then"({
+    instance,
+    script,
+    asked,
+    cancelled,
+  }) {
+    script([callTool("ask", { question: "Why?" }, "q-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "reply:wait");
+    await session.abort();
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(runEndsOf(items).at(-1)?.reason, "aborted", "the run's end");
+    const call = foldEvents(replayedEvents(items)).items.find((item) => item.kind === "tool");
+    assertEqual(call?.kind === "tool" && call.status, "aborted", "the call's status");
+    if (cancelled.length === 0 || cancelled.some((each) => !sameAsJson(each, asked[0]))) {
+      fail(`cancel got ${show(cancelled)}, where start got ${show(asked)}`);
+    }
+    await assertRejects(
+      () => session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Too late." }),
+      ReplyNotPendingError,
+      "a reply after the abort",
+    );
+  },
+
+  async "keeps a waiting deferred call past the gate once the session's rule gates its tier"({
+    instance,
+    script,
+    asked,
+  }) {
+    script([callTool("ask", { question: "Why?" }, "q-1"), fauxAssistantMessage("Because.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "reply:wait");
+    await session.configure({ requiresApproval: { add: ["read"] } });
+    await session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Because." });
+    const items = await readUntil(session, isRunEnd);
+    if (typesOf(items).includes("approval:request")) fail(`the call was gated again; read ${show(typesOf(items))}`);
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+  },
+
+  async "takes a reply that comes while the deferred call's start still runs"({
+    instance,
+    script,
+    lastMessages,
+    asked,
+    whenAsked,
+  }) {
+    script([callTool("ask", { question: "Why?" }, "q-1"), fauxAssistantMessage("Done.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    let replied: unknown;
+    whenAsked(async ({ replyTo }) => {
+      replied = await session.reply({ toolCallId: replyTo.toolCallId, token: replyTo.token, text: "Right away." });
+    });
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(replied, { outcome: "applied" }, "the reply");
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
+    if (!lastMessages[1]?.includes("Right away.")) fail(`the model read ${show(lastMessages[1])}`);
+    assertEqual(asked.length, 1, "the starts");
+  },
+
+  async "delivers an ask's answer to the call that asked once the run it starts ends, as an untitled submission"({
+    runtime,
+    agent,
+    instance,
+    script,
+    lastMessages,
+    whenAsked,
+    delivered,
+  }) {
+    script([
+      callTool("ask", { question: "Why?" }, "q-1"),
+      fauxAssistantMessage("Because."),
+      fauxAssistantMessage("Bob says: because."),
+    ]);
+    const bob = runtime.get(agent, crypto.randomUUID());
+    const asked = bob.session((await bob.createSession()).id);
+    const submitted: SubmitResult[] = [];
+    whenAsked(async ({ question, requestId, replyTo }) => {
+      submitted.push(await asked.submit({ text: question, requestId, replyTo }));
+    });
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the asking call's end");
+    if (!lastMessages[2]?.includes("Because."))
+      fail(`the asking call did not return the answer; the model read ${show(lastMessages)}`);
+    assertEqual(
+      delivered.map(({ text, isError }) => ({ text, isError })),
+      [{ text: "Because.", isError: false }],
+      "the deliveries",
+    );
+    assertEqual(
+      submitted.map((result) => Object.keys(result)),
+      [["submissionId"]],
+      "the ask's submission",
+    );
+    assertEqual(runEndsOf(await readUntil(asked, isRunEnd))[0]?.reason, "done", "the asked run's end");
+  },
+
+  async "returns the first submission for an ask submitted again, and delivers its answer once"({
+    runtime,
+    agent,
+    instance,
+    script,
+    whenAsked,
+    delivered,
+  }) {
+    script([
+      callTool("ask", { question: "Why?" }, "q-1"),
+      fauxAssistantMessage("Because."),
+      fauxAssistantMessage("Bob says: because."),
+    ]);
+    const bob = runtime.get(agent, crypto.randomUUID());
+    const asked = bob.session((await bob.createSession()).id);
+    const submitted: SubmitResult[] = [];
+    whenAsked(async ({ question, requestId, replyTo }) => {
+      submitted.push(await asked.submit({ text: question, requestId, replyTo }));
+      submitted.push(await asked.submit({ text: question, requestId, replyTo }));
+    });
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, isRunEnd);
+    assertEqual(submitted[1], submitted[0], "the second submission");
+    assertEqual(runEndsOf(await readUntil(asked, isRunEnd)).length, 1, "the asked runs");
+    assertEqual(delivered.length, 1, "the deliveries");
+  },
+
+  async "delivers an error to an ask whose input an abort drops before its run"({
+    runtime,
+    agent,
+    instance,
+    script,
+    whenAsked,
+    delivered,
+  }) {
+    script([
+      callTool("wait", {}, "w-1"),
+      callTool("ask", { question: "Why?" }, "q-1"),
+      fauxAssistantMessage("Bob did not answer."),
+    ]);
+    const bob = runtime.get(agent, crypto.randomUUID());
+    const asked = bob.session((await bob.createSession()).id);
+    await asked.submit({ text: "Wait", requestId: "b1" });
+    await readUntil(asked, (event) => event.type === "tool:start");
+    whenAsked(async ({ question, requestId, replyTo }) => {
+      await asked.submit({ text: question, requestId, replyTo });
+    });
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "reply:wait");
+    await asked.abort();
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "error", "the asking call's end");
+    assertEqual(
+      delivered.map(({ isError }) => isError),
+      [true],
+      "the deliveries",
+    );
+    assertEqual(
+      runEndsOf(await readUntil(asked, isRunEnd)).map((end) => end.reason),
+      ["aborted"],
+      "the asked runs' ends",
+    );
+  },
+
+  async "refuses an ask that steers, rejects or takes metadata, and refuses to withdraw one"({ instance, script }) {
+    script([fauxAssistantMessage("Hello.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const replyTo = { scope: instance.scope, sessionId: "1", toolCallId: "q-1", token: "t" };
+    for (const refused of [{ whenBusy: "steer" as const }, { whenBusy: "reject" as const }, { metadata: { a: 1 } }]) {
+      await assertRejects(
+        () => session.submit({ text: "Hi", requestId: "m1", replyTo, ...refused }),
+        InvalidRequestError,
+        `an ask with ${show(refused)}`,
+      );
+    }
+    const { submissionId } = await session.submit({ text: "Hi", requestId: "m1", replyTo });
+    await assertRejects(() => session.withdraw(submissionId), InvalidRequestError, "the ask's withdrawal");
+    assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "done", "the asked run's end");
+  },
+};
