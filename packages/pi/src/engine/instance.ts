@@ -1,7 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { configure, createRegistry, Harness } from "@earendil-works/pi-durable";
 import type {
-  Conversation,
   ConversationId,
   Extension,
   HarnessOptions,
@@ -57,7 +56,7 @@ import type { Serving, SessionHome } from "./session.ts";
 import { infoOf, isJsonObject, SessionsDoc, withChildren } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import type { ToolInfo } from "./transcriber.ts";
-import { SessionWatch } from "./watch.ts";
+import { SessionWatches } from "./watch.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -109,7 +108,10 @@ export class Instance implements PiInstance, SessionHome {
   readonly #options: PiRuntimeOptions<unknown>;
   readonly #courierTiming: () => CourierTiming;
   readonly #lifecycle: InstanceLifecycle<Opened>;
-  readonly #watches = new Map<ConversationId, SessionWatch>();
+  readonly #watches = new SessionWatches<Opened>({
+    info: (opened, conversation) => this.#toolInfo(opened, conversation.id),
+    report: (error) => this.#runtimeReport("listener_error", error),
+  });
   /** Sessions a `deleteSession` is deleting: its abort settles their inputs, whose waits reject as deleted. */
   readonly #deleting = new Set<string>();
   #starting = 0;
@@ -228,7 +230,7 @@ export class Instance implements PiInstance, SessionHome {
       return opened;
     } catch (error) {
       detach.abort();
-      this.#closeWatches();
+      this.#watches.closeAll();
       if (harness) await harness.close(context).catch(() => undefined);
       else await storage?.close(context).catch(() => undefined);
       await lease.release().catch(() => undefined);
@@ -362,7 +364,7 @@ export class Instance implements PiInstance, SessionHome {
       for (const id of unfinished) {
         const conversation = await harness.conversation(id, context);
         if (!conversation) continue;
-        const watch = this.#watchOf(opened, conversation);
+        const watch = this.#watches.of(opened, conversation);
         holds.push(watch.hold());
         await watch.ready;
       }
@@ -382,7 +384,7 @@ export class Instance implements PiInstance, SessionHome {
   async #release(opened: Opened): Promise<void> {
     const { harness, lease, detach } = opened;
     detach.abort();
-    this.#closeWatches();
+    this.#watches.closeAll();
     const erase = this.#options.host.erase;
     const usable = !opened.failed && !lease.signal.aborted;
     const doomed = erase === undefined || !usable ? [] : await this.#toErase(harness);
@@ -424,11 +426,6 @@ export class Instance implements PiInstance, SessionHome {
     }
   }
 
-  #closeWatches() {
-    for (const watch of [...this.#watches.values()]) watch.close();
-    this.#watches.clear();
-  }
-
   /**
    * Arms an alarm host with `wake`, but `active` while a call that can start work is under way. pi-durable reports
    * that call's work only after the commit that starts it, so an idle wake armed before then, by another call done
@@ -467,35 +464,6 @@ export class Instance implements PiInstance, SessionHome {
     }
   }
 
-  #watchOf(opened: Opened, conversation: Conversation): SessionWatch {
-    const existing = this.#watches.get(conversation.id);
-    if (existing) return existing;
-    const watch = new SessionWatch({
-      harness: opened.harness,
-      storage: opened.storage,
-      conversation,
-      info: this.#toolInfo(opened, conversation.id),
-      report: (error) => this.#runtimeReport("listener_error", error),
-      onClose: (closed) => {
-        if (this.#watches.get(conversation.id) === closed) this.#watches.delete(conversation.id);
-      },
-    });
-    this.#watches.set(conversation.id, watch);
-    watch.ready.catch(() => undefined);
-    return watch;
-  }
-
-  async #withWatch<T>(opened: Opened, conversation: Conversation, work: () => Promise<T>): Promise<T> {
-    const watch = this.#watchOf(opened, conversation);
-    const release = watch.hold();
-    try {
-      await watch.ready;
-      return await work();
-    } finally {
-      release();
-    }
-  }
-
   get takesAsks(): boolean {
     return this.#options.deliverReply !== undefined;
   }
@@ -507,7 +475,7 @@ export class Instance implements PiInstance, SessionHome {
   async serving(opened: Opened, sessionId: string, own: boolean): Promise<Serving> {
     const conversation = await opened.conversation(sessionId);
     if (own) opened.refuseOwned(sessionId);
-    const watched = <T>(work: () => Promise<T>) => this.#withWatch(opened, conversation, work);
+    const watched = <T>(work: () => Promise<T>) => this.#watches.during(opened, conversation, work);
     return {
       opened,
       conversation,
@@ -527,7 +495,7 @@ export class Instance implements PiInstance, SessionHome {
 
   async *#stream(opened: Opened, sessionId: string, options: EventsOptions | undefined) {
     const conversation = await opened.conversation(sessionId);
-    yield* this.#watchOf(opened, conversation).read(options?.from, options?.signal);
+    yield* this.#watches.of(opened, conversation).read(options?.from, options?.signal);
   }
 
   untilEnded<T>(work: Promise<T>): Promise<T> {
@@ -570,18 +538,12 @@ export class Instance implements PiInstance, SessionHome {
       } finally {
         for (const id of deleting) this.#deleting.delete(id);
       }
-      for (const id of deleted) this.#watches.get(idFromNumber<ConversationId>(id))?.close();
+      for (const id of deleted) this.#watches.close(idFromNumber<ConversationId>(id));
     });
   }
 
-  heldStreams(): { readonly sessions: number; readonly events: number; readonly readers: number } {
-    let events = 0;
-    let readers = 0;
-    for (const watch of this.#watches.values()) {
-      events += watch.held.events;
-      readers += watch.held.readers;
-    }
-    return { sessions: this.#watches.size, events, readers };
+  heldStreams(): SessionWatches<Opened>["held"] {
+    return this.#watches.held;
   }
 
   open(): Promise<void> {
