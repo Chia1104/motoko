@@ -29,6 +29,7 @@ import type { Settled } from "./answers.ts";
 import { approvalGate } from "./approvals.ts";
 import { CallsDoc, startedCall } from "./calls.ts";
 import type { AppExtensions } from "./extensions.ts";
+import { resolveInput } from "./inputs.ts";
 import { REPLY_KEY, ReplySignal } from "./replies.ts";
 import { SessionsDoc } from "./sessions.ts";
 
@@ -132,10 +133,13 @@ function toDelegate(
       if (!parsed.success) throw new Error(z.prettifyError(parsed.error));
       const settled = await api.readSignal(SubmissionSettled, ANSWERED, context);
       if (settled !== undefined) return delegateResult(settled, api, agent, context);
-      const childId = await api.commit(async (tx) => {
+      const requestId = `delegate:${api.callId}`;
+      const { childId, submitted } = await api.commit(async (tx) => {
         // Table reads come before the commit's first write.
         const owned = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
-        if (owned !== undefined) return owned.id;
+        if (owned !== undefined) {
+          return { childId: owned.id, submitted: (await tx.submissionByRequest(owned.id, requestId)) !== undefined };
+        }
         const sessions = await tx.doc(SessionsDoc);
         const calls = await tx.doc(CallsDoc, api.conversationId);
         const { id } = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
@@ -154,17 +158,27 @@ function toDelegate(
           parent: { sessionId: String(api.conversationId), toolCallId: api.callId },
         };
         calls.calls[api.callId] = { kind: "delegate", sessionId: String(id), taskId: api.taskId };
-        return id;
+        return { childId: id, submitted: false };
       }, context);
       const details: JsonValue = { sessionId: String(childId), agent: agent.kind };
       await api.details(details, context);
       const child = await api.conversation(childId, context);
       if (child === undefined) throw new Error(`The child session ${childId} of call ${api.callId} is gone`);
+      const { task } = parsed.data;
+      // A rerun that finds the task submitted resubmits it plain, since the submission returns the first as it is.
+      const resolved = submitted
+        ? { content: task, entry: undefined }
+        : await resolveInput(app().contextsOf(agent.kind), {
+            session: { id: String(childId) },
+            text: task,
+            steer: false,
+          });
       await child.submit(
         {
           type: "input",
-          content: parsed.data.task,
-          requestId: `delegate:${api.callId}`,
+          content: resolved.content,
+          requestId,
+          ...(resolved.entry !== undefined && { entry: resolved.entry }),
           notify: { taskId: api.taskId, key: ANSWERED },
         },
         context,
@@ -276,7 +290,8 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
             return toDeferred(tool, options);
         }
       }),
-      sections: [section("agent", () => agent.instructions, { tag: false })],
+      // Untagged, under a key no tagged section of an app's can take, as a tag holds no `:`.
+      sections: [section("runtime:agent", () => agent.instructions, { tag: false })],
       hooks: [
         approvalGate(agent, (name) => options.app().catalog.tool(agent.kind, name), options.nestedApprovalTimeoutMs),
       ],

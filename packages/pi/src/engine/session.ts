@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { configure, ConversationBusy, LiveDoc } from "@earendil-works/pi-durable";
-import type { AgentChange, Conversation, SubmissionId } from "@earendil-works/pi-durable";
+import type { AgentChange, Conversation, ConversationId, SubmissionId } from "@earendil-works/pi-durable";
 
 import {
   InvalidRequestError,
@@ -40,7 +40,8 @@ import { idFromString } from "../ids.ts";
 
 import { decide, ruleOf } from "./approvals.ts";
 import { ask } from "./asks.ts";
-import { inputEntry } from "./inputs.ts";
+import { contextSession, inputEntry, resolveInput } from "./inputs.ts";
+import type { ResolvedInput, UnresolvedInput } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { applyReply } from "./replies.ts";
@@ -92,6 +93,24 @@ const OWN = true;
 /** A call that such a session takes too: the operator decides, replies and aborts in it like in any other. */
 const ANY = false;
 
+/**
+ * The input with the context the session's app extensions resolve for it. A request admitted already resolves none,
+ * since its admission returns the first submission as it is.
+ */
+async function resolvedInput(
+  opened: Opened,
+  conversationId: ConversationId,
+  agent: AgentDefinition,
+  requestId: string,
+  input: UnresolvedInput,
+): Promise<ResolvedInput> {
+  const contexts = opened.app.current.contextsOf(agent.kind);
+  const plain = { content: input.text, entry: inputEntry(input.steer, input.metadata) };
+  if (contexts.length === 0) return plain;
+  const known = await opened.harness.commit((tx) => tx.submissionByRequest(conversationId, requestId), context);
+  return known === undefined ? resolveInput(contexts, input) : plain;
+}
+
 function refusedMetadata({ metadata }: SubmitInput): string | undefined {
   if (metadata === undefined) return undefined;
   return isJsonObject(metadata) ? undefined : "`metadata` is not a JSON object";
@@ -115,29 +134,33 @@ export class Session implements MotokoSession {
     const refused = replyTo === undefined ? refusedMetadata(input) : refusedAsk(input, this.#home.takesAsks);
     if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
     const sessionId = this.id;
-    return this.#serve(OWN, ({ opened, conversation, starting }) =>
+    return this.#serve(OWN, ({ opened, conversation, agent, starting }) =>
       starting("refresh", async () => {
         const { harness } = opened;
+        const { text, requestId } = input;
+        const steer = input.whenBusy === "steer";
+        const resolved = await resolvedInput(opened, conversation.id, agent, requestId, {
+          session: contextSession(sessionId, opened.sessions?.sessions[sessionId]?.metadata),
+          text,
+          ...(input.metadata !== undefined && { metadata: input.metadata }),
+          steer,
+        });
         if (replyTo !== undefined) {
-          const { text, requestId } = input;
-          return {
-            submissionId: String(await ask(harness, conversation, opened.courier, { text, requestId, replyTo })),
-          };
+          const submissionId = await ask(harness, conversation, opened.courier, { text, requestId, replyTo }, resolved);
+          return { submissionId: String(submissionId) };
         }
         try {
-          const entry = inputEntry(input.whenBusy === "steer", input.metadata);
-          const { text, requestId } = input;
           const id = await harness.commit(async (tx) => {
             // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
             const known = await tx.submissionByRequest(conversation.id, requestId);
             // pi's `followUp`, its default, is what `queue` asks for. A steer to an idle session starts a run.
             const admitted = await conversation.admit(tx, {
               type: "input",
-              content: text,
+              content: resolved.content,
               requestId,
-              ...(input.whenBusy === "steer" && { whenBusy: "steer" as const }),
+              ...(steer && { whenBusy: "steer" as const }),
               ...(input.whenBusy === "reject" && { whenBusy: "reject" as const }),
-              ...(entry !== undefined && { entry }),
+              ...(resolved.entry !== undefined && { entry: resolved.entry }),
             });
             const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
             if (known === undefined) touch(record, text);

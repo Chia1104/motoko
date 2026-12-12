@@ -195,7 +195,7 @@ function queuedOf(view: ConversationView | undefined): QueuedInput[] {
           {
             submissionId: String(item.id),
             // SAFETY: an inbox item holds its input's content as JSON, which is what a user message's content holds.
-            text: contentText(item.content as UserMessage["content"], "\n"),
+            text: contentText(inputContent(item.entry?.data, item.content as UserMessage["content"]), "\n"),
             whenBusy: item.mode === "steer" ? ("steer" as const) : ("queue" as const),
           },
         ],
@@ -250,6 +250,18 @@ export const STEER_ENTRY = "motoko.steer";
 
 /** pi-durable's `pi.user` holds no data. */
 export const INPUT_ENTRY = "motoko.input";
+
+/**
+ * An input's own content: what was submitted, without the context its app extensions put after it, whose names its
+ * entry's `data` lists.
+ */
+export function inputContent(data: unknown, content: UserMessage["content"]): UserMessage["content"] {
+  const context =
+    typeof data === "object" && data !== null && "context" in data && Array.isArray(data.context)
+      ? data.context.length
+      : 0;
+  return context === 0 || typeof content === "string" ? content : content.slice(0, -context);
+}
 
 export const isInput = (entry: EntryRecord) =>
   (UserEntry.is(entry) || entry.kind === INPUT_ENTRY || entry.kind === STEER_ENTRY) &&
@@ -679,7 +691,7 @@ export class Transcriber {
       this.#emit({
         type: "user",
         messageId: String(entry.id),
-        text: contentText(user.content, "\n"),
+        text: contentText(inputContent(entry.data, user.content), "\n"),
         at: user.timestamp,
         ...(this.#steered && { steer: true as const }),
       });
