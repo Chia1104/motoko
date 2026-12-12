@@ -237,6 +237,17 @@ function caseAgent(ran: string[], released: Promise<void>, asking: Asking): Agen
       return { text: "released" };
     },
   });
+  const report = defineTool({
+    name: "report",
+    description: "Report on the notes as they are",
+    tier: "read",
+    executionMode: "sequential",
+    parameters: z.object({}),
+    async execute() {
+      ran.push("report");
+      return { text: "reported" };
+    },
+  });
   const askedOf = (question: string, { requestId, replyTo }: DeferredContext): Asked => ({
     question,
     requestId,
@@ -271,6 +282,7 @@ function caseAgent(ran: string[], released: Promise<void>, asking: Asking): Agen
       remove,
       wait,
       hold,
+      report,
       defineDelegate({
         name: "research",
         description: "Hand a task to the researcher",
@@ -592,6 +604,57 @@ const cases: Record<string, RuntimeCase> = {
     assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
     assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
     assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "runs a round with a sequential call in call order, so no call passes one that waits for a decision"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([
+      fauxAssistantMessage(
+        [fauxToolCall("remove", { key: "a" }, { id: "rm-1" }), fauxToolCall("report", {}, { id: "rp-1" })],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Removed, then reported."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a, then report", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(ran, [], "what ran before the decision");
+    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    assertEqual(ran, ["remove a", "report"], "what the tools ran");
+  },
+
+  async "keeps a round's call order after a configure takes away the sequential tool that set it"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("report", {}, { id: "rp-1" }),
+          fauxToolCall("remove", { key: "a" }, { id: "rm-1" }),
+          fauxToolCall("lookup", { key: "a" }, { id: "lk-1" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Reported, removed, looked up."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Report, remove a, look it up", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(ran, ["report"], "what ran before the decision");
+    await session.configure({ tools: { remove: ["report"] } });
+    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    assertEqual(ran, ["report", "remove a", "lookup a"], "what the tools ran");
   },
 
   async "keeps a declined call from running and hands the model the operator's comment"({

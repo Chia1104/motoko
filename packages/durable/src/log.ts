@@ -41,6 +41,11 @@ export interface ContinueEntry {
 export interface AssistantEntry {
   readonly type: "assistant";
   readonly message: AssistantMessage;
+  /**
+   * Set when its calls run in call order: one of them was of a sequential tool the request offered. It is fixed as the
+   * round starts, so a later change to the session's tools leaves the order alone.
+   */
+  readonly sequential?: true;
 }
 
 /**
@@ -183,7 +188,13 @@ export type Step =
       readonly steeredThisRound: boolean;
       readonly continued: boolean;
     }
-  | { readonly kind: "tools"; readonly run: number; readonly calls: readonly OpenCall[] };
+  | {
+      readonly kind: "tools";
+      readonly run: number;
+      /** Whether the round runs its calls in call order. */
+      readonly sequential: boolean;
+      readonly calls: readonly OpenCall[];
+    };
 
 const IDLE: Step = { kind: "idle" };
 
@@ -230,7 +241,7 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
         ...(delegate !== undefined && { delegate }),
       };
     });
-  if (calls.length > 0) return { kind: "tools", run, calls };
+  if (calls.length > 0) return { kind: "tools", run, sequential: reply.sequential === true, calls };
   const rounds = replies.filter((entry) => callsOf(entry.message).length > 0).length;
   const steeredThisRound = after.some((entry) => entry.type === "user" && entry.joined === "round");
   return { kind: "model", run, rounds, afterTools: true, steeredThisRound, continued };

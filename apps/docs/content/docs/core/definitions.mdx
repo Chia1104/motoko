@@ -16,6 +16,12 @@ the text the model reads and JSON for clients.
 `replay` and `executionMode` are pi-durable's, passed through: `replay: "safe"` lets a call a crash cut off run again
 on reopen; the default `unsafe` tells the model it was interrupted.
 
+A round's calls are `parallel` by default: they may run beside each other, as far as the runtime runs calls at once.
+motoko-pi runs them together, and motoko-durable one at a time. One call whose tool is `executionMode: "sequential"`
+makes its whole round run in call order, each call after the one before it ends, so no call runs ahead of an earlier
+call that waits for an operator's decision. Every runtime keeps this order, and fixes it as the round starts from the
+tools the model was offered, so a later change to the session's `tools` leaves it alone.
+
 The zod schema is converted once to the JSON Schema pi validates and coerces against. An optional parameter is
 offered to the model as nullable, and a `null` it sends is dropped before validation, as chia's `pi/tools.ts` does.
 

@@ -25,8 +25,9 @@ export type CompactionState =
 
 /**
  * An ask whose answer is not delivered yet: its `requestId`, the input it submitted, and where the answer goes. `answer`
- * is set for an ask whose input an abort dropped, which no run answers. `failed` counts the deliveries that failed, and
- * says when the next one goes and when the first one went.
+ * is set for an ask whose input an abort dropped, which no run answers, and once a delivery failed, so the deliveries
+ * after it send the same answer without reading the log. `failed` counts the deliveries that failed, and says when the
+ * next one goes and when the first one went.
  */
 export interface PendingReply {
   readonly requestId: string;
@@ -34,6 +35,8 @@ export interface PendingReply {
   readonly to: ReplyAddress;
   readonly answer?: { readonly text: string; readonly isError: boolean };
   readonly failed?: { readonly attempts: number; readonly at: number; readonly since: number };
+  /** The seq of the entry its input became, once a run took it. */
+  readonly placed?: number;
 }
 
 /** An input waiting for a run. */
@@ -73,6 +76,8 @@ export interface SessionDoc {
   readonly head: number;
   /** The seq of the entry that started the run going on. */
   readonly run?: number;
+  /** The seq of the first entry the model reads, which the newest compaction kept. Absent before the first. */
+  readonly context?: number;
   /** Whether a driver is responsible for it: set when it gets work, cleared when its loop finds none. */
   readonly active: boolean;
   /** The run `abort` stopped, which its loop ends as aborted. */

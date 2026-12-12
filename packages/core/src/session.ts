@@ -16,7 +16,11 @@ export type ModelsResolver = (scope: StorageScope) => ModelsSource | Promise<Mod
 /** pi-ai model access, or a function that returns the current one at each use. */
 export type ModelsSource = Models | (() => Models);
 
-/** The agent's tools a session may use: exactly these, by name, or every one but those in `remove`. */
+/**
+ * The agent's tools a session may use: exactly these, by name, or every one but those in `remove`. It chooses only
+ * among the agent's own tools. A tool the runtime adds besides them, such as one of motoko-pi's app extensions, stays
+ * on whatever it says.
+ */
 export type ToolSelection = readonly string[] | { readonly remove: readonly string[] };
 
 /**
@@ -87,7 +91,10 @@ export interface SessionOptions {
    * as `turn_limit`. It is an integer of 1 or more. By default there is no limit.
    */
   readonly maxTurns?: number;
-  /** The agent's tools the session may use. By default it may use all of them. */
+  /**
+   * The agent's tools the session may use. By default it may use all of them. It leaves alone a tool the runtime adds
+   * besides the agent's, such as one of motoko-pi's app extensions.
+   */
   readonly tools?: ToolSelection;
   /** Which of the session's calls wait for approval. By default the agent's policy decides. */
   readonly requiresApproval?: ApprovalRule;
@@ -124,7 +131,10 @@ export interface SessionSettings {
   readonly thinkingLevel: ModelThinkingLevel;
   /** The most tool rounds one run takes. When absent, there is no limit. */
   readonly maxTurns?: number;
-  /** The agent's tools the session may use, in the agent's order. */
+  /**
+   * The agent's tools the session may use, in the agent's order. A tool the runtime adds besides the agent's, such as
+   * one of motoko-pi's app extensions, is never listed, and the session may use it all the same.
+   */
   readonly tools: readonly string[];
   /** The session's own approval rule. When absent, the agent's policy decides. */
   readonly requiresApproval?: ApprovalRule;

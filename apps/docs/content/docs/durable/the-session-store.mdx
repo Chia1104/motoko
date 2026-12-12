@@ -27,13 +27,19 @@ registerSessionStoreConformance(runner, name, (use) => ...)  // from @chia1104/m
 A session is one JSON document and one append-only log of entries, numbered from 1.
 
 - The document holds the session's settings, its waiting inputs, the idempotency keys of `submit` and `continue`, the
-  log's head, the open run, an abort, a retry's wait, and `active`, which says whether a driver steps it. A child
-  session's document also names its sub-agent and the delegate's call that owns it.
+  log's head, the open run, the first entry the model reads after the newest compaction, the asks whose answers wait
+  and the entry each one's input became, an abort, a retry's wait, and `active`, which says whether a driver steps it.
+  A child session's document also names its sub-agent and the delegate's call that owns it.
 - The entries record what happened: inputs, a `continue`, replies, approval questions and decisions, claims, a
   delegate's child, results, and the end of each run.
 
 What the model reads and what the stream sends both derive from the log. A reader that replays it and a reader that
 followed it live fold the same view.
+
+A step reads the log from the start of the open run, or from the input of an ask whose answer waits for its first
+delivery, whichever comes first, and reads nothing when neither is there. Only a step that asks the model or compacts reads further back, from
+the first entry the newest compaction kept, or from the log's start before the first compaction. So a step's read
+grows with the session's context, not with its whole log, and `entries` reads a range that starts at `after`.
 
 The store saves the document and the entries as JSON and returns them unchanged. It never reads into
 them. Every write is a `commit`, which replaces the document and appends the entries in one atomic

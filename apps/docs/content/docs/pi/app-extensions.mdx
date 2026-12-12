@@ -42,8 +42,8 @@ of the instance's own kind runs what a top-level session runs.
 
 ## Tools
 
-A session's `tools` choose among its agent's own tools; the app's stay on. To give sessions other app tools, run them
-as another agent. A call of an app tool that parks on its own work (its `execute` returns `{ sleep }`) is recorded in
+A session's `tools` choose among its agent's own tools; the app's stay on, and `settings().tools` lists only the
+agent's. To give sessions other app tools, run them as another agent. A call of an app tool that parks on its own work (its `execute` returns `{ sleep }`) is recorded in
 `runtime.calls` before it parks, so its sleep raises no question and `approve()` refuses it, as a deferred call's does.
 
 ## Hooks
