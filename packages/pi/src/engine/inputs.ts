@@ -1,9 +1,9 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { Message, TextContent, UserMessage } from "@earendil-works/pi-ai";
+import type { ImageContent, Message, TextContent, UserMessage } from "@earendil-works/pi-ai";
 import { AssistantEntry, LiveDoc } from "@earendil-works/pi-durable";
 import type { Cursor, EntryRecord, HookApi, InputEntry, JsonObject } from "@earendil-works/pi-durable";
 
-import type { JsonObject as MetadataObject } from "@chia1104/motoko-core";
+import type { Image, JsonObject as MetadataObject } from "@chia1104/motoko-core";
 
 import { isObject } from "./approvals.ts";
 import type { ContextSession, SelectedContext } from "./extensions.ts";
@@ -46,7 +46,10 @@ export function inputEntry(
   return data === undefined ? undefined : { kind: INPUT_ENTRY, data };
 }
 
-/** What an input is admitted with: its content, then the context of its session's app extensions, and its entry. */
+/**
+ * What an input is admitted with: its content, its images then its text, followed by the context of its session's app
+ * extensions, and its entry.
+ */
 export interface ResolvedInput {
   readonly content: UserMessage["content"];
   readonly entry: InputEntry | undefined;
@@ -55,6 +58,7 @@ export interface ResolvedInput {
 export interface UnresolvedInput {
   readonly session: ContextSession;
   readonly text: string;
+  readonly images?: readonly Image[];
   readonly metadata?: MetadataObject;
   readonly steer: boolean;
 }
@@ -66,10 +70,20 @@ export function contextSession(id: string, metadata: JsonObject | undefined): Co
   return { id, ...(metadata !== undefined && { metadata: JSON.parse(JSON.stringify(metadata)) as MetadataObject }) };
 }
 
-/** Runs each `context`, in order, and puts what they return after the input's text, one text block each. */
+/** An input's images and text as a user message's content: its text alone when it has no images. */
+export function ownContent(text: string, images: readonly Image[] = []): UserMessage["content"] {
+  if (images.length === 0) return text;
+  // A provider may refuse an empty text block, so an input of images alone has none.
+  return [
+    ...images.map(({ mimeType, data }): ImageContent => ({ type: "image", mimeType, data })),
+    ...(text === "" ? [] : [{ type: "text" as const, text }]),
+  ];
+}
+
+/** Runs each `context`, in order, and puts what they return after the input's own content, one text block each. */
 export async function resolveInput(
   contexts: readonly SelectedContext[],
-  { session, text, metadata, steer }: UnresolvedInput,
+  { session, text, images, metadata, steer }: UnresolvedInput,
 ): Promise<ResolvedInput> {
   const names: string[] = [];
   const blocks: TextContent[] = [];
@@ -82,8 +96,11 @@ export async function resolveInput(
     names.push(name);
     blocks.push({ type: "text", text: resolved });
   }
+  const own = ownContent(text, images);
+  // As in `ownContent`, an empty text takes no block of its own.
+  const blocksOfOwn = typeof own !== "string" ? own : own === "" ? [] : [{ type: "text" as const, text: own }];
   return {
-    content: blocks.length === 0 ? text : [{ type: "text", text }, ...blocks],
+    content: blocks.length === 0 ? own : [...blocksOfOwn, ...blocks],
     entry: inputEntry(steer, metadata, names),
   };
 }

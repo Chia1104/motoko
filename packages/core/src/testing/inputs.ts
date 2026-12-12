@@ -18,11 +18,73 @@ import {
   inputsOf,
   eventOf,
   callTool,
+  PIXEL,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
+const image = { type: "image", ...PIXEL };
+
 /** Inputs to a busy session, `wait`, `maxTurns` and `continue`, and steers. */
 export const inputsCases: Record<string, RuntimeCase> = {
+  async "hands the model a message's images before its text, and its user event carries them"({
+    instance,
+    script,
+    lastMessages,
+  }) {
+    script([fauxAssistantMessage("A dot."), fauxAssistantMessage("Still a dot.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    // A field of the app's beside an image's own goes nowhere: not to the model, the log or a client.
+    const marked = { ...PIXEL, internal: "review-marker" };
+    await session.submit({ text: "What is this?", images: [marked, PIXEL], requestId: "m1" });
+    await readUntil(session, isRunEnd);
+    await session.submit({ text: "", images: [PIXEL], requestId: "m2" });
+    const items = await readUntil(session, runEnds(2));
+    const read = lastMessages.map((message) => (JSON.parse(message) as { content: unknown }).content);
+    assertEqual(read, [[image, image, { type: "text", text: "What is this?" }], [image]], "what the model read");
+    const users = replayedEvents(items).flatMap((event) => (event.type === "user" ? [event] : []));
+    assertEqual(
+      users.map(({ text, images }) => ({ text, images })),
+      [
+        { text: "What is this?", images: [PIXEL, PIXEL] },
+        { text: "", images: [PIXEL] },
+      ],
+      "the user events",
+    );
+    const view = foldEvents(items.map((item) => item.event));
+    const first = view.items.find((item) => item.kind === "user");
+    assertEqual(first?.kind === "user" ? first.images : undefined, [PIXEL, PIXEL], "the view's first message");
+    assertEqual((await instance.listSessions())[0]?.title, "What is this?", "the session's title");
+  },
+
+  async "refuses images of a type no model takes, or not base64, and an ask with images, admitting nothing"({
+    instance,
+  }) {
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const refused: unknown[] = [
+      [{ mimeType: "image/bmp", data: PIXEL.data }],
+      [{ mimeType: "image/png", data: "not base64!" }],
+      [{ mimeType: "image/png", data: "" }],
+      PIXEL,
+    ];
+    for (const images of refused) {
+      await assertRejects(
+        // SAFETY: what a caller that does not typecheck may send.
+        () => session.submit({ text: "Look", images: images as never, requestId: "m1" }),
+        InvalidRequestError,
+        `submit with images ${show(images)}`,
+      );
+    }
+    const replyTo = { scope: instance.scope, sessionId: id, toolCallId: "ask-1", token: "t".repeat(32) };
+    await assertRejects(
+      () => session.submit({ text: "Look", images: [PIXEL], requestId: "m2", replyTo }),
+      InvalidRequestError,
+      "an ask with images",
+    );
+    assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
+  },
+
   async "refuses an input with whenBusy reject during a run, withdraws a queued one, and abort ends the run"({
     instance,
     script,

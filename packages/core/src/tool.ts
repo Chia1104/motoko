@@ -1,6 +1,6 @@
 import * as z from "zod";
 
-import type { ReplyAddress } from "@chia1104/motoko-wire";
+import type { Image, ReplyAddress } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "./agent.ts";
 import { toolJsonSchema } from "./json-schema.ts";
@@ -59,9 +59,14 @@ export interface ToolContext<Ports = unknown> {
   update(details: JsonValue): Promise<void>;
 }
 
-/** What a call produced. `text` is what the model reads, and `details` is what clients render. */
+/** What a call produced. `text` and `images` are what the model reads, and `details` is what clients render. */
 export interface ToolResult<Details extends JsonValue = JsonValue> {
   readonly text: string;
+  /**
+   * Images the model reads after `text`, in order, such as a screenshot. A model that takes no images reads a
+   * placeholder in their place. Clients see them only as `details` holds them.
+   */
+  readonly images?: readonly Image[];
   readonly details?: Details;
 }
 

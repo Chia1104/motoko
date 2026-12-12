@@ -8,6 +8,7 @@ import {
   sessionModel,
   SessionOwnedError,
   storedRule,
+  submittedImages,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
@@ -83,9 +84,11 @@ export function submitted(input: SubmitInput, delegated = false): Build<SubmitRe
     if (doc.run !== undefined && input.whenBusy === "reject") throw new SessionBusyError(stored.id);
     const at = Date.now();
     const submissionId = crypto.randomUUID();
+    const images = submittedImages(input);
     const queued: QueuedInput = {
       submissionId,
       text: input.text,
+      ...(images.length > 0 && { images }),
       whenBusy: input.whenBusy === "steer" ? "steer" : "queue",
       at,
       ...(input.metadata !== undefined && { metadata: input.metadata }),

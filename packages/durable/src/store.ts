@@ -2,7 +2,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
 import type { JsonObject, ModelRef, StorageScope, StoredApprovalRule } from "@chia1104/motoko-core";
 import { scopeKey } from "@chia1104/motoko-core";
-import type { MotokoEvent, CompactionReason, ReplyAddress } from "@chia1104/motoko-wire";
+import type { MotokoEvent, CompactionReason, Image, ReplyAddress } from "@chia1104/motoko-wire";
 
 import type { LoggedEntry } from "./log.ts";
 
@@ -53,6 +53,7 @@ export interface StoredSubmission {
 export interface QueuedInput {
   readonly submissionId: string;
   readonly text: string;
+  readonly images?: readonly Image[];
   readonly whenBusy: "queue" | "steer";
   readonly at: number;
   readonly metadata?: JsonObject;

@@ -10,8 +10,8 @@ defineTool({ name, description, label?, tier, replay?, executionMode?, parameter
 ```
 
 `parameters` is a zod schema. `execute(args, context)` gets the arguments parsed with it and a `ToolContext`
-(`ports`, `signal`, `scope`, `sessionId`, `toolCallId`, `output()`, `update()`), and returns `{ text, details? }`:
-the text the model reads and JSON for clients.
+(`ports`, `signal`, `scope`, `sessionId`, `toolCallId`, `output()`, `update()`), and returns
+`{ text, images?, details? }`: the text and [images](/docs/core/images) the model reads, and JSON for clients.
 
 `replay` and `executionMode` are pi-durable's, passed through: `replay: "safe"` lets a call a crash cut off run again
 on reopen; the default `unsafe` tells the model it was interrupted.

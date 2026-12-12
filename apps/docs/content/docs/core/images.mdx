@@ -1,0 +1,44 @@
+---
+title: "Images"
+description: "Images a message is submitted with and images a tool's result holds: what the model reads, what clients see, what is refused, and fitting them first."
+---
+
+```ts
+session.submit({ text, images?, requestId, ... })     // images: [{ mimeType, data }], base64
+defineTool({ ..., async execute() { return { text, images?, details? }; } })
+```
+
+An image is `{ mimeType, data }`: its bytes as base64 `data`, of a `mimeType` every provider takes, `image/png`,
+`image/jpeg`, `image/gif` or `image/webp`. The wire's `imageSchema` checks one, and its type is `Image`.
+
+## A message's images
+
+`submit`'s `images` go with its `text`: the model reads the images, in order, then the text, as one message. A message
+may be images alone, with `text: ""`; the model then reads no text block. The images are stored with the message, so
+every later request of the session reads them as they were submitted, also after a restart.
+
+- **Seen.** The message's `user` event carries them as `images`, in order, and a view's user message holds them
+  ([wire](/docs/wire/events)). The session's title comes from the text alone, so a message of images alone gives none.
+- **Refused.** `images` that is not a list of images, an image of another type or whose `data` is not base64, rejects
+  with `InvalidRequestError` and admits nothing. An ask takes none: `submit` with `replyTo` and `images` is refused
+  the same way.
+- **Models.** A model that takes no images reads pi-ai's placeholder in each one's place, decided per request, so the
+  images still reach a model that takes them if the session switches to one.
+
+A queued input shows its text alone in the queue ([Steering and the queue](/docs/wire/events#steering-and-the-queue)).
+An app's [context](/docs/pi/context) reads the message's text.
+
+## A tool's images
+
+A tool's result may hold `images`, such as a screenshot: the model reads them after the result's `text`, in order.
+Clients see a result's `details` and never its images, so a tool that wants a client to show one puts what the client
+needs in `details`, such as its URL. A result whose `images` are not a list of images ends the call with an error result
+the model reads.
+
+## Size
+
+Every request of the session sends a message's images again, and every reader of the session's stream from before the
+message gets its `user` event with them, so fit an image before it reaches the session. pi-durable's
+`@earendil-works/pi-durable/images/fit` does it for a model's limits: `fitImage` before `submit`, and
+`createFitImagesExtension`, as one of motoko-pi's [app extensions](/docs/pi/app-extensions), for the images of tool
+results, before they are stored.

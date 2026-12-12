@@ -1,7 +1,7 @@
 import * as z from "zod";
 
 import { cursorSchema } from "./cursor.ts";
-import { motokoEventSchema } from "./events.ts";
+import { imageSchema, motokoEventSchema } from "./events.ts";
 
 export const sessionIdSchema = z.string().min(1).max(64);
 
@@ -77,6 +77,8 @@ const schemas = {
     params: z.object({
       sessionId: sessionIdSchema,
       text: z.string(),
+      /** Images the model reads with the text, in order. An ask takes none. */
+      images: z.array(imageSchema).optional(),
       requestId: z.string().min(1),
       /**
        * While a run is going, `queue`, the default, starts a run once it has answered, `steer` joins it after its

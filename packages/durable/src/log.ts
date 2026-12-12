@@ -1,4 +1,4 @@
-import type { AssistantMessage, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
 import { summaryText } from "@chia1104/motoko-core";
 import type { AgentDefinition, JsonObject, JsonValue } from "@chia1104/motoko-core";
@@ -7,6 +7,7 @@ import type {
   MotokoEvent,
   MotokoEventOf,
   CompactionReason,
+  Image,
   RunEndReason,
   ToolEndStatus,
   Usage,
@@ -16,6 +17,8 @@ import type {
 export interface UserEntry {
   readonly type: "user";
   readonly text: string;
+  /** The images submitted with the text, which the model reads before it. */
+  readonly images?: readonly Image[];
   readonly at: number;
   /** The `submissionId` of the input it came from. */
   readonly submissionId: string;
@@ -120,6 +123,8 @@ export interface ResultEntry {
   readonly toolName: string;
   readonly status: ToolEndStatus;
   readonly text: string;
+  /** The images the model reads after `text`. */
+  readonly images?: readonly Image[];
   readonly details?: JsonValue;
   readonly at: number;
 }
@@ -264,10 +269,19 @@ export function contextOf(log: readonly LoggedEntry[]): {
   return { ...(newest !== undefined && { summary: newest }), entries };
 }
 
+const imageContent = ({ mimeType, data }: Image): ImageContent => ({ type: "image", mimeType, data });
+
+/** An input's images and text as a user message's content: its text alone when it has no images. */
+function userContent({ text, images = [] }: UserEntry): UserMessage["content"] {
+  if (images.length === 0) return text;
+  // A provider may refuse an empty text block, so an input of images alone has none.
+  return [...images.map(imageContent), ...(text === "" ? [] : [{ type: "text" as const, text }])];
+}
+
 export function messagesOfEntry(entry: Entry): Message[] {
   switch (entry.type) {
     case "user":
-      return [{ role: "user", content: entry.text, timestamp: entry.at }];
+      return [{ role: "user", content: userContent(entry), timestamp: entry.at }];
     case "assistant":
       // A failed or cut-off reply may hold calls that never ended, which no provider takes back.
       return entry.message.stopReason === "error" || entry.message.stopReason === "aborted" ? [] : [entry.message];
@@ -277,7 +291,7 @@ export function messagesOfEntry(entry: Entry): Message[] {
           role: "toolResult",
           toolCallId: entry.toolCallId,
           toolName: entry.toolName,
-          content: [{ type: "text", text: entry.text }],
+          content: [{ type: "text", text: entry.text }, ...(entry.images ?? []).map(imageContent)],
           isError: entry.status !== "ok",
           timestamp: entry.at,
         },
@@ -359,6 +373,7 @@ export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): M
           type: "user",
           messageId: String(seq),
           text: entry.text,
+          ...(entry.images !== undefined && { images: [...entry.images] }),
           at: entry.at,
           ...(entry.joined === "round" && { steer: true as const }),
         },

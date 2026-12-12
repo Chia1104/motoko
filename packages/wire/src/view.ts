@@ -5,6 +5,7 @@ import type {
   MotokoEvent,
   MotokoEventOf,
   CompactionReason,
+  Image,
   QueuedInput,
   RunEndReason,
   ToolEndStatus,
@@ -16,6 +17,8 @@ export interface MessageItem {
   /** The entry id once stored; a stream id while an assistant reply streams. */
   readonly messageId: string;
   readonly text: string;
+  /** A user message's images, in order. */
+  readonly images?: readonly Image[];
   readonly thinking?: string;
   readonly streaming: boolean;
   readonly stopReason?: string;
@@ -289,6 +292,7 @@ export function applyEvent(view: MotokoSessionView, event: MotokoEvent): MotokoS
         kind: "user",
         messageId: event.messageId,
         text: event.text,
+        ...(event.images !== undefined && { images: event.images }),
         streaming: false,
         ...(event.at !== undefined && { at: event.at }),
         ...(event.steer === true && { steer: true }),

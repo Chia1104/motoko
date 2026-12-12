@@ -7,6 +7,7 @@ import {
   newReplyToken,
   omitOfferedNulls,
   PortsUnavailableError,
+  resultImages,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
 import type { AgentDefinition, DeferredContext, DeferredDefinition, DelegateDefinition } from "@chia1104/motoko-core";
@@ -57,10 +58,11 @@ export async function callTools(
     text: string,
     details?: ResultEntry["details"],
     spent = 0,
+    images?: ResultEntry["images"],
   ) => {
     await engine.commitAt(ref, at, (fresh) => ({
       doc: spend(fresh, spent),
-      entries: [resultEntry(call.id, call.name, status, text, details)],
+      entries: [resultEntry(call.id, call.name, status, text, details, images)],
     }));
     return CONTINUE;
   };
@@ -113,7 +115,7 @@ export async function callTools(
     at += 1;
   }
   const work = engine.work(ref, run, time);
-  let outcome: { status: ResultEntry["status"]; text: string; details?: ResultEntry["details"] } | undefined;
+  let outcome: Pick<ResultEntry, "status" | "text" | "details" | "images"> | undefined;
   try {
     const ports = await engine.portsOf(ref, call, work.signal);
     work.signal.throwIfAborted();
@@ -135,7 +137,12 @@ export async function callTools(
         },
         update: async (details) => update({ details }),
       });
-      outcome = { status: "ok", text: result.text, details: result.details };
+      outcome = {
+        status: "ok",
+        text: result.text,
+        images: resultImages(tool.name, result.images),
+        ...(result.details !== undefined && { details: result.details }),
+      };
     }
   } catch (error) {
     if (!work.signal.aborted) outcome = { status: "error", text: messageOf(error) };
@@ -147,7 +154,7 @@ export async function callTools(
     if (time !== undefined && work.timedOut()) return timeUp(engine, ref, agent, at, calls, time.limit);
     return CONTINUE;
   }
-  return finish(at, outcome.status, outcome.text, outcome.details, work.spent());
+  return finish(at, outcome.status, outcome.text, outcome.details, work.spent(), outcome.images);
 }
 
 /** Ends a run whose time is up, after cancelling what its open calls wait for. */

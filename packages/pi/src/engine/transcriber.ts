@@ -25,6 +25,7 @@ import type {
   MotokoEvent,
   MotokoEventOf,
   CursorPosition,
+  Image,
   QueuedInput,
   RunEndReason,
   Usage,
@@ -261,6 +262,15 @@ export function inputContent(data: unknown, content: UserMessage["content"]): Us
       ? data.context.length
       : 0;
   return context === 0 || typeof content === "string" ? content : content.slice(0, -context);
+}
+
+/** The images of a user message's content, as the wire carries them. */
+function imagesOf(content: UserMessage["content"]): Image[] {
+  if (typeof content === "string") return [];
+  // SAFETY: an input's images are of the types `submit` takes, which are the wire's.
+  return content.flatMap((part) =>
+    part.type === "image" ? [{ mimeType: part.mimeType as Image["mimeType"], data: part.data }] : [],
+  );
 }
 
 export const isInput = (entry: EntryRecord) =>
@@ -688,10 +698,13 @@ export class Transcriber {
       if (!resumed && joined === undefined) this.#nextRun(entry, decisions);
       this.#steered = joined === "steer" || (joined === "with" && this.#steered);
       const user: UserMessage = message;
+      const own = inputContent(entry.data, user.content);
+      const images = imagesOf(own);
       this.#emit({
         type: "user",
         messageId: String(entry.id),
-        text: contentText(inputContent(entry.data, user.content), "\n"),
+        text: contentText(own, "\n"),
+        ...(images.length > 0 && { images }),
         at: user.timestamp,
         ...(this.#steered && { steer: true as const }),
       });

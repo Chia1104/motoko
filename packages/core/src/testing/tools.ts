@@ -16,6 +16,7 @@ import {
   showsChild,
   childOf,
   callTool,
+  PIXEL,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
@@ -50,6 +51,35 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["lookup a"], "what the tools ran");
     if (!lastMessages.at(-1)?.includes("note a: apples"))
       fail(`the model never read the result; it read ${show(lastMessages)}`);
+  },
+
+  async "hands the model a tool result's images after its text, while clients see its details"({
+    instance,
+    script,
+    ran,
+    lastMessages,
+  }) {
+    script([callTool("snapshot", {}, "s-1"), fauxAssistantMessage("I see a dot.")]);
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Look at the screen", requestId: "m1" });
+    const items = await readUntil(instance.session(id), isRunEnd);
+    assertEqual(ran, ["snapshot"], "what the tools ran");
+    const result = JSON.parse(lastMessages.at(-1) ?? "null") as { role?: string; content?: unknown } | null;
+    assertEqual(result?.role, "toolResult", "the last message the model read");
+    assertEqual(
+      result?.content,
+      [
+        { type: "text", text: "snapshot taken" },
+        { type: "image", ...PIXEL },
+      ],
+      "the result the model read",
+    );
+    const end = eventOf(items, "tool:end");
+    assertEqual(
+      { status: end?.status, details: end?.details },
+      { status: "ok", details: { taken: true } },
+      "the call's end",
+    );
   },
 
   async "parks a gated call until it is approved, then runs it once"({ instance, script, ran }) {
