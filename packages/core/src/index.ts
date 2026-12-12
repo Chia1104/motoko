@@ -40,9 +40,11 @@ export type {
   SessionInfo,
   SessionOptions,
   SessionSettings,
+  SubmissionOutcome,
   SubmitInput,
   SubmitResult,
   ToolSelection,
+  WaitOptions,
   WithdrawResult,
 } from "./session.ts";
 export { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";

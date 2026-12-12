@@ -68,6 +68,7 @@ type Phase<T> =
 export class InstanceLifecycle<T> {
   readonly #options: LifecycleOptions<T>;
   #phase: Phase<T> = { kind: "dormant" };
+  readonly #ending = new AbortController();
   #operations = 0;
   #readers = 0;
 
@@ -81,6 +82,11 @@ export class InstanceLifecycle<T> {
 
   get ended(): Ended | undefined {
     return this.#phase.kind === "ended" ? this.#phase.reason : undefined;
+  }
+
+  /** Aborts once the instance ends, when `ended` says why. */
+  get endSignal(): AbortSignal {
+    return this.#ending.signal;
   }
 
   get opened(): T | undefined {
@@ -131,6 +137,7 @@ export class InstanceLifecycle<T> {
     const phase = this.#phase;
     if (phase.kind === "ended") return;
     this.#phase = { kind: "ended", reason };
+    this.#ending.abort();
     let opened: T | undefined;
     switch (phase.kind) {
       case "dormant":

@@ -1,0 +1,41 @@
+---
+title: "Waiting for an answer"
+description: "session.wait resolves how an input settled: the answer of the run that took it, or why it has none."
+---
+
+`submit` resolves once the input is admitted, and the run's progress arrives as events. Code that only needs the
+answer, such as an API route, a background job or a CLI, waits for it with `session.wait(submissionId)`:
+
+```ts
+const session = instance.session(id);
+const { submissionId } = await session.submit({ text: "Sum up today's notes", requestId: crypto.randomUUID() });
+const outcome = await session.wait(submissionId, { signal: AbortSignal.timeout(60_000) });
+if (outcome.status === "answered") console.log(outcome.text);
+else console.error(`No answer: ${outcome.reason}${outcome.code === undefined ? "" : ` (${outcome.code})`}`);
+```
+
+It resolves a `SubmissionOutcome`:
+
+| `status`     | Fields                    | When                                                                                     |
+| ------------ | ------------------------- | ---------------------------------------------------------------------------------------- |
+| `answered`   | `text`                    | The run that took the input answered; `text` is its last reply's text.                   |
+| `unanswered` | `reason`, `code`, `error` | The run ended without an answer, with the `reason`, `code` and `error` of its `run:end`. |
+| `unanswered` | `reason: "withdrawn"`     | The input was withdrawn, or dropped with an aborted run, before a run took it.           |
+
+- It takes the `submissionId` of a `submit`, an ask's included, or of a `continue`. An input that joined a run, as a
+  steer or with the input the run started at, settles with that run. A `continue` settles with the run it starts.
+- An input that a failed run left waiting settles with the run that takes it later, such as a `continue`'s
+  ([Continuing a run](/docs/core/continuing-a-run)).
+- It reads committed state, so it serves a submission after a restart, and one that settled long ago at once. A
+  submission settles once, so waiting again resolves the same outcome.
+- `signal` ends the wait, which rejects with the signal's reason at once, also while the wait still reads storage.
+  The input goes on; abort the session to stop it.
+- It rejects with `InvalidRequestError` for a submission of another session, with `SessionNotFoundError` for a session
+  the instance does not hold or one deleted while the wait goes on, and with `InstanceClosedError` as soon as the
+  runtime closes, also while the wait still reads storage. An input whose run ended before its session was deleted
+  settled then, so a wait that read that end first resolves with it.
+
+motoko-pi waits on pi-durable's own record of the submission, `Submission.wait()`, served where the instance's lease is
+held. motoko-durable keeps where each input went with the session's submissions: the entry it became, or that it was
+withdrawn or dropped. It reads the log from that entry to the end of its run, a commit at a time, on each `changed`
+notice, and every 10 seconds without one, so a notice the live channel lost delays the wait at most that long.

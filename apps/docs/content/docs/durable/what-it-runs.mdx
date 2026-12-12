@@ -11,7 +11,9 @@ call waits for the decision on an earlier one; its reply's entry records the ord
 `tools` leaves it alone. It stops a run at `maxTurns`,
 carries a run on with `continue`, sends a model request that failed for a passing reason again after a backoff, and
 stops on `abort`. A failed run leaves its waiting inputs for the next `submit` or `continue`, as pi-durable's
-`afterFailedRun: "keep"` does.
+`afterFailedRun: "keep"` does. A `continue` places an entry of its own, where its run starts, and the waiting inputs
+join that run, so [`wait`](/docs/core/waiting-for-an-answer) finds the continue in the log; the stream shows the run as
+any other, `run:start` and then its inputs.
 
 It runs [deferred tools](#deferred-tools) and [delegates](#delegates), answers [asks](#asks), and compacts a session
 when asked and when its context nears the model's window ([Compaction](#compaction)). Its stream sends

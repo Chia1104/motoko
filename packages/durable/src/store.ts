@@ -39,6 +39,16 @@ export interface PendingReply {
   readonly placed?: number;
 }
 
+/** What a `submit` or `continue` returned, and where its input went. */
+export interface StoredSubmission {
+  readonly submissionId: string;
+  readonly title?: string;
+  /** The seq of the entry the input became, once a run took it. */
+  readonly placed?: number;
+  /** Set for an input withdrawn, or dropped with an aborted run, before a run took it. */
+  readonly dropped?: true;
+}
+
 /** An input waiting for a run. */
 export interface QueuedInput {
   readonly submissionId: string;
@@ -94,8 +104,8 @@ export interface SessionDoc {
   readonly compaction?: CompactionState;
   /** The asks whose answers wait to be delivered, oldest first. Absent when there are none. */
   readonly replies?: readonly PendingReply[];
-  /** What each `submit` and `continue` returned, by its `requestId`. */
-  readonly submissions: Readonly<Record<string, { readonly submissionId: string; readonly title?: string }>>;
+  /** What each `submit` and `continue` returned, by its `requestId`, and where its input went. */
+  readonly submissions: Readonly<Record<string, StoredSubmission>>;
 }
 
 /** A session as its store holds it. `version` changes with every commit. */
