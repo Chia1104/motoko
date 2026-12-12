@@ -14,6 +14,7 @@ import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";
 import {
   ApprovalNotPendingError,
+  InstanceClosedError,
   InvalidRequestError,
   ReplyNotPendingError,
   SessionBusyError,
@@ -737,6 +738,139 @@ const cases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["wait"], "what the tools ran");
   },
 
+  async "waits for a submission to settle with its run's answer, and gives the answer again once settled"({
+    instance,
+    script,
+  }) {
+    script([fauxAssistantMessage("Hello there.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const { submissionId } = await session.submit({ text: "Hi", requestId: "m1" });
+    const outcome = await session.wait(submissionId);
+    assertEqual(outcome, { status: "answered", text: "Hello there." }, "the outcome");
+    assertEqual(await session.wait(submissionId), outcome, "the outcome once settled");
+  },
+
+  async "settles the input of a failed run as unanswered, with the reason, code and error of its run:end"({
+    instance,
+    script,
+  }) {
+    script([fauxAssistantMessage("", { stopReason: "error", errorMessage: "The request was refused" })]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const { submissionId } = await session.submit({ text: "Hi", requestId: "m1" });
+    assertEqual(
+      await session.wait(submissionId),
+      { status: "unanswered", reason: "error", code: "model_error", error: "The request was refused" },
+      "the outcome",
+    );
+  },
+
+  async "settles an aborted run's input as aborted, and inputs withdrawn or dropped before a run took them as withdrawn"({
+    instance,
+    script,
+  }) {
+    script([callTool("wait", {}, "w-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const first = await session.submit({ text: "Wait", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    const withdrawn = await session.submit({ text: "Not now", requestId: "m2" });
+    await session.withdraw(withdrawn.submissionId);
+    const dropped = await session.submit({ text: "Later", requestId: "m3" });
+    await session.abort();
+    assertEqual(
+      await session.wait(first.submissionId),
+      { status: "unanswered", reason: "aborted", code: "aborted" },
+      "the aborted run's input",
+    );
+    const never = { status: "unanswered", reason: "withdrawn" };
+    assertEqual(await session.wait(withdrawn.submissionId), never, "the withdrawn input");
+    assertEqual(await session.wait(dropped.submissionId), never, "the input dropped with the run");
+  },
+
+  async "settles a continue with the answer of the run it starts"({ instance, script }) {
+    script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    const { submissionId } = await session.submit({ text: "What is a?", requestId: "m1" });
+    assertEqual(
+      await session.wait(submissionId),
+      { status: "unanswered", reason: "error", code: "turn_limit", error: "1 turn" },
+      "the input's outcome",
+    );
+    const continued = await session.continue({ requestId: "c1" });
+    assertEqual(
+      await session.wait(continued.submissionId),
+      { status: "answered", text: "Apples." },
+      "the continue's outcome",
+    );
+  },
+
+  async "ends a wait at its signal with the signal's reason, and the input goes on"({ instance, script, release }) {
+    script([callTool("hold", {}, "hold-1"), fauxAssistantMessage("Released.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const { submissionId } = await session.submit({ text: "Hold on", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    const controller = new AbortController();
+    const waiting = session.wait(submissionId, { signal: controller.signal });
+    const reason = new Error("No longer needed");
+    controller.abort(reason);
+    const ended = await waiting.then(
+      (outcome) => outcome,
+      (error: unknown) => error,
+    );
+    if (ended !== reason) fail(`the ended wait settled with ${show(ended)}`);
+    release();
+    assertEqual(await session.wait(submissionId), { status: "answered", text: "Released." }, "the outcome");
+  },
+
+  async "rejects a wait with SessionNotFoundError once its session is deleted"({ instance, script }) {
+    script([callTool("wait", {}, "w-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const { submissionId } = await session.submit({ text: "Wait", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    const waiting = assertRejects(
+      () => session.wait(submissionId),
+      SessionNotFoundError,
+      "the wait on the deleted session",
+    );
+    await session.delete();
+    await waiting;
+  },
+
+  async "rejects a wait with InstanceClosedError once the runtime closes, and one that starts after"({
+    runtime,
+    instance,
+    script,
+  }) {
+    script([callTool("wait", {}, "w-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const { submissionId } = await session.submit({ text: "Wait", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    const waiting = assertRejects(
+      () => session.wait(submissionId),
+      InstanceClosedError,
+      "the wait when the runtime closed",
+    );
+    await runtime.close();
+    await waiting;
+    await assertRejects(() => session.wait(submissionId), InstanceClosedError, "a wait after the runtime closed");
+  },
+
+  async "refuses to wait for a submission of another session or none with InvalidRequestError"({ instance, script }) {
+    script([fauxAssistantMessage("Hello there.")]);
+    const first = instance.session((await instance.createSession()).id);
+    const { submissionId } = await first.submit({ text: "Hi", requestId: "m1" });
+    const other = instance.session((await instance.createSession()).id);
+    await assertRejects(() => other.wait(submissionId), InvalidRequestError, "a submission of another session");
+    await assertRejects(() => other.wait("no-such-submission"), InvalidRequestError, "a submission of none");
+    assertEqual(await first.wait(submissionId), { status: "answered", text: "Hello there." }, "the outcome");
+  },
+
   async "resumes from any cursor of its stream without replaying it, into the view a reader there all along folds"({
     instance,
     script,
@@ -1091,7 +1225,7 @@ const cases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Go", requestId: "m1" });
     await readUntil(session, (event) => event.type === "tool:start");
-    await session.submit({ text: "And note it", requestId: "m2" });
+    const waiting = await session.submit({ text: "And note it", requestId: "m2" });
     release();
     const first = await readUntil(session, runEnds(1));
     assertEqual(runEndsOf(first).at(-1)?.code, "turn_limit", "the first run's end");
@@ -1100,11 +1234,14 @@ const cases: Record<string, RuntimeCase> = {
       ["And note it"],
       "the inputs left waiting",
     );
-    await session.continue({ requestId: "c1" });
+    const continued = await session.continue({ requestId: "c1" });
     const items = await readUntil(session, runEnds(2));
     const second = items.slice(items.findLastIndex((item) => item.event.type === "run:start"));
     assertEqual(typesOf(second), ["run:start", "user", "assistant:end", "run:end"], "the continued run's events");
     assertEqual(inputsOf(second), [{ text: "And note it", steer: undefined }], "the input it started at");
+    const answered = { status: "answered", text: "Noted." };
+    assertEqual(await session.wait(continued.submissionId), answered, "the continue's outcome");
+    assertEqual(await session.wait(waiting.submissionId), answered, "the outcome of the input it took");
     if (!lastMessages[1]?.includes("And note it"))
       fail(`the continued run never read the input; it read ${show(lastMessages)}`);
   },

@@ -26,8 +26,8 @@ registerSessionStoreConformance(runner, name, (use) => ...)  // from @chia1104/m
 
 A session is one JSON document and one append-only log of entries, numbered from 1.
 
-- The document holds the session's settings, its waiting inputs, the idempotency keys of `submit` and `continue`, the
-  log's head, the open run, the first entry the model reads after the newest compaction, the asks whose answers wait
+- The document holds the session's settings, its waiting inputs, the idempotency keys of `submit` and `continue` with
+  where each one's input went, the log's head, the open run, the first entry the model reads after the newest compaction, the asks whose answers wait
   and the entry each one's input became, an abort, a retry's wait, and `active`, which says whether a driver steps it.
   A child session's document also names its sub-agent and the delegate's call that owns it.
 - The entries record what happened: inputs, a `continue`, replies, approval questions and decisions, claims, a

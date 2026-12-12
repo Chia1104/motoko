@@ -9,18 +9,21 @@ import {
   defineDeferredTool,
   defineDelegate,
   defineTool,
+  InstanceClosedError,
   InvalidRequestError,
+  SessionNotFoundError,
 } from "@chia1104/motoko-core";
 import type { DeferredContext, DeliverReply, OutgoingReply, PortsResolver } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, ReplyAddress } from "@chia1104/motoko-wire";
 
 import { KEEP_RECENT_TOKENS } from "../src/compaction.ts";
-import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
+import { createDurableRuntime, memoryLiveChannel, memorySessionStore } from "../src/index.ts";
 import type {
   DurableReport,
   DurableRuntime,
   DurableRuntimeOptions,
+  LiveChannel,
   LoggedEntry,
   SessionDoc,
   DurableUsage,
@@ -450,6 +453,218 @@ describe("the durable runtime", () => {
       reachable = true;
       await pollUntil(async () => (await pending()) === undefined);
       expect(deliveries.at(-1)).toEqual({ to: ALICE, text: "Because.", isError: false });
+    });
+  });
+
+  it("ends a wait at its signal while it still reads the store, and reads nothing more", async () => {
+    const store = memorySessionStore();
+    let holding = false;
+    let readsAfter = 0;
+    let reading!: () => void;
+    const read = new Promise<void>((resolve) => {
+      reading = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow: SessionStore = {
+      ...store,
+      read: async (scope, id) => {
+        if (holding) {
+          reading();
+          await released;
+        }
+        return store.read(scope, id);
+      },
+      entries: async (scope, id, after) => {
+        if (holding) readsAfter += 1;
+        return store.entries(scope, id, after);
+      },
+    };
+    await withNotes([noted], { store: slow }, async ({ session }) => {
+      const { submissionId } = await session.submit({ text: "Note apples", requestId: "m1" });
+      expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Noted." });
+      holding = true;
+      const controller = new AbortController();
+      const waiting = session.wait(submissionId, { signal: controller.signal });
+      await read;
+      const reason = new Error("No longer needed");
+      controller.abort(reason);
+      release();
+      await expect(waiting).rejects.toBe(reason);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(readsAfter).toBe(0);
+    });
+  });
+
+  it("rejects a wait with SessionNotFoundError for a session deleted while the wait read its entries", async () => {
+    const store = memorySessionStore();
+    let holding = false;
+    let entering!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      entering = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const held: SessionStore = {
+      ...store,
+      entries: async (scope, id, after) => {
+        if (holding) {
+          holding = false;
+          entering();
+          await released;
+        }
+        return store.entries(scope, id, after);
+      },
+    };
+    const replies = [
+      fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "remove-1" }), { stopReason: "toolUse" }),
+    ];
+    await withAsked({ replies, store: held }, async ({ session }) => {
+      const { submissionId } = await session.submit({ text: "Remove a", requestId: "m1" });
+      await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
+      holding = true;
+      const waiting = session.wait(submissionId).then(
+        (outcome) => outcome,
+        (error: unknown) => error,
+      );
+      await entered;
+      await session.delete();
+      release();
+      expect(await waiting).toBeInstanceOf(SessionNotFoundError);
+    });
+  });
+
+  it("rejects a wait with InstanceClosedError as soon as the runtime closes, while the wait still reads the store", async () => {
+    const store = memorySessionStore();
+    let holding = false;
+    let entering!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      entering = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const held: SessionStore = {
+      ...store,
+      read: async (scope, id) => {
+        if (holding) {
+          holding = false;
+          entering();
+          await released;
+        }
+        return store.read(scope, id);
+      },
+    };
+    const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
+    const faux = fauxProvider();
+    faux.setResponses([noted]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: held,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+    });
+    const instance = runtime.get(agent, "a");
+    const session = instance.session((await instance.createSession()).id);
+    const { submissionId } = await session.submit({ text: "Note apples", requestId: "m1" });
+    expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Noted." });
+    holding = true;
+    const waiting = session.wait(submissionId).then(
+      (outcome) => outcome,
+      (error: unknown) => error,
+    );
+    await entered;
+    await runtime.close();
+    expect(await waiting).toBeInstanceOf(InstanceClosedError);
+    release();
+  });
+
+  it("reads the session again in time when the live channel lost the notice a wait waits for", async () => {
+    const live = memoryLiveChannel();
+    let deaf = false;
+    const lossy: LiveChannel = {
+      publish: (topic, notice) => (deaf && notice.type === "changed" ? undefined : live.publish(topic, notice)),
+      subscribe: (topic, listener) => live.subscribe(topic, listener),
+    };
+    const remove = defineTool({
+      name: "remove",
+      description: "Delete a note",
+      tier: "write",
+      parameters: z.object({ key: z.string() }),
+      execute: async ({ key }) => ({ text: `deleted ${key}` }),
+    });
+    const agent = defineAgent({
+      kind: "notes",
+      instructions: "You take notes.",
+      tools: [remove],
+      policy: { requiresApproval: ["write"] },
+    });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "rm-1" }), { stopReason: "toolUse" }),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      live: lossy,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      await session.submit({ text: "Remove a", requestId: "m1" });
+      await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
+      const queued = await session.submit({ text: "Later", requestId: "m2" });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const waiting = session.wait(queued.submissionId);
+      await vi.advanceTimersByTimeAsync(0);
+      deaf = true;
+      await session.withdraw(queued.submissionId);
+      await vi.advanceTimersByTimeAsync(10_000);
+      const settled = await Promise.race([waiting, new Promise((resolve) => setImmediate(resolve, "still waiting"))]);
+      expect(settled).toEqual({ status: "unanswered", reason: "withdrawn" });
+    } finally {
+      vi.useRealTimers();
+      await runtime.close();
+    }
+  });
+
+  it("reads a wait's entries from the one its input became, not from the log's start", async () => {
+    const store = memorySessionStore();
+    const reads: LoggedEntry[][] = [];
+    let counting = false;
+    const counted: SessionStore = {
+      ...store,
+      entries: async (scope, id, after) => {
+        const entries = await store.entries(scope, id, after);
+        if (counting) reads.push(entries);
+        return entries;
+      },
+    };
+    await withNotes([noted, noted, noted], { store: counted }, async ({ session }) => {
+      await session.submit({ text: "Note apples", requestId: "m1" });
+      await session.submit({ text: "Note pears", requestId: "m2" });
+      const third = await session.submit({ text: "Note plums", requestId: "m3" });
+      await read(session, runEnds(3)).done;
+      const { doc } = (await store.read({ kind: "notes", name: "a" }, session.id))!;
+      const placed = Object.values(doc.submissions).find((known) => known.submissionId === third.submissionId)?.placed;
+      counting = true;
+      expect(await session.wait(third.submissionId)).toEqual({ status: "answered", text: "Noted." });
+      counting = false;
+      expect(placed).toBeGreaterThan(1);
+      expect(reads.flat().filter(({ seq }) => seq < placed!)).toEqual([]);
     });
   });
 

@@ -54,9 +54,11 @@ import type {
   SessionOptions,
   SessionSettings,
   StorageScope,
+  SubmissionOutcome,
   SubmitInput,
   SubmitResult,
   ToolDefinition,
+  WaitOptions,
   WithdrawResult,
 } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor, titleOf } from "@chia1104/motoko-wire";
@@ -65,8 +67,19 @@ import type { MotokoEvent, MotokoEventOf, ReplyAddress, StreamItem, Usage } from
 import { contextTokens, planCompaction, RESERVE_TOKENS, summaryOf, summaryPrompt } from "./compaction.ts";
 import { memoryDriver } from "./driver.ts";
 import type { AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
-import { answerOf, callsOf, clip, endOf, eventsOf, messagesOf, nextStep, startsRun, usageOf } from "./log.ts";
-import type { DeferEntry, EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry, Step } from "./log.ts";
+import {
+  answerOf,
+  callsOf,
+  clip,
+  endOf,
+  eventsOf,
+  messagesOf,
+  nextStep,
+  replyText,
+  startsRun,
+  usageOf,
+} from "./log.ts";
+import type { AssistantEntry, DeferEntry, EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry, Step } from "./log.ts";
 import { memoryLiveChannel, topicOf } from "./store.ts";
 import type {
   CompactionState,
@@ -77,6 +90,7 @@ import type {
   SessionDoc,
   SessionStore,
   StoredSession,
+  StoredSubmission,
 } from "./store.ts";
 
 /**
@@ -188,6 +202,8 @@ export interface DurableRuntime extends MotokoRuntime {
 
 const DELIVERY = { firstMs: 1_000, maxMs: 5 * 60_000, giveUpMs: 24 * 60 * 60_000 };
 const WATCH_RETRY = { firstMs: 100, maxMs: 5_000 };
+/** How long a `wait` goes without reading the session, so a notice the live channel lost delays it at most this long. */
+const RECHECK_MS = 10_000;
 
 const CONTINUE: AdvanceResult = { kind: "continue" };
 const PARK: AdvanceResult = { kind: "park" };
@@ -204,8 +220,11 @@ const NO_REPLY = "No reply came in time.";
 
 const now = () => Date.now();
 
-const ownSubmission = (submissions: SessionDoc["submissions"], requestId: string) =>
-  Object.hasOwn(submissions, requestId) ? submissions[requestId] : undefined;
+function ownSubmission(submissions: SessionDoc["submissions"], requestId: string): SubmitResult | undefined {
+  if (!Object.hasOwn(submissions, requestId)) return undefined;
+  const { submissionId, title } = submissions[requestId]!;
+  return { submissionId, ...(title !== undefined && { title }) };
+}
 
 type RunningCompaction = Extract<CompactionState, { status: "running" }>;
 
@@ -270,17 +289,37 @@ function applied(before: SessionDoc, change: Change): { doc: SessionDoc; entries
   for (const { seq, entry } of entries) {
     if (startsRun(entry)) run = seq;
     if (entry.type === "compaction") context = entry.firstKept;
-    if (entry.type === "user" && entry.ask === true) placed.set(entry.submissionId, seq);
+    if (entry.type === "user" || entry.type === "continue") placed.set(entry.submissionId, seq);
     if (entry.type === "assistant" || entry.type === "end") retry = undefined;
     if (entry.type === "end") run = abort = worked = undefined;
   }
+  // An input that leaves the queue without an entry was withdrawn, or dropped with an aborted run.
+  const dropped = new Set(
+    before.queue.flatMap(({ submissionId }) =>
+      placed.has(submissionId) || doc.queue.some((input) => input.submissionId === submissionId) ? [] : [submissionId],
+    ),
+  );
   const replies = doc.replies?.map((pending) => {
     const seq = placed.get(pending.submissionId);
     return seq === undefined ? pending : { ...pending, placed: seq };
   });
+  const submissions =
+    placed.size === 0 && dropped.size === 0
+      ? doc.submissions
+      : Object.fromEntries(
+          Object.entries(doc.submissions).map(([requestId, submitted]): [string, StoredSubmission] => {
+            const seq = placed.get(submitted.submissionId);
+            if (seq !== undefined) return [requestId, { ...submitted, placed: seq }];
+            return [
+              requestId,
+              dropped.has(submitted.submissionId) ? { ...submitted, dropped: true as const } : submitted,
+            ];
+          }),
+        );
   return {
     doc: {
       ...doc,
+      submissions,
       ...(replies !== undefined && { replies }),
       head: before.head + entries.length,
       ...(run !== undefined && { run }),
@@ -1182,6 +1221,10 @@ class DurableEngine<Ports> implements DurableRuntime {
           const at = now();
           const result = { submissionId: crypto.randomUUID() };
           const taken = takeInputs(doc.queue, "start");
+          // The run starts at the continue's own entry, so `wait` finds it, and inputs a failed run left join it.
+          const joining = taken.entries.map((entry) =>
+            entry.type === "user" && entry.joined === undefined ? { ...entry, joined: "start" as const } : entry,
+          );
           return {
             result,
             change: {
@@ -1192,10 +1235,7 @@ class DurableEngine<Ports> implements DurableRuntime {
                 active: true,
                 submissions: { ...doc.submissions, [input.requestId]: result },
               },
-              entries:
-                taken.entries.length > 0
-                  ? taken.entries
-                  : [{ type: "continue", at, submissionId: result.submissionId }],
+              entries: [{ type: "continue", at, submissionId: result.submissionId }, ...joining],
             },
             restart: true,
           };
@@ -1228,6 +1268,7 @@ class DurableEngine<Ports> implements DurableRuntime {
           }
           throw new InvalidRequestError(`Submission ${submissionId} is not one of session ${ref.sessionId}'s`);
         }),
+      wait: (submissionId: string, options?: WaitOptions) => this.#wait(ref, submissionId, options?.signal),
       events: (options?: EventsOptions) => this.#events(ref, options),
       approve: (decisions: readonly ApprovalDecision[]) =>
         this.#mutate<ApprovalOutcome[]>(ref, async ({ stored: { doc }, log }) => {
@@ -1433,6 +1474,109 @@ class DurableEngine<Ports> implements DurableRuntime {
     });
   }
 
+  /**
+   * Settles as soon as the caller's signal aborts, with its reason, or the runtime closes, with `InstanceClosedError`,
+   * even while a read is going on, and stops the reading then.
+   */
+  #wait(ref: SessionRef, submissionId: string, signal?: AbortSignal): Promise<SubmissionOutcome> {
+    if (signal?.aborted === true) return Promise.reject(signal.reason);
+    const closed = () => new InstanceClosedError(ref.scope, "closed");
+    if (this.#closing.signal.aborted) return Promise.reject(closed());
+    const stop = new AbortController();
+    const settled = this.#settled(ref, submissionId, stop.signal);
+    return untilAborted(untilAborted(settled, this.#closing.signal, closed), signal).finally(() => stop.abort());
+  }
+
+  /**
+   * Reads the log from the entry the submission became, which its stored submission names, on to the end of its run, a
+   * commit at a time. It reads the session again on every `changed` notice, and every `RECHECK_MS` without one.
+   */
+  async #settled(ref: SessionRef, submissionId: string, stop: AbortSignal): Promise<SubmissionOutcome> {
+    let from: number | undefined;
+    let found = false;
+    let reply: AssistantEntry | undefined;
+    let dirty = true;
+    let wake: (() => void) | undefined;
+    let recheck: ReturnType<typeof setTimeout> | undefined;
+    const notify = () => {
+      const resolve = wake;
+      wake = undefined;
+      resolve?.();
+    };
+    const unsubscribe = this.#live.subscribe(topicOf(ref.scope, ref.sessionId), (notice) => {
+      if (notice.type !== "changed") return;
+      dirty = true;
+      notify();
+    });
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      clearTimeout(recheck);
+      unsubscribe();
+      stop.removeEventListener("abort", stopped);
+    };
+    // A wait that settled stops listening at once, even while a read it started is still going on.
+    const stopped = () => {
+      cleanup();
+      notify();
+    };
+    stop.addEventListener("abort", stopped);
+    try {
+      for (;;) {
+        stop.throwIfAborted();
+        if (dirty) {
+          dirty = false;
+          const stored = await this.#store.read(ref.scope, ref.sessionId);
+          stop.throwIfAborted();
+          if (stored === undefined) throw new SessionNotFoundError(ref.sessionId);
+          const { doc } = stored;
+          const submitted = Object.values(doc.submissions).find((known) => known.submissionId === submissionId);
+          if (submitted === undefined) {
+            throw new InvalidRequestError(`Submission ${submissionId} is not one of session ${ref.sessionId}'s`);
+          }
+          if (from === undefined) {
+            if (submitted.dropped === true) return WITHDRAWN;
+            if (submitted.placed !== undefined) from = submitted.placed;
+            // A document stored before `placed` names no entry for an input a run took, so look for it from the start.
+            else if (!doc.queue.some((input) => input.submissionId === submissionId)) from = 1;
+          }
+          if (from !== undefined) {
+            const entries = await this.#entries(ref, doc, from);
+            stop.throwIfAborted();
+            for (const { entry } of entries) {
+              if (!found) {
+                found = (entry.type === "user" || entry.type === "continue") && entry.submissionId === submissionId;
+              } else if (entry.type === "assistant") {
+                reply = entry;
+              } else if (entry.type === "end") {
+                return outcomeOf(entry, reply);
+              }
+            }
+            from = doc.head + 1;
+            if (!found) {
+              // A session deleted while its entries were read reads as an empty log.
+              const still = await this.#store.read(ref.scope, ref.sessionId);
+              if (still === undefined) throw new SessionNotFoundError(ref.sessionId);
+              return WITHDRAWN;
+            }
+          }
+        }
+        await new Promise<void>((resolve) => {
+          if (dirty || stop.aborted) return resolve();
+          wake = resolve;
+          recheck = setTimeout(() => {
+            dirty = true;
+            notify();
+          }, RECHECK_MS);
+        });
+        clearTimeout(recheck);
+      }
+    } finally {
+      cleanup();
+    }
+  }
+
   async *#events(ref: SessionRef, options: EventsOptions = {}): AsyncGenerator<StreamItem> {
     this.#checkOpen(ref.scope);
     const from = options.from === undefined ? undefined : decodeCursor(String(options.from));
@@ -1544,6 +1688,38 @@ class DurableEngine<Ports> implements DurableRuntime {
 }
 
 type Ending = Omit<EndEntry, "type" | "at">;
+
+const WITHDRAWN: SubmissionOutcome = { status: "unanswered", reason: "withdrawn" };
+
+/**
+ * Settles as `work` does, or rejects once the signal aborts, even while `work` still reads: with `reason()`, by default
+ * the signal's reason.
+ */
+function untilAborted<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+  reason: () => unknown = () => signal?.reason,
+): Promise<T> {
+  if (signal === undefined) return work;
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(reason());
+    // `work` is under way already, so it gets its handler whatever the signal says.
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+function outcomeOf(end: EndEntry, reply: AssistantEntry | undefined): SubmissionOutcome {
+  if (end.reason === "done")
+    return { status: "answered", text: reply === undefined ? "" : replyText(reply.message).text };
+  return {
+    status: "unanswered",
+    reason: end.reason,
+    ...(end.code !== undefined && { code: end.code }),
+    ...(end.error !== undefined && { error: end.error }),
+  };
+}
 
 function takeInputs(queue: readonly QueuedInput[], at: "start" | "round"): { entries: Entry[]; queue: QueuedInput[] } {
   const steer = queue.findIndex((input) => input.whenBusy === "steer");
