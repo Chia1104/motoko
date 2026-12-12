@@ -1,6 +1,6 @@
 import type { AssistantMessage, ImageContent, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
-import { replyAnswer, summaryText } from "@chia1104/motoko-core";
+import { replyAnswer, summaryText, unansweredAnswer } from "@chia1104/motoko-core";
 import type { AgentDefinition, JsonObject, JsonValue } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type {
@@ -365,8 +365,7 @@ export function answerOf(
   const reply = run.slice(0, end).findLast((entry): entry is AssistantEntry => entry.type === "assistant");
   if (ending.reason === "done" && reply !== undefined)
     return { text: replyAnswer(agent, reply.message).text, isError: false };
-  const detail = ending.error === undefined ? "" : `: ${ending.error}`;
-  return { text: `${who} ended without an answer (${ending.reason}${detail}).`, isError: true };
+  return unansweredAnswer(who, ending);
 }
 
 function assistantEnd(seq: number, message: AssistantMessage): MotokoEventOf<"assistant:end"> {

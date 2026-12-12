@@ -26,6 +26,7 @@ client.withdraw(sessionId, submissionId): Promise<{ outcome }>  // withdrawn · 
 client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
 client.reply(sessionId, { toolCallId, token, text, isError? }): Promise<{ outcome }>  // applied · already_replied
 client.abort(sessionId): Promise<void>
+client.usage(sessionId): Promise<{ total, models }>  // what the session spent, its child sessions' included
 client.compact(sessionId, instructions?): Promise<void>  // view.compaction: running, or why it failed
 client.renameSession(sessionId, title | null): Promise<SessionInfo>  // null puts back the first message's
 client.deleteSession(sessionId): Promise<void>

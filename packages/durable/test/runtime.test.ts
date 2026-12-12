@@ -100,6 +100,35 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("stops a run at the retry of its first request once the request that failed spent the budget", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" }),
+      fauxAssistantMessage("Hello there."),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      retry: { baseDelayMs: 1 },
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession({ budget: { maxTokens: 1 } });
+      const session = instance.session(id);
+      const { submissionId } = await session.submit({ text: "Hi", requestId: "m1" });
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", code: "budget_exceeded" });
+      expect(faux.state.callCount).toBe(1);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("reports each model request's usage, a failed request's and a compaction's summary's too", async () => {
     const usages: DurableUsage[] = [];
     const unavailable = fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" });

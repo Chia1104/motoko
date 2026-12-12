@@ -1,12 +1,16 @@
 import {
   assertRunnable,
   assertScope,
+  BudgetExceededError,
   InvalidRequestError,
+  nothingSpent,
+  overBudget,
   refusedAsk,
   refusedImages,
   refusedTitle,
   SessionNotFoundError,
   SessionOwnedError,
+  sumSpent,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
@@ -35,7 +39,7 @@ import {
   submitted,
   withdrawn,
 } from "./engine/calls.ts";
-import { infoOf } from "./engine/doc.ts";
+import { familySpent, infoOf, ownSubmission } from "./engine/doc.ts";
 import { Engine } from "./engine/engine.ts";
 import { events, wait } from "./engine/readers.ts";
 import { advance } from "./engine/step.ts";
@@ -52,10 +56,23 @@ export interface DurableRuntime extends MotokoRuntime {
   advance(ref: SessionRef): Promise<AdvanceResult>;
 }
 
+/**
+ * Throws `BudgetExceededError` for an input to a session that spent its budget. A request admitted already passes, so
+ * its retry returns the first submission.
+ */
+async function refuseOverBudget(engine: Engine, ref: SessionRef, requestId: string): Promise<void> {
+  const stored = await engine.store.read(ref.scope, ref.sessionId);
+  const budget = stored?.doc.budget;
+  if (budget === undefined || ownSubmission(stored!.doc.submissions, requestId) !== undefined) return;
+  const spent = overBudget(budget, familySpent(await engine.store.list(ref.scope), ref.sessionId));
+  if (spent !== undefined) throw new BudgetExceededError(ref.sessionId, spent);
+}
+
 async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Promise<SubmitResult> {
   const refused =
     input.replyTo === undefined ? refusedImages(input) : refusedAsk(input, engine.options.deliverReply !== undefined);
   if (refused !== undefined) throw new InvalidRequestError(refused);
+  await refuseOverBudget(engine, ref, input.requestId);
   return engine.mutate(ref, submitted(input));
 }
 
@@ -80,7 +97,10 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
   return {
     id: ref.sessionId,
     submit: (input) => submit(engine, ref, input),
-    continue: async (input) => engine.mutate(ref, continued(input)),
+    continue: async (input) => {
+      await refuseOverBudget(engine, ref, input.requestId);
+      return engine.mutate(ref, continued(input));
+    },
     withdraw: (submissionId) => engine.mutate(ref, withdrawn(submissionId)),
     wait: (submissionId, options) => wait(engine, ref, submissionId, options?.signal),
     events: (options) => events(engine, ref, options),
@@ -97,8 +117,15 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
         ...(doc.maxTurns !== undefined && { maxTurns: doc.maxTurns }),
         tools: engine.toolsOf(engine.agentOf(ref.scope, doc), doc).map((tool) => tool.name),
         ...(doc.requiresApproval !== undefined && { requiresApproval: doc.requiresApproval }),
+        ...(doc.budget !== undefined && { budget: doc.budget }),
         ...(doc.metadata !== undefined && { metadata: doc.metadata }),
       };
+    },
+    usage: async () => {
+      engine.checkOpen(ref.scope);
+      const sessions = await engine.store.list(ref.scope);
+      if (!sessions.some(({ id }) => id === ref.sessionId)) throw new SessionNotFoundError(ref.sessionId);
+      return familySpent(sessions, ref.sessionId);
     },
     rename: (title) => {
       const refused = title === null ? undefined : refusedTitle(title);
@@ -162,6 +189,10 @@ export function createDurableRuntime<Ports>(options: DurableRuntimeOptions<Ports
         listSessions: async () => {
           engine.checkOpen(scope);
           return (await engine.store.list(scope)).filter(({ doc }) => doc.parent === undefined).map(infoOf);
+        },
+        usage: async () => {
+          engine.checkOpen(scope);
+          return sumSpent((await engine.store.list(scope)).map(({ doc }) => doc.spent ?? nothingSpent()));
         },
         session: (id) => sessionOf(engine, { scope, sessionId: id }, known),
       };

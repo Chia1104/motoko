@@ -87,6 +87,15 @@ export async function readUntil(
   return fail(`The stream ended first; read ${show(items.map((item) => item.event.type))}`);
 }
 
+/** Resolves once `condition` holds, as checked every few milliseconds, and fails if it does not hold in time. */
+export async function eventually(condition: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + TIMEOUT_MS;
+  while (!condition()) {
+    if (Date.now() > deadline) fail(`${what} never came`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
 export const isRunEnd = (event: MotokoEvent) => event.type === "run:end";
 export const runEnds = (count: number) => {
   let seen = 0;

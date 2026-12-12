@@ -11,8 +11,9 @@ call waits for the decision on an earlier one; its reply's entry records the ord
 `tools` leaves it alone. It stops a run at `maxTurns`,
 carries a run on with `continue`, sends a model request that failed for a passing reason again after a backoff, and
 stops on `abort`. A failed run leaves its waiting inputs for the next `submit` or `continue`, as pi-durable's
-`afterFailedRun: "keep"` does. A `continue` places an entry of its own, where its run starts, and the waiting inputs
-join that run, so [`wait`](/docs/core/waiting-for-an-answer) finds the continue in the log; the stream shows the run as
+`afterFailedRun: "keep"` does, except one a [budget](/docs/core/usage-and-budgets) stopped, which drops them. A
+`continue` places an entry of its own, where its run starts, and the waiting inputs join that run, so
+[`wait`](/docs/core/waiting-for-an-answer) finds the continue in the log; the stream shows the run as
 any other, `run:start` and then its inputs. A message's [images](/docs/core/images) and a tool result's are stored in
 its log entry, so every later request reads them, and compaction counts their estimated tokens. A round of an agent's
 [`answer`](/docs/core/structured-answers) alone whose every call ends `ok` ends the run as `done`, with no request after
@@ -79,9 +80,9 @@ admits it also records its answer as pending in the session's document, so a cra
 input carries the mark of an ask, and `withdraw` refuses it.
 
 Once the log shows that the run holding the ask's input ended, the next step calls `deliverReply` with the answer: the
-run's last reply, or why it has none, such as `The asked agent ended without an answer (aborted).` An abort that drops
-the ask's input before a run takes it fixes the answer in its own commit, `The asked agent never answered.`, as an
-error, and starts the driver to deliver it.
+run's last reply, or why it has none, such as `The asked agent ended without an answer (aborted).` An abort, or a
+budget's stop, that drops the ask's input before a run takes it fixes the answer in its own commit,
+`The asked agent never answered.`, as an error, and starts the driver to deliver it.
 
 A delivery that resolves takes the answer off the pending list. One that rejects keeps the answer with the ask, so
 every later delivery sends the same answer without reading the log back to its run. It is reported as `reply_failed`

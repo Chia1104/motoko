@@ -6,8 +6,9 @@ description: "The runtime, instance and session calls every Motoko runtime imple
 ```ts
 runtime.get(agent, name): MotokoInstance         // the instance `name` of `agent`
 runtime.close()                                 // lets go of what it holds; calls on its instances reject afterwards
-instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, metadata?, requestId? })
+instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata?, requestId? })
 instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }], oldest first
+instance.usage()                                // { total, models }: what its sessions spent
 session.submit({ text, images?, requestId, whenBusy?, replyTo?, metadata? })  // idempotent on requestId; replyTo makes an ask
 session.continue({ requestId })                 // carries on a run that ended without an answer; idempotent
 session.withdraw(submissionId)                  // { outcome: "withdrawn" | "already_placed" | "settled" }
@@ -17,8 +18,9 @@ session.approve([{ toolCallId, approved, comment? }])  // one commit: all of the
 session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
 session.abort()
 session.compact({ instructions? })              // resolves once admitted; the stream shows it go
-session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, metadata? })  // one commit; null puts back the agent's
-session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, metadata? }
+session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata? })  // one commit; null puts back the agent's
+session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, budget?, metadata? }
+session.usage()                                 // { total, models }: what it and its child sessions spent
 session.rename(title | null)                    // its title; null puts back its first message's
 session.delete()                                // with its child sessions
 ```
@@ -66,6 +68,9 @@ registerRuntimeConformance({ describe, it }, name, async (setup, use) => {
   and `withdraw` refuse;
 - the inputs a failed run leaves waiting for a `continue`;
 - `configure`, `rename` and `delete`;
+- what a session, its child sessions and an instance spent, as their replies report it, and a budget that refuses
+  input once spent, but the retry of an input admitted, until `configure` raises it, and stops a run that starts
+  after, before its request, with the queue behind it;
 - `SessionNotFoundError` for a session the instance does not hold.
 
 Each case makes a fresh runtime from the suite's agents and pi-ai model access, whose replies it scripts on pi-ai's
@@ -102,7 +107,9 @@ Every runtime makes a deferred call's reply address and an ask's answer the same
   learns nothing.
 - `deferredRequestId(scope, sessionId, toolCallId)` is the `requestId` a deferred call's `start` and `cancel` get, so
   the work a call starts is the same on either runtime.
-- `DROPPED_ASK_ANSWER` is the answer an ask gets when an abort drops its input.
+- `DROPPED_ASK_ANSWER` is the answer an ask gets when an abort, or a budget's stop, drops its input.
+- `unansweredAnswer(who, end)` is the answer a delegate's parent and an asker read for a run that ended without one:
+  `<who> ended without an answer (<code>: <error>).`, by the `code` (else the `reason`) and `error` of its `run:end`.
 
 ### Compaction summaries
 

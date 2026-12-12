@@ -1,5 +1,15 @@
-import { DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
-import type { AgentDefinition, Image, SessionInfo, SubmitResult } from "@chia1104/motoko-core";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+
+import {
+  addSpent,
+  BudgetExceededError,
+  DROPPED_ASK_ANSWER,
+  nothingSpent,
+  overBudget,
+  sumSpent,
+  totalsOf,
+} from "@chia1104/motoko-core";
+import type { AgentDefinition, Image, SessionInfo, Spent, SubmitResult } from "@chia1104/motoko-core";
 
 import { answerOf, startsRun } from "../log.ts";
 import type { EndEntry, Entry, LoggedEntry, ResultEntry } from "../log.ts";
@@ -142,9 +152,34 @@ export function applied(before: SessionDoc, change: Change): { doc: SessionDoc; 
   };
 }
 
-/** The document with `ms` more of its run's time limit spent. */
-export const spend = (doc: SessionDoc, ms: number): SessionDoc =>
-  ms === 0 ? doc : { ...doc, worked: (doc.worked ?? 0) + ms };
+/**
+ * The document with `ms` more of its run's time limit spent, and the usage of the model request whose response the
+ * commit records, `message`, added to what the session spent.
+ */
+export function spend(doc: SessionDoc, ms: number, message?: AssistantMessage): SessionDoc {
+  const worked = ms === 0 ? doc : { ...doc, worked: (doc.worked ?? 0) + ms };
+  if (message === undefined) return worked;
+  const model = `${message.provider}/${message.model}`;
+  return { ...worked, spent: addSpent(doc.spent ?? nothingSpent(), totalsOf(message.usage), model) };
+}
+
+/** What a session spent, its child sessions' included, by the documents of its scope's sessions. */
+export function familySpent(sessions: readonly StoredSession[], sessionId: string): Spent {
+  const family = [sessionId];
+  for (const id of family)
+    for (const { id: child, doc } of sessions) if (doc.parent?.sessionId === id) family.push(child);
+  return sumSpent(sessions.flatMap(({ id, doc }) => (family.includes(id) ? [doc.spent ?? nothingSpent()] : [])));
+}
+
+/**
+ * How a run of a session that spent its budget ends before its first request, by the documents of its scope's
+ * sessions: with the error `submit` refuses an input with. `undefined` while the session has budget left.
+ */
+export function budgetStop(doc: SessionDoc, sessions: readonly StoredSession[], sessionId: string): Ending | undefined {
+  const spent = overBudget(doc.budget, familySpent(sessions, sessionId));
+  if (spent === undefined) return undefined;
+  return { reason: "error", code: "budget_exceeded", error: new BudgetExceededError(sessionId, spent).message };
+}
 
 export const timeLimit = (limit: number): Ending => ({ reason: "error", code: "time_limit", error: `${limit} ms` });
 

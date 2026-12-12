@@ -1,13 +1,14 @@
-import type { Conversation, SettledSubmissionRecord } from "@earendil-works/pi-durable";
+import type { Conversation, Harness, SettledSubmissionRecord } from "@earendil-works/pi-durable";
 
 import { replyAnswer } from "@chia1104/motoko-core";
 import type { AgentDefinition, SubmissionOutcome } from "@chia1104/motoko-core";
 
-import { failureOf } from "./transcriber.ts";
-import { entryAt, runEndingOf } from "./watch.ts";
+import { unansweredEnd } from "./answers.ts";
+import { entryAt } from "./watch.ts";
 
 /** How a settled input or continue ended, in the words its run's `run:end` uses. */
 export async function outcomeOf(
+  harness: Harness,
   conversation: Conversation,
   agent: AgentDefinition,
   record: SettledSubmissionRecord,
@@ -19,9 +20,9 @@ export async function outcomeOf(
       ? { status: "answered", ...replyAnswer(agent, message) }
       : { status: "answered", text: "" };
   }
-  // An input that never reached the transcript was withdrawn, or dropped with an aborted run.
-  if (record.type === "input" && record.entry === undefined) return { status: "unanswered", reason: "withdrawn" };
-  const { reason, code, error } = failureOf(runEndingOf(record));
+  const end = await unansweredEnd(harness, record);
+  if (end === undefined) return { status: "unanswered", reason: "withdrawn" };
+  const { reason, code, error } = end;
   return {
     status: "unanswered",
     reason,

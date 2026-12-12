@@ -115,6 +115,7 @@ const STATUS = {
   session_owned: 409,
   approval_not_pending: 409,
   reply_not_pending: 409,
+  budget_exceeded: 402,
   internal: 500,
   instance_closed: 503,
   lease_held: 503,

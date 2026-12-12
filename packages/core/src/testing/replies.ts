@@ -3,6 +3,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { foldEvents } from "@chia1104/motoko-wire";
 
 import { ApprovalNotPendingError, InvalidRequestError, ReplyNotPendingError } from "../errors.ts";
+import { DROPPED_ASK_ANSWER } from "../replies.ts";
 import type { SubmitResult } from "../session.ts";
 
 import {
@@ -295,8 +296,8 @@ export const repliesCases: Record<string, RuntimeCase> = {
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.status, "error", "the asking call's end");
     assertEqual(
-      delivered.map(({ isError }) => isError),
-      [true],
+      delivered.map(({ text, isError }) => ({ text, isError })),
+      [DROPPED_ASK_ANSWER],
       "the deliveries",
     );
     assertEqual(

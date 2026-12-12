@@ -1,7 +1,7 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 
-import type { Cursor, Image, ReplyAddress, RunEndReason, StreamItem } from "@chia1104/motoko-wire";
+import type { Cursor, Image, ReplyAddress, RunEndReason, Spent, StreamItem } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
@@ -81,6 +81,16 @@ export interface SessionInfo {
   readonly metadata?: JsonObject;
 }
 
+/**
+ * How much a session may spend on model requests, its child sessions' included, before it takes no more input: a cost
+ * in the providers' currency units, and tokens, every token a provider counted. A run under way when the session reaches
+ * it goes on to its end; `maxTurns` bounds one run.
+ */
+export interface SessionBudget {
+  readonly maxCost?: number;
+  readonly maxTokens?: number;
+}
+
 export interface SessionOptions {
   /** It defaults to the agent's model, else the runtime's `defaultModel`. */
   readonly model?: ModelRef;
@@ -98,6 +108,8 @@ export interface SessionOptions {
   readonly tools?: ToolSelection;
   /** Which of the session's calls wait for approval. By default the agent's policy decides. */
   readonly requiresApproval?: ApprovalRule;
+  /** How much it may spend. By default there is no limit. */
+  readonly budget?: SessionBudget;
   /**
    * The app's JSON object, which `listSessions` hands back with the session, such as the project it belongs to.
    * Every listing reads all of it, so keep it small.
@@ -121,6 +133,8 @@ export interface SessionChange {
   readonly maxTurns?: number | null;
   readonly tools?: ToolSelection | null;
   readonly requiresApproval?: ApprovalRule | null;
+  /** Replaces the budget whole. `null` takes it away. */
+  readonly budget?: SessionBudget | null;
   /** Replaces the app's metadata whole. `null` takes it away. */
   readonly metadata?: JsonObject | null;
 }
@@ -138,6 +152,8 @@ export interface SessionSettings {
   readonly tools: readonly string[];
   /** The session's own approval rule. When absent, the agent's policy decides. */
   readonly requiresApproval?: ApprovalRule;
+  /** The session's budget. When absent, there is no limit. */
+  readonly budget?: SessionBudget;
   readonly metadata?: JsonObject;
 }
 
@@ -239,7 +255,10 @@ export interface EventsOptions {
  */
 export interface MotokoSession {
   readonly id: string;
-  /** Admits the input durably and resolves once admitted. The run's progress arrives as events. */
+  /**
+   * Admits the input durably and resolves once admitted. The run's progress arrives as events. Rejects with
+   * `BudgetExceededError`, admitting nothing, once the session spent its `budget`.
+   */
   submit(input: SubmitInput): Promise<SubmitResult>;
   /**
    * Starts a run on the session's context as it is, without a new message. It carries on a run that ended without an
@@ -297,6 +316,11 @@ export interface MotokoSession {
   configure(change: SessionChange): Promise<void>;
   settings(): Promise<SessionSettings>;
   /**
+   * What the session spent on model requests, its child sessions' included: every request that returned, a failed or
+   * aborted one and a compaction's too, in the commit that records it.
+   */
+  usage(): Promise<Spent>;
+  /**
    * Names the session. `title` is its title from now on, on one line, and `null` puts back its default, the start of
    * its first message. Resolves the session as `listSessions` lists it now. Rejects with `InvalidRequestError` for a
    * title that is blank or longer than 100 characters, and changes nothing.
@@ -317,6 +341,8 @@ export interface MotokoInstance {
   createSession(options?: SessionOptions): Promise<SessionInfo>;
   /** Oldest first. A child session is left out. Its parent names it. */
   listSessions(): Promise<SessionInfo[]>;
+  /** What the instance's sessions spent on model requests, their child sessions' included, as `usage` counts it. */
+  usage(): Promise<Spent>;
   session(id: string): MotokoSession;
 }
 

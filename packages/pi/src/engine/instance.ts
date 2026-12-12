@@ -20,6 +20,7 @@ import {
   MotokoRuntimeError,
   selectedTools,
   sessionModel,
+  storedBudget,
   untilAborted,
 } from "@chia1104/motoko-core";
 import type {
@@ -31,6 +32,7 @@ import type {
   PortsTarget,
   SessionInfo,
   SessionOptions,
+  Spent,
   StorageScope,
 } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
@@ -56,6 +58,7 @@ import type { Serving, SessionHome } from "./session.ts";
 import { infoOf, isJsonObject, SessionsDoc, withChildren } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import type { ToolInfo } from "./transcriber.ts";
+import { budgetGate, sessionsSpent } from "./usage.ts";
 import { SessionWatches } from "./watch.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -203,6 +206,9 @@ export class Instance implements PiInstance, SessionHome {
     const { host } = this.#options;
     const lease = await host.lease(this.scope);
     const detach = new AbortController();
+    // The Harness, for the hooks of the runs it starts as it opens, before `Harness.open` resolves.
+    const opening = Promise.withResolvers<Harness>();
+    opening.promise.catch(() => undefined);
     let storage: Storage | undefined;
     let harness: Harness | undefined;
     try {
@@ -210,9 +216,10 @@ export class Instance implements PiInstance, SessionHome {
       storage = await host.storage(this.scope, lease);
       const models = await this.#resolveModels();
       const app = { current: await this.#appExtensions() };
-      const { registry, own, courier } = this.#buildRegistry(app);
+      const { registry, own, courier } = this.#buildRegistry(app, opening.promise);
       const selection = () => app.current.selectionOf(this.agent.kind, own);
       harness = await this.#openHarness(storage, models.forHarness, registry, selection, detach.signal);
+      opening.resolve(harness);
       this.#throwIfEndedBeforeWriting();
       const opened = new Opened({
         harness,
@@ -230,6 +237,7 @@ export class Instance implements PiInstance, SessionHome {
       await this.#whileFollowingUnfinishedSessions(opened, () => this.#resumeWhatTheLastWriterLeft(opened));
       return opened;
     } catch (error) {
+      opening.reject(error);
       detach.abort();
       this.#watches.closeAll();
       if (harness) await harness.close(context).catch(() => undefined);
@@ -253,7 +261,10 @@ export class Instance implements PiInstance, SessionHome {
     return { access, forHarness: access.get };
   }
 
-  #buildRegistry(app: { readonly current: AppExtensions }): { registry: Registry; own: Extension; courier: Courier } {
+  #buildRegistry(
+    app: { readonly current: AppExtensions },
+    harness: Promise<Harness>,
+  ): { registry: Registry; own: Extension; courier: Courier } {
     const registry = createRegistry();
     const { own, subAgents } = agentExtensions(this.agent, {
       scope: this.scope,
@@ -261,6 +272,7 @@ export class Instance implements PiInstance, SessionHome {
       portsFailed: this.#portsFailed,
       app: () => app.current,
       nestedApprovalTimeoutMs: nestedApprovalTimeoutOf(this.#options),
+      budgetGate: budgetGate(harness),
     });
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
     const { courier, extension: asks } = askCourier({
@@ -560,10 +572,12 @@ export class Instance implements PiInstance, SessionHome {
   createSession(options?: SessionOptions): Promise<SessionInfo> {
     let model: ModelRef;
     let tools: string[] | undefined;
+    let budget: SessionRecord["budget"];
     const metadata = options?.metadata;
     try {
       model = this.modelOf(options?.model);
       if (options?.tools !== undefined) tools = selectedTools(this.agent, options.tools);
+      if (options?.budget !== undefined) budget = storedBudget(options.budget);
       if (metadata !== undefined && !isJsonObject(metadata)) throw new TypeError("`metadata` is not a JSON object");
     } catch (error) {
       return Promise.reject(error);
@@ -592,6 +606,7 @@ export class Instance implements PiInstance, SessionHome {
           createdAt,
           updatedAt: createdAt,
           ...(rule !== undefined && { requiresApproval: rule }),
+          ...(budget !== undefined && { budget }),
           ...(requestId !== undefined && { requestId }),
           ...(metadata !== undefined && { metadata }),
         };
@@ -610,6 +625,12 @@ export class Instance implements PiInstance, SessionHome {
         .flatMap(([id, record]) => (record.parent === undefined ? [infoOf(id, record)] : []))
         .sort((a, b) => Number(a.id) - Number(b.id));
     });
+  }
+
+  usage(): Promise<Spent> {
+    return this.#lifecycle.run(async (opened) =>
+      sessionsSpent(opened.harness, Object.keys((await opened.readSessions())?.sessions ?? {})),
+    );
   }
 
   session(id: string): MotokoSession {

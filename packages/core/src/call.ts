@@ -2,6 +2,7 @@ import type { Call, CallError, CallErrorCode, CallMethod, CallResult } from "@ch
 
 import {
   ApprovalNotPendingError,
+  BudgetExceededError,
   InstanceClosedError,
   InvalidCursorError,
   InvalidRequestError,
@@ -55,6 +56,7 @@ const handlers: {
     await instance.session(sessionId).abort();
     return null;
   },
+  usage: (instance, { sessionId }) => instance.session(sessionId).usage(),
   withdraw: (instance, { sessionId, submissionId }) => instance.session(sessionId).withdraw(submissionId),
   compact: async (instance, { sessionId, instructions }) => {
     await instance.session(sessionId).compact(instructions === undefined ? {} : { instructions });
@@ -83,6 +85,7 @@ const CODES: readonly (readonly [abstract new (...args: never[]) => Error, CallE
   [SessionOwnedError, "session_owned"],
   [ApprovalNotPendingError, "approval_not_pending"],
   [ReplyNotPendingError, "reply_not_pending"],
+  [BudgetExceededError, "budget_exceeded"],
   [InvalidCursorError, "invalid_cursor"],
   [InstanceClosedError, "instance_closed"],
   [LeaseHeldError, "lease_held"],

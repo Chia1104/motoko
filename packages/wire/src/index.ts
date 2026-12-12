@@ -6,9 +6,11 @@ export {
   imageSchema,
   queuedInputSchema,
   runEndReasonSchema,
+  spentSchema,
   toolEndStatusSchema,
   UNKNOWN_TIER,
   usageSchema,
+  usageTotalsSchema,
 } from "./events.ts";
 export type {
   MotokoEvent,
@@ -19,8 +21,10 @@ export type {
   Image,
   QueuedInput,
   RunEndReason,
+  Spent,
   ToolEndStatus,
   Usage,
+  UsageTotals,
 } from "./events.ts";
 export { cursorSchema, decodeCursor, encodeCursor, streamItemSchema } from "./cursor.ts";
 export type { Cursor, CursorPosition, StreamItem } from "./cursor.ts";

@@ -31,6 +31,7 @@ import { agentExtensions } from "../src/engine/bind.ts";
 import { appExtensions } from "../src/engine/extensions.ts";
 import type { AppExtension } from "../src/engine/extensions.ts";
 import { SessionsDoc } from "../src/engine/sessions.ts";
+import { budgetGate } from "../src/engine/usage.ts";
 
 import { fauxModels } from "./helpers.ts";
 
@@ -140,15 +141,18 @@ async function conversationOf(
   const deleted: string[] = [];
   const registry = createRegistry();
   const installed = appOf(agent, app);
+  const opening = Promise.withResolvers<Harness>();
   const { own } = agentExtensions(agent, {
     scope: { kind: agent.kind, name: "a" },
     ports: () => ({ deleted }),
     portsFailed: () => undefined,
     app: () => installed,
     nestedApprovalTimeoutMs,
+    budgetGate: budgetGate(opening.promise),
   });
   for (const extension of [...more, ...app.map(({ extension }) => extension), own]) registry.install(extension);
   const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
+  opening.resolve(harness);
   harnesses.push(harness);
   const conversation = await harness.createConversation(
     {

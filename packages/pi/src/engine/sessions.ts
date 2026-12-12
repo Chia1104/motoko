@@ -17,6 +17,7 @@ export type SessionRecord = {
   firstMessage?: string;
   metadata?: JsonObject;
   requiresApproval?: StoredApprovalRule;
+  budget?: { maxCost?: number; maxTokens?: number };
   requestId?: string;
   agent?: string;
   parent?: { sessionId: string; toolCallId: string };
@@ -24,9 +25,12 @@ export type SessionRecord = {
 
 export const SessionsDoc = defineDoc<{ sessions: Record<string, SessionRecord>; erasing: number[] }>({
   kind: "runtime.sessions",
-  version: 1,
+  version: 2,
   scope: "session",
   initial: () => ({ sessions: {}, erasing: [] }),
+  // Version 2 gave a record its `budget`.
+  // SAFETY: a record of version 1 has no budget, so it is a record of version 2 as it is.
+  migrate: (value) => value as { sessions: Record<string, SessionRecord>; erasing: number[] },
   // A change that removes a session is stored whole, and pi-durable then drops the document's earlier revisions, since a
   // session-scoped document keeps only its current state. So the removed record's title, first message and metadata
   // leave storage in the commit that deletes it.
