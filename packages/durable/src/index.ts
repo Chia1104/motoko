@@ -1,14 +1,14 @@
 export { memoryDriver } from "./driver.ts";
 export type { Advance, AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
 export { createDurableRuntime } from "./runtime.ts";
+export type { DurableRuntime } from "./runtime.ts";
 export type {
   DurableModelsOption,
   DurablePortsOption,
   DurableReport,
-  DurableRuntime,
   DurableRuntimeOptions,
   DurableUsage,
-} from "./runtime.ts";
+} from "./options.ts";
 export { memoryLiveChannel, memorySessionStore, topicOf } from "./store.ts";
 export type {
   CompactionState,

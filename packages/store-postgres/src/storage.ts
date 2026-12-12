@@ -192,7 +192,7 @@ class PostgresStorage implements Storage {
   }
 
   conversation(id: ConversationId, _context: Context): Promise<ConversationRecord | undefined> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       const rows = await this.#db
         .select({ record: conversations.record })
         .from(conversations)
@@ -207,7 +207,7 @@ class PostgresStorage implements Storage {
     cursor: Cursor | undefined,
     _context: Context,
   ): Promise<Page<ConversationRecord, Cursor>> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       const start = scanStart(query.order, cursor, "ascending");
       const scan = scanBy(conversations.id, start);
       const rows = await this.#db
@@ -244,7 +244,7 @@ class PostgresStorage implements Storage {
     idOrContext: EntryId | Context,
     context?: Context,
   ): Promise<{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       if (context === undefined) {
         const rows = await this.#db
           .select({ record: entries.record, commitSeq: entries.commitSeq })
@@ -279,7 +279,7 @@ class PostgresStorage implements Storage {
     atOrBeforeEntryId: EntryId | undefined,
     _context: Context,
   ): Promise<(EntryRecord & { readonly head: EntryId }) | undefined> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       const x = alias(entries, "x");
       const rows = await rowsOf<{ found: boolean; record: string | null }>(
         this.#db,
@@ -310,7 +310,7 @@ class PostgresStorage implements Storage {
     cursor: Cursor | undefined,
     _context: Context,
   ): Promise<Page<EntryRecord, Cursor>> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       const { order, after } = scanStart(query.order, cursor, "descending");
       const min = query.minEntryId;
       let upper: number | undefined = query.maxEntryId;
@@ -354,7 +354,7 @@ class PostgresStorage implements Storage {
   }
 
   task(id: TaskId, _context: Context): Promise<AnyTask | undefined> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       const rows = await this.#db
         .select({ record: tasks.record })
         .from(tasks)
@@ -369,7 +369,7 @@ class PostgresStorage implements Storage {
     cursor: Cursor | undefined,
     _context: Context,
   ): Promise<Page<AnyTask, Cursor>> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       const start = scanStart(query.order, cursor, "ascending");
       const scan = scanBy(tasks.id, start);
       const rows = await this.#db
@@ -397,7 +397,7 @@ class PostgresStorage implements Storage {
   }
 
   submission(id: SubmissionId, _context: Context): Promise<SubmissionRecord | undefined> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       const rows = await this.#db
         .select({ record: submissions.record })
         .from(submissions)
@@ -412,7 +412,7 @@ class PostgresStorage implements Storage {
     cursor: Cursor | undefined,
     _context: Context,
   ): Promise<Page<SubmissionRecord, Cursor>> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       const start = scanStart(query.order, cursor, "ascending");
       const scan = scanBy(submissions.id, start);
       const rows = await this.#db
@@ -441,7 +441,7 @@ class PostgresStorage implements Storage {
     requestId: string,
     _context: Context,
   ): Promise<SubmissionRecord | undefined> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       const rows = await this.#db
         .select({ record: submissions.record })
         .from(submissions)
@@ -517,7 +517,7 @@ class PostgresStorage implements Storage {
     cursor: Cursor | undefined,
     _context: Context,
   ): Promise<Page<DocumentRecord, Cursor>> {
-    return this.#read(async () => {
+    return this.#shell.read(async () => {
       const scope = scopeColumns(query.scope);
       const rows = await this.#db
         .select({ record: documents.record })
@@ -587,10 +587,6 @@ class PostgresStorage implements Storage {
           ARRAY(SELECT content FROM tail ORDER BY seq) AS tail_contents`,
     );
     return documentRows(rows[0] as DocumentRow);
-  }
-
-  #read<T>(read: () => Promise<T>): Promise<T> {
-    return this.#shell.read(read);
   }
 }
 

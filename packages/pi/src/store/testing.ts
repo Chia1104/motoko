@@ -21,8 +21,8 @@ import { defineAgent, LeaseHeldError as RuntimeLeaseHeldError, defineTool } from
 import type { StorageScope } from "@chia1104/motoko-core";
 
 import type { MotokoHost } from "../host.ts";
+import type { InstanceReport } from "../options.ts";
 import { createPiRuntime } from "../runtime.ts";
-import type { InstanceReport } from "../runtime.ts";
 
 import { ConcurrentCommitError, LeaseHeldError, LeaseLostError, ScopeDeletedError } from "./errors.ts";
 import type { LeaseLossReason } from "./errors.ts";

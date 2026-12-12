@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -65,10 +65,11 @@ describe("package boundaries", () => {
         specifier === "@chia1104/motoko-wire" ||
         specifier === "zod" ||
         specifier.startsWith("./") ||
+        specifier.startsWith("../") ||
         specifier === "@earendil-works/pi-ai" ||
         specifier.startsWith("@earendil-works/pi-ai/");
       for (const specifier of specifiers) expect(allowed(specifier), `${file} imports ${specifier}`).toBe(true);
-      if (file.endsWith(join("src", "testing.ts"))) continue;
+      if (file.endsWith(join("src", "testing.ts")) || file.includes(join("src", "testing") + sep)) continue;
       const text = await readFile(file, "utf8");
       expect(/^import\s+(?!type\b)[^;]*from\s+"@earendil-works\//m.test(text), `${file} imports pi at runtime`).toBe(
         false,
@@ -99,6 +100,7 @@ describe("package boundaries", () => {
         specifier === "@chia1104/motoko-core/testing" ||
         specifier === "zod" ||
         specifier.startsWith("./") ||
+        specifier.startsWith("../") ||
         specifier === "@earendil-works/pi-ai" ||
         specifier.startsWith("@earendil-works/pi-ai/");
       for (const specifier of specifiers) expect(allowed(specifier), `${file} imports ${specifier}`).toBe(true);

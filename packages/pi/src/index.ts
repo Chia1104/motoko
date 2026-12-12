@@ -1,18 +1,9 @@
 export { inProcessLeases, processHost, processLeases } from "./host.ts";
 export type { MotokoHost, MotokoStore, HostWake, Lease, ProcessStore } from "./host.ts";
 export { createPiRuntime } from "./runtime.ts";
-export type {
-  PiRuntimeInspection,
-  PiModelsOption,
-  PiRuntimeOptions,
-  PiPortsOption,
-  PiReportKind,
-  InstanceReport,
-  PiInstance,
-  PiRuntime,
-  RecoverOptions,
-  RecoverResult,
-} from "./runtime.ts";
+export type { PiRuntime, PiRuntimeInspection, RecoverOptions, RecoverResult } from "./runtime.ts";
+export type { InstanceReport, PiModelsOption, PiPortsOption, PiReportKind, PiRuntimeOptions } from "./options.ts";
+export type { PiInstance } from "./engine/instance.ts";
 export type { AppExtension, ExtensionsResolver } from "./engine/extensions.ts";
 export { locateInputs, runInputs } from "./engine/inputs.ts";
 export type { LocatedInput, RunInput } from "./engine/inputs.ts";

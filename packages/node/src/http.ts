@@ -1,6 +1,6 @@
 import * as z from "zod";
 
-import { callErrorOf, InstanceClosedError, InvalidCursorError, runCall } from "@chia1104/motoko-core";
+import { callErrorOf, InstanceClosedError, InvalidCursorError, MAX_TIMEOUT_MS, runCall } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
   MotokoInstance,
@@ -149,12 +149,11 @@ const EVENT_STREAM_HEADERS = {
 const encoder = new TextEncoder();
 const HEARTBEAT = ": heartbeat\n\n";
 const HEARTBEAT_MS = 15_000;
-const MAX_DELAY_MS = 2 ** 31 - 1;
 
 // `setInterval` takes a delay below 1 ms, above 2^31 - 1 ms, or NaN, as next to none, and the stream would then take a
 // heartbeat whenever it has room.
 function heartbeatOf(heartbeatMs = HEARTBEAT_MS): number {
-  if (!(heartbeatMs >= 1 && heartbeatMs <= MAX_DELAY_MS)) {
+  if (!(heartbeatMs >= 1 && heartbeatMs <= MAX_TIMEOUT_MS)) {
     throw new TypeError("`heartbeatMs` must be a number of milliseconds from 1 to 2 147 483 647");
   }
   return heartbeatMs;

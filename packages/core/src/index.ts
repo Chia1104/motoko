@@ -1,4 +1,5 @@
-export { agentsOf, defineAgent } from "./agent.ts";
+export { agentsOf, assertRunnable, defineAgent } from "./agent.ts";
+export { MAX_TIMEOUT_MS, untilAborted } from "./async.ts";
 export type { AgentDefinition, AgentDefinitionInput, AgentPolicy, ModelRef } from "./agent.ts";
 export type { JsonObject, JsonValue } from "./json.ts";
 export { assertScope, scopeKey } from "./scope.ts";
@@ -49,7 +50,7 @@ export type {
 } from "./session.ts";
 export { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";
 export { deferredRequestId, DROPPED_ASK_ANSWER, newReplyToken, sameReplyToken } from "./replies.ts";
-export { isGated, refusedAsk, refusedTitle, selectedTools, storedRule } from "./settings.ts";
+export { isGated, refusedAsk, refusedTitle, selectedTools, sessionModel, storedRule } from "./settings.ts";
 export type { StoredApprovalRule } from "./settings.ts";
 export { defineDeferredTool, defineDelegate, defineTool } from "./tool.ts";
 export type {

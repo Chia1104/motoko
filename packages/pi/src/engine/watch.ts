@@ -429,3 +429,71 @@ export class SessionWatch {
     }
   }
 }
+
+type WatchSource = Pick<SessionWatchOptions, "harness" | "storage">;
+
+/** An instance's watches, one for each of its sessions that has a reader or a call under way. */
+export class SessionWatches<Source extends WatchSource> {
+  readonly #watches = new Map<Conversation["id"], SessionWatch>();
+  readonly #info: (source: Source, conversation: Conversation) => SessionWatchOptions["info"];
+  readonly #report: SessionWatchOptions["report"];
+
+  constructor(options: {
+    info(source: Source, conversation: Conversation): SessionWatchOptions["info"];
+    report: SessionWatchOptions["report"];
+  }) {
+    this.#info = (source, conversation) => options.info(source, conversation);
+    this.#report = options.report;
+  }
+
+  /** How much the watches hold in memory. */
+  get held(): { readonly sessions: number; readonly events: number; readonly readers: number } {
+    let events = 0;
+    let readers = 0;
+    for (const watch of this.#watches.values()) {
+      events += watch.held.events;
+      readers += watch.held.readers;
+    }
+    return { sessions: this.#watches.size, events, readers };
+  }
+
+  /** The session's watch, which starts at its first use and is forgotten once it closes. */
+  of(source: Source, conversation: Conversation): SessionWatch {
+    const existing = this.#watches.get(conversation.id);
+    if (existing) return existing;
+    const watch = new SessionWatch({
+      harness: source.harness,
+      storage: source.storage,
+      conversation,
+      info: this.#info(source, conversation),
+      report: this.#report,
+      onClose: (closed) => {
+        if (this.#watches.get(conversation.id) === closed) this.#watches.delete(conversation.id);
+      },
+    });
+    this.#watches.set(conversation.id, watch);
+    watch.ready.catch(() => undefined);
+    return watch;
+  }
+
+  /** Runs `work` with the session's events followed, so what it commits reaches the session's readers. */
+  async during<T>(source: Source, conversation: Conversation, work: () => Promise<T>): Promise<T> {
+    const watch = this.of(source, conversation);
+    const release = watch.hold();
+    try {
+      await watch.ready;
+      return await work();
+    } finally {
+      release();
+    }
+  }
+
+  close(id: Conversation["id"]): void {
+    this.#watches.get(id)?.close();
+  }
+
+  closeAll(): void {
+    for (const watch of [...this.#watches.values()]) watch.close();
+    this.#watches.clear();
+  }
+}

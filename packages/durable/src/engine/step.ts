@@ -1,0 +1,342 @@
+import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ThinkingLevel, Tool } from "@earendil-works/pi-ai";
+
+import { SUMMARY_SYSTEM_PROMPT } from "@chia1104/motoko-core";
+import type { AgentDefinition } from "@chia1104/motoko-core";
+import type { MotokoEvent } from "@chia1104/motoko-wire";
+
+import { contextTokens, planCompaction, RESERVE_TOKENS, summaryOf, summaryPrompt } from "../compaction.ts";
+import type { AdvanceResult, SessionRef } from "../driver.ts";
+import { callsOf, clip, endOf, messagesOf, nextStep } from "../log.ts";
+import type { Entry, LoggedEntry, Step } from "../log.ts";
+import type { CompactionState, PendingReply, SessionDoc } from "../store.ts";
+
+import {
+  CALL_ENDED,
+  compacting,
+  ended,
+  nextReply,
+  resultEntry,
+  spend,
+  stateStart,
+  takeInputs,
+  timeLimit,
+  withCompaction,
+  withReplies,
+} from "./doc.ts";
+import type { Ending, RunningCompaction } from "./doc.ts";
+import { CONTINUE, DONE, TIMING } from "./engine.ts";
+import type { Engine } from "./engine.ts";
+import { callTools, cancel } from "./tools.ts";
+
+/** Takes the session's next step and commits it. See `DurableRuntime.advance`. */
+export async function advance(engine: Engine, ref: SessionRef): Promise<AdvanceResult> {
+  const { next, delivery } = await takeStep(engine, ref);
+  if (next.kind === "park" || next.kind === "done") renotifyReaders(engine, ref);
+  if (delivery === undefined || next.kind === "continue") return next;
+  const ms = Math.max(delivery - Date.now(), 0);
+  return next.kind === "sleep" && next.ms <= ms ? next : { kind: "sleep", ms };
+}
+
+const renotifyReaders = (engine: Engine, ref: SessionRef) => engine.publish(ref, { type: "changed" });
+
+/** One step, and when the next delivery of an ask's answer is due, if one waits to be tried again. */
+async function takeStep(
+  engine: Engine,
+  ref: SessionRef,
+): Promise<{ readonly next: AdvanceResult; readonly delivery?: number | undefined }> {
+  engine.checkOpen(ref.scope);
+  const stored = await engine.store.read(ref.scope, ref.sessionId);
+  if (stored === undefined) return { next: DONE };
+  const { doc } = stored;
+  const agent = engine.agentOf(ref.scope, doc);
+  const state = await engine.entries(ref, doc, stateStart(doc));
+  const step = nextStep(state);
+  if (doc.abort !== undefined) {
+    const open = step.kind === "tools" ? step.calls : [];
+    if (doc.abort === doc.run) await cancel(engine, ref, agent, open);
+    await engine.commitAt(ref, doc.head, (fresh) => {
+      if (fresh.abort !== fresh.run) {
+        const { abort: _abort, ...rest } = fresh;
+        return { doc: rest };
+      }
+      const stopped = open.map(({ call }) => resultEntry(call.id, call.name, "aborted", CALL_ENDED.stopped));
+      const held = fresh.compaction?.status === "running" && fresh.compaction.holds?.run === fresh.run;
+      return ended(held ? withCompaction(fresh, undefined) : fresh, { reason: "aborted", code: "aborted" }, stopped);
+    });
+    return { next: CONTINUE };
+  }
+  const reply = nextReply(doc, state);
+  if (reply !== undefined && "answer" in reply) {
+    return { next: await deliver(engine, ref, reply.pending, reply.answer) };
+  }
+  const delivery = reply?.at;
+  const context = () => engine.entries(ref, doc, doc.context ?? 1);
+  if (doc.compaction?.status === "running") {
+    return { next: await compact(engine, ref, doc, await context(), doc.compaction), delivery };
+  }
+  switch (step.kind) {
+    case "idle":
+      return { next: delivery === undefined ? await idle(engine, ref, doc) : DONE, delivery };
+    case "model":
+      return { next: await ask(engine, ref, agent, doc, await context(), step), delivery };
+    case "tools":
+      return { next: await callTools(engine, ref, agent, doc, step), delivery };
+  }
+}
+
+/** Delivers an ask's answer to its asker. A failed delivery is tried again later, with a backoff, for a day. */
+async function deliver(
+  engine: Engine,
+  ref: SessionRef,
+  pending: PendingReply,
+  answer: { readonly text: string; readonly isError: boolean },
+): Promise<AdvanceResult> {
+  const { delivery } = TIMING;
+  const tried = Date.now();
+  const work = engine.work(ref, undefined);
+  let failure: { readonly error: unknown } | undefined;
+  try {
+    const deliver = engine.options.deliverReply;
+    if (deliver === undefined) throw new Error("This runtime has no `deliverReply`");
+    await deliver({ to: pending.to, ...answer }, work.signal);
+  } catch (error) {
+    if (work.signal.aborted) return CONTINUE;
+    failure = { error };
+  } finally {
+    work.end();
+    engine.checkOpen(ref.scope);
+  }
+  const attempts = (pending.failed?.attempts ?? 0) + 1;
+  const since = pending.failed?.since ?? tried;
+  const gaveUp = failure !== undefined && Date.now() - since >= delivery.giveUpMs;
+  if (failure !== undefined) {
+    const { token: _token, ...to } = pending.to;
+    const { requestId } = pending;
+    engine.report({ ...ref, kind: "reply_failed", requestId, to, attempt: attempts, gaveUp, ...failure });
+  }
+  await engine.commitWith(ref, (fresh) => {
+    const replies = fresh.replies ?? [];
+    const index = replies.findIndex(({ requestId }) => requestId === pending.requestId);
+    if (index === -1) return undefined;
+    if (failure === undefined || gaveUp) return { doc: withReplies(fresh, replies.toSpliced(index, 1)) };
+    const at = Date.now() + Math.min(delivery.firstMs * 2 ** (attempts - 1), delivery.maxMs);
+    // The answer is kept with the ask, so the steps until it is delivered need not read back to its run.
+    const failed = { ...replies[index]!, answer, failed: { attempts, at, since } };
+    return { doc: withReplies(fresh, replies.with(index, failed)) };
+  });
+  return CONTINUE;
+}
+
+/** Stops the driver of a session with nothing left to do, after starting its parent's, which may wait for it. */
+async function idle(engine: Engine, ref: SessionRef, doc: SessionDoc): Promise<AdvanceResult> {
+  if (!doc.active) return DONE;
+  if (doc.parent !== undefined) await engine.start({ scope: ref.scope, sessionId: doc.parent.sessionId });
+  const parked = await engine.commitAt(ref, doc.head, (fresh) =>
+    compacting(fresh) ? undefined : { doc: { ...fresh, active: false } },
+  );
+  return parked ? DONE : CONTINUE;
+}
+
+const turns = (count: number) => `${count} turn${count === 1 ? "" : "s"}`;
+
+/**
+ * The step of a run whose next move is the model's: it ends the run at a limit, takes a steer that waits, starts a
+ * compaction for a context that is too long, or asks the model once and commits its message.
+ */
+async function ask(
+  engine: Engine,
+  ref: SessionRef,
+  agent: AgentDefinition,
+  doc: SessionDoc,
+  log: readonly LoggedEntry[],
+  step: Extract<Step, { kind: "model" }>,
+): Promise<AdvanceResult> {
+  const end = async (ending: Ending) => {
+    await engine.commitAt(ref, doc.head, (fresh) => ended(fresh, ending));
+    return CONTINUE;
+  };
+  if (step.afterTools && doc.maxTurns !== undefined && step.rounds >= doc.maxTurns) {
+    return end({ reason: "error", code: "turn_limit", error: turns(doc.maxTurns) });
+  }
+  const time = engine.timeLeft(ref, doc);
+  if (time !== undefined && time.left <= 0) return end(timeLimit(time.limit));
+  if (step.afterTools && !step.steeredThisRound && doc.queue.some((input) => input.whenBusy === "steer")) {
+    await engine.commitAt(ref, doc.head, (fresh) => {
+      const { entries, queue } = takeInputs(fresh.queue, "round");
+      return entries.length === 0 ? undefined : { doc: { ...fresh, queue }, entries };
+    });
+    return CONTINUE;
+  }
+  const messages = messagesOf(log);
+  if (step.continued && !step.afterTools && (messages.at(-1)?.role ?? "assistant") === "assistant") {
+    return end({ reason: "error", code: "nothing_to_answer" });
+  }
+  if (doc.retry !== undefined && doc.retry.at > Date.now()) return { kind: "sleep", ms: doc.retry.at - Date.now() };
+  const found = await engine.modelFor(ref, doc);
+  if ("unavailable" in found) return end({ reason: "error", code: "model_error", error: clip(found.unavailable) });
+  if ("missing" in found) {
+    const { provider, modelId } = found.missing;
+    return end({ reason: "error", code: "no_model", error: `No model ${provider}/${modelId}` });
+  }
+  const { models, model } = found;
+  if (
+    model.contextWindow > 0 &&
+    contextTokens(log) > model.contextWindow - RESERVE_TOKENS &&
+    planCompaction(log) !== undefined
+  ) {
+    return startCompaction(engine, ref, doc.head, { reason: "threshold", holds: { run: step.run } });
+  }
+  const level = engine.thinkingLevel(doc);
+  const offered = engine.toolsOf(agent, doc);
+  const tools: Tool[] = offered.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.jsonSchema.offered,
+  }));
+  const work = engine.work(ref, step.run, time);
+  let message: AssistantMessage;
+  try {
+    const stream = models.streamSimple(
+      model,
+      { systemPrompt: agent.instructions, messages, tools },
+      { signal: work.signal, ...(level !== "off" && { reasoning: level as ThinkingLevel }) },
+    );
+    const messageId = `stream-${doc.head + 1}`;
+    const live = (event: MotokoEvent) => engine.publish(ref, { type: "live", head: doc.head, event });
+    for await (const event of stream) {
+      if (event.type === "start") live({ type: "assistant:start", messageId });
+      else if (event.type === "text_delta" || event.type === "thinking_delta") {
+        const channel = event.type === "text_delta" ? "text" : "thinking";
+        live({ type: "assistant:delta", messageId, channel, delta: event.delta });
+      }
+    }
+    message = await stream.result();
+  } finally {
+    work.end();
+  }
+  const spent = work.spent();
+  engine.meter(ref, "reply", message);
+  engine.checkOpen(ref.scope);
+  if (time !== undefined && work.timedOut()) {
+    const stopped = callsOf(message).map((call) => resultEntry(call.id, call.name, "aborted", CALL_ENDED.timedOut));
+    await engine.commitAt(ref, doc.head, (fresh) =>
+      ended(fresh, timeLimit(time.limit), [{ type: "assistant", message }, ...stopped]),
+    );
+    return CONTINUE;
+  }
+  const overflow = message.stopReason === "error" && isContextOverflow(message);
+  if (overflow && planCompaction(log) !== undefined) {
+    return startCompaction(
+      engine,
+      ref,
+      doc.head,
+      { reason: "overflow", holds: { run: step.run, overflow: clip(message.errorMessage ?? "Context overflow") } },
+      [{ type: "assistant", message }],
+      spent,
+    );
+  }
+  const attempt = (doc.retry?.attempt ?? 0) + 1;
+  const retryable = message.stopReason === "error" && !overflow && isRetryableAssistantError(message);
+  const ms = retryable ? engine.retryDelay(attempt) : undefined;
+  if (ms !== undefined) {
+    const error = clip(message.errorMessage ?? "The model request failed");
+    await engine.commitAt(ref, doc.head, (fresh) => ({
+      doc: { ...spend(fresh, spent), retry: { attempt, at: Date.now() + ms, error } },
+    }));
+    return { kind: "sleep", ms };
+  }
+  const ending = endOf(message);
+  // As in pi-durable, one call of a sequential tool the request offered makes the whole round run in call order.
+  const sequential = callsOf(message).some(
+    (call) => offered.find((tool) => tool.name === call.name)?.executionMode === "sequential",
+  );
+  await engine.commitAt(ref, doc.head, (fresh) =>
+    ending === undefined
+      ? { doc: spend(fresh, spent), entries: [{ type: "assistant", message, ...(sequential && { sequential }) }] }
+      : ended(fresh, ending, [{ type: "assistant", message }]),
+  );
+  return CONTINUE;
+}
+
+async function startCompaction(
+  engine: Engine,
+  ref: SessionRef,
+  head: number,
+  { reason, holds }: { reason: "threshold" | "overflow"; holds: NonNullable<RunningCompaction["holds"]> },
+  entries: Entry[] = [],
+  spent = 0,
+): Promise<AdvanceResult> {
+  await engine.commitAt(ref, head, (fresh) => ({
+    doc: withCompaction(spend(fresh, spent), { status: "running", id: crypto.randomUUID(), reason, holds }),
+    entries,
+  }));
+  return CONTINUE;
+}
+
+/**
+ * The step of a session that compacts: it asks the model once for a summary of the messages its plan leaves out, and
+ * commits the summary, a retry or the failure. A run that waits for a compaction that fails ends with an error.
+ */
+async function compact(
+  engine: Engine,
+  ref: SessionRef,
+  doc: SessionDoc,
+  log: readonly LoggedEntry[],
+  compaction: RunningCompaction,
+): Promise<AdvanceResult> {
+  const { holds } = compaction;
+  const settle = async (state: CompactionState | undefined, entries: Entry[] = [], held?: string) => {
+    await engine.commitWith(ref, (fresh) => {
+      if (fresh.compaction?.status !== "running" || fresh.compaction.id !== compaction.id) return undefined;
+      const doc = withCompaction(fresh, state);
+      return held !== undefined && fresh.run === holds?.run
+        ? ended(doc, { reason: "error", code: "model_error", error: clip(held) })
+        : { doc, entries };
+    });
+    return CONTINUE;
+  };
+  const fail = (error: string) =>
+    settle({ status: "failed", error: clip(error) }, [], holds && (holds.overflow ?? `Compaction failed: ${error}`));
+  const plan = planCompaction(log);
+  if (plan === undefined) return settle(undefined, [], holds?.overflow);
+  if (compaction.retry !== undefined && compaction.retry.at > Date.now()) {
+    return { kind: "sleep", ms: compaction.retry.at - Date.now() };
+  }
+  const found = await engine.modelFor(ref, doc);
+  if ("unavailable" in found) return fail(found.unavailable);
+  if ("missing" in found) return fail(`Model ${found.missing.provider}/${found.missing.modelId} is not available`);
+  const { models, model } = found;
+  const level = engine.thinkingLevel(doc);
+  const work = engine.work(ref, doc.run);
+  let message: AssistantMessage;
+  try {
+    message = await models.completeSimple(
+      model,
+      { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages: [summaryPrompt(plan.messages, compaction.instructions)] },
+      {
+        signal: work.signal,
+        maxTokens: Math.min(Math.floor(0.8 * RESERVE_TOKENS), model.maxTokens > 0 ? model.maxTokens : Infinity),
+        cacheRetention: "none",
+        ...(level !== "off" && { reasoning: level as ThinkingLevel }),
+      },
+    );
+  } finally {
+    work.end();
+  }
+  engine.meter(ref, "compaction", message);
+  engine.checkOpen(ref.scope);
+  if (work.signal.aborted) return CONTINUE;
+  const outcome = summaryOf(message);
+  if ("summary" in outcome) {
+    const { summary } = outcome;
+    return settle(undefined, [
+      { type: "compaction", summary, firstKept: plan.firstKept, reason: compaction.reason, at: Date.now() },
+    ]);
+  }
+  const attempt = (compaction.retry?.attempt ?? 0) + 1;
+  const ms = outcome.retryable ? engine.retryDelay(attempt) : undefined;
+  if (ms === undefined) return fail(outcome.error);
+  await settle({ ...compaction, retry: { attempt, at: Date.now() + ms } });
+  return { kind: "sleep", ms };
+}

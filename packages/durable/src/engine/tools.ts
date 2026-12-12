@@ -1,0 +1,332 @@
+import type { ToolCall } from "@earendil-works/pi-ai";
+import * as z from "zod";
+
+import {
+  deferredRequestId,
+  isGated,
+  newReplyToken,
+  omitOfferedNulls,
+  PortsUnavailableError,
+  SessionNotFoundError,
+} from "@chia1104/motoko-core";
+import type { AgentDefinition, DeferredContext, DeferredDefinition, DelegateDefinition } from "@chia1104/motoko-core";
+import type { MotokoEventOf } from "@chia1104/motoko-wire";
+
+import type { AdvanceResult, SessionRef } from "../driver.ts";
+import { answerOf } from "../log.ts";
+import type { DeferEntry, Entry, OpenCall, ResultEntry, Step } from "../log.ts";
+import type { SessionDoc } from "../store.ts";
+
+import { aborted, submitted } from "./calls.ts";
+import { CALL_ENDED, compacting, ended, ownSubmission, resultEntry, spend, timeLimit } from "./doc.ts";
+import { CONTINUE, PARK } from "./engine.ts";
+import type { Engine } from "./engine.ts";
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+type Finish = (status: ResultEntry["status"], text: string, details?: ResultEntry["details"]) => Promise<AdvanceResult>;
+
+/**
+ * The step of a run whose model called tools: it takes one open call one move on. It parks the run at a call that
+ * waits for a decision, ends a call that cannot run or was declined, runs an app tool's call to its result, or hands a
+ * deferred tool's or a delegate's call on to `deferred` or `delegate`.
+ */
+export async function callTools(
+  engine: Engine,
+  ref: SessionRef,
+  agent: AgentDefinition,
+  doc: SessionDoc,
+  { run, sequential, calls }: Extract<Step, { kind: "tools" }>,
+): Promise<AdvanceResult> {
+  const time = engine.timeLeft(ref, doc);
+  if (time !== undefined && time.left <= 0) return timeUp(engine, ref, agent, doc.head, calls, time.limit);
+  const offered = new Map(engine.toolsOf(agent, doc).map((tool) => [tool.name, tool]));
+  const gated = ({ call, asked, defer, delegate }: OpenCall) =>
+    asked ||
+    (defer === undefined &&
+      delegate === undefined &&
+      offered.has(call.name) &&
+      isGated(agent, offered.get(call.name)!, doc.requiresApproval));
+  // A sequential round takes its calls in call order, so no call passes one that waits for a decision. A parallel
+  // round runs the calls that need no decision first.
+  const next = (sequential ? undefined : calls.find((call) => !gated(call))) ?? calls[0]!;
+  const { call } = next;
+  const finish = async (
+    at: number,
+    status: ResultEntry["status"],
+    text: string,
+    details?: ResultEntry["details"],
+    spent = 0,
+  ) => {
+    await engine.commitAt(ref, at, (fresh) => ({
+      doc: spend(fresh, spent),
+      entries: [resultEntry(call.id, call.name, status, text, details)],
+    }));
+    return CONTINUE;
+  };
+  const tool = offered.get(call.name);
+  if (tool === undefined) return finish(doc.head, "error", `Tool \`${call.name}\` is not available in this session`);
+  if (gated(next)) {
+    if (next.decision === undefined) {
+      if (!next.asked) {
+        const parked = await engine.commitAt(ref, doc.head, (fresh) =>
+          fresh.abort === undefined && !compacting(fresh)
+            ? {
+                doc: { ...fresh, active: false },
+                entries: [
+                  { type: "ask", toolCallId: call.id, toolName: call.name, tier: tool.tier, args: call.arguments },
+                ],
+              }
+            : undefined,
+        );
+        return parked ? PARK : CONTINUE;
+      }
+      if (!doc.active) return PARK;
+      const parked = await engine.commitAt(ref, doc.head, (fresh) =>
+        fresh.abort === undefined && !compacting(fresh) ? { doc: { ...fresh, active: false } } : undefined,
+      );
+      return parked ? PARK : CONTINUE;
+    }
+    if (!next.decision.approved) return finish(doc.head, "error", next.decision.comment ?? CALL_ENDED.declined);
+  }
+  const parsed = tool.parameters.safeParse(omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
+  if (!parsed.success) return finish(doc.head, "error", z.prettifyError(parsed.error));
+  if (tool.kind === "deferred") {
+    return deferred(engine, ref, run, next, tool, parsed.data, doc.head, (status, text) =>
+      finish(doc.head, status, text),
+    );
+  }
+  if (tool.kind === "delegate") {
+    const { task } = tool.parameters.parse(parsed.data);
+    return delegate(engine, ref, doc, next, tool, task, (status, text, details) =>
+      finish(doc.head, status, text, details),
+    );
+  }
+  let at = doc.head;
+  if (tool.replay === "unsafe") {
+    if (next.claimed) return finish(at, "aborted", CALL_ENDED.interrupted);
+    const claimed = await engine.commitAt(ref, at, (fresh) => ({
+      doc: fresh,
+      entries: [{ type: "claim", toolCallId: call.id }],
+    }));
+    if (!claimed) return CONTINUE;
+    at += 1;
+  }
+  const work = engine.work(ref, run, time);
+  let outcome: { status: ResultEntry["status"]; text: string; details?: ResultEntry["details"] } | undefined;
+  try {
+    const ports = await engine.portsOf(ref, call, work.signal);
+    work.signal.throwIfAborted();
+    if (ports instanceof PortsUnavailableError) {
+      outcome = { status: "error", text: ports.message };
+    } else {
+      let output = "";
+      const update = (event: Omit<MotokoEventOf<"tool:update">, "type" | "toolCallId">) =>
+        engine.publish(ref, { type: "live", head: at, event: { type: "tool:update", toolCallId: call.id, ...event } });
+      const result = await tool.execute(parsed.data, {
+        ports,
+        signal: work.signal,
+        scope: ref.scope,
+        sessionId: ref.sessionId,
+        toolCallId: call.id,
+        output(text) {
+          output += text;
+          void update({ output });
+        },
+        update: async (details) => update({ details }),
+      });
+      outcome = { status: "ok", text: result.text, details: result.details };
+    }
+  } catch (error) {
+    if (!work.signal.aborted) outcome = { status: "error", text: messageOf(error) };
+  } finally {
+    work.end();
+    engine.checkOpen(ref.scope);
+  }
+  if (outcome === undefined) {
+    if (time !== undefined && work.timedOut()) return timeUp(engine, ref, agent, at, calls, time.limit);
+    return CONTINUE;
+  }
+  return finish(at, outcome.status, outcome.text, outcome.details, work.spent());
+}
+
+/** Ends a run whose time is up, after cancelling what its open calls wait for. */
+async function timeUp(
+  engine: Engine,
+  ref: SessionRef,
+  agent: AgentDefinition,
+  at: number,
+  open: readonly OpenCall[],
+  limit: number,
+): Promise<AdvanceResult> {
+  await cancel(engine, ref, agent, open);
+  await engine.commitAt(ref, at, (fresh) =>
+    ended(
+      fresh,
+      timeLimit(limit),
+      open.map(({ call }) => resultEntry(call.id, call.name, "aborted", CALL_ENDED.timedOut)),
+    ),
+  );
+  return CONTINUE;
+}
+
+/**
+ * One move of a deferred tool's call: it commits the call's reply token and deadline, then starts the tool with them,
+ * then sleeps until the deadline, and ends the call with the reply that came or with an error once none did in time.
+ */
+async function deferred(
+  engine: Engine,
+  ref: SessionRef,
+  run: number,
+  { call, defer, waiting, reply }: OpenCall,
+  tool: DeferredDefinition,
+  args: unknown,
+  head: number,
+  finish: Finish,
+): Promise<AdvanceResult> {
+  if (reply !== undefined) return finish(reply.isError ? "error" : "ok", reply.text);
+  if (defer === undefined) {
+    const entry: Entry = {
+      type: "defer",
+      toolCallId: call.id,
+      token: newReplyToken(),
+      until: Date.now() + tool.timeoutMs,
+    };
+    await engine.commitAt(ref, head, (fresh) => ({ doc: fresh, entries: [entry] }));
+    return CONTINUE;
+  }
+  if (Date.now() >= defer.until) return finish("error", CALL_ENDED.noReply);
+  if (waiting) return { kind: "sleep", ms: defer.until - Date.now() };
+  const work = engine.work(ref, run);
+  let failure: string | undefined;
+  try {
+    const context = await deferredContext(engine, ref, call, defer, work.signal);
+    work.signal.throwIfAborted();
+    if (context instanceof PortsUnavailableError) failure = context.message;
+    else await tool.start(args, context);
+  } catch (error) {
+    if (work.signal.aborted) return CONTINUE;
+    failure = messageOf(error);
+  } finally {
+    work.end();
+    engine.checkOpen(ref.scope);
+  }
+  if (failure !== undefined) return finish("error", failure);
+  await engine.commitAt(ref, head, (fresh) => ({
+    doc: fresh,
+    entries: [{ type: "wait", toolCallId: call.id, until: defer.until }],
+  }));
+  return CONTINUE;
+}
+
+/**
+ * One move of a delegate's call: it makes the sub-agent's child session, then submits the task to it, then parks the
+ * run until the child's run ends, and ends the call with the child's answer.
+ */
+async function delegate(
+  engine: Engine,
+  ref: SessionRef,
+  doc: SessionDoc,
+  { call, delegate }: OpenCall,
+  tool: DelegateDefinition,
+  task: string,
+  finish: Finish,
+): Promise<AdvanceResult> {
+  const { agent } = tool;
+  if (delegate === undefined) {
+    const at = Date.now();
+    const child = await engine.store.create(ref.scope, {
+      id: crypto.randomUUID(),
+      doc: {
+        createdAt: at,
+        updatedAt: at,
+        agent: agent.kind,
+        parent: { sessionId: ref.sessionId, toolCallId: call.id },
+        model: agent.model ?? doc.model,
+        head: 0,
+        active: false,
+        queue: [],
+        submissions: {},
+      },
+      requestId: `delegate:${ref.sessionId}:${call.id}`,
+    });
+    await engine.commitAt(ref, doc.head, (fresh) => ({
+      doc: fresh,
+      entries: [{ type: "delegate", toolCallId: call.id, sessionId: child.id, agent: agent.kind }],
+    }));
+    return CONTINUE;
+  }
+  const child: SessionRef = { scope: ref.scope, sessionId: delegate.sessionId };
+  const details = { sessionId: delegate.sessionId, agent: delegate.agent };
+  const stored = await engine.store.read(child.scope, child.sessionId);
+  if (stored === undefined) return finish("error", `The child session ${delegate.sessionId} is gone`, details);
+  const requestId = `delegate:${call.id}`;
+  const { submissions, head } = stored.doc;
+  const known = ownSubmission(submissions, requestId);
+  if (known === undefined) {
+    await engine.mutate(child, submitted({ text: task, requestId }, true));
+    return CONTINUE;
+  }
+  const log = (await engine.store.entries(child.scope, child.sessionId, 0)).filter(({ seq }) => seq <= head);
+  const answer = answerOf(log, known.submissionId, "The sub-agent");
+  if (answer === undefined) {
+    if (stored.doc.active) await engine.start(child);
+    return PARK;
+  }
+  return finish(answer.isError ? "error" : "ok", answer.text, details);
+}
+
+async function deferredContext(
+  engine: Engine,
+  ref: SessionRef,
+  call: ToolCall,
+  defer: DeferEntry,
+  signal: AbortSignal,
+): Promise<DeferredContext<unknown> | PortsUnavailableError> {
+  const ports = await engine.portsOf(ref, call, signal);
+  if (ports instanceof PortsUnavailableError) return ports;
+  return {
+    ports,
+    signal,
+    scope: ref.scope,
+    sessionId: ref.sessionId,
+    toolCallId: call.id,
+    requestId: deferredRequestId(ref.scope, ref.sessionId, call.id),
+    replyTo: { scope: ref.scope, sessionId: ref.sessionId, toolCallId: call.id, token: defer.token },
+  };
+}
+
+/**
+ * Cancels what the open calls of a run that stops wait for: it aborts a delegate's child session, and calls a deferred
+ * tool's `cancel`, whose failure is reported as `cancel_failed`.
+ */
+export async function cancel(
+  engine: Engine,
+  ref: SessionRef,
+  agent: AgentDefinition,
+  open: readonly OpenCall[],
+): Promise<void> {
+  for (const { delegate } of open) {
+    if (delegate === undefined) continue;
+    try {
+      await engine.mutate({ scope: ref.scope, sessionId: delegate.sessionId }, aborted);
+    } catch (error) {
+      if (!(error instanceof SessionNotFoundError)) throw error;
+    }
+  }
+  const closing = engine.closing.signal;
+  for (const { call, defer } of open) {
+    const tool = agent.tool(call.name);
+    if (defer === undefined || tool?.kind !== "deferred" || tool.cancel === undefined) continue;
+    const parsed = tool.parameters.safeParse(omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
+    if (!parsed.success) continue;
+    const context = await deferredContext(engine, ref, call, defer, closing);
+    if (context instanceof PortsUnavailableError) continue;
+    try {
+      await tool.cancel(parsed.data, context);
+    } catch (error) {
+      if (closing.aborted) throw error;
+      engine.report({ ...ref, kind: "cancel_failed", toolCallId: call.id, error });
+    }
+  }
+}
