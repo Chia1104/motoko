@@ -258,6 +258,26 @@ describe("httpTransport against motokoHandler", () => {
     ).rejects.toMatchObject({ code: "invalid_request" });
   });
 
+  it("reads what a session spent, and is refused budget_exceeded once the session spent its budget", async () => {
+    const runtime = runtimeOf();
+    const { baseUrl } = await serve(runtime);
+    const client = clientOf(httpTransport({ baseUrl }));
+    const { id } = await client.createSession();
+    faux.setResponses([fauxAssistantMessage("Hi.")]);
+    await runtime
+      .get(agent, "a")
+      .session(id)
+      .configure({ budget: { maxTokens: 1 } });
+    const { submissionId } = await client.submit(id, { text: "Hello", requestId: "r-1" });
+    await runtime.get(agent, "a").session(id).wait(submissionId);
+    const spent = await client.usage(id);
+    expect(spent).toEqual(await runtime.get(agent, "a").session(id).usage());
+    expect(spent.total.output).toBeGreaterThan(0);
+    await expect(client.submit(id, { text: "Again", requestId: "r-2" })).rejects.toMatchObject({
+      code: "budget_exceeded",
+    });
+  });
+
   it("makes one session when a createSession whose reply was lost is made again with its request ID", async () => {
     const runtime = runtimeOf();
     const { baseUrl } = await serve(runtime);

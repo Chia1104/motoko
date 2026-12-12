@@ -170,7 +170,7 @@ export function askCourier({ agent, contexts, deliver, timing, failed }: Courier
         const read = (id: EntryId) => runtime.entry(AssistantEntry, id, ctx);
         const answer =
           settled?.kind === "value"
-            ? await answerOf(agent, settled.value, read, "The asked agent")
+            ? await answerOf(agent, settled.value, read, "The asked agent", runtime)
             : DROPPED_ASK_ANSWER;
         const reply = { text: answer.text, isError: answer.isError };
         await runtime.commit(

@@ -15,6 +15,7 @@ import {
   selectedTools,
   SessionBusyError,
   SessionNotFoundError,
+  storedBudget,
   untilAborted,
 } from "@chia1104/motoko-core";
 import type {
@@ -31,6 +32,7 @@ import type {
   SessionChange,
   SessionInfo,
   SessionSettings,
+  Spent,
   StorageScope,
   SubmissionOutcome,
   SubmitInput,
@@ -51,7 +53,9 @@ import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { applyReply } from "./replies.ts";
 import { infoOf, isJsonObject, SessionsDoc, touch } from "./sessions.ts";
+import type { SessionRecord } from "./sessions.ts";
 import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
+import { familySpent, refuseOverBudget } from "./usage.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -192,6 +196,7 @@ export class Session implements MotokoSession {
         const { harness } = opened;
         const { text, requestId } = input;
         const steer = input.whenBusy === "steer";
+        await refuseOverBudget(harness, opened.sessions, conversation.id, requestId);
         const resolved = await resolvedInput(opened, conversation.id, agent, requestId, {
           session: contextSession(sessionId, opened.sessions?.sessions[sessionId]?.metadata),
           text,
@@ -232,6 +237,7 @@ export class Session implements MotokoSession {
     const sessionId = this.id;
     return this.#serve(OWN, ({ opened, conversation, agent, starting }) =>
       starting("refresh", async () => {
+        await refuseOverBudget(opened.harness, opened.sessions, conversation.id, input.requestId);
         try {
           const { requestId } = input;
           const id = await opened.harness.commit(async (tx) => {
@@ -326,7 +332,7 @@ export class Session implements MotokoSession {
       }
       const settled = await submission.wait(signal === undefined ? context : withAbortSignal(signal, context));
       if (home.isDeleting(sessionId)) throw new SessionNotFoundError(sessionId);
-      const outcome = await outcomeOf(conversation, agent, settled);
+      const outcome = await outcomeOf(opened.harness, conversation, agent, settled);
       await opened.conversation(sessionId);
       return outcome;
     });
@@ -338,10 +344,12 @@ export class Session implements MotokoSession {
     const sessionId = this.id;
     let model: ModelRef | undefined;
     let tools: string[] | null | undefined;
+    let budget: SessionRecord["budget"] | null | undefined;
     const { metadata } = change;
     try {
       if (change.model !== undefined) model = home.modelOf(change.model ?? undefined);
       if (change.tools !== undefined) tools = change.tools === null ? null : selectedTools(home.agent, change.tools);
+      if (change.budget !== undefined) budget = change.budget === null ? null : storedBudget(change.budget);
       if (metadata !== undefined && metadata !== null && !isJsonObject(metadata)) {
         throw new TypeError("`metadata` is not a JSON object");
       }
@@ -362,17 +370,19 @@ export class Session implements MotokoSession {
         ...(tools !== undefined && opened.toolsChange(home.agent, tools)),
       };
       const agentChanges = Object.keys(agentChange).length > 0;
-      if (!agentChanges && rule === undefined && metadata === undefined) return;
+      if (!agentChanges && rule === undefined && metadata === undefined && budget === undefined) return;
       // One commit, so pi-durable's `RangeError` for a bad `maxTurns` discards the whole change.
       await opened.harness.commit(async (tx) => {
         if (agentChanges) await configure(tx, conversation.id, agentChange);
-        if (rule === undefined && metadata === undefined) return;
+        if (rule === undefined && metadata === undefined && budget === undefined) return;
         const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
         if (record === undefined) throw new SessionNotFoundError(sessionId);
         if (rule === null) delete record.requiresApproval;
         else if (rule !== undefined) record.requiresApproval = rule;
         if (metadata === null) delete record.metadata;
         else if (metadata !== undefined) record.metadata = metadata;
+        if (budget === null) delete record.budget;
+        else if (budget !== undefined) record.budget = budget;
       }, context);
       await opened.readSessions();
     });
@@ -387,16 +397,22 @@ export class Session implements MotokoSession {
       // and the lazy ones `tool_search` has yet to load. Motoko never narrows `modelTools`, so each is in one of them.
       const enabled = new Set([...agent.tools, ...agent.callable, ...agent.deferred].map((tool) => tool.name));
       const rule = ruleOf(opened.sessions, conversation.id);
-      const metadata = opened.sessions?.sessions[sessionId]?.metadata;
+      const { metadata, budget } = opened.sessions?.sessions[sessionId] ?? {};
       return {
         model: { provider: agent.model.provider, modelId: agent.model.modelId },
         thinkingLevel: agent.thinkingLevel,
         ...(agent.maxTurns !== undefined && { maxTurns: agent.maxTurns }),
         tools: definition.tools.map((tool) => tool.name).filter((name) => enabled.has(name)),
         ...(rule !== undefined && { requiresApproval: rule }),
+        ...(budget !== undefined && { budget: { ...budget } }),
         ...(metadata !== undefined && { metadata }),
       };
     });
+  }
+
+  usage(): Promise<Spent> {
+    const sessionId = this.id;
+    return this.#serve(ANY, ({ opened }) => familySpent(opened.harness, opened.sessions, sessionId));
   }
 
   rename(title: string | null): Promise<SessionInfo> {

@@ -20,7 +20,7 @@ It resolves a `SubmissionOutcome`:
 | ------------ | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `answered`   | `text`, `data?`           | The run that took the input answered; `text` is its last reply's text, and `data` the answer of an agent with an [output](/docs/core/structured-answers). |
 | `unanswered` | `reason`, `code`, `error` | The run ended without an answer, with the `reason`, `code` and `error` of its `run:end`.                                                                  |
-| `unanswered` | `reason: "withdrawn"`     | The input was withdrawn, or dropped with an aborted run, before a run took it.                                                                            |
+| `unanswered` | `reason: "withdrawn"`     | The input was withdrawn, or dropped with an aborted run or one a [budget](/docs/core/usage-and-budgets) stopped, before a run took it.                    |
 
 - It takes the `submissionId` of a `submit`, an ask's included, or of a `continue`. An input that joined a run, as a
   steer or with the input the run started at, settles with that run. A `continue` settles with the run it starts.

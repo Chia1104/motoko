@@ -7,6 +7,7 @@ import {
   SessionBusyError,
   sessionModel,
   SessionOwnedError,
+  storedBudget,
   storedRule,
   submittedImages,
 } from "@chia1104/motoko-core";
@@ -66,6 +67,7 @@ export function created(
       requiresApproval: storedRule(agent.kind, tiers, options.requiresApproval),
     }),
     ...(options.metadata !== undefined && { metadata: options.metadata }),
+    ...(options.budget !== undefined && { budget: storedBudget(options.budget) }),
     head: 0,
     active: false,
     queue: [],
@@ -282,9 +284,10 @@ export function configured(
       ? change.requiresApproval
       : storedRule(agent.kind, tiers, change.requiresApproval);
   const model = change.model === undefined ? undefined : sessionModel(agent, change.model, defaultModel);
+  const budget = change.budget === undefined || change.budget === null ? change.budget : storedBudget(change.budget);
   return ({ stored }) => {
     refuseOwned(stored);
-    const { thinkingLevel, maxTurns, tools: current, requiresApproval, metadata, ...rest } = stored.doc;
+    const { thinkingLevel, maxTurns, tools: current, requiresApproval, metadata, budget: kept, ...rest } = stored.doc;
     const pick = <T>(value: T | null | undefined, kept: T | undefined) =>
       value === null ? undefined : (value ?? kept);
     const next = {
@@ -293,6 +296,7 @@ export function configured(
       tools: pick(tools, current),
       requiresApproval: pick(rule, requiresApproval),
       metadata: pick(change.metadata, metadata),
+      budget: pick(budget, kept),
     };
     return {
       result: undefined,
@@ -305,6 +309,7 @@ export function configured(
           ...(next.tools !== undefined && { tools: next.tools }),
           ...(next.requiresApproval !== undefined && { requiresApproval: next.requiresApproval }),
           ...(next.metadata !== undefined && { metadata: next.metadata }),
+          ...(next.budget !== undefined && { budget: next.budget }),
         },
       },
     };

@@ -13,6 +13,23 @@ export const usageSchema = z.object({
 });
 export type Usage = z.infer<typeof usageSchema>;
 
+/** Token counts and cost summed over model requests, every counter present. */
+export const usageTotalsSchema = z.object({
+  input: z.number(),
+  output: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  cost: z.number(),
+});
+export type UsageTotals = z.infer<typeof usageTotalsSchema>;
+
+/**
+ * What a session spent, its child sessions' included, or an instance's sessions: `total`, and the part each model
+ * spent, keyed `provider/modelId`.
+ */
+export const spentSchema = z.object({ total: usageTotalsSchema, models: z.record(z.string(), usageTotalsSchema) });
+export type Spent = z.infer<typeof spentSchema>;
+
 /** The image types a model takes: those every provider pi-ai reaches accepts. */
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 

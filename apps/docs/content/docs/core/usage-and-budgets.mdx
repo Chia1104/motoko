@@ -1,0 +1,79 @@
+---
+title: "Usage and budgets"
+description: "What a session and an instance spent on model requests, a child session's in its parent's, and a session's budget, past which it takes no more input and starts no run."
+---
+
+```ts
+session.usage(): Promise<Spent>      // the session's, its child sessions' included
+instance.usage(): Promise<Spent>     // the instance's sessions'
+instance.createSession({ budget: { maxCost?, maxTokens? } })
+session.configure({ budget: { ... } | null })
+```
+
+## Usage
+
+`usage` resolves what was spent on model requests, as a `Spent` (the wire's `spentSchema`):
+
+```ts
+interface Spent {
+  total: UsageTotals; // { input, output, cacheRead, cacheWrite, cost }
+  models: Record<string, UsageTotals>; // the part each model spent, keyed `provider/modelId`
+}
+```
+
+- **What counts.** Every response the session records counts, as its provider reported its usage: a reply, a failed
+  one, and a compaction's summary. It counts in the commit that records the response, so a restart neither loses it
+  nor counts it twice, and a request whose response no commit records, such as one whose step another worker
+  committed first, does not count. `cost` is in the provider's currency units, as pi-ai prices the model, and `0` for a
+  model it has no prices for.
+- **A session's.** `session.usage()` adds what its child sessions spent, so a run that hands work to sub-agents through
+  [delegates](/docs/core/delegates) costs what all of them spent. A child session's own `usage` is its own and its
+  children's.
+- **An instance's.** `instance.usage()` adds what all its sessions spent, child sessions included: what one caller
+  spent, where an instance is one caller's. A deleted session's spending goes with it.
+- **Over the wire.** The call protocol's `usage` takes `{ sessionId }` and answers the session's `Spent`, a call that
+  writes nothing ([the call protocol](/docs/wire/the-call-protocol)), and the client makes it as
+  `client.usage(sessionId)`.
+
+An app that meters each request as it returns has motoko-durable's `onUsage`, which also reports a request no commit
+records, and motoko-pi's `telemetryFor`, which receives pi-durable's spans and metrics.
+
+## Budgets
+
+A session's `budget` is how much it may spend, its child sessions' spending included, before it takes no more input
+and starts no run:
+
+<TypeTable
+  id="budget"
+  type={{
+    maxCost: { type: "number", description: "A cost, in the providers' currency units." },
+    maxTokens: {
+      type: "number",
+      description: "Tokens: every token a provider counted, input, output and the cache's reads and writes.",
+    },
+  }}
+/>
+
+- **Refused.** Once the session's `usage` reaches either limit, `submit` and `continue` reject with
+  `BudgetExceededError` and admit nothing, an ask's `submit` too; the call protocol answers `budget_exceeded`. A retry
+  of a request admitted before passes, and returns its first submission.
+- **Stopped at a run's start.** The limit is checked again before a run's first model request, and before each retry
+  of it. A run that starts once the session reached it, such as one at an input admitted while the run before it went
+  on, ends there and sends no request, and so does one whose first request failed for a passing reason and spent the
+  rest: `run:end` with `reason: "error"`, `code: "budget_exceeded"` and the error `submit` rejects with, and its inputs
+  settle `unanswered` with the same ([Waiting for an answer](/docs/core/waiting-for-an-answer)). An ask among them is
+  answered `The asked agent ended without an answer (budget_exceeded: <error>).` The inputs still queued behind it
+  settle `withdrawn`, since no later run would take them, and an ask among those is answered `DROPPED_ASK_ANSWER`. A
+  delegate's child session has no budget of its own, so only the session's own runs stop.
+- **No hard cap.** Nothing checks a budget once a run's first request has an answer, so a run under way when the
+  session reaches it goes on to its end and may spend past it. `maxTurns` bounds the tool rounds of one run
+  ([What a session runs with](/docs/core/what-a-session-runs-with)).
+- **Changed.** `createSession({ budget })` sets it, `configure({ budget })` replaces it whole, and `null` takes it away;
+  `settings()` shows it. A higher budget lets a session that spent its old one take input again.
+- **Checked.** A budget that is not an object of those two, each a finite number of 0 or more when present, rejects
+  with a `TypeError` and changes nothing. One with neither limit limits nothing.
+
+motoko-pi checks a run's start in a pi-durable `beforeRequest` hook of the agent's extension. It records the run's
+inputs in a conversation document, `runtime.budget`, and then aborts the session, so the stream, `wait` and every
+replay read `budget_exceeded` where pi-durable records an abort. motoko-durable checks it in the step that would send
+the request, which ends the run and drops the queue in one commit.

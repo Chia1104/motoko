@@ -69,6 +69,8 @@ export interface History {
   gateArgs(taskId: TaskId): Promise<JsonObject | undefined>;
   calls(): Promise<Calls>;
   endings(): Promise<Endings>;
+  /** The error of the run a budget stopped, if it stopped the run that took one of `inputs`. */
+  budgetStop(inputs: readonly number[]): Promise<string | undefined>;
 }
 
 type GateArgs = ReadonlyMap<string, JsonObject>;
@@ -147,6 +149,13 @@ export function failureOf({ reason, detail }: RunEnding): RunEnd & { readonly re
       return { type: "run:end", reason: "error", code: reason, ...extra };
   }
 }
+
+/**
+ * pi-durable ends a run that a budget stopped before its first request as aborted, since the stop aborts the session.
+ * It ends as `budget_exceeded`, with the error `submit` refuses an input with.
+ */
+export const stoppedOr = (ending: RunEnding, stop: string | undefined): RunEnding =>
+  stop !== undefined && ending.reason === "aborted" ? { reason: "budget_exceeded", detail: stop } : ending;
 
 /** pi-durable keeps `compactionFailure` until a compaction succeeds. */
 function compactionOf(live: LiveState | undefined): Compaction {
@@ -390,7 +399,7 @@ export class Transcriber {
     if (answering(live) !== undefined) {
       await this.#rebuild("*", newest);
       const calls = await this.#callsFor(live, underWay);
-      this.#resync(live, await this.#history.decisions(), calls, await this.#gateArgsFor(live, calls));
+      this.#resync(live, await this.#history.decisions(), calls, await this.#gateArgsFor(live, calls), undefined);
     }
     this.#at(newest);
     this.#queueState(view);
@@ -438,11 +447,15 @@ export class Transcriber {
     const gateArgs = await this.#gateArgsFor(live, calls);
     const rest = to > this.#entry ? await this.#range(this.#entry + 1, to) : [];
     const endings = rest.some(mayStartRun) ? await this.#history.endings() : undefined;
+    const failure =
+      answering(live) === undefined && live?.runFailure !== undefined
+        ? await this.#failureOf(live.runFailure)
+        : undefined;
     return this.#collect(() => {
       this.#entries(rest, decisions, endings);
       this.#at(to);
       this.#aroundRunEnd(live, () => {
-        this.#resync(live, decisions, calls, gateArgs);
+        this.#resync(live, decisions, calls, gateArgs, failure);
         this.#queueState(view);
       });
     });
@@ -464,7 +477,9 @@ export class Transcriber {
         ? await this.#history.decisions()
         : {};
     const failure =
-      now?.runFailure && !sameFailure(now.runFailure, before?.runFailure) ? failureOf(now.runFailure) : undefined;
+      now?.runFailure && !sameFailure(now.runFailure, before?.runFailure)
+        ? await this.#failureOf(now.runFailure)
+        : undefined;
     return this.#collect(() => {
       const unstarted = () => answering(now) !== undefined && !this.#inRun;
       if (unstarted() && !entries.some(mayStartRun)) this.#startRun(undefined);
@@ -486,6 +501,12 @@ export class Transcriber {
       });
       this.#at(newestOf(next));
     });
+  }
+
+  /** The `run:end` of the run `pi.live` says ended without an answer. */
+  async #failureOf(failure: RunFailure): Promise<RunEnd> {
+    const stop = failure.reason === "aborted" ? await this.#history.budgetStop(failure.inputs) : undefined;
+    return failureOf(stoppedOr(failure, stop));
   }
 
   async #callsFor(live: LiveState | undefined, needed = sleeps): Promise<Calls> {
@@ -573,9 +594,15 @@ export class Transcriber {
     }
   }
 
-  #resync(live: LiveState | undefined, decisions: Decisions, calls: Calls, gateArgs: GateArgs) {
+  #resync(
+    live: LiveState | undefined,
+    decisions: Decisions,
+    calls: Calls,
+    gateArgs: GateArgs,
+    failure: RunEnd | undefined,
+  ) {
     if (answering(live) === undefined) {
-      this.#endRun(decisions, live?.runFailure && failureOf(live.runFailure));
+      this.#endRun(decisions, failure);
       return;
     }
     if (!this.#inRun) this.#startRun(undefined);

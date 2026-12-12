@@ -1073,6 +1073,7 @@ describe("inputs placed by a generation", () => {
       decisions: async () => ({}),
       gateArgs: async () => undefined,
       calls: async () => ({}),
+      budgetStop: async () => undefined,
       endings: async () => endings,
     };
   }

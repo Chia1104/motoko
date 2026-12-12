@@ -49,6 +49,19 @@ export class SessionOwnedError extends MotokoRuntimeError {
   }
 }
 
+/**
+ * A `submit` or `continue` of a session that spent its budget, its child sessions' spending included. Nothing is
+ * admitted. `configure` with a higher `budget` lets the session go on.
+ */
+export class BudgetExceededError extends MotokoRuntimeError {
+  override readonly name = "BudgetExceededError";
+  readonly sessionId: string;
+  constructor(sessionId: string, spent: string) {
+    super(`Session ${sessionId} spent its budget: ${spent}`);
+    this.sessionId = sessionId;
+  }
+}
+
 /** A `submit` with `whenBusy: "reject"` while a run is going, or after its answer while its `afterRun` tasks run. */
 export class SessionBusyError extends MotokoRuntimeError {
   override readonly name = "SessionBusyError";

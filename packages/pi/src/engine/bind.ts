@@ -8,7 +8,14 @@ import {
   section,
   SubmissionSettled,
 } from "@earendil-works/pi-durable";
-import type { EntryId, Extension, SignalState, ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
+import type {
+  EntryId,
+  Extension,
+  HookRegistration,
+  SignalState,
+  ToolExecutionApi,
+  ToolRegistration,
+} from "@earendil-works/pi-durable";
 import * as z from "zod";
 
 import type {
@@ -50,6 +57,8 @@ interface BindOptions {
   readonly portsFailed: (target: PortsTarget, error: unknown) => void;
   readonly app: () => AppExtensions;
   readonly nestedApprovalTimeoutMs: number;
+  /** Stops a run of a session that spent its budget, before its first request. */
+  readonly budgetGate: HookRegistration;
 }
 
 function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed }: BindOptions): ToolRegistration {
@@ -141,7 +150,7 @@ async function delegateResult(
   const record = settled.value;
   const details = { sessionId: String(record.conversationId), agent: agent.kind };
   const read = (id: EntryId) => api.commit((tx) => tx.entry(AssistantEntry, id), context);
-  const answer = await answerOf(agent, record, read, "The sub-agent");
+  const answer = await answerOf(agent, record, read, "The sub-agent", api);
   return { output: text(answer.text), ...(answer.isError && { isError: true }), details };
 }
 
@@ -328,6 +337,7 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
       sections: [section("runtime:agent", () => instructionsOf(agent), { tag: false })],
       hooks: [
         approvalGate(agent, (name) => options.app().catalog.tool(agent.kind, name), options.nestedApprovalTimeoutMs),
+        options.budgetGate,
       ],
     });
     extensions.set(agent.kind, extension);

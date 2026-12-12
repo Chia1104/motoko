@@ -2,7 +2,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
 import type { JsonObject, ModelRef, StorageScope, StoredApprovalRule } from "@chia1104/motoko-core";
 import { scopeKey } from "@chia1104/motoko-core";
-import type { MotokoEvent, CompactionReason, Image, ReplyAddress } from "@chia1104/motoko-wire";
+import type { MotokoEvent, CompactionReason, Image, ReplyAddress, Spent } from "@chia1104/motoko-wire";
 
 import type { LoggedEntry } from "./log.ts";
 
@@ -83,6 +83,10 @@ export interface SessionDoc {
   /** The tools it may use, when not all of its agent's. */
   readonly tools?: readonly string[];
   readonly requiresApproval?: StoredApprovalRule;
+  /** How much it may spend, its child sessions' spending included. */
+  readonly budget?: { readonly maxCost?: number; readonly maxTokens?: number };
+  /** What its own model requests spent, added in the commit that records each response. Absent before the first. */
+  readonly spent?: Spent;
   /** The seq of its newest entry; 0 before the first. */
   readonly head: number;
   /** The seq of the entry that started the run going on. */

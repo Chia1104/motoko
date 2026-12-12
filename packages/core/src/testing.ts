@@ -13,6 +13,7 @@ import { inputsCases } from "./testing/inputs.ts";
 import { repliesCases } from "./testing/replies.ts";
 import { sessionsCases } from "./testing/sessions.ts";
 import { toolsCases } from "./testing/tools.ts";
+import { usageCases } from "./testing/usage.ts";
 
 /** The test runner's `describe` and `it`, such as Vitest's. */
 export interface ConformanceRunner {
@@ -47,6 +48,7 @@ const cases: Record<string, RuntimeCase> = {
   ...repliesCases,
   ...inputsCases,
   ...answersCases,
+  ...usageCases,
 };
 
 /**

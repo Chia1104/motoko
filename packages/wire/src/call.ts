@@ -1,7 +1,7 @@
 import * as z from "zod";
 
 import { cursorSchema } from "./cursor.ts";
-import { imageSchema, motokoEventSchema } from "./events.ts";
+import { imageSchema, motokoEventSchema, spentSchema } from "./events.ts";
 
 export const sessionIdSchema = z.string().min(1).max(64);
 
@@ -131,6 +131,8 @@ const schemas = {
     writes: true,
   },
   abort: { params: z.object({ sessionId: sessionIdSchema }), result: z.null(), writes: true },
+  /** What the session spent on model requests, its child sessions' included. */
+  usage: { params: z.object({ sessionId: sessionIdSchema }), result: spentSchema, writes: false },
   /**
    * Summarizes the session's older messages into what the model reads from then on, with `instructions` for what the
    * summary should keep. The thread keeps the messages. The call is answered once the compaction is admitted, and the
@@ -199,6 +201,8 @@ export const callErrorCodeSchema = z.enum([
   "approval_not_pending",
   /** A reply to a call that is not waiting for one, or with a token that is not the call's. */
   "reply_not_pending",
+  /** `submit` or `continue` of a session that spent its budget; nothing was admitted. */
+  "budget_exceeded",
   "invalid_cursor",
   /** The instance lost its lease or its storage failed. */
   "instance_closed",

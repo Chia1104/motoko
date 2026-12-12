@@ -77,6 +77,9 @@ await instance.session(id).configure({
   agent's policy with `add` tiers gated as well and `remove` tiers not. It applies to every call that
   reaches the gate after the change. A call already waiting keeps waiting, and its decision decides
   it whatever the rule says by then: a declined call never runs, and its question stays visible.
+- `budget` is how much the session may spend before it takes no more input
+  ([Usage and budgets](/docs/core/usage-and-budgets)): `configure({ budget })` replaces it whole, and `null` takes it
+  away.
 - `metadata` is the app's (see [Listing and naming sessions](/docs/core/listing-and-naming-sessions)):
   `configure({ metadata })` replaces it whole, and `null` takes it away.
 

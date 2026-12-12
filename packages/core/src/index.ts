@@ -15,6 +15,7 @@ export type { StorageScope } from "./scope.ts";
 export {
   MotokoRuntimeError,
   ApprovalNotPendingError,
+  BudgetExceededError,
   InstanceClosedError,
   InvalidCursorError,
   InvalidRequestError,
@@ -28,7 +29,8 @@ export {
 } from "./errors.ts";
 export { callErrorOf, runCall } from "./call.ts";
 export type { RunCallOptions } from "./call.ts";
-export type { Image, ReplyAddress } from "@chia1104/motoko-wire";
+export type { Image, ReplyAddress, Spent, UsageTotals } from "@chia1104/motoko-wire";
+export { addSpent, nothingSpent, noUsage, overBudget, storedBudget, sumSpent, tokensOf, totalsOf } from "./usage.ts";
 export type {
   MotokoInstance,
   MotokoRuntime,
@@ -45,6 +47,7 @@ export type {
   OutgoingReply,
   ReplyInput,
   ReplyResult,
+  SessionBudget,
   SessionChange,
   SessionInfo,
   SessionOptions,
@@ -57,7 +60,7 @@ export type {
   WithdrawResult,
 } from "./session.ts";
 export { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";
-export { deferredRequestId, DROPPED_ASK_ANSWER, newReplyToken, sameReplyToken } from "./replies.ts";
+export { deferredRequestId, DROPPED_ASK_ANSWER, newReplyToken, sameReplyToken, unansweredAnswer } from "./replies.ts";
 export {
   isGated,
   refusedAsk,

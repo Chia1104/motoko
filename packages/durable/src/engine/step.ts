@@ -12,6 +12,7 @@ import type { Entry, LoggedEntry, Step } from "../log.ts";
 import type { CompactionState, PendingReply, SessionDoc } from "../store.ts";
 
 import {
+  budgetStop,
   CALL_ENDED,
   compacting,
   ended,
@@ -22,6 +23,7 @@ import {
   takeInputs,
   timeLimit,
   withCompaction,
+  withoutQueue,
   withReplies,
 } from "./doc.ts";
 import type { Ending, RunningCompaction } from "./doc.ts";
@@ -141,8 +143,9 @@ async function idle(engine: Engine, ref: SessionRef, doc: SessionDoc): Promise<A
 const turns = (count: number) => `${count} turn${count === 1 ? "" : "s"}`;
 
 /**
- * The step of a run whose next move is the model's: it ends the run at a limit, takes a steer that waits, starts a
- * compaction for a context that is too long, or asks the model once and commits its message.
+ * The step of a run whose next move is the model's: it ends the run at a limit or, before its first request, at a spent
+ * budget, takes a steer that waits, starts a compaction for a context that is too long, or asks the model once and
+ * commits its message.
  */
 async function ask(
   engine: Engine,
@@ -174,6 +177,13 @@ async function ask(
   const answered = (messages.at(-1)?.role ?? "assistant") === "assistant" || endsAnswered(agent, messages);
   if (step.continued && !step.afterTools && answered) {
     return end({ reason: "error", code: "nothing_to_answer" });
+  }
+  // A run a budget stops drops the inputs queued behind it too, as an abort does: no later run would take them.
+  const budgeted = !step.afterTools && doc.budget !== undefined;
+  const stopped = budgeted ? budgetStop(doc, await engine.store.list(ref.scope), ref.sessionId) : undefined;
+  if (stopped !== undefined) {
+    await engine.commitAt(ref, doc.head, (fresh) => ended(withoutQueue(fresh), stopped));
+    return CONTINUE;
   }
   if (doc.retry !== undefined && doc.retry.at > Date.now()) return { kind: "sleep", ms: doc.retry.at - Date.now() };
   const found = await engine.modelFor(ref, doc);
@@ -224,7 +234,7 @@ async function ask(
   if (time !== undefined && work.timedOut()) {
     const stopped = callsOf(message).map((call) => resultEntry(call.id, call.name, "aborted", CALL_ENDED.timedOut));
     await engine.commitAt(ref, doc.head, (fresh) =>
-      ended(fresh, timeLimit(time.limit), [{ type: "assistant", message }, ...stopped]),
+      ended(spend(fresh, 0, message), timeLimit(time.limit), [{ type: "assistant", message }, ...stopped]),
     );
     return CONTINUE;
   }
@@ -237,6 +247,7 @@ async function ask(
       { reason: "overflow", holds: { run: step.run, overflow: clip(message.errorMessage ?? "Context overflow") } },
       [{ type: "assistant", message }],
       spent,
+      message,
     );
   }
   const attempt = (doc.retry?.attempt ?? 0) + 1;
@@ -245,7 +256,7 @@ async function ask(
   if (ms !== undefined) {
     const error = clip(message.errorMessage ?? "The model request failed");
     await engine.commitAt(ref, doc.head, (fresh) => ({
-      doc: { ...spend(fresh, spent), retry: { attempt, at: Date.now() + ms, error } },
+      doc: { ...spend(fresh, spent, message), retry: { attempt, at: Date.now() + ms, error } },
     }));
     return { kind: "sleep", ms };
   }
@@ -256,8 +267,11 @@ async function ask(
   );
   await engine.commitAt(ref, doc.head, (fresh) =>
     ending === undefined
-      ? { doc: spend(fresh, spent), entries: [{ type: "assistant", message, ...(sequential && { sequential }) }] }
-      : ended(fresh, ending, [{ type: "assistant", message }]),
+      ? {
+          doc: spend(fresh, spent, message),
+          entries: [{ type: "assistant", message, ...(sequential && { sequential }) }],
+        }
+      : ended(spend(fresh, 0, message), ending, [{ type: "assistant", message }]),
   );
   return CONTINUE;
 }
@@ -269,9 +283,10 @@ async function startCompaction(
   { reason, holds }: { reason: "threshold" | "overflow"; holds: NonNullable<RunningCompaction["holds"]> },
   entries: Entry[] = [],
   spent = 0,
+  message?: AssistantMessage,
 ): Promise<AdvanceResult> {
   await engine.commitAt(ref, head, (fresh) => ({
-    doc: withCompaction(spend(fresh, spent), { status: "running", id: crypto.randomUUID(), reason, holds }),
+    doc: withCompaction(spend(fresh, spent, message), { status: "running", id: crypto.randomUUID(), reason, holds }),
     entries,
   }));
   return CONTINUE;
@@ -289,10 +304,12 @@ async function compact(
   compaction: RunningCompaction,
 ): Promise<AdvanceResult> {
   const { holds } = compaction;
+  // The summary request's response, whose usage the commit that settles the compaction adds to what the session spent.
+  let response: AssistantMessage | undefined;
   const settle = async (state: CompactionState | undefined, entries: Entry[] = [], held?: string) => {
     await engine.commitWith(ref, (fresh) => {
       if (fresh.compaction?.status !== "running" || fresh.compaction.id !== compaction.id) return undefined;
-      const doc = withCompaction(fresh, state);
+      const doc = withCompaction(spend(fresh, 0, response), state);
       return held !== undefined && fresh.run === holds?.run
         ? ended(doc, { reason: "error", code: "model_error", error: clip(held) })
         : { doc, entries };
@@ -328,8 +345,13 @@ async function compact(
     work.end();
   }
   engine.meter(ref, "compaction", message);
+  response = message;
   engine.checkOpen(ref.scope);
-  if (work.signal.aborted) return CONTINUE;
+  if (work.signal.aborted) {
+    // No commit settles a compaction stopped mid-request, so this one records what its request spent.
+    await engine.commitWith(ref, (fresh) => ({ doc: spend(fresh, 0, message) }));
+    return CONTINUE;
+  }
   const outcome = summaryOf(message);
   if ("summary" in outcome) {
     const { summary } = outcome;

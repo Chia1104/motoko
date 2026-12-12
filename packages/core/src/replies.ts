@@ -21,3 +21,15 @@ export const deferredRequestId = (scope: StorageScope, sessionId: string, toolCa
 
 /** The answer to an ask whose input an abort dropped. */
 export const DROPPED_ASK_ANSWER = { text: "The asked agent never answered.", isError: true } as const;
+
+/**
+ * The answer an agent that waited for a run reads when the run ended without one, `who` naming the agent that ran it:
+ * the code of the run's `run:end`, or its reason, and its error.
+ */
+export function unansweredAnswer(
+  who: string,
+  end: { readonly reason: string; readonly code?: string | undefined; readonly error?: string | undefined },
+): { readonly text: string; readonly isError: true } {
+  const error = end.error === undefined ? "" : `: ${end.error}`;
+  return { text: `${who} ended without an answer (${end.code ?? end.reason}${error}).`, isError: true };
+}

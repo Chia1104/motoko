@@ -18,8 +18,9 @@ import type { MotokoEvent, Cursor, CursorPosition, StreamItem } from "@chia1104/
 
 import { decisionsOf, gateArgsOf } from "./approvals.ts";
 import { callsOf } from "./calls.ts";
-import { ContinueEntry, inboxOf, isInput, joinsRun, liveOf, Transcriber } from "./transcriber.ts";
+import { ContinueEntry, inboxOf, isInput, joinsRun, liveOf, stoppedOr, Transcriber } from "./transcriber.ts";
 import type { Endings, History, Position, RunEnding, ToolInfo, Transcribed } from "./transcriber.ts";
+import { BudgetStopsDoc, budgetStopOf } from "./usage.ts";
 
 const context = BACKGROUND_CONTEXT;
 const PAGE = 200;
@@ -91,7 +92,8 @@ export function runEndingOf({ reason, detail }: { readonly reason: string; reado
   return { reason, ...(typeof detail === "string" && { detail }) };
 }
 
-async function endingsOf(storage: Storage, conversation: Conversation): Promise<Endings> {
+async function endingsOf(harness: Harness, storage: Storage, conversation: Conversation): Promise<Endings> {
+  const stopped = (await harness.snapshot(BudgetStopsDoc, conversation.id, context))?.stopped ?? {};
   const inputs = new Map<number, RunEnding>();
   const continues = new Map<number, RunEnding>();
   let cursor: PiCursor | undefined;
@@ -104,7 +106,7 @@ async function endingsOf(storage: Storage, conversation: Conversation): Promise<
     );
     for (const record of page.items) {
       if (record.status !== "unanswered") continue;
-      const ending = runEndingOf(record);
+      const ending = stoppedOr(runEndingOf(record), stopped[String(record.id)]);
       if (record.type === "input" && record.entry !== undefined) inputs.set(record.entry, ending);
       else if (record.type === "continue") continues.set(record.id, ending);
     }
@@ -125,7 +127,8 @@ export function historyOf({
     decisions: () => decisionsOf(harness, conversation.id),
     gateArgs: (taskId) => gateArgsOf(harness, taskId),
     calls: () => callsOf(harness, conversation.id),
-    endings: () => endingsOf(storage, conversation),
+    endings: () => endingsOf(harness, storage, conversation),
+    budgetStop: (inputs) => budgetStopOf(harness, conversation.id, inputs),
   };
 }
 

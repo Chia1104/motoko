@@ -19,6 +19,7 @@ adds what only it has, such as following several sessions on one socket.
 | `approve`       | `sessionId`, `decisions: [{ toolCallId, approved, comment? }]`       | `[{ toolCallId, outcome }]` | yes      |
 | `reply`         | `sessionId`, `toolCallId`, `token`, `text`, `isError?`               | `{ outcome }`               | yes      |
 | `abort`         | `sessionId`                                                          | `null`                      | yes      |
+| `usage`         | `sessionId`                                                          | `{ total, models }`         | no       |
 | `compact`       | `sessionId`, `instructions?`                                         | `null`                      | yes      |
 | `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome }`               | yes      |
 | `renameSession` | `sessionId`, `title: string \| null`                                 | a session                   | yes      |
@@ -84,6 +85,7 @@ A call that fails answers a `CallError`, `{ code, message }` (`callErrorSchema`)
 | `session_owned`        | Core's `SessionOwnedError`: `submit`, `continue`, `withdraw`, `compact`, `renameSession` or `deleteSession` of a child session.                                    |
 | `approval_not_pending` | Core's `ApprovalNotPendingError`; no decision of the batch was applied.                                                                                            |
 | `reply_not_pending`    | Core's `ReplyNotPendingError`: no such call waits for this reply, or its token is wrong.                                                                           |
+| `budget_exceeded`      | Core's `BudgetExceededError`: `submit` or `continue` of a session that spent its [budget](/docs/core/usage-and-budgets); nothing was admitted.                     |
 | `invalid_cursor`       | A cursor of another session, or core's `InvalidCursorError`.                                                                                                       |
 | `instance_closed`      | Core's `InstanceClosedError`: the instance lost its lease or its storage failed.                                                                                   |
 | `lease_held`           | Core's `LeaseHeldError`: another writer holds the instance.                                                                                                        |
