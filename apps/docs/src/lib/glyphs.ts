@@ -103,7 +103,12 @@ export function glyphPaletteOf(style: CSSStyleDeclaration): GlyphPalette {
  * Fills `atlas` with one opaque tile per glyph, already on the paper: a row in the ink, a row in the accent. Tile
  * `row * GLYPH_TILES + glyph` is then a single copy onto a cell.
  */
-export function inkGlyphAtlas(atlas: HTMLCanvasElement, cellPixels: number, palette: GlyphPalette): void {
+export function inkGlyphAtlas(
+  atlas: HTMLCanvasElement,
+  cellPixels: number,
+  palette: GlyphPalette,
+  fontScale = 0.9,
+): void {
   const context = atlas.getContext("2d");
 
   if (!context) return;
@@ -112,7 +117,7 @@ export function inkGlyphAtlas(atlas: HTMLCanvasElement, cellPixels: number, pale
   atlas.height = 2 * cellPixels;
   context.fillStyle = palette.paper;
   context.fillRect(0, 0, atlas.width, atlas.height);
-  context.font = `600 ${Math.round(cellPixels * 0.9)}px ${palette.font}`;
+  context.font = `600 ${Math.round(cellPixels * fontScale)}px ${palette.font}`;
   context.textAlign = "center";
   context.textBaseline = "middle";
 

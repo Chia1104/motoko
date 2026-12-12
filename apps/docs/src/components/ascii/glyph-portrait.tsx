@@ -63,7 +63,8 @@ export function GlyphPortrait({ className }: { className?: string }) {
     const cell = Math.round(GLYPH_CELL * Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
     const atlas = document.createElement("canvas");
 
-    inkGlyphAtlas(atlas, cell, glyphPaletteOf(getComputedStyle(probe)));
+    // Fill the cell vertically so the face stays legible even on a single-density screen.
+    inkGlyphAtlas(atlas, cell, glyphPaletteOf(getComputedStyle(probe)), 1.2);
     canvas.width = columns * cell;
     canvas.height = columns * cell;
 

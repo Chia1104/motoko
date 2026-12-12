@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Motoko",
-    "description": "An AI-agent runtime for apps built on pi: durable instances and sessions on any host, with approvals that outlive the process.",
+    "description": "Motoko is a portable, durable runtime for interactive AI agents. Run the same agent in Electron, on Node.js, or in a Cloudflare Durable Object.",
     "page-title": "{{title}} · Motoko"
   },
   "nav": {
@@ -10,22 +10,58 @@
     "footer": "Site"
   },
   "home": {
-    "title": "Agents that carry on after a restart",
-    "lede": "One agent definition runs on SQLite, Postgres, MySQL or a Durable Object. pi-durable commits every message, tool call and decision before anyone sees it, so a crash loses nothing and an approval can wait for days.",
-    "start": "Read the docs",
-    "packages": "Packages",
-    "packages-lede": "Each package does one part; an app installs the ones its host needs.",
-    "package": {
-      "core": "Agent definitions and the session contract, with no runtime",
-      "pi": "The runtime on pi-durable, with the host contract and the stores' base",
-      "node": "SQLite per scope, and calls and session events over HTTP",
-      "cloudflare": "An Agents SDK capability on a Durable Object's SQLite and alarm",
-      "client": "The browser client over a WebSocket or HTTP, with React hooks",
-      "wire": "Wire events, cursors, the reducer and the protocols",
-      "store-postgres": "A Postgres store on Drizzle, with migrations",
-      "store-mysql": "A MySQL 8.0.24+ store on Drizzle, with migrations"
+    "title": "Motoko",
+    "tagline": "A portable, durable runtime for interactive AI agents.",
+    "lede": "Give each user or workspace a named agent. Steer it as it works, then come back to approve a tool call even after a server restart.",
+    "start": "Quickstart",
+    "docs": "Read the docs",
+    "hosts": "Where to run your agent",
+    "host": {
+      "electron": { "name": "Electron", "detail": "Local SQLite" },
+      "node": { "name": "Node.js", "detail": "Postgres or MySQL" },
+      "cloudflare": { "name": "Cloudflare", "detail": "Durable Objects" },
+      "durable": { "name": "Your engine", "detail": "Workflow driver" }
     },
-    "install": "Start with the definitions and the runtime, then add the package for your host."
+    "demo": {
+      "title": "Inside a session",
+      "lede": "Alice asks her agent to reply to a support ticket. In this simulation, add a detail mid-run and see what happens when the server restarts before Alice approves the reply.",
+      "guide": "Explore the session API",
+      "label": "Simulation",
+      "request": "Reply to ticket #42.",
+      "instruction": "Mention the refund.",
+      "draft": "Your refund is on its way.",
+      "lookup": "Reading the ticket…",
+      "pending": "Waiting for approval to send.",
+      "recovered": "Server restarted. Approval still pending.",
+      "sent": "Approved. Reply sent.",
+      "declined": "Declined. No reply sent.",
+      "steer": "Add refund details",
+      "restart": "Restart server",
+      "approve": "Approve",
+      "decline": "Decline",
+      "replay": "Try again",
+      "user": "Alice",
+      "agent": "Agent"
+    },
+    "packages": "Packages",
+    "choose": "Which packages do I need?",
+    "group": {
+      "contract": "Contract",
+      "runtimes": "Runtimes",
+      "hosts": "Hosts and stores",
+      "browser": "Browser"
+    },
+    "package": {
+      "core": "Define agents, tools, and sessions",
+      "wire": "Turn session events into a view and resume from a cursor",
+      "pi": "Run agents on pi-durable with a host that owns their state",
+      "durable": "Drive sessions from your existing workflow engine",
+      "node": "Store instances in SQLite and serve sessions over HTTP",
+      "cloudflare": "Run an instance in a Durable Object with the Agents SDK",
+      "store-postgres": "Store state and manage leases in Postgres",
+      "store-mysql": "Store state and manage leases in MySQL",
+      "client": "Connect over HTTP or WebSocket, with optional React hooks"
+    }
   },
   "footer": {
     "copyright": "MIT licensed. Made by Chia1104."

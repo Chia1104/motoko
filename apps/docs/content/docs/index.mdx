@@ -1,12 +1,16 @@
 ---
 title: Introduction
-description: An AI-agent runtime for apps built on pi, shaped like the Cloudflare Agents SDK, on pi-durable or on a server's own durable engine.
+description: Motoko is a portable, durable runtime for interactive AI agents.
 ---
 
-Motoko runs named agent instances, each with its sessions, in whatever host the app supplies: storage, a
-single-writer lease and wake-ups. Its shape follows the Cloudflare Agents SDK, and its client reads a typed event
-stream. It runs on pi-durable, or on a server's own durable engine, such as Vercel Workflow, with
-[`@chia1104/motoko-durable`](/docs/durable).
+Give each user or workspace a named **instance** of an agent. Each conversation with that instance is a
+**session**. Users can steer a **run** while the agent works, close the app, and return to approve a tool call
+even after a server restart.
+
+The same agent definition runs in Electron, on Node.js, or in a Cloudflare Durable Object. Use
+[`@chia1104/motoko-pi`](/docs/pi) with pi-durable when your host owns the instance's state, or
+[`@chia1104/motoko-durable`](/docs/durable) when your server already has a durable engine.
+Both runtimes implement the same [session API](/docs/core/the-session-contract).
 
 <Callout type="warn" title="Experimental">
   Motoko is experimental and under active development. APIs, wire formats and storage schemas may change without

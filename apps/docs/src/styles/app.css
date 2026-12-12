@@ -120,7 +120,7 @@ h3 {
 }
 
 ::selection {
-  background: #8884;
+  background-color: color-mix(in srgb, var(--color-iris) 20%, transparent);
 }
 
 html {
