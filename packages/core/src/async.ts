@@ -1,6 +1,12 @@
 /** `setTimeout`'s longest delay, in ms. A timer set for longer fires at once. */
 export const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
+/** The wait before retry number `retry`, from 0: `firstMs`, then twice as long each time, up to `maxMs`. */
+export const backoffMs = (
+  { firstMs, maxMs }: { readonly firstMs: number; readonly maxMs: number },
+  retry: number,
+): number => Math.min(firstMs * 2 ** retry, maxMs);
+
 /**
  * Settles as `work` does, or rejects once the signal aborts, even while `work` is still under way: with `reason()`, by
  * default the signal's reason. A runtime's `wait` settles this way when its caller's signal aborts or it closes.

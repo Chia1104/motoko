@@ -15,7 +15,7 @@ import type {
   Tx,
 } from "@earendil-works/pi-durable";
 
-import { DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
+import { backoffMs, DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
 import type { DeliverReply } from "@chia1104/motoko-core";
 import type { ReplyAddress } from "@chia1104/motoko-wire";
 
@@ -154,7 +154,7 @@ export function askCourier({ deliver, timing, failed }: CourierOptions): { couri
             await finish(runtime, requestId, ctx);
             return;
           }
-          const until = runtime.now() + Math.min(firstMs * 2 ** (attempt - 1), maxMs);
+          const until = runtime.now() + backoffMs({ firstMs, maxMs }, attempt - 1);
           await runtime.commit(
             () => ({ status: "sleeping", until, checkpoint: { phase: "deliver", reply, attempt: attempt + 1, since } }),
             ctx,

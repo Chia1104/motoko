@@ -116,4 +116,6 @@ changes them fails motoko-pi's run until core follows it.
 - `untilAborted(work, signal)` settles as `work` does, or rejects with the signal's reason once it aborts, also while
   `work` is still under way. A runtime's [`wait`](/docs/core/waiting-for-an-answer) ends this way at its caller's signal
   and at the runtime's close.
+- `backoffMs({ firstMs, maxMs }, retry)` is the wait before a retry: `firstMs`, then twice as long each time, up to
+  `maxMs`.
 - `MAX_TIMEOUT_MS` is `setTimeout`'s longest delay, which a runtime reaches a later deadline past in steps.

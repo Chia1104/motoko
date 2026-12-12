@@ -1,4 +1,4 @@
-import { MAX_TIMEOUT_MS, scopeKey } from "@chia1104/motoko-core";
+import { backoffMs, MAX_TIMEOUT_MS, scopeKey } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
 /** One session, as a driver names it. It is plain JSON, so an engine can keep it with its run. */
@@ -64,7 +64,7 @@ export function memoryDriver(advance: Advance, failed?: (ref: SessionRef, error:
       } catch (error) {
         if (closing.signal.aborted) return;
         failed?.(ref, error);
-        await delay(Math.min(10 * 2 ** failures++, 5_000), closing.signal);
+        await delay(backoffMs({ firstMs: 10, maxMs: 5_000 }, failures++), closing.signal);
         continue;
       }
       if (next.kind === "continue") continue;

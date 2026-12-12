@@ -1,5 +1,5 @@
 export { agentsOf, assertRunnable, defineAgent } from "./agent.ts";
-export { MAX_TIMEOUT_MS, untilAborted } from "./async.ts";
+export { backoffMs, MAX_TIMEOUT_MS, untilAborted } from "./async.ts";
 export type { AgentDefinition, AgentDefinitionInput, AgentPolicy, ModelRef } from "./agent.ts";
 export type { JsonObject, JsonValue } from "./json.ts";
 export { assertScope, scopeKey } from "./scope.ts";

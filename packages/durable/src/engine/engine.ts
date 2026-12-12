@@ -4,6 +4,7 @@ import type { Models } from "@earendil-works/pi-ai/models";
 
 import {
   agentsOf,
+  backoffMs,
   InstanceClosedError,
   MAX_TIMEOUT_MS,
   ModelsUnavailableError,
@@ -185,7 +186,7 @@ export class Engine {
         if (stored === undefined || (run !== undefined && stored.doc.abort === run)) controller.abort();
       } catch {
         if (!watching || controller.signal.aborted || retry !== undefined) return;
-        const ms = Math.min(TIMING.watchRetry.firstMs * 2 ** failures++, TIMING.watchRetry.maxMs);
+        const ms = backoffMs(TIMING.watchRetry, failures++);
         retry = setTimeout(() => {
           retry = undefined;
           void check();

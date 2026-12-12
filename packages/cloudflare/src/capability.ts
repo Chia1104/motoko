@@ -2,7 +2,7 @@ import type { Wake } from "@earendil-works/pi-durable";
 import { LifecycleCapability } from "agents/lifecycle";
 import type { LifecycleJobContext, LifecycleJobOutcome, WSMessage } from "agents/lifecycle";
 
-import { scopeKey } from "@chia1104/motoko-core";
+import { backoffMs, scopeKey } from "@chia1104/motoko-core";
 import type { AgentDefinition, StorageScope } from "@chia1104/motoko-core";
 import { createPiRuntime } from "@chia1104/motoko-pi";
 import type {
@@ -193,7 +193,7 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
     const errors = (kv.get<number>(WAKE_ERRORS_KEY) ?? 0) + 1;
     kv.put(WAKE_ERRORS_KEY, errors);
     const { heartbeatMs } = this.#wakeLoop.timing;
-    return { rescheduleAt: Date.now() + Math.min(heartbeatMs * 2 ** (errors - 1), MAX_BACKOFF_MS) };
+    return { rescheduleAt: Date.now() + backoffMs({ firstMs: heartbeatMs, maxMs: MAX_BACKOFF_MS }, errors - 1) };
   }
 
   /**

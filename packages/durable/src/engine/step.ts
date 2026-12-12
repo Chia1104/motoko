@@ -1,7 +1,7 @@
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ThinkingLevel, Tool } from "@earendil-works/pi-ai";
 
-import { SUMMARY_SYSTEM_PROMPT } from "@chia1104/motoko-core";
+import { backoffMs, SUMMARY_SYSTEM_PROMPT } from "@chia1104/motoko-core";
 import type { AgentDefinition } from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
@@ -120,7 +120,7 @@ async function deliver(
     const index = replies.findIndex(({ requestId }) => requestId === pending.requestId);
     if (index === -1) return undefined;
     if (failure === undefined || gaveUp) return { doc: withReplies(fresh, replies.toSpliced(index, 1)) };
-    const at = Date.now() + Math.min(delivery.firstMs * 2 ** (attempts - 1), delivery.maxMs);
+    const at = Date.now() + backoffMs(delivery, attempts - 1);
     // The answer is kept with the ask, so the steps until it is delivered need not read back to its run.
     const failed = { ...replies[index]!, answer, failed: { attempts, at, since } };
     return { doc: withReplies(fresh, replies.with(index, failed)) };
