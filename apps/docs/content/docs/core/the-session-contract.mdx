@@ -82,6 +82,10 @@ returns the reason, that the runtime passes on as it is:
 - `selectedTools(agent, selection)` resolves a `tools` selection to the agent's tool names in its order.
 - `storedRule(kind, tiers, rule)` checks a `requiresApproval` rule against the tiers the agent's tools have.
 - `refusedTitle(title)` says why `rename` refuses a title.
+- `sessionModel(agent, named, fallback)` is a session's model: the one named, else the agent's, else the runtime's
+  default.
+- `assertRunnable(agents, name, runtime)` refuses an agent with a tool that carries the options of a runtime other than
+  `runtime`, such as one declared with motoko-pi's `definePiTool` on any other runtime.
 - `isGated(agent, tool, rule)` says whether a call waits for a decision under the session's rule, else the agent's
   policy.
 
@@ -106,3 +110,10 @@ A compaction's summary request is pi-durable's on every runtime:
 
 The conformance suite checks the whole request and that message on every runtime, so a pi-durable release that
 changes them fails motoko-pi's run until core follows it.
+
+### Waits and timers
+
+- `untilAborted(work, signal)` settles as `work` does, or rejects with the signal's reason once it aborts, also while
+  `work` is still under way. A runtime's [`wait`](/docs/core/waiting-for-an-answer) ends this way at its caller's signal
+  and at the runtime's close.
+- `MAX_TIMEOUT_MS` is `setTimeout`'s longest delay, which a runtime reaches a later deadline past in steps.

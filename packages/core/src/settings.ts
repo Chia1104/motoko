@@ -1,6 +1,6 @@
 import { MAX_TITLE_LENGTH, replyAddressSchema, titleOf } from "@chia1104/motoko-wire";
 
-import type { AgentDefinition } from "./agent.ts";
+import type { AgentDefinition, ModelRef } from "./agent.ts";
 import type { ApprovalRule, SubmitInput, ToolSelection } from "./session.ts";
 
 /** An `ApprovalRule` as a runtime stores it: checked, and copied into plain JSON. */
@@ -52,6 +52,22 @@ export function selectedTools(agent: AgentDefinition, selection: ToolSelection):
   }
   const named = new Set(names);
   return agent.tools.map((tool) => tool.name).filter((name) => named.has(name) === isList(selection));
+}
+
+/**
+ * The model of a session of `agent`: the one named, else the agent's, else the runtime's default. Throws a `TypeError`
+ * when there is none.
+ */
+export function sessionModel(
+  agent: AgentDefinition,
+  named: ModelRef | null | undefined,
+  fallback: ModelRef | undefined,
+): ModelRef {
+  const model = named ?? agent.model ?? fallback;
+  if (model === undefined) {
+    throw new TypeError(`A session of \`${agent.kind}\` needs a model: name one, or give the agent or the runtime one`);
+  }
+  return { provider: model.provider, modelId: model.modelId };
 }
 
 /** Why `rename` refuses a title, or `undefined` for a title it takes. */

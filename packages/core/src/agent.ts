@@ -61,6 +61,23 @@ export function defineAgent<Ports = unknown>(input: AgentDefinitionInput<Ports>)
   });
 }
 
+/**
+ * Throws a `TypeError` for an agent with a tool that carries the options of a runtime other than `runtime`. A runtime
+ * whose tools carry no options of its own gives none. `name` is what the message calls the refusing runtime.
+ */
+export function assertRunnable(agents: Iterable<AgentDefinition>, name: string, runtime?: string): void {
+  for (const agent of agents) {
+    for (const tool of agent.tools) {
+      if (tool.kind === "app" && tool.runtime !== undefined && tool.runtime !== runtime) {
+        throw new TypeError(
+          `Tool \`${tool.name}\` of agent \`${agent.kind}\` takes options of the \`${tool.runtime}\` runtime, which the ${name} runtime cannot run`,
+        );
+      }
+    }
+  }
+}
+
+/** Every agent `roots` reach, sub-agents included, by kind. Throws a `TypeError` for two definitions of one kind. */
 export function agentsOf(roots: readonly AgentDefinition[]): Map<string, AgentDefinition> {
   const agents = new Map<string, AgentDefinition>();
   const visit = (agent: AgentDefinition) => {
