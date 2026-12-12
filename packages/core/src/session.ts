@@ -1,7 +1,7 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 
-import type { Cursor, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
+import type { Cursor, ReplyAddress, RunEndReason, StreamItem } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import type { JsonObject } from "./json.ts";
@@ -186,6 +186,25 @@ export interface WithdrawResult {
   readonly outcome: "withdrawn" | "already_placed" | "settled";
 }
 
+export interface WaitOptions {
+  /** Ends the wait, which rejects with the signal's reason. The input goes on. */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * How an input settled. `answered` carries the answer of the run that took it: the text of the run's last reply.
+ * `unanswered` says why it has none, as the run's `run:end` says it: its `reason`, and its `code` and `error` when it has
+ * them. The reason is `withdrawn` for an input withdrawn, or dropped with an aborted run, before a run took it.
+ */
+export type SubmissionOutcome =
+  | { readonly status: "answered"; readonly text: string }
+  | {
+      readonly status: "unanswered";
+      readonly reason: Exclude<RunEndReason, "done"> | "withdrawn";
+      readonly code?: string;
+      readonly error?: string;
+    };
+
 export interface CompactOptions {
   /** What the summary should keep, added to the summarization prompt. */
   readonly instructions?: string;
@@ -220,6 +239,14 @@ export interface MotokoSession {
    * `InvalidRequestError` for a submission of another session, or for one of an ask, whose asker waits for its answer.
    */
   withdraw(submissionId: string): Promise<WithdrawResult>;
+  /**
+   * Waits until the input that `submit` or `continue` admitted as `submissionId` settles, and resolves how. It settles
+   * when the run that took it ends, or when it is withdrawn or dropped before a run takes it. An input that a failed run
+   * left waiting settles with the run that takes it later. The wait reads committed state, so it serves a submission
+   * after a restart, and one that settled long ago at once. Rejects with `InvalidRequestError` for a submission of
+   * another session.
+   */
+  wait(submissionId: string, options?: WaitOptions): Promise<SubmissionOutcome>;
   /**
    * The session's events from `from`, or from the session's start by default, then live until the instance closes,
    * `signal` aborts or the iteration ends.

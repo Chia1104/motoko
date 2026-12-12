@@ -21,7 +21,14 @@ import type {
   ToolSlot,
 } from "@earendil-works/pi-durable";
 
-import type { MotokoEvent, MotokoEventOf, CursorPosition, QueuedInput, Usage } from "@chia1104/motoko-wire";
+import type {
+  MotokoEvent,
+  MotokoEventOf,
+  CursorPosition,
+  QueuedInput,
+  RunEndReason,
+  Usage,
+} from "@chia1104/motoko-wire";
 
 import { NO_DECISION_IN_TIME } from "./approvals.ts";
 import type { Decisions } from "./approvals.ts";
@@ -72,7 +79,7 @@ type Block = AssistantMessage["content"][number];
 
 const clip = (text: string, max = 500) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-function replyText(content: readonly Block[]) {
+export function replyText(content: readonly Block[]) {
   let text = "";
   let thinking = "";
   for (const part of content) {
@@ -121,7 +128,8 @@ function runEndOf(message: AssistantMessage): RunEnd | undefined {
   }
 }
 
-function failureOf({ reason, detail }: RunEnding): RunEnd {
+/** The `run:end` of a run that ended without an answer. */
+export function failureOf({ reason, detail }: RunEnding): RunEnd & { readonly reason: Exclude<RunEndReason, "done"> } {
   const extra = detail === undefined ? {} : { error: clip(detail) };
   switch (reason) {
     case "aborted":

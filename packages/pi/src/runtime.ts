@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { isJsonValue } from "@earendil-works/chord/json";
 import { configure, ConversationBusy, createRegistry, Harness, LiveDoc } from "@earendil-works/pi-durable";
 import type {
@@ -22,6 +22,7 @@ import {
   agentsOf,
   defineAgent,
   InstanceClosedError,
+  MotokoRuntimeError,
   InvalidRequestError,
   LeaseHeldError,
   SessionBusyError,
@@ -58,8 +59,10 @@ import type {
   SessionInfo,
   SessionOptions,
   SessionSettings,
+  SubmissionOutcome,
   SubmitInput,
   SubmitResult,
+  WaitOptions,
   WithdrawResult,
   PortsResolver,
   PortsTarget,
@@ -77,6 +80,7 @@ import { inputEntry } from "./engine/inputs.ts";
 import { InstanceLifecycle } from "./engine/lifecycle.ts";
 import type { Clock, InstanceInspection, InstanceState } from "./engine/lifecycle.ts";
 import { ModelAccess } from "./engine/models.ts";
+import { outcomeOf } from "./engine/outcomes.ts";
 import { applyReply } from "./engine/replies.ts";
 import { SessionsDoc, withChildren } from "./engine/sessions.ts";
 import type { SessionRecord } from "./engine/sessions.ts";
@@ -405,6 +409,8 @@ class Instance implements PiInstance {
   readonly #courierTiming: () => CourierTiming;
   readonly #lifecycle: InstanceLifecycle<Opened>;
   readonly #watches = new Map<ConversationId, SessionWatch>();
+  /** Sessions a `deleteSession` is deleting: its abort settles their inputs, whose waits reject as deleted. */
+  readonly #deleting = new Set<string>();
   #starting = 0;
 
   constructor(agent: AgentDefinition, name: string, runtime: RuntimeCore) {
@@ -1095,6 +1101,36 @@ class Instance implements PiInstance {
     });
   }
 
+  /** pi-durable keeps every submission's lifecycle, and `Submission.wait()` resolves once it settles. */
+  wait(sessionId: string, submissionId: string, options: WaitOptions | undefined): Promise<SubmissionOutcome> {
+    const signal = options?.signal;
+    if (signal?.aborted === true) return Promise.reject(signal.reason);
+    const waiting = this.#lifecycle.run(async (opened) => {
+      const conversation = await this.#conversation(opened, sessionId);
+      const id = SUBMISSION_ID.test(submissionId) ? idFromNumber<SubmissionId>(Number(submissionId)) : undefined;
+      const submission = id === undefined ? undefined : await opened.harness.submission(id, context);
+      const record = await submission?.status(context);
+      if (submission === undefined || record?.type === "write" || record?.conversationId !== conversation.id) {
+        throw new InvalidRequestError(`Session ${sessionId} has no input ${submissionId}`);
+      }
+      const settled = await submission.wait(signal === undefined ? context : withAbortSignal(signal, context));
+      if (this.#deleting.has(sessionId)) throw new SessionNotFoundError(sessionId);
+      const outcome = await outcomeOf(conversation, settled);
+      await this.#conversation(opened, sessionId);
+      return outcome;
+    });
+    const lifecycle = this.#lifecycle;
+    // A Harness that closes rejects its waiters and reads with pi-durable's own errors.
+    const closed = waiting.catch((error: unknown) => {
+      const ended = lifecycle.ended;
+      throw ended === undefined || error instanceof MotokoRuntimeError
+        ? error
+        : new InstanceClosedError(this.scope, ended);
+    });
+    const ended = () => new InstanceClosedError(this.scope, lifecycle.ended ?? "closed");
+    return untilAborted(untilAborted(closed, lifecycle.endSignal, ended), signal);
+  }
+
   configure(sessionId: string, change: SessionChange): Promise<void> {
     let model: ModelRef | undefined;
     let tools: string[] | null | undefined;
@@ -1185,21 +1221,47 @@ class Instance implements PiInstance {
       const { harness } = opened;
       const conversation = await this.#conversation(opened, sessionId);
       this.#refuseOwned(opened, sessionId);
-      await this.#armedFor(harness, () => conversation.abort(context, { background: true }));
-      const deleted = await harness.commit(async (tx) => {
-        const doc = await tx.doc(SessionsDoc);
-        const ids = withChildren(doc.sessions, sessionId).map(Number);
-        const erasing = new Set(doc.erasing);
-        for (const id of ids) {
-          delete doc.sessions[String(id)];
-          if (!erasing.has(id)) doc.erasing.push(id);
-        }
-        return ids;
-      }, context);
-      await this.#readSessions(opened);
+      const deleting = withChildren(opened.sessions?.sessions ?? {}, sessionId);
+      for (const id of deleting) this.#deleting.add(id);
+      let deleted: number[];
+      try {
+        await this.#armedFor(harness, () => conversation.abort(context, { background: true }));
+        deleted = await harness.commit(async (tx) => {
+          const doc = await tx.doc(SessionsDoc);
+          const ids = withChildren(doc.sessions, sessionId).map(Number);
+          const erasing = new Set(doc.erasing);
+          for (const id of ids) {
+            delete doc.sessions[String(id)];
+            if (!erasing.has(id)) doc.erasing.push(id);
+          }
+          return ids;
+        }, context);
+        await this.#readSessions(opened);
+      } finally {
+        for (const id of deleting) this.#deleting.delete(id);
+      }
       for (const id of deleted) this.#watches.get(idFromNumber<ConversationId>(id))?.close();
     });
   }
+}
+
+/**
+ * Settles as `work` does, or rejects once the signal aborts, even while `work` still reads: with `reason()`, by default
+ * the signal's reason.
+ */
+function untilAborted<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+  reason: () => unknown = () => signal?.reason,
+): Promise<T> {
+  if (signal === undefined) return work;
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(reason());
+    // `work` is under way already, so it gets its handler whatever the signal says.
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+  });
 }
 
 class Session implements MotokoSession {
@@ -1241,6 +1303,10 @@ class Session implements MotokoSession {
 
   withdraw(submissionId: string): Promise<WithdrawResult> {
     return this.#instance.withdraw(this.id, submissionId);
+  }
+
+  wait(submissionId: string, options?: WaitOptions): Promise<SubmissionOutcome> {
+    return this.#instance.wait(this.id, submissionId, options);
   }
 
   configure(change: SessionChange): Promise<void> {

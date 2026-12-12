@@ -20,6 +20,7 @@ export type {
   SessionDoc,
   SessionStore,
   StoredSession,
+  StoredSubmission,
 } from "./store.ts";
 export type {
   AskEntry,

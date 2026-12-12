@@ -49,7 +49,7 @@ async function* pages(
   } while (cursor !== undefined);
 }
 
-async function entryAt(conversation: Conversation, id: number): Promise<EntryRecord | undefined> {
+export async function entryAt(conversation: Conversation, id: number): Promise<EntryRecord | undefined> {
   const page = await conversation.entries({ minEntryId: entryId(id), maxEntryId: entryId(id) }, 1, undefined, context);
   return page.items[0];
 }
@@ -85,6 +85,12 @@ const ORPHANED = new Set(["missing_task", "task_too_old", "migration_failed"]);
  * pi-durable commits each run's settlement with the run's end and keeps it, whereas `pi.live` keeps only the newest
  * run's. pi-durable scans submissions only on the Storage, so this reads the instance's Storage.
  */
+/** Why the run that took an unanswered submission ended. An orphaned run's inputs carry why it was orphaned. */
+export function runEndingOf({ reason, detail }: { readonly reason: string; readonly detail?: unknown }): RunEnding {
+  if (ORPHANED.has(reason)) return { reason: "orphaned", detail: reason };
+  return { reason, ...(typeof detail === "string" && { detail }) };
+}
+
 async function endingsOf(storage: Storage, conversation: Conversation): Promise<Endings> {
   const inputs = new Map<number, RunEnding>();
   const continues = new Map<number, RunEnding>();
@@ -98,10 +104,7 @@ async function endingsOf(storage: Storage, conversation: Conversation): Promise<
     );
     for (const record of page.items) {
       if (record.status !== "unanswered") continue;
-      const detail = typeof record.detail === "string" ? record.detail : undefined;
-      const ending: RunEnding = ORPHANED.has(record.reason)
-        ? { reason: "orphaned", detail: record.reason }
-        : { reason: record.reason, ...(detail !== undefined && { detail }) };
+      const ending = runEndingOf(record);
       if (record.type === "input" && record.entry !== undefined) inputs.set(record.entry, ending);
       else if (record.type === "continue") continues.set(record.id, ending);
     }

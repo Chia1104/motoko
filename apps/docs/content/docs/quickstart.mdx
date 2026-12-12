@@ -1,11 +1,11 @@
 ---
 title: Quickstart
-description: An agent on a Node server, one SQLite file per user, and a browser page that follows its sessions over HTTP.
+description: An agent answering a script, then on a Node server with one SQLite file per user, and a browser page that follows its sessions over HTTP.
 ---
 
-This page puts the pieces together for the simplest server: one Node process that keeps each user's instance in a
-SQLite file of its own and answers the browser over HTTP and server-sent events. For other hosts, see
-[Choosing packages](/docs/choosing-packages).
+This page starts with a script that asks an agent once and prints its answer. It then puts the pieces together for
+the simplest server: one Node process that keeps each user's instance in a SQLite file of its own and answers the
+browser over HTTP and server-sent events. For other hosts, see [Choosing packages](/docs/choosing-packages).
 
 <Steps>
 <Step>
@@ -18,6 +18,25 @@ Motoko, and `zod` for its tools' parameters:
 ```npm
 npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1 zod
 ```
+
+</Step>
+<Step>
+
+### Ask an agent from a script
+
+One file defines an agent, makes the runtime on SQLite, submits a message and waits for the answer:
+
+<include meta='title="packages/node/examples/script.ts"'>../../../../packages/node/examples/script.ts</include>
+
+- [`defineAgent`](/docs/core/definitions) holds no ports or credentials, and
+  [`createPiRuntime`](/docs/pi/the-runtime) on `processHost(sqliteStore(...))` keeps the instance `alice` in
+  `./data/assistant/alice.sqlite` ([SQLite storage](/docs/node/sqlite-storage)), so its sessions outlive the
+  process.
+- [`session.wait`](/docs/core/waiting-for-an-answer) resolves once the run that took the message ends: with its answer,
+  or with why it has none.
+
+The provider reads `OPENAI_API_KEY`. In this repository, run it from `packages/node` with
+`node --conditions=@chia1104/motoko-source examples/script.ts`.
 
 </Step>
 <Step>
