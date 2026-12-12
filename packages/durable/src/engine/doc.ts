@@ -1,0 +1,256 @@
+import { DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
+import type { SessionInfo, SubmitResult } from "@chia1104/motoko-core";
+
+import { answerOf, startsRun } from "../log.ts";
+import type { EndEntry, Entry, LoggedEntry, ResultEntry } from "../log.ts";
+import type {
+  CompactionState,
+  PendingReply,
+  QueuedInput,
+  SessionDoc,
+  StoredSession,
+  StoredSubmission,
+} from "../store.ts";
+
+/** What a commit changes: the document as it becomes, and the entries it appends to the log. */
+export interface Change {
+  readonly doc: SessionDoc;
+  readonly entries?: readonly Entry[];
+}
+
+/** What a call reads to build its change: the session as stored, and its whole log if the call asks for it. */
+export interface Read {
+  readonly stored: StoredSession;
+  log(): Promise<LoggedEntry[]>;
+}
+
+/**
+ * What a call builds from what it read: its result, and the change to commit, if it makes one. `restart` starts the
+ * driver of an active session even when the commit did not make it active, for a call retried after its commit landed
+ * and for a change that a sleeping step must see, such as an abort.
+ */
+export interface Built<T> {
+  readonly result: T;
+  readonly change?: Change;
+  readonly restart?: boolean;
+}
+
+export type Build<T> = (read: Read) => Built<T> | Promise<Built<T>>;
+
+export type Ending = Omit<EndEntry, "type" | "at">;
+
+export type RunningCompaction = Extract<CompactionState, { status: "running" }>;
+
+/** What the model reads as the result of a call that ended without a result of its own, by why it did. */
+export const CALL_ENDED = {
+  /** A call that must not run twice, and whose step was lost after it started. */
+  interrupted:
+    "The call was cut off before it returned, so it may or may not have taken effect. Check before calling it again.",
+  stopped: "The run was stopped before this call ended.",
+  timedOut: "The run reached its time limit before this call ended.",
+  declined: "The operator declined this call.",
+  noReply: "No reply came in time.",
+} as const;
+
+export function ownSubmission(submissions: SessionDoc["submissions"], requestId: string): SubmitResult | undefined {
+  if (!Object.hasOwn(submissions, requestId)) return undefined;
+  const { submissionId, title } = submissions[requestId]!;
+  return { submissionId, ...(title !== undefined && { title }) };
+}
+
+export const compacting = (doc: SessionDoc) => doc.compaction?.status === "running";
+
+export function withCompaction(doc: SessionDoc, state: CompactionState | undefined): SessionDoc {
+  const { compaction: _compaction, ...rest } = doc;
+  return state === undefined ? rest : { ...rest, compaction: state };
+}
+
+export const infoOf = ({ id, doc }: StoredSession): SessionInfo => {
+  const title = doc.title ?? doc.firstMessage;
+  return {
+    id,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+    ...(title !== undefined && { title }),
+    ...(doc.metadata !== undefined && { metadata: doc.metadata }),
+  };
+};
+
+/**
+ * The document and the numbered entries a change commits on top of `before`. What the entries say of the run, the
+ * model's context, the retry and the submissions they place is kept in the document here, so no call keeps it by hand.
+ */
+export function applied(before: SessionDoc, change: Change): { doc: SessionDoc; entries: LoggedEntry[] } {
+  const entries = (change.entries ?? []).map((entry, index) => ({ seq: before.head + index + 1, entry }));
+  const {
+    run: _run,
+    context: _context,
+    abort: changedAbort,
+    retry: changedRetry,
+    worked: changedWorked,
+    ...doc
+  } = change.doc;
+  let run = before.run;
+  let context = before.context;
+  let abort = changedAbort;
+  let retry = changedRetry;
+  let worked = changedWorked;
+  const placed = new Map<string, number>();
+  for (const { seq, entry } of entries) {
+    if (startsRun(entry)) run = seq;
+    if (entry.type === "compaction") context = entry.firstKept;
+    if (entry.type === "user" || entry.type === "continue") placed.set(entry.submissionId, seq);
+    if (entry.type === "assistant" || entry.type === "end") retry = undefined;
+    if (entry.type === "end") run = abort = worked = undefined;
+  }
+  // An input that leaves the queue without an entry was withdrawn, or dropped with an aborted run.
+  const dropped = new Set(
+    before.queue.flatMap(({ submissionId }) =>
+      placed.has(submissionId) || doc.queue.some((input) => input.submissionId === submissionId) ? [] : [submissionId],
+    ),
+  );
+  const replies = doc.replies?.map((pending) => {
+    const seq = placed.get(pending.submissionId);
+    return seq === undefined ? pending : { ...pending, placed: seq };
+  });
+  const submissions =
+    placed.size === 0 && dropped.size === 0
+      ? doc.submissions
+      : Object.fromEntries(
+          Object.entries(doc.submissions).map(([requestId, submitted]): [string, StoredSubmission] => {
+            const seq = placed.get(submitted.submissionId);
+            if (seq !== undefined) return [requestId, { ...submitted, placed: seq }];
+            return [
+              requestId,
+              dropped.has(submitted.submissionId) ? { ...submitted, dropped: true as const } : submitted,
+            ];
+          }),
+        );
+  return {
+    doc: {
+      ...doc,
+      submissions,
+      ...(replies !== undefined && { replies }),
+      head: before.head + entries.length,
+      ...(run !== undefined && { run }),
+      ...(context !== undefined && { context }),
+      ...(abort !== undefined && { abort }),
+      ...(retry !== undefined && { retry }),
+      ...(worked !== undefined && { worked }),
+    },
+    entries,
+  };
+}
+
+/** The document with `ms` more of its run's time limit spent. */
+export const spend = (doc: SessionDoc, ms: number): SessionDoc =>
+  ms === 0 ? doc : { ...doc, worked: (doc.worked ?? 0) + ms };
+
+export const timeLimit = (limit: number): Ending => ({ reason: "error", code: "time_limit", error: `${limit} ms` });
+
+export function resultEntry(
+  toolCallId: string,
+  toolName: string,
+  status: ResultEntry["status"],
+  text: string,
+  details?: ResultEntry["details"],
+): ResultEntry {
+  return {
+    type: "result",
+    toolCallId,
+    toolName,
+    status,
+    text,
+    ...(details !== undefined && { details }),
+    at: Date.now(),
+  };
+}
+
+/**
+ * The inputs a run takes from the queue and what the queue keeps. At its start a run takes the first steer and the
+ * first queued input, and at a later round only the first steer.
+ */
+export function takeInputs(
+  queue: readonly QueuedInput[],
+  at: "start" | "round",
+): { entries: Entry[]; queue: QueuedInput[] } {
+  const steer = queue.findIndex((input) => input.whenBusy === "steer");
+  const next = at === "start" ? queue.findIndex((input) => input.whenBusy === "queue") : -1;
+  const taken = [steer, next].filter((index) => index !== -1).toSorted((a, b) => a - b);
+  const entries = taken.map((index, order): Entry => {
+    const input = queue[index]!;
+    const joined = at === "round" ? "round" : order === 0 ? undefined : "start";
+    return {
+      type: "user",
+      text: input.text,
+      at: input.at,
+      submissionId: input.submissionId,
+      ...(joined !== undefined && { joined }),
+      ...(input.metadata !== undefined && { metadata: input.metadata }),
+      ...(input.ask === true && { ask: true }),
+    };
+  });
+  return { entries, queue: queue.filter((_, index) => !taken.includes(index)) };
+}
+
+/**
+ * The first entry of what a session does now: the start of the run going on, or the input of an ask whose answer waits
+ * to be delivered, whichever comes first. A step reads from it, and reads the model's context, from `doc.context`, only
+ * to ask the model or compact. So no step reads the whole log of a session that compacted, and only a model request
+ * reads further back than its run.
+ */
+export function stateStart(doc: SessionDoc): number {
+  let first = doc.run ?? doc.head + 1;
+  for (const pending of doc.replies ?? []) {
+    if (pending.answer !== undefined) continue;
+    if (pending.placed !== undefined) first = Math.min(first, pending.placed);
+    // A document stored before `placed` names no entry for an ask a run took already, so the step reads it all.
+    else if (!doc.queue.some(({ submissionId }) => submissionId === pending.submissionId)) return 1;
+  }
+  return first;
+}
+
+/** The ask whose answer is due for delivery now, or else when the next delivery is due, if any waits. */
+export function nextReply(
+  doc: SessionDoc,
+  log: readonly LoggedEntry[],
+):
+  | { readonly pending: PendingReply; readonly answer: { readonly text: string; readonly isError: boolean } }
+  | { readonly at: number }
+  | undefined {
+  let next: number | undefined;
+  for (const pending of doc.replies ?? []) {
+    const answer = pending.answer ?? answerOf(log, pending.submissionId, "The asked agent");
+    if (answer === undefined) continue;
+    const at = pending.failed?.at ?? 0;
+    if (at <= Date.now()) return { pending, answer };
+    next = Math.min(next ?? at, at);
+  }
+  return next === undefined ? undefined : { at: next };
+}
+
+export const withReplies = (doc: SessionDoc, replies: readonly PendingReply[]): SessionDoc => {
+  const { replies: _replies, ...rest } = doc;
+  return replies.length === 0 ? rest : { ...rest, replies };
+};
+
+/** The document with its queue dropped. An ask dropped with it is answered with an error. */
+export function withoutQueue(doc: SessionDoc): SessionDoc {
+  const dropped = new Set(doc.queue.flatMap((input) => (input.ask === true ? [input.submissionId] : [])));
+  const replies = (doc.replies ?? []).map((pending) =>
+    dropped.has(pending.submissionId) ? { ...pending, answer: DROPPED_ASK_ANSWER } : pending,
+  );
+  return { ...withReplies(doc, replies), queue: [] };
+}
+
+/**
+ * The change that ends the run, after the entries `before`. A run that is being aborted ends as aborted whatever it
+ * ends for, and a run that ends done or aborted lets the next one start on the inputs that waited.
+ */
+export function ended(doc: SessionDoc, ending: Ending, before: readonly Entry[] = []): Change {
+  if (doc.abort !== undefined && doc.abort === doc.run) ending = { reason: "aborted", code: "aborted" };
+  const end: Entry = { type: "end", ...ending, at: Date.now() };
+  if (ending.reason !== "done" && ending.reason !== "aborted") return { doc, entries: [...before, end] };
+  const { entries, queue } = takeInputs(doc.queue, "start");
+  return { doc: { ...doc, queue }, entries: [...before, end, ...entries] };
+}

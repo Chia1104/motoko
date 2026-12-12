@@ -99,6 +99,7 @@ describe("package boundaries", () => {
         specifier === "@chia1104/motoko-core/testing" ||
         specifier === "zod" ||
         specifier.startsWith("./") ||
+        specifier.startsWith("../") ||
         specifier === "@earendil-works/pi-ai" ||
         specifier.startsWith("@earendil-works/pi-ai/");
       for (const specifier of specifiers) expect(allowed(specifier), `${file} imports ${specifier}`).toBe(true);

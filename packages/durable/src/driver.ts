@@ -1,4 +1,4 @@
-import { scopeKey } from "@chia1104/motoko-core";
+import { MAX_TIMEOUT_MS, scopeKey } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
 /** One session, as a driver names it. It is plain JSON, so an engine can keep it with its run. */
@@ -29,9 +29,6 @@ export interface MemoryDriver {
   close(): Promise<void>;
 }
 
-/** setTimeout's longest delay. A longer sleep wakes early, and the step after it sleeps again for what is left. */
-const MAX_DELAY = 2 ** 31 - 1;
-
 function delay(ms: number, signal: AbortSignal, waker?: { wake?: () => void }): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -41,7 +38,8 @@ function delay(ms: number, signal: AbortSignal, waker?: { wake?: () => void }): 
       if (waker !== undefined) delete waker.wake;
       resolve();
     };
-    const timer = setTimeout(done, Math.min(ms, MAX_DELAY));
+    // A sleep longer than a timer's longest delay wakes early, and the step after it sleeps again for what is left.
+    const timer = setTimeout(done, Math.min(ms, MAX_TIMEOUT_MS));
     signal.addEventListener("abort", done, { once: true });
     if (waker !== undefined) waker.wake = done;
   });

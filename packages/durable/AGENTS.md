@@ -3,6 +3,11 @@
 The runtime on the app's own durable engine: `createDurableRuntime`, which implements core's session API on a
 `SessionStore`, and `advance`, the step the app's driver calls. It uses pi-ai for the model and nothing of pi-durable.
 
+`src/engine/` holds the moving parts. `doc.ts` and `calls.ts` are pure: the changes a step or one of the app's calls
+makes to a session's document, which `test/doc.test.ts` tests without a store. `engine.ts` is what does the I/O: the
+compare-and-set commit, the live channel, the app's options and the runtime's own waits (`TIMING`). `step.ts` takes a
+session's next step with it, `tools.ts` the step of a tool round, and `readers.ts` serves `wait` and `events`.
+
 ## Invariants
 
 - A session is one document and one append-only log (`src/log.ts`). What the model reads and what the stream sends
@@ -11,7 +16,7 @@ The runtime on the app's own durable engine: `createDurableRuntime`, which imple
   throw or on two workers, commits once. There is no lease and no lock.
 - A call that gives a session work either starts a run in its own commit or sets `active` from false to true, and that
   flip starts the driver. A call retried after its commit landed starts the driver again, and so does a change that a
-  sleeping step must see, such as an abort (`restart` in `src/runtime.ts`).
+  sleeping step must see, such as an abort (`restart` in `src/engine/doc.ts`).
 - The pages in `apps/docs/content/docs/durable` are the spec, and the queue driver in `examples/` passes the driver
   conformance suite.
 
