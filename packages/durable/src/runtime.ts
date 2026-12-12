@@ -1017,6 +1017,8 @@ class DurableEngine<Ports> implements DurableRuntime {
     });
     const closed = () => controller.abort();
     this.#closing.signal.addEventListener("abort", closed, { once: true });
+    // A step the runtime's close reached before it watched stops all the same.
+    if (this.#closing.signal.aborted) closed();
     void check();
     return () => {
       watching = false;

@@ -763,6 +763,60 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("stops a call whose step the runtime's close reached before the call started", async () => {
+    const ran: string[] = [];
+    const wait = defineTool({
+      name: "wait",
+      description: "Wait until stopped",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async (_args, { signal }) => {
+        ran.push("wait");
+        await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+        throw new Error("stopped");
+      },
+    });
+    let claiming!: () => void;
+    const claimed = new Promise<void>((resolve) => {
+      claiming = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const store = memorySessionStore();
+    const held: SessionStore = {
+      ...store,
+      commit: async (scope, id, change) => {
+        if (change.entries.some(({ entry }) => entry.type === "claim")) {
+          claiming();
+          await released;
+        }
+        return store.commit(scope, id, change);
+      },
+    };
+    const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [wait] });
+    const faux = fauxProvider();
+    faux.setResponses([fauxAssistantMessage(fauxToolCall("wait", {}, { id: "w-1" }), { stopReason: "toolUse" })]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: held,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+    });
+    const instance = runtime.get(agent, "a");
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Go", requestId: "m1" });
+    await claimed;
+    const closing = runtime.close();
+    release();
+    await closing;
+    expect(ran).toEqual([]);
+  });
+
   it("commits nothing of a call that returns after the runtime closed, so the next worker takes it up again", async () => {
     let entered!: () => void;
     const entering = new Promise<void>((resolve) => {
