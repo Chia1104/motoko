@@ -1,7 +1,7 @@
 // Each test expects what the pi docs' "The runtime" says.
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { defineExtension, defineTool as definePiTool } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool as definePiDurableTool } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
@@ -19,7 +19,7 @@ const agent = defineAgent({ kind: "coder", instructions: "You code.", tools: [] 
 const where = defineExtension({
   name: "where",
   tools: [
-    definePiTool({
+    definePiDurableTool({
       name: "where",
       description: "The working directory",
       parameters: { type: "object", properties: {} },

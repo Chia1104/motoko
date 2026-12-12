@@ -11,6 +11,7 @@
     "---Behaviour---",
     "durable-approval",
     "app-extensions",
+    "tools-for-pi",
     "events-from-committed-state"
   ]
 }

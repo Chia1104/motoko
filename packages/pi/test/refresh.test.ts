@@ -6,7 +6,7 @@ import type { FauxResponseFactory, FauxResponseStep } from "@earendil-works/pi-a
 import {
   defineExtension,
   defineTask,
-  defineTool as definePiTool,
+  defineTool as definePiDurableTool,
   GenerationTask,
   hook,
   hookTask,
@@ -46,7 +46,7 @@ const desk = defineAgent({
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
 const appTool = (name: string, answer: string, more: Partial<ToolRegistration> = {}): ToolRegistration =>
-  definePiTool({
+  definePiDurableTool({
     name,
     description: `The ${name} tool`,
     parameters: { type: "object", properties: { city: { type: "string" } } },
@@ -245,7 +245,7 @@ describe("refreshing app extensions", () => {
   it("ends a call of a dropped tool that parked on its own work when it wakes", async () => {
     let parked!: () => void;
     const isParked = new Promise<void>((resolve) => (parked = resolve));
-    const nap = definePiTool({
+    const nap = definePiDurableTool({
       name: "nap",
       description: "Rest a little",
       parameters: { type: "object", properties: {} },

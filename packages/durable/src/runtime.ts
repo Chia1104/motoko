@@ -361,6 +361,15 @@ class DurableEngine<Ports> implements DurableRuntime {
   constructor(options: DurableRuntimeOptions<Ports>) {
     this.#options = options;
     this.#agents = agentsOf(options.agents);
+    for (const agent of this.#agents.values()) {
+      for (const tool of agent.tools) {
+        if (tool.kind === "app" && tool.runtime !== undefined) {
+          throw new TypeError(
+            `Tool \`${tool.name}\` of agent \`${agent.kind}\` takes options of the \`${tool.runtime}\` runtime, which the durable runtime cannot run`,
+          );
+        }
+      }
+    }
     this.#roots = new Map(options.agents.map((agent) => [agent.kind, agent]));
     this.#store = options.store;
     this.#live = options.live ?? memoryLiveChannel();
@@ -1482,9 +1491,17 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (signal?.aborted === true) return Promise.reject(signal.reason);
     const closed = () => new InstanceClosedError(ref.scope, "closed");
     if (this.#closing.signal.aborted) return Promise.reject(closed());
+    // Stops the reading in the turn the runtime closes or the caller aborts, so a read that came back in that turn
+    // reads nothing more.
     const stop = new AbortController();
+    const halt = () => stop.abort();
+    this.#closing.signal.addEventListener("abort", halt);
+    signal?.addEventListener("abort", halt);
     const settled = this.#settled(ref, submissionId, stop.signal);
-    return untilAborted(untilAborted(settled, this.#closing.signal, closed), signal).finally(() => stop.abort());
+    return untilAborted(untilAborted(settled, this.#closing.signal, closed), signal).finally(() => {
+      this.#closing.signal.removeEventListener("abort", halt);
+      signal?.removeEventListener("abort", halt);
+    });
   }
 
   /**

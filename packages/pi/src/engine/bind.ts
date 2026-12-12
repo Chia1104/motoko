@@ -22,6 +22,8 @@ import type {
 } from "@chia1104/motoko-core";
 import { deferredRequestId, newReplyToken, PortsUnavailableError, omitOfferedNulls } from "@chia1104/motoko-core";
 
+import { isPiTool } from "../tools.ts";
+
 import { answerOf } from "./answers.ts";
 import type { Settled } from "./answers.ts";
 import { approvalGate } from "./approvals.ts";
@@ -44,12 +46,14 @@ interface BindOptions {
 
 function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed }: BindOptions): ToolRegistration {
   const { schema, offered } = tool.jsonSchema;
+  const pi = isPiTool(tool) ? tool.pi : undefined;
   return defineTool({
     name: tool.name,
     description: tool.description,
     parameters: offered,
     replay: tool.replay,
     ...(tool.executionMode !== undefined && { executionMode: tool.executionMode }),
+    ...pi,
     prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args, api, context: Context) {
       const parsed = tool.parameters.safeParse(args);
@@ -78,9 +82,14 @@ function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed 
         output: (text) => api.output(text),
         update: (details) => api.details(details, context),
       });
+      // SAFETY: only a pi tool with a `structuredOutput` schema returns it, and pi-durable checks it against that
+      // schema, which is a schema of JSON.
+      const structuredOutput =
+        pi === undefined ? undefined : (result as { readonly structuredOutput?: JsonValue }).structuredOutput;
       return {
         output: [{ type: "text", text: result.text }],
         ...(result.details !== undefined && { details: result.details }),
+        ...(structuredOutput !== undefined && { structuredOutput }),
       };
     },
   });

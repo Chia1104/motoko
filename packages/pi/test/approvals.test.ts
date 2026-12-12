@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import {
   createRegistry,
   defineExtension,
-  defineTool as definePiTool,
+  defineTool as definePiDurableTool,
   Harness,
   hook,
   LiveDoc,
@@ -74,7 +74,7 @@ const notes = notesUnder(["write"]);
 const clock = defineExtension({
   name: "clock",
   tools: [
-    definePiTool({
+    definePiDurableTool({
       name: "clock",
       description: "Tell the time",
       parameters: { type: "object", properties: {} },
@@ -101,7 +101,7 @@ const scripting: AppExtension = {
   extension: defineExtension({
     name: "script",
     tools: [
-      definePiTool({
+      definePiDurableTool({
         name: "script",
         description: "Run a script",
         parameters: { type: "object", properties: {} },

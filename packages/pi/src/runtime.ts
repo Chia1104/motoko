@@ -1181,7 +1181,9 @@ class Instance implements PiInstance {
       const conversation = await this.#conversation(opened, sessionId);
       const agent = await conversation.agent(context);
       if (agent.model === undefined) throw new Error(`Session ${sessionId} has no model`);
-      const offered = new Set(agent.tools.map((tool) => tool.name));
+      // pi-durable resolves the tools a session enables into those offered to the model, those other tools may call
+      // and the lazy ones `tool_search` has yet to load. Motoko never narrows `modelTools`, so each is in one of them.
+      const enabled = new Set([...agent.tools, ...agent.callable, ...agent.deferred].map((tool) => tool.name));
       const rule = ruleOf(opened.sessions, conversation.id);
       const metadata = opened.sessions?.sessions[sessionId]?.metadata;
       return {
@@ -1190,7 +1192,7 @@ class Instance implements PiInstance {
         ...(agent.maxTurns !== undefined && { maxTurns: agent.maxTurns }),
         tools: this.#agentOf(opened, conversation.id)
           .tools.map((tool) => tool.name)
-          .filter((name) => offered.has(name)),
+          .filter((name) => enabled.has(name)),
         ...(rule !== undefined && { requiresApproval: rule }),
         ...(metadata !== undefined && { metadata }),
       };
@@ -1330,8 +1332,17 @@ const HOUR = 60 * 60 * 1000;
 
 const nestedApprovalTimeoutOf = (options: PiRuntimeOptions<unknown>) => options.nestedApprovalTimeoutMs ?? HOUR;
 
-function assertOneDefinitionPerKind(roots: readonly AgentDefinition[]): void {
-  agentsOf(roots);
+/** Throws unless every agent, sub-agents included, is one definition per kind with only tools this runtime runs. */
+function assertRunnable(roots: readonly AgentDefinition[]): void {
+  for (const agent of agentsOf(roots).values()) {
+    for (const tool of agent.tools) {
+      if (tool.kind === "app" && tool.runtime !== undefined && tool.runtime !== "pi") {
+        throw new TypeError(
+          `Tool \`${tool.name}\` of agent \`${agent.kind}\` takes options of the \`${tool.runtime}\` runtime, which the pi runtime cannot run`,
+        );
+      }
+    }
+  }
 }
 
 /**
@@ -1346,7 +1357,7 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
     if (agents.has(agent.kind)) throw new TypeError(`Two agents of kind \`${agent.kind}\``);
     agents.set(agent.kind, agent);
   }
-  assertOneDefinitionPerKind(options.agents);
+  assertRunnable(options.agents);
   if ((options.models === undefined) === (options.modelsFor === undefined)) {
     throw new TypeError("Pass exactly one of `models` and `modelsFor`");
   }

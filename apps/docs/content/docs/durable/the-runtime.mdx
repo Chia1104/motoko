@@ -10,7 +10,16 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 <TypeTable
   id="options"
   type={{
-    agents: { type: "AgentDefinition[]", description: "The agents it serves.", required: true },
+    agents: {
+      type: "AgentDefinition[]",
+      description: (
+        <>
+          The agents it serves. One with a tool of another runtime, such as motoko-pi's <code>definePiTool</code>, makes
+          it throw a <code>TypeError</code>.
+        </>
+      ),
+      required: true,
+    },
     store: {
       type: "SessionStore",
       description: "Where each session's document and log are kept.",

@@ -38,4 +38,5 @@ It resolves a `SubmissionOutcome`:
 motoko-pi waits on pi-durable's own record of the submission, `Submission.wait()`, served where the instance's lease is
 held. motoko-durable keeps where each input went with the session's submissions: the entry it became, or that it was
 withdrawn or dropped. It reads the log from that entry to the end of its run, a commit at a time, on each `changed`
-notice, and every 10 seconds without one, so a notice the live channel lost delays the wait at most that long.
+notice, and every 10 seconds without one, so a notice the live channel lost delays the wait at most that long. A wait
+that its signal or the runtime's close ends starts no read after that, also when a read comes back in the same turn.

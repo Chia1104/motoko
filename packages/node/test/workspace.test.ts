@@ -76,6 +76,21 @@ describe("package boundaries", () => {
     }
   });
 
+  it("pi's /tools loads core and zod alone, and pi only for its types, so a client may import a pi tool", async () => {
+    const file = join(packages, "pi", "src", "tools.ts");
+    const specifiers = (await importsOf("pi")).get(file);
+    expect(specifiers, file).toBeDefined();
+    for (const specifier of specifiers!) {
+      const allowed =
+        specifier === "zod" || specifier === "@chia1104/motoko-core" || specifier.startsWith("@earendil-works/");
+      expect(allowed, `${file} imports ${specifier}`).toBe(true);
+    }
+    const text = await readFile(file, "utf8");
+    expect(/^import\s+(?!type\b)[^;]*from\s+"@earendil-works\//m.test(text), `${file} imports pi at runtime`).toBe(
+      false,
+    );
+  });
+
   it("durable runs on pi-ai alone: it imports wire, core, zod, pi-ai and its own modules, never pi-durable", async () => {
     for (const [file, specifiers] of await importsOf("durable")) {
       const allowed = (specifier: string) =>
@@ -138,7 +153,7 @@ describe("package boundaries", () => {
   it("core, pi and durable re-export nothing of pi: the app imports pi itself", async () => {
     const entries = {
       core: [".", "./testing"],
-      pi: [".", "./testing", "./store", "./store/testing", "./sqlite"],
+      pi: [".", "./testing", "./store", "./store/testing", "./sqlite", "./tools"],
       durable: [".", "./testing"],
     };
     for (const [pkg, exports] of Object.entries(entries)) {
