@@ -1,23 +1,50 @@
 # Motoko
 
-An AI-agent runtime for apps built on pi. Its shape follows the Cloudflare Agents SDK: named agent
-instances, sessions, a host that supplies storage and wake-ups, and a typed client event stream.
-Its contract, `@chia1104/motoko-core`, holds no engine. It has two runtimes:
-`@chia1104/motoko-pi` runs on pi-durable, for a host that owns its state, and
-`@chia1104/motoko-durable` runs on a server's own durable engine.
+**Motoko is a portable, durable runtime for interactive AI agents.**
 
-The docs are at [motoko.chia1104.dev](https://motoko.chia1104.dev), built from
-[`apps/docs`](apps/docs/content/docs): each package's pages are its spec.
+Give each user or workspace a named agent that lives inside your app. Users can steer it as it
+works, close the app, and come back to approve a tool call even after the server restarts.
+The same agent definition runs in Electron, on Node.js, or in a Cloudflare Durable Object.
+
+[Quickstart](https://motoko.chia1104.dev/docs/quickstart) ·
+[Choosing packages](https://motoko.chia1104.dev/docs/choosing-packages) ·
+[Documentation](https://motoko.chia1104.dev)
 
 > [!WARNING]
 > Motoko is experimental and under active development. APIs, wire formats and storage schemas may change
 > without notice between releases, so do not rely on it in production yet.
 
+## How it works
+
+Define an agent once with `defineAgent`. The agent's kind and a name like `"alice"` identify an
+**instance**. Each conversation with that instance is a **session**. Sending a message to an idle
+session starts a **run**.
+
+```ts
+const alice = runtime.get(assistant, "alice");
+const { id } = await alice.createSession();
+const session = alice.session(id);
+
+await session.submit({
+  text: "Reply to the latest support ticket.",
+  requestId: crypto.randomUUID(),
+});
+```
+
+While the agent looks up the ticket, Alice adds “Mention the refund.” Submit that message with
+`whenBusy: "steer"` and the agent reads it as soon as the current tool round finishes.
+
+If sending the reply requires approval, Motoko saves the pending call. With persistent storage,
+Alice can come back after a server restart and still approve or decline it. Your app reopens the
+conversation with `runtime.get(assistant, "alice").session(id)`.
+
+See the [complete Node.js example](packages/node/examples/script.ts) for the agent definition,
+SQLite setup, and how to wait for an answer.
+
 ## Features
 
-- **One agent definition, any host.** The same definition runs in an Electron process on SQLite, a
-  Node server on Postgres or MySQL, or a Cloudflare Durable Object on its own SQLite. A host supplies
-  only three things per instance: storage, a single-writer lease and wake-ups.
+- **One agent definition, multiple hosts.** Run locally on SQLite in Electron, on a Node server
+  with Postgres or MySQL, or in a Cloudflare Durable Object with its own SQLite database.
 - **Restarts and crashes lose no committed work.** pi-durable commits every message, tool call and
   decision before anything is shown. Opening an instance carries on what the last process left, and
   `runtime.recover()` reopens unfinished instances after a restart without waiting for a call.
@@ -40,8 +67,16 @@ The docs are at [motoko.chia1104.dev](https://motoko.chia1104.dev), built from
   session and the session list.
 - **Several Node servers on one database (experimental).** An instance runs on whichever node holds
   its lease. A node refused the lease forwards the call there in one hop, with no message queue.
-- **pi stays the app's own dependency.** Every `@earendil-works/*` package is a peer dependency at
-  exactly `1.9.1`, so the app installs pi once and imports models, providers and storages from it directly.
+
+## Choosing a runtime
+
+Both runtimes implement the same [session API](apps/docs/content/docs/core/the-session-contract.mdx)
+defined by `@chia1104/motoko-core`. Choose based on where your app keeps state and schedules work.
+
+- **`@chia1104/motoko-pi`** runs on pi-durable. Use it when a process or Durable Object owns the
+  instance's state. The host supplies storage, a single-writer lease, and wake-ups.
+- **`@chia1104/motoko-durable`** uses your existing durable engine, such as Temporal or Vercel
+  Workflow. Your app supplies a driver that calls `advance` to run one step at a time.
 
 ## Packages
 
@@ -58,6 +93,9 @@ The docs are at [motoko.chia1104.dev](https://motoko.chia1104.dev), built from
 | [`@chia1104/motoko-wire`](packages/wire)                     | Wire events, cursors, the `applyEvent` reducer and the call and socket protocols                    | anywhere (only zod)                       |
 
 ## Install
+
+For Node.js 22.19 or later with SQLite, install Motoko alongside its pi peer dependencies.
+Your app imports models, providers, and storage directly from pi.
 
 ```bash
 pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node \
