@@ -1482,9 +1482,17 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (signal?.aborted === true) return Promise.reject(signal.reason);
     const closed = () => new InstanceClosedError(ref.scope, "closed");
     if (this.#closing.signal.aborted) return Promise.reject(closed());
+    // Stops the reading in the turn the runtime closes or the caller aborts, so a read that came back in that turn
+    // reads nothing more.
     const stop = new AbortController();
+    const halt = () => stop.abort();
+    this.#closing.signal.addEventListener("abort", halt);
+    signal?.addEventListener("abort", halt);
     const settled = this.#settled(ref, submissionId, stop.signal);
-    return untilAborted(untilAborted(settled, this.#closing.signal, closed), signal).finally(() => stop.abort());
+    return untilAborted(untilAborted(settled, this.#closing.signal, closed), signal).finally(() => {
+      this.#closing.signal.removeEventListener("abort", halt);
+      signal?.removeEventListener("abort", halt);
+    });
   }
 
   /**

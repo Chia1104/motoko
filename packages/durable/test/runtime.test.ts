@@ -587,6 +587,74 @@ describe("the durable runtime", () => {
     release();
   });
 
+  it.each(["the runtime closes", "the caller aborts it"] as const)(
+    "reads nothing more for a wait when %s in the turn the wait's read came back",
+    async (end) => {
+      const store = memorySessionStore();
+      let holding = false;
+      let counting = false;
+      let entriesAfter = 0;
+      let reading!: () => void;
+      const read = new Promise<void>((resolve) => {
+        reading = resolve;
+      });
+      let comeBack!: () => void;
+      const held: SessionStore = {
+        ...store,
+        // Comes back the moment `comeBack` is called, so the wait goes on at the next microtask.
+        read: (scope, id) => {
+          if (!holding) return store.read(scope, id);
+          holding = false;
+          return new Promise((resolve) => {
+            void store.read(scope, id).then((stored) => {
+              comeBack = () => resolve(stored);
+              reading();
+            });
+          });
+        },
+        entries: async (scope, id, after) => {
+          if (counting) entriesAfter += 1;
+          return store.entries(scope, id, after);
+        },
+      };
+      const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
+      const faux = fauxProvider();
+      faux.setResponses([noted]);
+      const models = createModels();
+      models.setProvider(faux.provider);
+      const runtime = createDurableRuntime({
+        agents: [agent],
+        store: held,
+        models,
+        defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+        ports: {},
+      });
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "Note apples", requestId: "m1" });
+      expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Noted." });
+      holding = true;
+      const controller = new AbortController();
+      const reason = new Error("No longer needed");
+      const waiting = session.wait(submissionId, { signal: controller.signal }).then(
+        (outcome) => outcome,
+        (error: unknown) => error,
+      );
+      await read;
+      counting = true;
+      comeBack();
+      const closes = end === "the runtime closes";
+      const closing = closes ? runtime.close() : undefined;
+      if (!closes) controller.abort(reason);
+      const outcome = await waiting;
+      if (closes) expect(outcome).toBeInstanceOf(InstanceClosedError);
+      else expect(outcome).toBe(reason);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(entriesAfter).toBe(0);
+      await (closing ?? runtime.close());
+    },
+  );
+
   it("reads the session again in time when the live channel lost the notice a wait waits for", async () => {
     const live = memoryLiveChannel();
     let deaf = false;
