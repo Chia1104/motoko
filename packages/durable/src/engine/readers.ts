@@ -24,25 +24,25 @@ type LiveEvent = LiveNotice & { type: "live" };
 
 /**
  * A session's notices, for one reader of it. A `changed` notice marks the session as changed until the reader takes
- * the mark, which it does to read the session. It stops listening as soon as one of `signals` aborts.
+ * the mark, which it does to read the session. It stops listening as soon as `stop` aborts.
  */
 class Notices {
   #changed = true;
   #closed = false;
   #wake: (() => void) | undefined;
-  readonly #signals: readonly AbortSignal[];
+  readonly #stop: AbortSignal;
   readonly #unsubscribe: () => void;
 
   /** `live` takes the events that stream before their step commits. A reader without it is not woken for them. */
-  constructor(engine: Engine, ref: SessionRef, signals: readonly AbortSignal[], live?: (notice: LiveEvent) => void) {
-    this.#signals = signals;
+  constructor(engine: Engine, ref: SessionRef, stop: AbortSignal, live?: (notice: LiveEvent) => void) {
+    this.#stop = stop;
     this.#unsubscribe = engine.live.subscribe(topicOf(ref.scope, ref.sessionId), (notice) => {
       if (notice.type === "changed") this.#changed = true;
       else if (live === undefined) return;
       else live(notice);
       this.#notify();
     });
-    for (const signal of signals) signal.addEventListener("abort", this.close);
+    stop.addEventListener("abort", this.close);
   }
 
   /** Whether the session may have changed since the reader last took the mark. It has when the reader starts. */
@@ -51,7 +51,7 @@ class Notices {
   }
 
   get stopped(): boolean {
-    return this.#signals.some((signal) => signal.aborted);
+    return this.#stop.aborted;
   }
 
   /** Whether the session may have changed, which this clears. */
@@ -86,7 +86,7 @@ class Notices {
     if (this.#closed) return;
     this.#closed = true;
     this.#unsubscribe();
-    for (const signal of this.#signals) signal.removeEventListener("abort", this.close);
+    this.#stop.removeEventListener("abort", this.close);
     this.#notify();
   };
 
@@ -96,6 +96,10 @@ class Notices {
     wake?.();
   }
 }
+
+/** Aborts once the runtime closes or the caller's signal aborts. */
+const stopOf = (engine: Engine, signal: AbortSignal | undefined): AbortSignal =>
+  signal === undefined ? engine.closing.signal : AbortSignal.any([engine.closing.signal, signal]);
 
 function outcomeOf(end: EndEntry, reply: AssistantEntry | undefined): SubmissionOutcome {
   if (end.reason === "done") {
@@ -123,17 +127,10 @@ export function wait(
   const closing = engine.closing.signal;
   const closed = () => new InstanceClosedError(ref.scope, "closed");
   if (closing.aborted) return Promise.reject(closed());
-  // Stops the reading in the turn the runtime closes or the caller aborts, so a read that came back in that turn
+  // The reading stops in the turn the runtime closes or the caller aborts, so a read that came back in that turn
   // reads nothing more.
-  const stop = new AbortController();
-  const halt = () => stop.abort();
-  closing.addEventListener("abort", halt);
-  signal?.addEventListener("abort", halt);
-  const outcome = settled(engine, ref, submissionId, stop.signal);
-  return untilAborted(untilAborted(outcome, closing, closed), signal).finally(() => {
-    closing.removeEventListener("abort", halt);
-    signal?.removeEventListener("abort", halt);
-  });
+  const outcome = settled(engine, ref, submissionId, stopOf(engine, signal));
+  return untilAborted(untilAborted(outcome, closing, closed), signal);
 }
 
 /**
@@ -150,7 +147,7 @@ async function settled(
   let found = false;
   let reply: AssistantEntry | undefined;
   // A wait that settled stops listening at once, even while a read it started is still going on.
-  const notices = new Notices(engine, ref, [stop]);
+  const notices = new Notices(engine, ref, stop);
   try {
     for (;;) {
       stop.throwIfAborted();
@@ -215,8 +212,7 @@ export async function* events(
   let shownCompaction = from === undefined ? "" : undefined;
   let first = true;
   const pending: LiveEvent[] = [];
-  const signals = [options.signal, engine.closing.signal].filter((signal) => signal !== undefined);
-  const notices = new Notices(engine, ref, signals, (notice) => pending.push(notice));
+  const notices = new Notices(engine, ref, stopOf(engine, options.signal), (notice) => pending.push(notice));
   const at = (entry: number, event: MotokoEvent): StreamItem => ({
     cursor: encodeCursor({ session: ref.sessionId, entry, ...(run !== undefined && { run }) }),
     event,
