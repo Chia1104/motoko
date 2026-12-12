@@ -253,21 +253,38 @@ const infoOf = ({ id, doc }: StoredSession): SessionInfo => {
 
 function applied(before: SessionDoc, change: Change): { doc: SessionDoc; entries: LoggedEntry[] } {
   const entries = (change.entries ?? []).map((entry, index) => ({ seq: before.head + index + 1, entry }));
-  const { run: _run, abort: changedAbort, retry: changedRetry, worked: changedWorked, ...doc } = change.doc;
+  const {
+    run: _run,
+    context: _context,
+    abort: changedAbort,
+    retry: changedRetry,
+    worked: changedWorked,
+    ...doc
+  } = change.doc;
   let run = before.run;
+  let context = before.context;
   let abort = changedAbort;
   let retry = changedRetry;
   let worked = changedWorked;
+  const placed = new Map<string, number>();
   for (const { seq, entry } of entries) {
     if (startsRun(entry)) run = seq;
+    if (entry.type === "compaction") context = entry.firstKept;
+    if (entry.type === "user" && entry.ask === true) placed.set(entry.submissionId, seq);
     if (entry.type === "assistant" || entry.type === "end") retry = undefined;
     if (entry.type === "end") run = abort = worked = undefined;
   }
+  const replies = doc.replies?.map((pending) => {
+    const seq = placed.get(pending.submissionId);
+    return seq === undefined ? pending : { ...pending, placed: seq };
+  });
   return {
     doc: {
       ...doc,
+      ...(replies !== undefined && { replies }),
       head: before.head + entries.length,
       ...(run !== undefined && { run }),
+      ...(context !== undefined && { context }),
       ...(abort !== undefined && { abort }),
       ...(retry !== undefined && { retry }),
       ...(worked !== undefined && { worked }),
@@ -356,8 +373,8 @@ class DurableEngine<Ports> implements DurableRuntime {
     if (stored === undefined) return { next: DONE };
     const { doc } = stored;
     const agent = this.#agentOf(ref.scope, doc);
-    const log = (await this.#store.entries(ref.scope, ref.sessionId, 0)).filter(({ seq }) => seq <= doc.head);
-    const step = nextStep(log);
+    const state = await this.#entries(ref, doc, stateStart(doc));
+    const step = nextStep(state);
     if (doc.abort !== undefined) {
       const open = step.kind === "tools" ? step.calls : [];
       if (doc.abort === doc.run) await this.#cancel(ref, agent, open);
@@ -372,20 +389,27 @@ class DurableEngine<Ports> implements DurableRuntime {
       });
       return { next: CONTINUE };
     }
-    const reply = nextReply(doc, log);
+    const reply = nextReply(doc, state);
     if (reply !== undefined && "answer" in reply)
       return { next: await this.#deliver(ref, reply.pending, reply.answer) };
     const delivery = reply?.at;
+    const context = () => this.#entries(ref, doc, doc.context ?? 1);
     if (doc.compaction?.status === "running")
-      return { next: await this.#compact(ref, doc, log, doc.compaction), delivery };
+      return { next: await this.#compact(ref, doc, await context(), doc.compaction), delivery };
     switch (step.kind) {
       case "idle":
         return { next: delivery === undefined ? await this.#idle(ref, doc) : DONE, delivery };
       case "model":
-        return { next: await this.#ask(ref, agent, doc, log, step), delivery };
+        return { next: await this.#ask(ref, agent, doc, await context(), step), delivery };
       case "tools":
-        return { next: await this.#tools(ref, agent, doc, step.run, step.calls), delivery };
+        return { next: await this.#tools(ref, agent, doc, step), delivery };
     }
+  }
+
+  /** The session's entries from seq `from` up to the document's head. */
+  async #entries(ref: SessionRef, doc: SessionDoc, from: number): Promise<LoggedEntry[]> {
+    if (from > doc.head) return [];
+    return (await this.#store.entries(ref.scope, ref.sessionId, from - 1)).filter(({ seq }) => seq <= doc.head);
   }
 
   async #deliver(
@@ -422,7 +446,9 @@ class DurableEngine<Ports> implements DurableRuntime {
       if (index === -1) return undefined;
       if (failure === undefined || gaveUp) return { doc: withReplies(fresh, replies.toSpliced(index, 1)) };
       const at = now() + Math.min(DELIVERY.firstMs * 2 ** (attempts - 1), DELIVERY.maxMs);
-      return { doc: withReplies(fresh, replies.with(index, { ...replies[index]!, failed: { attempts, at, since } })) };
+      // The answer is kept with the ask, so the steps until it is delivered need not read back to its run.
+      const failed = { ...replies[index]!, answer, failed: { attempts, at, since } };
+      return { doc: withReplies(fresh, replies.with(index, failed)) };
     });
     return CONTINUE;
   }
@@ -487,7 +513,8 @@ class DurableEngine<Ports> implements DurableRuntime {
       return this.#startCompaction(ref, doc.head, { reason: "threshold", holds: { run: step.run } });
     }
     const level = doc.thinkingLevel ?? this.#options.thinkingLevel ?? "off";
-    const tools: Tool[] = this.#toolsOf(agent, doc).map((tool) => ({
+    const offered = this.#toolsOf(agent, doc);
+    const tools: Tool[] = offered.map((tool) => ({
       name: tool.name,
       description: tool.description,
       parameters: tool.jsonSchema.offered,
@@ -553,9 +580,13 @@ class DurableEngine<Ports> implements DurableRuntime {
       return { kind: "sleep", ms };
     }
     const ending = endOf(message);
+    // As in pi-durable, one call of a sequential tool the request offered makes the whole round run in call order.
+    const sequential = callsOf(message).some(
+      (call) => offered.find((tool) => tool.name === call.name)?.executionMode === "sequential",
+    );
     await this.#commitAt(ref, doc.head, (fresh) =>
       ending === undefined
-        ? { doc: spend(fresh, spent), entries: [{ type: "assistant", message }] }
+        ? { doc: spend(fresh, spent), entries: [{ type: "assistant", message, ...(sequential && { sequential }) }] }
         : ended(fresh, ending, [{ type: "assistant", message }]),
     );
     return CONTINUE;
@@ -648,8 +679,7 @@ class DurableEngine<Ports> implements DurableRuntime {
     ref: SessionRef,
     agent: AgentDefinition,
     doc: SessionDoc,
-    run: number,
-    calls: readonly OpenCall[],
+    { run, sequential, calls }: Extract<Step, { kind: "tools" }>,
   ): Promise<AdvanceResult> {
     const time = this.#timeLeft(ref, doc);
     if (time !== undefined && time.left <= 0) return this.#timeUp(ref, agent, doc.head, calls, time.limit);
@@ -660,7 +690,9 @@ class DurableEngine<Ports> implements DurableRuntime {
         delegate === undefined &&
         offered.has(call.name) &&
         isGated(agent, offered.get(call.name)!, doc.requiresApproval));
-    const next = calls.find((call) => !gated(call)) ?? calls[0]!;
+    // A sequential round takes its calls in call order, so no call passes one that waits for a decision. A parallel
+    // round runs the calls that need no decision first.
+    const next = (sequential ? undefined : calls.find((call) => !gated(call))) ?? calls[0]!;
     const { call } = next;
     const finish = async (
       at: number,
@@ -1163,6 +1195,7 @@ class DurableEngine<Ports> implements DurableRuntime {
                   ? taken.entries
                   : [{ type: "continue", at, submissionId: result.submissionId }],
             },
+            restart: true,
           };
         });
       },
@@ -1366,7 +1399,8 @@ class DurableEngine<Ports> implements DurableRuntime {
       }
       if (doc.run !== undefined) return { result, change: { doc: { ...admitted, queue: [...doc.queue, queued] } } };
       const { entries, queue } = takeInputs([...doc.queue, queued], "start");
-      return { result, change: { doc: { ...admitted, queue, active: true }, entries } };
+      // A session waiting to deliver an ask's answer again is active already, and its driver sleeps until then.
+      return { result, change: { doc: { ...admitted, queue, active: true }, entries }, restart: true };
     });
   }
 
@@ -1527,6 +1561,23 @@ function takeInputs(queue: readonly QueuedInput[], at: "start" | "round"): { ent
     };
   });
   return { entries, queue: queue.filter((_, index) => !taken.includes(index)) };
+}
+
+/**
+ * The first entry of what a session does now: the start of the run going on, or the input of an ask whose answer waits
+ * to be delivered, whichever comes first. A step reads from it, and reads the model's context, from `doc.context`, only
+ * to ask the model or compact. So no step reads the whole log of a session that compacted, and only a model request
+ * reads further back than its run.
+ */
+function stateStart(doc: SessionDoc): number {
+  let first = doc.run ?? doc.head + 1;
+  for (const pending of doc.replies ?? []) {
+    if (pending.answer !== undefined) continue;
+    if (pending.placed !== undefined) first = Math.min(first, pending.placed);
+    // A document stored before `placed` names no entry for an ask a run took already, so the step reads it all.
+    else if (!doc.queue.some(({ submissionId }) => submissionId === pending.submissionId)) return 1;
+  }
+  return first;
 }
 
 function nextReply(

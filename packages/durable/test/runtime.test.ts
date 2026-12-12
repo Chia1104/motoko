@@ -21,6 +21,7 @@ import type {
   DurableReport,
   DurableRuntime,
   DurableRuntimeOptions,
+  LoggedEntry,
   SessionDoc,
   DurableUsage,
   SessionRef,
@@ -394,6 +395,115 @@ describe("the durable runtime", () => {
       expect(notes.requests).toHaveLength(4);
       expect(notes.requests[3]).toContain("SUMMARY: the first note.");
       expect(notes.requests[3]).not.toContain("FIRST-NOTE");
+    });
+  });
+
+  it("reads a step's entries from the first one the newest compaction kept, not from the log's start", async () => {
+    const store = memorySessionStore();
+    const reads: LoggedEntry[][] = [];
+    let counting = false;
+    const counted: SessionStore = {
+      ...store,
+      entries: async (scope, id, after) => {
+        const entries = await store.entries(scope, id, after);
+        if (counting) reads.push(entries);
+        return entries;
+      },
+    };
+    const replies = [noted, noted, fauxAssistantMessage("SUMMARY: two notes."), noted];
+    await withNotes(replies, { store: counted }, async ({ session }) => {
+      await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      await read(session, runEnds(2)).done;
+      await session.compact();
+      await read(session, (events) => events.at(-1)?.type === "compaction:end").done;
+      const scope = { kind: "notes", name: "a" };
+      const compacted = (await store.read(scope, session.id))!.doc;
+      counting = true;
+      await session.submit({ text: "Which notes?", requestId: "m3" });
+      await pollUntil(async () => {
+        const { doc } = (await store.read(scope, session.id))!;
+        return doc.head > compacted.head && !doc.active;
+      });
+      counting = false;
+      expect(compacted.context).toBeGreaterThan(1);
+      expect(reads.length).toBeGreaterThan(0);
+      expect(reads.flat().filter(({ seq }) => seq < compacted.context!)).toEqual([]);
+    });
+  });
+
+  it("delivers an ask's answer after a compaction kept nothing of the run that answered it", async () => {
+    const deliveries: OutgoingReply[] = [];
+    let reachable = false;
+    const deliverReply: DeliverReply = async (reply) => {
+      deliveries.push(reply);
+      if (!reachable) throw new Error("Alice's home cannot be reached");
+    };
+    const replies = [fauxAssistantMessage("Because."), noted, noted, fauxAssistantMessage("SUMMARY: two notes.")];
+    await withAsked({ deliverReply, replies }, async ({ session, pending }) => {
+      await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+      await session.submit({ text: long("FIRST-NOTE"), requestId: "m2" });
+      await session.submit({ text: long("SECOND-NOTE"), requestId: "m3" });
+      await read(session, runEnds(3)).done;
+      await session.compact();
+      await read(session, (events) => events.at(-1)?.type === "compaction:end").done;
+      reachable = true;
+      await pollUntil(async () => (await pending()) === undefined);
+      expect(deliveries.at(-1)).toEqual({ to: ALICE, text: "Because.", isError: false });
+    });
+  });
+
+  it("keeps a failed delivery's answer, so the next run reads no further back than its model request needs", async () => {
+    const store = memorySessionStore();
+    const reads: LoggedEntry[][] = [];
+    let counting = false;
+    const counted: SessionStore = {
+      ...store,
+      entries: async (scope, id, after) => {
+        const entries = await store.entries(scope, id, after);
+        if (counting) reads.push(entries);
+        return entries;
+      },
+    };
+    const deliverReply: DeliverReply = async () => {
+      throw new Error("Alice's home cannot be reached");
+    };
+    const replies = [
+      fauxAssistantMessage("Because."),
+      fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "remove-1" }), { stopReason: "toolUse" }),
+    ];
+    await withAsked({ deliverReply, replies, store: counted }, async ({ session, pending }) => {
+      const scope = { kind: "answers", name: "bob" };
+      await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+      await pollUntil(async () => (await pending())?.[0]?.failed !== undefined);
+      expect((await pending())?.[0]?.answer).toEqual({ text: "Because.", isError: false });
+      const start = (await store.read(scope, session.id))!.doc.head + 1;
+      counting = true;
+      await session.submit({ text: "Remove a", requestId: "m2" });
+      await pollUntil(async () =>
+        (await store.entries(scope, session.id, 0)).some(({ entry }) => entry.type === "ask"),
+      );
+      counting = false;
+      const reachingBack = reads.filter((read) => read.length > 0 && read[0]!.seq < start);
+      expect(reachingBack).toHaveLength(1);
+    });
+  });
+
+  it("starts a run at once while an ask's answer waits to be delivered again", async () => {
+    let deliveries = 0;
+    const deliverReply: DeliverReply = async () => {
+      deliveries += 1;
+      throw new Error("Alice's home cannot be reached");
+    };
+    const replies = [fauxAssistantMessage("Because."), fauxAssistantMessage("Hello.")];
+    await withAsked({ deliverReply, replies }, async ({ session, pending }) => {
+      await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+      await pollUntil(async () => (await pending())?.[0]?.failed !== undefined);
+      const reading = read(session, runEnds(2));
+      await session.submit({ text: "Hi", requestId: "m2" });
+      await reading.done;
+      expect(reading.events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+      expect(deliveries).toBe(1);
     });
   });
 
@@ -919,8 +1029,10 @@ async function withNotes(
     retry,
     onUsage,
     onReport,
+    store = memorySessionStore(),
   }: {
     contextWindow?: number;
+    store?: SessionStore;
     retry?: DurableRuntimeOptions<object>["retry"];
     onUsage?: DurableRuntimeOptions<object>["onUsage"];
     onReport?: DurableRuntimeOptions<object>["onReport"];
@@ -940,7 +1052,7 @@ async function withNotes(
   models.setProvider(faux.provider);
   const runtime = createDurableRuntime({
     agents: [agent],
-    store: memorySessionStore(),
+    store,
     models,
     defaultModel: { provider: faux.provider.id, modelId: "notes" },
     ports: {},
@@ -1142,9 +1254,11 @@ async function withAsked(
   {
     deliverReply,
     replies = [fauxAssistantMessage("Because.")],
+    store = memorySessionStore(),
   }: {
     deliverReply?: DeliverReply;
     replies?: FauxResponseStep[];
+    store?: SessionStore;
   },
   body: (asked: {
     session: Session;
@@ -1169,7 +1283,6 @@ async function withAsked(
   faux.setResponses(replies);
   const models = createModels();
   models.setProvider(faux.provider);
-  const store = memorySessionStore();
   const reports: DurableReport[] = [];
   const runtime = createDurableRuntime({
     agents: [agent],

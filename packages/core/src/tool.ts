@@ -14,7 +14,11 @@ import type { StorageScope } from "./scope.ts";
  */
 export type ToolReplay = "safe" | "unsafe";
 
-/** `sequential` runs the call alone, after the round's earlier calls; `parallel` runs it beside them. */
+/**
+ * `parallel` lets a call run beside the round's other calls, as far as the runtime runs calls at once. `sequential`
+ * makes the call's whole round run in call order, each call after the one before it ends. A round's order is fixed as
+ * it starts.
+ */
 export type ToolExecutionMode = "parallel" | "sequential";
 
 /** Where one tool call runs, which the runtime's `portsFor` resolves the call's ports from. */
