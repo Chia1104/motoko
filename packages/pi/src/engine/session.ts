@@ -1,13 +1,16 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { configure, ConversationBusy, LiveDoc } from "@earendil-works/pi-durable";
-import type { AgentChange, Conversation, ConversationId, SubmissionId } from "@earendil-works/pi-durable";
+import type { AgentChange, Conversation, ConversationId, Cursor, SubmissionId, Tx } from "@earendil-works/pi-durable";
 
 import {
+  endsAnswered,
   InvalidRequestError,
   isGated,
   refusedAsk,
   refusedImages,
   refusedTitle,
+  replyAnswer,
   submittedImages,
   selectedTools,
   SessionBusyError,
@@ -48,7 +51,7 @@ import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { applyReply } from "./replies.ts";
 import { infoOf, isJsonObject, SessionsDoc, touch } from "./sessions.ts";
-import { ContinueEntry } from "./transcriber.ts";
+import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -111,6 +114,51 @@ async function resolvedInput(
   if (contexts.length === 0) return plain;
   const known = await opened.harness.commit((tx) => tx.submissionByRequest(conversationId, requestId), context);
   return known === undefined ? resolveInput(contexts, input) : plain;
+}
+
+const TAIL_PAGE = 64;
+
+/**
+ * The context's messages from its last reply on, read from its newest entries back. Only tool results follow a round
+ * of the agent's `answer`, so it stops at the first message that is not one, a reply or any other.
+ */
+async function contextTail(tx: Tx, conversationId: ConversationId): Promise<Message[]> {
+  const messages: Message[] = [];
+  let cursor: Cursor | undefined;
+  do {
+    const { items, next } = await tx.scanEntries({ conversationId, order: "descending" }, TAIL_PAGE, cursor);
+    for (const entry of items) {
+      for (const message of (entry.model ?? []).toReversed()) {
+        messages.unshift(message);
+        if (message.role !== "toolResult") return messages;
+      }
+    }
+    cursor = next;
+  } while (cursor !== undefined);
+  return messages;
+}
+
+/** The answer a context ending in a round of the agent's `answer` gives, as a reply of its model, or `undefined`. */
+async function answeredReply(
+  tx: Tx,
+  conversationId: ConversationId,
+  agent: AgentDefinition,
+): Promise<AssistantMessage | undefined> {
+  if (agent.answer === undefined) return undefined;
+  const tail = await contextTail(tx, conversationId);
+  const [reply] = tail;
+  if (reply?.role !== "assistant" || !endsAnswered(agent, tail)) return undefined;
+  const none = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+  return {
+    role: "assistant",
+    content: [{ type: "text", text: replyAnswer(agent, reply).text }],
+    api: reply.api,
+    provider: reply.provider,
+    model: reply.model,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: none },
+    stopReason: "stop",
+    timestamp: Date.now(),
+  };
 }
 
 function refusedMetadata({ metadata }: SubmitInput): string | undefined {
@@ -182,17 +230,19 @@ export class Session implements MotokoSession {
 
   continue(input: ContinueInput): Promise<SubmitResult> {
     const sessionId = this.id;
-    return this.#serve(OWN, ({ opened, conversation, starting }) =>
+    return this.#serve(OWN, ({ opened, conversation, agent, starting }) =>
       starting("refresh", async () => {
         try {
           const { requestId } = input;
           const id = await opened.harness.commit(async (tx) => {
             // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
             const known = await tx.submissionByRequest(conversation.id, requestId);
+            const answered = known === undefined ? await answeredReply(tx, conversation.id, agent) : undefined;
             const admitted = await conversation.admit(tx, { type: "continue", requestId });
             const alone = (await tx.doc(LiveDoc, conversation.id)).run?.inputs.length === 1;
             if (known === undefined && alone) {
               await tx.appendEntry(ContinueEntry, conversation.id, { data: { submissionId: admitted } });
+              if (answered !== undefined) await tx.appendEntry(AnsweredEntry, conversation.id, { model: [answered] });
             }
             if (known === undefined) touch((await tx.doc(SessionsDoc)).sessions[sessionId]);
             return admitted;
@@ -267,7 +317,7 @@ export class Session implements MotokoSession {
     if (signal?.aborted === true) return Promise.reject(signal.reason);
     const home = this.#home;
     const sessionId = this.id;
-    const waiting = this.#serve(ANY, async ({ opened, conversation }) => {
+    const waiting = this.#serve(ANY, async ({ opened, conversation, agent }) => {
       const id = idFromString<SubmissionId>(submissionId);
       const submission = id === undefined ? undefined : await opened.harness.submission(id, context);
       const record = await submission?.status(context);
@@ -276,7 +326,7 @@ export class Session implements MotokoSession {
       }
       const settled = await submission.wait(signal === undefined ? context : withAbortSignal(signal, context));
       if (home.isDeleting(sessionId)) throw new SessionNotFoundError(sessionId);
-      const outcome = await outcomeOf(conversation, settled);
+      const outcome = await outcomeOf(conversation, agent, settled);
       await opened.conversation(sessionId);
       return outcome;
     });
@@ -309,7 +359,7 @@ export class Session implements MotokoSession {
         ...(model !== undefined && { model }),
         ...(change.thinkingLevel !== undefined && { thinkingLevel: change.thinkingLevel }),
         ...(change.maxTurns !== undefined && { maxTurns: change.maxTurns }),
-        ...(tools !== undefined && opened.toolsChange(tools)),
+        ...(tools !== undefined && opened.toolsChange(home.agent, tools)),
       };
       const agentChanges = Object.keys(agentChange).length > 0;
       if (!agentChanges && rule === undefined && metadata === undefined) return;

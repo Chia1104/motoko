@@ -14,7 +14,9 @@ stops on `abort`. A failed run leaves its waiting inputs for the next `submit` o
 `afterFailedRun: "keep"` does. A `continue` places an entry of its own, where its run starts, and the waiting inputs
 join that run, so [`wait`](/docs/core/waiting-for-an-answer) finds the continue in the log; the stream shows the run as
 any other, `run:start` and then its inputs. A message's [images](/docs/core/images) and a tool result's are stored in
-its log entry, so every later request reads them, and compaction counts their estimated tokens.
+its log entry, so every later request reads them, and compaction counts their estimated tokens. A round of an agent's
+[`answer`](/docs/core/structured-answers) alone whose every call ends `ok` ends the run as `done`, with no request after
+it.
 
 It runs [deferred tools](#deferred-tools) and [delegates](#delegates), answers [asks](#asks), and compacts a session
 when asked and when its context nears the model's window ([Compaction](#compaction)). Its stream sends

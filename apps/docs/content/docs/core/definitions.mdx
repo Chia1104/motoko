@@ -63,12 +63,14 @@ agent that has one with a `TypeError`.
 ## Agents
 
 ```ts
-defineAgent({ kind, instructions, tools, policy?, model? })
+defineAgent({ kind, instructions, tools, policy?, model?, output? })
 ```
 
 An agent definition holds no ports or credentials, so a client or a capability listing can import it.
 
 - `policy.requiresApproval` is a list of tiers or a function of `(tier, toolName)`.
 - `model` is a pi-durable `ModelRef` (`{ provider, modelId }`), never a key.
+- `output` is the schema of the agent's answer, an object schema, which it gives with a tool of its own, `answer`
+  ([Structured answers](/docs/core/structured-answers)).
 - `kind` is held to the scope rule that `assertScope` checks ([the host contract](/docs/pi/the-host-contract)):
   `defineAgent` throws a `TypeError` for a kind that breaks it.

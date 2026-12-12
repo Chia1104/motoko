@@ -135,6 +135,8 @@ interface Case {
   readonly runtime: MotokoRuntime;
   readonly instance: MotokoInstance;
   readonly agent: AgentDefinition;
+  /** An agent with an `output`, whose policy gates every tool. */
+  readonly extractor: AgentDefinition;
   readonly ran: string[];
   script(steps: readonly FauxResponseStep[]): void;
   readonly lastMessages: string[];
@@ -273,6 +275,28 @@ export function caseAgent(ran: string[], released: Promise<void>, asking: Asking
       defineDeferredTool({ ...ask, name: "ask_briefly", description: "Ask a teammate for 200 ms", timeoutMs: 200 }),
     ],
     policy: { requiresApproval: ["write"] },
+  });
+}
+
+export const invoiceSchema = z.object({ vendor: z.string(), amount: z.number(), note: z.string().optional() });
+
+export function extractorAgent(ran: string[]): AgentDefinition {
+  const read = defineTool({
+    name: "read_invoice",
+    description: "Read the invoice",
+    tier: "read",
+    parameters: z.object({}),
+    async execute() {
+      ran.push("read_invoice");
+      return { text: "Acme, 12 EUR" };
+    },
+  });
+  return defineAgent({
+    kind: "conformance-extractor",
+    instructions: "You extract invoices.",
+    tools: [read],
+    policy: { requiresApproval: () => true },
+    output: invoiceSchema,
   });
 }
 

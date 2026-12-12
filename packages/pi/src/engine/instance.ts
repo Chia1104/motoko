@@ -194,6 +194,7 @@ export class Instance implements PiInstance, SessionHome {
         label: tool.label,
         tier: tool.tier ?? UNKNOWN_TIER,
         gated: isGated(agent, tool, ruleOf(opened.sessions, conversationId)),
+        answer: name === agent.answer?.name,
       };
     };
   }
@@ -263,6 +264,7 @@ export class Instance implements PiInstance, SessionHome {
     });
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
     const { courier, extension: asks } = askCourier({
+      agent: this.agent,
       contexts: () => app.current.contextsOf(this.agent.kind),
       deliver: this.#options.deliverReply,
       timing: this.#courierTiming,
@@ -584,7 +586,7 @@ export class Instance implements PiInstance, SessionHome {
           model,
           ...(options?.thinkingLevel !== undefined && { thinkingLevel: options.thinkingLevel }),
           ...(options?.maxTurns !== undefined && { maxTurns: options.maxTurns }),
-          ...(tools !== undefined && opened.toolsChange(tools)),
+          ...(tools !== undefined && opened.toolsChange(this.agent, tools)),
         });
         const record: SessionRecord = {
           createdAt,

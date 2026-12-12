@@ -1,6 +1,14 @@
 export { agentsOf, assertRunnable, defineAgent } from "./agent.ts";
+export { ANSWER_INSTRUCTIONS, ANSWER_TOOL, endsAnswered, instructionsOf, replyAnswer } from "./answer.ts";
 export { backoffMs, MAX_TIMEOUT_MS, untilAborted } from "./async.ts";
-export type { AgentDefinition, AgentDefinitionInput, AgentPolicy, ModelRef } from "./agent.ts";
+export type {
+  AgentDefinition,
+  AgentDefinitionInput,
+  AgentInputBase,
+  AgentPolicy,
+  AnsweringAgent,
+  ModelRef,
+} from "./agent.ts";
 export type { JsonObject, JsonValue } from "./json.ts";
 export { assertScope, scopeKey } from "./scope.ts";
 export type { StorageScope } from "./scope.ts";

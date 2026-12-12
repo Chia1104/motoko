@@ -22,6 +22,7 @@ import type {
 } from "@chia1104/motoko-core";
 import {
   deferredRequestId,
+  instructionsOf,
   newReplyToken,
   PortsUnavailableError,
   omitOfferedNulls,
@@ -106,6 +107,26 @@ function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed 
   });
 }
 
+/**
+ * The agent's `answer`: it runs no app code and takes no ports, and asks to end the run, which pi-durable does once
+ * every call of the round asks it.
+ */
+function toAnswer(tool: AppToolDefinition): ToolRegistration {
+  const { schema, offered } = tool.jsonSchema;
+  return defineTool({
+    name: tool.name,
+    description: tool.description,
+    parameters: offered,
+    replay: "safe",
+    prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
+    async execute(args) {
+      const parsed = tool.parameters.safeParse(args);
+      if (!parsed.success) throw new Error(z.prettifyError(parsed.error));
+      return { output: [{ type: "text", text: "Answered." }], control: { terminate: true } };
+    },
+  });
+}
+
 const ANSWERED = "answered";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -120,7 +141,7 @@ async function delegateResult(
   const record = settled.value;
   const details = { sessionId: String(record.conversationId), agent: agent.kind };
   const read = (id: EntryId) => api.commit((tx) => tx.entry(AssistantEntry, id), context);
-  const answer = await answerOf(record, read, "The sub-agent");
+  const answer = await answerOf(agent, record, read, "The sub-agent");
   return { output: text(answer.text), ...(answer.isError && { isError: true }), details };
 }
 
@@ -290,18 +311,21 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
     if (known !== undefined) return known;
     const extension = defineExtension({
       name: extensionName(agent),
-      tools: agent.tools.map((tool) => {
-        switch (tool.kind) {
-          case "app":
-            return toPiTool(tool, options);
-          case "delegate":
-            return toDelegate(tool, extensionOf, options.app);
-          case "deferred":
-            return toDeferred(tool, options);
-        }
-      }),
+      tools: [
+        ...agent.tools.map((tool) => {
+          switch (tool.kind) {
+            case "app":
+              return toPiTool(tool, options);
+            case "delegate":
+              return toDelegate(tool, extensionOf, options.app);
+            case "deferred":
+              return toDeferred(tool, options);
+          }
+        }),
+        ...(agent.answer === undefined ? [] : [toAnswer(agent.answer)]),
+      ],
       // Untagged, under a key no tagged section of an app's can take, as a tag holds no `:`.
-      sections: [section("runtime:agent", () => agent.instructions, { tag: false })],
+      sections: [section("runtime:agent", () => instructionsOf(agent), { tag: false })],
       hooks: [
         approvalGate(agent, (name) => options.app().catalog.tool(agent.kind, name), options.nestedApprovalTimeoutMs),
       ],

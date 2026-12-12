@@ -1,0 +1,67 @@
+---
+title: "Structured answers"
+description: "An agent's output: the schema its answer takes, the answer tool it gives it with, how a run with one ends, and the data wait hands back."
+---
+
+```ts
+const extractor = defineAgent({
+  kind: "extractor",
+  instructions: "You read invoices.",
+  tools: [readInvoice],
+  output: z.object({ vendor: z.string(), amount: z.number(), currency: z.string() }),
+});
+
+const { submissionId } = await session.submit({ text: "Extract the invoice", requestId: crypto.randomUUID() });
+const outcome = await session.wait(submissionId);
+if (outcome.status === "answered" && outcome.data !== undefined) {
+  const invoice = extractor.output.parse(outcome.data); // typed by the schema
+  console.log(invoice.amount);
+}
+```
+
+An agent's `output` is the schema of its answer, an object schema (`z.object(...)`); another schema throws a
+`TypeError`. The agent then answers by calling a tool of its own, `answer`, whose parameters are the output, and
+`wait` hands back the answer as `data`. It suits an agent whose answer a program reads: one that extracts data, a step
+of a workflow, or a sub-agent whose answer its parent reads.
+
+## The answer tool
+
+The definition holds the tool as `answer`, beside its `tools`, which may then hold no tool named `answer`. The runtime
+offers it in every model request of the agent's sessions:
+
+- **Always offered.** A session's `tools` choose among the agent's own tools, so no selection removes it, and its
+  settings list it among none.
+- **Never gated.** No approval rule or policy makes a call of it wait, whatever its tier (`answer`).
+- **Told.** The system prompt asks the agent, after its instructions, to give its final answer by calling `answer`
+  alone, never as text.
+- **Checked.** Its arguments are checked as any tool's are ([Definitions](/docs/core/definitions#tools)): against the
+  output's JSON Schema, then the output's own parse. A call they fail ends with an error result that says why, and the
+  model reads it and may call `answer` again, as long as the run's `maxTurns` lets it.
+- **Seen.** Clients see its call as any other: `tool:start` with the answer as `args`, then `tool:end`.
+
+## How the run ends
+
+A round whose calls are all calls of `answer`, each of which ends `ok`, ends the run at once, with no request after
+it: its `run:end` is `done`, as a run that answers in text. A round that calls `answer` beside another tool goes on,
+and the run's answer is what the agent gives after it.
+
+Such a round answers the session as a reply does, so a `continue` after it has nothing to answer: its run ends at once
+as `nothing_to_answer`, with no request and no tool call ([Continuing a run](/docs/core/continuing-a-run)). motoko-pi
+places the answer after the round as a reply of the agent's model, which every later request reads, since pi-durable
+owes an answer to a context that ends in tool results.
+
+## The answer
+
+`wait` resolves `{ status: "answered", text, data }` for a run that answered:
+
+- `data` is the answer as JSON: the arguments of the last call of `answer` in the run's last reply that the output
+  takes, without the `null`s the model sent for optional fields. When the reply called no `answer`, it is the reply's
+  text if that is JSON the output takes, in a fenced block or not, so a model that answered in JSON text answers too.
+  The output's `parse` turns it into the schema's type, its transforms applied. `defineAgent` keeps the output's type
+  when it infers its generics, or when a call names both, `defineAgent<Ports, typeof schema>`; one that names `Ports`
+  alone takes no output, since the output's type would be lost, so name the ports in the tools (`ToolContext<Ports>`).
+  An input an app builds itself, such as in a factory of agents, is an `AgentDefinitionInput<Ports, typeof schema>`,
+  which holds the output, or an `AgentDefinitionInput<Ports>`, which holds none.
+- `text` is then that JSON's text. A reply that gives no such answer is answered with its text alone, without `data`.
+- The answer a delegate hands its parent's model, and an ask's reply to its asker, are that `text`: the JSON, for a
+  sub-agent or an asked agent with an output.

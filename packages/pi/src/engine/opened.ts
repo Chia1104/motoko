@@ -79,10 +79,13 @@ export class Opened {
     if (this.sessions?.sessions[sessionId]?.parent !== undefined) throw new SessionOwnedError(sessionId);
   }
 
-  /** The change to pi-durable's agent that leaves a session only the named tools of its agent's, or `null` all. */
-  toolsChange(names: readonly string[] | null): Pick<AgentChange, "tools"> {
+  /**
+   * The change to pi-durable's agent that leaves a session only the named tools of its agent's, or `null` all. The
+   * agent's `answer` is no tool a selection names, and stays.
+   */
+  toolsChange(agent: AgentDefinition, names: readonly string[] | null): Pick<AgentChange, "tools"> {
     if (names === null) return { tools: null };
-    const enabled = new Set(names);
+    const enabled = new Set([...names, ...(agent.answer === undefined ? [] : [agent.answer.name])]);
     return { tools: { remove: [...this.tools.values()].filter((tool) => !enabled.has(tool.name)) } };
   }
 

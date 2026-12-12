@@ -1,6 +1,9 @@
 import type { Message } from "@earendil-works/pi-ai";
 import type { EntryId, SignalToken, SubmissionSettled } from "@earendil-works/pi-durable";
 
+import { replyAnswer } from "@chia1104/motoko-core";
+import type { AgentDefinition } from "@chia1104/motoko-core";
+
 export type Settled = typeof SubmissionSettled extends SignalToken<infer T> ? T : never;
 
 export interface Answer {
@@ -8,7 +11,9 @@ export interface Answer {
   readonly isError: boolean;
 }
 
+/** The answer of the run that settled `record`, by `agent`, as the model or agent that waited for it reads it. */
 export async function answerOf(
+  agent: AgentDefinition,
   record: Settled,
   read: (id: EntryId) => Promise<{ readonly model?: readonly Message[] } | undefined>,
   who: string,
@@ -23,6 +28,5 @@ export async function answerOf(
   if (message.stopReason === "error" || message.stopReason === "aborted") {
     return { text: `${who}'s answer failed: ${message.errorMessage ?? message.stopReason}`, isError: true };
   }
-  const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
-  return { text, isError: false };
+  return { text: replyAnswer(agent, message).text, isError: false };
 }
