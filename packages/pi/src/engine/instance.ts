@@ -263,6 +263,7 @@ export class Instance implements PiInstance, SessionHome {
     });
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
     const { courier, extension: asks } = askCourier({
+      contexts: () => app.current.contextsOf(this.agent.kind),
       deliver: this.#options.deliverReply,
       timing: this.#courierTiming,
       failed: (failure) => this.#report({ source: "runtime", scope: this.scope, kind: "reply_failed", ...failure }),

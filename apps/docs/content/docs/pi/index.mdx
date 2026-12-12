@@ -38,7 +38,7 @@ Motoko exports what it adds:
 - the host contract with `assertScope`, `scopeKey`, `inProcessLeases`, `processHost` and the
   `@chia1104/motoko-pi/testing` suite;
 - `createPiRuntime`, and the session, approval, reply and recovery API;
-- `runInputs` and `locateInputs` for the app's hooks;
+- `defineContext`, the app's context in a session's requests, and `runInputs` and `locateInputs` for the app's hooks;
 - the error classes, which hide pi's own, such as `ConversationBusy`;
 - the wire events;
 - `eraseConversations` of `@chia1104/motoko-pi/sqlite`.
@@ -73,6 +73,9 @@ Everything else is pi's and comes from `@earendil-works/*`:
   </Card>
   <Card title="App extensions" href="/docs/pi/app-extensions">
     The app's own pi-durable tools, hooks and tasks, and input metadata.
+  </Card>
+  <Card title="Context" href="/docs/pi/context">
+    The app's context in a session's requests: memory, retrieved documents, the session's project.
   </Card>
   <Card title="Events from committed state" href="/docs/pi/events-from-committed-state">
     How a session's stream is derived, resumed by cursor and held in memory.

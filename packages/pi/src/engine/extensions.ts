@@ -9,10 +9,29 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 
-import type { AgentDefinition, StorageScope } from "@chia1104/motoko-core";
+import type { AgentDefinition, JsonObject as MetadataObject, StorageScope } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 
 import { CallsDoc, startedCall } from "./calls.ts";
+
+/** The session an input or a request belongs to, as the app's context reads it. */
+export interface ContextSession {
+  readonly id: string;
+  /** The app's metadata of the session, as `createSession` or `configure` set it. A delegate's child session has none. */
+  readonly metadata?: MetadataObject;
+}
+
+/** One input, before its session admits it, as an app extension's `context` gets it. */
+export interface ContextInput {
+  readonly session: ContextSession;
+  /** The input's text: the message submitted, the ask, or the task a delegate hands its sub-agent. */
+  readonly text: string;
+  /** What the input was submitted with. */
+  readonly metadata?: MetadataObject;
+}
+
+/** Resolves the context of one input. `undefined` or `""` adds none. */
+export type InputContextResolver = (input: ContextInput) => string | undefined | Promise<string | undefined>;
 
 /** One of the app's pi-durable extensions, as `extensionsFor` hands it to an instance. */
 export interface AppExtension {
@@ -28,6 +47,13 @@ export interface AppExtension {
    * runs it unless named here.
    */
   readonly agents?: readonly string[];
+  /**
+   * The context of each input a session that selects it takes: a message `submit` admits, an ask, or the task a
+   * delegate hands its sub-agent. It runs once, before the input is admitted, and what it returns is stored with the
+   * input as a text block after the input's own text, so every later request reads it in that place. A throw or
+   * rejection admits nothing.
+   */
+  readonly context?: InputContextResolver;
 }
 
 /** The app's extensions for one instance, from its scope. */
@@ -44,10 +70,18 @@ export interface ToolCatalog {
   tiers(kind: string): ReadonlySet<string>;
 }
 
+/** An app extension's `context`, by the extension's name. */
+export interface SelectedContext {
+  readonly name: string;
+  readonly context: InputContextResolver;
+}
+
 export interface AppExtensions {
   readonly catalog: ToolCatalog;
   readonly installed: readonly Extension[];
   selectionOf(kind: string, own: Extension): [...app: Extension[], ownGateJudgesLast: Extension];
+  /** The `context` of each extension that a session of `kind` selects, in selection order. */
+  contextsOf(kind: string): readonly SelectedContext[];
 }
 
 async function parkedOnItsOwn(api: ToolExecutionApi, context: Context) {
@@ -118,9 +152,12 @@ export function appExtensions(
   for (const agent of agents.values()) for (const tool of agent.tools) agentTools.set(tool.name, agent.kind);
   const extensionNames = new Set<string>();
   const toolExtensions = new Map<string, string>();
-  for (const { extension } of app) {
+  for (const { extension, context } of app) {
     const name = extension?.name;
     if (typeof name !== "string") throw new TypeError("An app extension must be a pi-durable extension with a name");
+    if (context !== undefined && typeof context !== "function") {
+      throw new TypeError(`App extension \`${name}\`'s \`context\` must be a function`);
+    }
     if (name.startsWith("runtime:")) {
       throw new TypeError(`App extension \`${name}\` takes a name of the runtime's: \`runtime:\` names are Motoko's`);
     }
@@ -177,5 +214,11 @@ export function appExtensions(
       ...installed.filter(({ entry }) => selects(entry, kind)).map(({ extension }) => extension),
       own,
     ],
+    contextsOf: (kind) =>
+      app.flatMap((entry) =>
+        entry.context !== undefined && selects(entry, kind)
+          ? [{ name: entry.extension.name, context: entry.context }]
+          : [],
+      ),
   };
 }

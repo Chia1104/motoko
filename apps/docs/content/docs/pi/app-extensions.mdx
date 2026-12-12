@@ -1,6 +1,6 @@
 ---
 title: "App extensions"
-description: "extensionsFor: the app's own pi-durable tools, prompt sections, hooks and tasks per instance, how sessions select them, how they refresh, and the input metadata their hooks read."
+description: "extensionsFor: the app's own pi-durable tools, prompt sections, hooks and tasks per instance, how sessions select them, how they refresh, the context they give each input, and the input metadata their hooks read."
 ---
 
 `extensionsFor(scope)` gives an instance the app's own pi-durable extensions: tools, prompt sections, hooks, wraps and
@@ -111,6 +111,18 @@ the commit that stores the answer, and `wrapup:end` once the tasks end, before t
 short wrap-up. A restart or a resume from any cursor shows the wrap-up still going on. An agent with no `afterRun` hook
 sends none of these events to a reader from the session's start; a reader resumed from a cursor may get one
 `wrapup:end`, since it may hold a wrap-up that is over.
+
+## Context
+
+An app extension's `context` gives each input of a session that selects it context of the app's: a message `submit`
+admits, a steer and an ask included, and the task a delegate hands a sub-agent the extension's `agents` name. It gets
+`{ session: { id, metadata? }, text, metadata? }` and returns the context's text, or `undefined` or `""` for none. It
+runs once, before the input is admitted, in selection order, and what each returns is stored with the input as a text
+block after its text, as it is, so every later request reads it there. A throw admits nothing, and a value that is not
+a string is refused with a `TypeError`. [`defineContext`](/docs/pi/context) builds such an extension, with the
+context's text tagged, and says what the stored context does.
+
+The open fails with a `TypeError` for a `context` that is not a function.
 
 ## Nested calls
 

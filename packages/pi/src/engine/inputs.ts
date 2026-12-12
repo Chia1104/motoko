@@ -1,9 +1,12 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { Message } from "@earendil-works/pi-ai";
+import type { Message, TextContent, UserMessage } from "@earendil-works/pi-ai";
 import { AssistantEntry, LiveDoc } from "@earendil-works/pi-durable";
 import type { Cursor, EntryRecord, HookApi, InputEntry, JsonObject } from "@earendil-works/pi-durable";
 
+import type { JsonObject as MetadataObject } from "@chia1104/motoko-core";
+
 import { isObject } from "./approvals.ts";
+import type { ContextSession, SelectedContext } from "./extensions.ts";
 import { INPUT_ENTRY, isInput, joinsRun, STEER_ENTRY } from "./transcriber.ts";
 
 /** An input of the run going on, as `runInputs` reads it back. */
@@ -26,10 +29,63 @@ export interface LocatedInput extends RunInput {
   readonly index: number | undefined;
 }
 
-export function inputEntry(steer: boolean, metadata: JsonObject | undefined): InputEntry | undefined {
-  const data = metadata === undefined ? undefined : { metadata };
+/**
+ * The entry an input is placed as. Its data holds what it was submitted with and, as `context`, the names of the app
+ * extensions whose context follows its own content, in order.
+ */
+export function inputEntry(
+  steer: boolean,
+  metadata: JsonObject | undefined,
+  context: readonly string[] = [],
+): InputEntry | undefined {
+  const data =
+    metadata === undefined && context.length === 0
+      ? undefined
+      : { ...(metadata !== undefined && { metadata }), ...(context.length > 0 && { context: [...context] }) };
   if (steer) return { kind: STEER_ENTRY, ...(data !== undefined && { data }) };
   return data === undefined ? undefined : { kind: INPUT_ENTRY, data };
+}
+
+/** What an input is admitted with: its content, then the context of its session's app extensions, and its entry. */
+export interface ResolvedInput {
+  readonly content: UserMessage["content"];
+  readonly entry: InputEntry | undefined;
+}
+
+export interface UnresolvedInput {
+  readonly session: ContextSession;
+  readonly text: string;
+  readonly metadata?: MetadataObject;
+  readonly steer: boolean;
+}
+
+/** A session as the app's context reads it, with a JSON copy of its metadata, which the context cannot change. */
+export function contextSession(id: string, metadata: JsonObject | undefined): ContextSession {
+  // SAFETY: the runtime checked the metadata was a JSON object. A copy, because a document read in a commit is a
+  // pi-durable proxy.
+  return { id, ...(metadata !== undefined && { metadata: JSON.parse(JSON.stringify(metadata)) as MetadataObject }) };
+}
+
+/** Runs each `context`, in order, and puts what they return after the input's text, one text block each. */
+export async function resolveInput(
+  contexts: readonly SelectedContext[],
+  { session, text, metadata, steer }: UnresolvedInput,
+): Promise<ResolvedInput> {
+  const names: string[] = [];
+  const blocks: TextContent[] = [];
+  for (const { name, context } of contexts) {
+    const resolved: unknown = await context({ session, text, ...(metadata !== undefined && { metadata }) });
+    if (resolved === undefined || resolved === "") continue;
+    if (typeof resolved !== "string") {
+      throw new TypeError(`App extension \`${name}\`'s \`context\` returned ${typeof resolved}, not a string`);
+    }
+    names.push(name);
+    blocks.push({ type: "text", text: resolved });
+  }
+  return {
+    content: blocks.length === 0 ? text : [{ type: "text", text }, ...blocks],
+    entry: inputEntry(steer, metadata, names),
+  };
 }
 
 function metadataOf(entry: EntryRecord): JsonObject | undefined {

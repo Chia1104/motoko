@@ -20,6 +20,10 @@ import type { DeliverReply } from "@chia1104/motoko-core";
 import type { ReplyAddress } from "@chia1104/motoko-wire";
 
 import { answerOf } from "./answers.ts";
+import type { SelectedContext } from "./extensions.ts";
+import { contextSession, resolveInput } from "./inputs.ts";
+import type { ResolvedInput } from "./inputs.ts";
+import { SessionsDoc } from "./sessions.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -68,22 +72,51 @@ type CourierState =
 export type Courier = Task<AskInput, CourierState, null, object>;
 
 interface CourierOptions {
+  /** The context of the asked sessions' app extensions. */
+  readonly contexts: () => readonly SelectedContext[];
   readonly deliver: DeliverReply | undefined;
   readonly timing: () => CourierTiming;
   readonly failed: (failure: ReplyFailure) => void;
 }
 
-const draftDedupedByRequestId = (input: AskInput, courier: TaskId | undefined) =>
+const draftDedupedByRequestId = (input: AskInput, courier: TaskId | undefined, { content, entry }: ResolvedInput) =>
   ({
     type: "input",
-    content: input.text,
+    content,
     requestId: input.requestId,
+    ...(entry !== undefined && { entry }),
     ...(courier !== undefined && { notify: { taskId: courier, key: SETTLED } }),
   }) as const;
 
-const addressOf = ({ token: _token, ...to }: ReplyAddress) => to;
-
 type CourierRuntime = TaskRuntime<AskInput, CourierState, null, object>;
+
+/**
+ * The ask with its session's context, which the courier resolves only when nothing admitted the ask yet: `ask` admits
+ * it with its own resolution right after making the courier, so the courier resolves only when it runs first, such as
+ * after a crash between the two.
+ */
+async function courierInput(
+  runtime: CourierRuntime,
+  contexts: readonly SelectedContext[],
+  input: AskInput,
+  ctx: Context,
+) {
+  const { conversationId } = runtime;
+  const plain = { content: input.text, entry: undefined };
+  if (contexts.length === 0) return plain;
+  let known = false;
+  // A commit that returns no state leaves the task's as it is.
+  await runtime.commit(async (tx) => {
+    known = (await tx.submissionByRequest(conversationId, input.requestId)) !== undefined;
+    return undefined;
+  }, ctx);
+  if (known) return plain;
+  const metadata = (await runtime.snapshot(SessionsDoc, ctx))?.sessions[String(conversationId)]?.metadata;
+  const session = contextSession(String(conversationId), metadata);
+  return resolveInput(contexts, { session, text: input.text, steer: false });
+}
+
+const addressOf = ({ token: _token, ...to }: ReplyAddress) => to;
 
 async function forget(tx: Tx, conversationId: ConversationId, requestId: string) {
   delete (await tx.doc(AsksDoc, conversationId)).asks[requestId];
@@ -95,7 +128,10 @@ const finish = (runtime: CourierRuntime, requestId: string, ctx: Context) =>
     return { status: "terminal", outcome: { status: "completed", result: null } };
   }, ctx);
 
-export function askCourier({ deliver, timing, failed }: CourierOptions): { courier: Courier; extension: Extension } {
+export function askCourier({ contexts, deliver, timing, failed }: CourierOptions): {
+  courier: Courier;
+  extension: Extension;
+} {
   const courier: Courier = defineTask<AskInput, CourierState, null>({
     name: "runtime.ask",
     version: 1,
@@ -105,6 +141,7 @@ export function askCourier({ deliver, timing, failed }: CourierOptions): { couri
         const { conversationId } = runtime;
         // SAFETY: a task's own conversation outlives it.
         const conversation = (await runtime.conversation(conversationId, ctx))!;
+        const resolved = await courierInput(runtime, contexts(), task.input, ctx);
         let firstSubmittedWithoutReplyAddress = false;
         await runtime.commit(async (tx): Promise<NextTaskState<CourierState, null>> => {
           const existing = await tx.submissionByRequest(conversationId, task.input.requestId);
@@ -113,7 +150,7 @@ export function askCourier({ deliver, timing, failed }: CourierOptions): { couri
             await forget(tx, conversationId, task.input.requestId);
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }
-          await conversation.admit(tx, draftDedupedByRequestId(task.input, task.id));
+          await conversation.admit(tx, draftDedupedByRequestId(task.input, task.id, resolved));
           return { status: "sleeping", signals: [SubmissionSettled.key(SETTLED)], checkpoint: { phase: "answer" } };
         }, ctx);
         if (!firstSubmittedWithoutReplyAddress) return;
@@ -178,6 +215,7 @@ export async function ask(
   conversation: Conversation,
   courier: Courier,
   input: AskInput,
+  resolved: ResolvedInput,
 ): Promise<SubmissionId> {
   const { id } = conversation;
   const taskId = await harness.commit(async (tx): Promise<TaskId | undefined> => {
@@ -193,5 +231,5 @@ export async function ask(
     asks.asks[input.requestId] = { taskId: created };
     return created;
   }, context);
-  return (await conversation.submit(draftDedupedByRequestId(input, taskId), context)).id;
+  return (await conversation.submit(draftDedupedByRequestId(input, taskId, resolved), context)).id;
 }
