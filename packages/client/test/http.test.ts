@@ -265,8 +265,7 @@ describe("httpTransport against motokoHandler", () => {
     client.follow(id, () => undefined);
     await eventually(() => status(client, id) === "live" && readersOf(runtime) === 2);
 
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     faux.setResponses([
       async () => {
         await gate;

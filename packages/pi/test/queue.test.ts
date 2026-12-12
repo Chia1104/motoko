@@ -33,14 +33,8 @@ afterEach(async () => {
 
 describe("inputs queued behind a run", () => {
   it("each run in turn, in the order they were submitted", async () => {
-    let started: () => void = () => undefined;
-    const running = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    let release: () => void = () => undefined;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: running, resolve: started } = Promise.withResolvers<void>();
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
     const hold = defineTool({
       name: "hold",
       description: "Hold until released",

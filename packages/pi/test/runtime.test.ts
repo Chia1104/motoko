@@ -438,14 +438,8 @@ describe("reconnecting with a cursor", () => {
 
 describe("resuming from committed state", () => {
   it("folds a cut while a tool runs into the view of a client connected all along", async () => {
-    let release: () => void = () => undefined;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let progressed: () => void = () => undefined;
-    const progress = new Promise<void>((resolve) => {
-      progressed = resolve;
-    });
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const { promise: progress, resolve: progressed } = Promise.withResolvers<void>();
     const job = defineTool({
       name: "job",
       description: "A long job",

@@ -20,14 +20,8 @@ afterEach(async () => {
 function holding(method: string) {
   const memory = new MemoryStorage();
   let held = false;
-  let reading!: () => void;
-  const read = new Promise<void>((resolve) => {
-    reading = resolve;
-  });
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: read, resolve: reading } = Promise.withResolvers<void>();
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
   // SAFETY: the proxy forwards every member of the Storage it wraps, and holds back one call.
   const storage = new Proxy(memory, {
     get(target, key) {

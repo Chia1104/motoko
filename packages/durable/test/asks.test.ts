@@ -165,10 +165,7 @@ describe("the durable runtime's asks", () => {
     const deliverReply: DeliverReply = async (reply) => {
       deliveries.push(reply);
     };
-    let fail!: () => void;
-    const failing = new Promise<void>((resolve) => {
-      fail = resolve;
-    });
+    const { promise: failing, resolve: fail } = Promise.withResolvers<void>();
     const refused = fauxAssistantMessage("", { stopReason: "error", errorMessage: "The request was refused" });
     await withAsked({ deliverReply, replies: [async () => (await failing, refused)] }, async ({ session, pending }) => {
       await session.submit({ text: "Hi", requestId: "m1" });
@@ -192,10 +189,7 @@ describe("the durable runtime's asks", () => {
 
   it("stops a delivery when its session is deleted, and sends nothing more", async () => {
     let calls = 0;
-    let stopped!: () => void;
-    const stop = new Promise<void>((resolve) => {
-      stopped = resolve;
-    });
+    const { promise: stop, resolve: stopped } = Promise.withResolvers<void>();
     const deliverReply: DeliverReply = (_reply, signal) => {
       calls += 1;
       return new Promise((_resolve, reject) => {

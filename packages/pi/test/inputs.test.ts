@@ -197,8 +197,7 @@ describe("an input's metadata", () => {
   it("is stored on a plain input as `motoko.input` and on a steer as `motoko.steer`; without it nothing changes", async () => {
     const place = memoryPlace();
     const { faux, instance } = start(place);
-    let answer!: () => void;
-    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
     faux.setResponses([
       async () => {
         await answered;

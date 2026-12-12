@@ -45,10 +45,7 @@ class TestClock implements Clock {
 }
 
 function deferred() {
-  let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
+  const { promise: promise, resolve: resolve } = Promise.withResolvers<void>();
   return { promise, resolve };
 }
 

@@ -213,10 +213,7 @@ export async function eventually(condition: () => boolean, timeoutMs = 5_000): P
 export const runEnds = (items: readonly StreamItem[]) => items.filter((item) => isRunEnd(item.event)).length;
 
 export function deferred() {
-  let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((settle) => {
-    resolve = settle;
-  });
+  const { promise: promise, resolve: resolve } = Promise.withResolvers<void>();
   return { promise, resolve };
 }
 

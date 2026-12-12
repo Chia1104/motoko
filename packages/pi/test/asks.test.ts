@@ -722,8 +722,7 @@ describe("an ask", () => {
   });
 
   it("is delivered once its asked instance reopens, when a close cut a delivery off", async () => {
-    let cut!: () => void;
-    const cutting = new Promise<void>((resolve) => (cut = resolve));
+    const { promise: cutting, resolve: cut } = Promise.withResolvers<void>();
     let stalls = 1;
     const {
       faux,

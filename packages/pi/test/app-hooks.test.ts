@@ -224,10 +224,8 @@ describe("app hooks", () => {
 });
 
 function holding(callId: string, rewrite?: JsonObject) {
-  let reach!: () => void;
-  const reached = new Promise<void>((resolve) => (reach = resolve));
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
+  const { promise: reached, resolve: reach } = Promise.withResolvers<void>();
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
   const extension = hooks("hold", {
     async beforeTool(call) {
       if (call.id !== callId) return undefined;

@@ -71,14 +71,8 @@ function setup() {
   const runtime = createPiRuntime({ agents: [agent], host, models, ports: {}, defaultModel: model });
   runtimes.push(runtime);
   const pauseNextActive = () => {
-    let resume: () => void = () => undefined;
-    const resumed = new Promise<void>((resolve) => {
-      resume = resolve;
-    });
-    let reached: () => void = () => undefined;
-    const armed = new Promise<void>((resolve) => {
-      reached = resolve;
-    });
+    const { promise: resumed, resolve: resume } = Promise.withResolvers<void>();
+    const { promise: armed, resolve: reached } = Promise.withResolvers<void>();
     paused = async () => {
       reached();
       await resumed;

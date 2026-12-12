@@ -120,10 +120,7 @@ describe("compacting a session", () => {
 
   it("folds the same view for a client resuming from any cursor, during the compaction and after it", async () => {
     const { faux, session } = await chatted();
-    let release: () => void = () => undefined;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
     const held: FauxResponseStep = async () => {
       await released;
       return fauxAssistantMessage("A summary.");

@@ -510,10 +510,7 @@ describe("a run resumed after a restart whose credentials cannot be resolved", (
     });
     const first = keyedModels(() => "first-key");
     let releaseAnswer: () => void = () => undefined;
-    let answering: () => void = () => undefined;
-    const answeringNow = new Promise<void>((resolve) => {
-      answering = resolve;
-    });
+    const { promise: answeringNow, resolve: answering } = Promise.withResolvers<void>();
     first.faux.setResponses([
       async () => {
         answering();

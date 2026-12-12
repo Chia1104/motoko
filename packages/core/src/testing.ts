@@ -63,10 +63,7 @@ export function registerRuntimeConformance(
         const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
         const lastMessages: string[] = [];
         const ran: string[] = [];
-        let release!: () => void;
-        const released = new Promise<void>((resolve) => {
-          release = resolve;
-        });
+        const { promise: released, resolve: release } = Promise.withResolvers<void>();
         const asking: Asking = { asked: [], cancelled: [] };
         const agent = caseAgent(ran, released, asking);
         const script = (steps: readonly FauxResponseStep[]) =>

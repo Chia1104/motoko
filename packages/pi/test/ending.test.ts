@@ -29,14 +29,8 @@ describe("close() while the instance opens", () => {
   it("ends it at once; the open under way releases what it took, and its call fails", async () => {
     const place = memoryPlace();
     const base = durableMemoryHost(place);
-    let asked: () => void = () => undefined;
-    const storageAsked = new Promise<void>((resolve) => {
-      asked = resolve;
-    });
-    let answer: () => void = () => undefined;
-    const answered = new Promise<void>((resolve) => {
-      answer = resolve;
-    });
+    const { promise: storageAsked, resolve: asked } = Promise.withResolvers<void>();
+    const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
     const host: MotokoHost = {
       ...base,
       async storage(scope, lease) {

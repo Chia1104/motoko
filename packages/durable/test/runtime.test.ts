@@ -21,10 +21,7 @@ describe("the durable runtime", () => {
     models.setProvider(faux.provider);
     const memory = memorySessionStore();
     let release: (() => void) | undefined;
-    let reached!: () => void;
-    const atEnd = new Promise<void>((resolve) => {
-      reached = resolve;
-    });
+    const { promise: atEnd, resolve: reached } = Promise.withResolvers<void>();
     const store: SessionStore = {
       ...memory,
       async commit(scope, id, change) {

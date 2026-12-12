@@ -304,10 +304,7 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
   }
 
   async holdNextCommit(): Promise<void> {
-    let open: () => void = () => undefined;
-    const opened = new Promise<void>((resolve) => {
-      open = resolve;
-    });
+    const { promise: opened, resolve: open } = Promise.withResolvers<void>();
     commitGates.set(this.name, { reached: false, opened, open });
   }
 

@@ -243,8 +243,7 @@ describe("refreshing app extensions", () => {
   );
 
   it("ends a call of a dropped tool that parked on its own work when it wakes", async () => {
-    let parked!: () => void;
-    const isParked = new Promise<void>((resolve) => (parked = resolve));
+    const { promise: isParked, resolve: parked } = Promise.withResolvers<void>();
     const nap = definePiDurableTool({
       name: "nap",
       description: "Rest a little",
@@ -366,8 +365,7 @@ describe("refreshing app extensions", () => {
   });
 
   it("takes refreshes in the order they were called, the last one's extensions staying", async () => {
-    let release!: () => void;
-    const slow = new Promise<void>((resolve) => (release = resolve));
+    const { promise: slow, resolve: release } = Promise.withResolvers<void>();
     const resolutions: (() => Promise<readonly AppExtension[]>)[] = [
       async () => [search],
       async () => {

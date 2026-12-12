@@ -212,10 +212,7 @@ describe("the durable runtime's tool calls", () => {
   });
 
   it("stops a call for an abort whose notice's read failed, by reading again", async () => {
-    let entered!: () => void;
-    const entering = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
+    const { promise: entering, resolve: entered } = Promise.withResolvers<void>();
     let stopped = false;
     const slow = defineTool({
       name: "slow",
@@ -297,14 +294,8 @@ describe("the durable runtime's tool calls", () => {
         throw new Error("stopped");
       },
     });
-    let claiming!: () => void;
-    const claimed = new Promise<void>((resolve) => {
-      claiming = resolve;
-    });
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: claimed, resolve: claiming } = Promise.withResolvers<void>();
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
     const store = memorySessionStore();
     const held: SessionStore = {
       ...store,
@@ -339,14 +330,8 @@ describe("the durable runtime's tool calls", () => {
   });
 
   it("commits nothing of a call that returns after the runtime closed, so the next worker takes it up again", async () => {
-    let entered!: () => void;
-    const entering = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    let returned!: () => void;
-    const returning = new Promise<void>((resolve) => {
-      returned = resolve;
-    });
+    const { promise: entering, resolve: entered } = Promise.withResolvers<void>();
+    const { promise: returning, resolve: returned } = Promise.withResolvers<void>();
     const stubborn = defineTool({
       name: "stubborn",
       description: "Take 50 ms, stopped or not",

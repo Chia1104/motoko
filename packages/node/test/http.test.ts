@@ -180,8 +180,7 @@ const readersOf = (runtime: PiRuntime) => runtime.inspect().instances.reduce((su
 const items = (received: readonly Received[]) => received.map(({ cursor, event }) => ({ cursor, event }));
 
 function gatedReply(text: string) {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
   faux.setResponses([
     async () => {
       await gate;

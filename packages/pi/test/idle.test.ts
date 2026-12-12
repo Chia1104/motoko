@@ -299,14 +299,8 @@ describe("an idle instance", () => {
 describe("a call that comes while an idle close releases the lease", () => {
   it("waits, then reopens: no LeaseHeldError, never two writers, nothing lost", async () => {
     const place = memoryPlace();
-    let releasing: () => void = () => undefined;
-    const releaseStarted = new Promise<void>((resolve) => {
-      releasing = resolve;
-    });
-    let letGo: () => void = () => undefined;
-    const gate = new Promise<void>((resolve) => {
-      letGo = resolve;
-    });
+    const { promise: releaseStarted, resolve: releasing } = Promise.withResolvers<void>();
+    const { promise: gate, resolve: letGo } = Promise.withResolvers<void>();
     let first = true;
     const host = durableMemoryHost(place, {
       async releasing() {
@@ -437,10 +431,7 @@ describe("with an alarm host", () => {
     const place = memoryPlace();
     let releasedAt = 0;
     let blocking = false;
-    let arming: () => void = () => undefined;
-    const armingStarted = new Promise<void>((resolve) => {
-      arming = resolve;
-    });
+    const { promise: armingStarted, resolve: arming } = Promise.withResolvers<void>();
     let armed: () => void = () => undefined;
     const host: MotokoHost = {
       ...durableMemoryHost(place, {

@@ -56,8 +56,7 @@ const titles = <S extends { phase: string }>(task: Task<null, S, null, object>) 
   });
 
 function heldTitles() {
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
   const task = defineTask<null, { phase: "name" }, null>({
     name: "app.title",
     version: 1,

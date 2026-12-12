@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     // Runtime-agnostic: web platform globals (AbortSignal, crypto.randomUUID), never Node's.
-    "lib": ["es2023", "es2024.string", "dom"]
+    "lib": ["es2023", "es2024.promise", "es2024.string", "dom"]
   },
   "include": ["src", "test", "examples", "*.ts"]
 }

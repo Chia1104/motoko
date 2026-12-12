@@ -313,10 +313,8 @@ describe("app extensions", () => {
   });
 
   it("keeps the session busy after its answer while an `afterRun` task of the app's runs", async () => {
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    let began!: () => void;
-    const begun = new Promise<void>((resolve) => (began = resolve));
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const { promise: begun, resolve: began } = Promise.withResolvers<void>();
     const done = { status: "terminal" as const, outcome: { status: "completed" as const, result: null } };
     const title = defineTask<null, { phase: "name" }, null>({
       name: "app.title",
@@ -363,8 +361,7 @@ describe("app extensions", () => {
   });
 
   it("asks nothing of an app tool's call that parked on its own work, and takes no decision for it", async () => {
-    let parked!: () => void;
-    const isParked = new Promise<void>((resolve) => (parked = resolve));
+    const { promise: isParked, resolve: parked } = Promise.withResolvers<void>();
     const nap = definePiDurableTool({
       name: "nap",
       description: "Rest a little",

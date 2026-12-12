@@ -15,14 +15,8 @@ describe("the durable runtime's wait", () => {
     const store = memorySessionStore();
     let holding = false;
     let readsAfter = 0;
-    let reading!: () => void;
-    const read = new Promise<void>((resolve) => {
-      reading = resolve;
-    });
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: read, resolve: reading } = Promise.withResolvers<void>();
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
     const slow: SessionStore = {
       ...store,
       read: async (scope, id) => {
@@ -56,14 +50,8 @@ describe("the durable runtime's wait", () => {
   it("rejects a wait with SessionNotFoundError for a session deleted while the wait read its entries", async () => {
     const store = memorySessionStore();
     let holding = false;
-    let entering!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      entering = resolve;
-    });
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: entered, resolve: entering } = Promise.withResolvers<void>();
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
     const held: SessionStore = {
       ...store,
       entries: async (scope, id, after) => {
@@ -96,14 +84,8 @@ describe("the durable runtime's wait", () => {
   it("rejects a wait with InstanceClosedError as soon as the runtime closes, while the wait still reads the store", async () => {
     const store = memorySessionStore();
     let holding = false;
-    let entering!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      entering = resolve;
-    });
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: entered, resolve: entering } = Promise.withResolvers<void>();
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
     const held: SessionStore = {
       ...store,
       read: async (scope, id) => {
@@ -149,10 +131,7 @@ describe("the durable runtime's wait", () => {
       let holding = false;
       let counting = false;
       let entriesAfter = 0;
-      let reading!: () => void;
-      const read = new Promise<void>((resolve) => {
-        reading = resolve;
-      });
+      const { promise: read, resolve: reading } = Promise.withResolvers<void>();
       let comeBack!: () => void;
       const held: SessionStore = {
         ...store,
