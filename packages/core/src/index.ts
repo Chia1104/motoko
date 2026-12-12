@@ -20,7 +20,7 @@ export {
 } from "./errors.ts";
 export { callErrorOf, runCall } from "./call.ts";
 export type { RunCallOptions } from "./call.ts";
-export type { ReplyAddress } from "@chia1104/motoko-wire";
+export type { Image, ReplyAddress } from "@chia1104/motoko-wire";
 export type {
   MotokoInstance,
   MotokoRuntime,
@@ -50,7 +50,17 @@ export type {
 } from "./session.ts";
 export { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";
 export { deferredRequestId, DROPPED_ASK_ANSWER, newReplyToken, sameReplyToken } from "./replies.ts";
-export { isGated, refusedAsk, refusedTitle, selectedTools, sessionModel, storedRule } from "./settings.ts";
+export {
+  isGated,
+  refusedAsk,
+  refusedImages,
+  refusedTitle,
+  resultImages,
+  selectedTools,
+  sessionModel,
+  storedRule,
+  submittedImages,
+} from "./settings.ts";
 export type { StoredApprovalRule } from "./settings.ts";
 export { defineDeferredTool, defineDelegate, defineTool } from "./tool.ts";
 export type {

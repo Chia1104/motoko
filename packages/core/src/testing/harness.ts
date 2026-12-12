@@ -115,6 +115,12 @@ export const inputsOf = (items: readonly StreamItem[]) =>
 export const eventOf = <T extends MotokoEvent["type"]>(items: readonly StreamItem[], type: T) =>
   items.map((item) => item.event).find((event): event is Extract<MotokoEvent, { type: T }> => event.type === type);
 
+/** A 1×1 PNG. */
+export const PIXEL = {
+  mimeType: "image/png",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+} as const;
+
 export const showsChild = (event: MotokoEvent) =>
   event.type === "tool:update" && delegateDetailsSchema.safeParse(event.details).success;
 
@@ -195,6 +201,21 @@ export function caseAgent(ran: string[], released: Promise<void>, asking: Asking
       return { text: "released" };
     },
   });
+  const snapshot = defineTool({
+    name: "snapshot",
+    description: "Take a snapshot of the screen",
+    tier: "read",
+    parameters: z.object({}),
+    async execute() {
+      ran.push("snapshot");
+      // SAFETY: a field of the app's beside the image's own, which the model never reads.
+      return {
+        text: "snapshot taken",
+        images: [{ ...PIXEL, internal: "x" } as typeof PIXEL],
+        details: { taken: true },
+      };
+    },
+  });
   const report = defineTool({
     name: "report",
     description: "Report on the notes as they are",
@@ -241,6 +262,7 @@ export function caseAgent(ran: string[], released: Promise<void>, asking: Asking
       wait,
       hold,
       report,
+      snapshot,
       defineDelegate({
         name: "research",
         description: "Hand a task to the researcher",

@@ -20,7 +20,13 @@ import type {
   DelegateDefinition,
   PortsTarget,
 } from "@chia1104/motoko-core";
-import { deferredRequestId, newReplyToken, PortsUnavailableError, omitOfferedNulls } from "@chia1104/motoko-core";
+import {
+  deferredRequestId,
+  newReplyToken,
+  PortsUnavailableError,
+  omitOfferedNulls,
+  resultImages,
+} from "@chia1104/motoko-core";
 
 import { isPiTool } from "../tools.ts";
 
@@ -87,8 +93,12 @@ function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed 
       // schema, which is a schema of JSON.
       const structuredOutput =
         pi === undefined ? undefined : (result as { readonly structuredOutput?: JsonValue }).structuredOutput;
+      const images = resultImages(tool.name, result.images);
       return {
-        output: [{ type: "text", text: result.text }],
+        output: [
+          { type: "text", text: result.text },
+          ...images.map(({ mimeType, data }) => ({ type: "image" as const, mimeType, data })),
+        ],
         ...(result.details !== undefined && { details: result.details }),
         ...(structuredOutput !== undefined && { structuredOutput }),
       };

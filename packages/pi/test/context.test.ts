@@ -258,6 +258,29 @@ describe("a context's input", () => {
     expect(users(requests[0]!)).toEqual(["Go|<memory>\nRecalled\n</memory>"]);
   });
 
+  it("follows a message's images and text, and takes the place of an empty text", async () => {
+    const pixel = {
+      mimeType: "image/png" as const,
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    };
+    const memory = defineContext({ name: "memory", input: () => "Recalled" });
+    const { instance, script, requests } = start({ extensions: () => [memory] });
+    script([answer("a"), answer("b")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Look", images: [pixel], requestId: "1" });
+    await readUntil(session, isRunEnd);
+    await session.submit({ text: "", requestId: "2" });
+    const items = await readUntil(session, untilRunEnds(2));
+    const [first, second] = requests[1]!.filter((message) => message.role === "user");
+    const block = { type: "text", text: "<memory>\nRecalled\n</memory>" };
+    expect(first?.content).toEqual([{ type: "image", ...pixel }, { type: "text", text: "Look" }, block]);
+    expect(second?.content).toEqual([block]);
+    expect(items.flatMap((item) => (item.event.type === "user" ? [item.event] : []))).toMatchObject([
+      { text: "Look", images: [pixel] },
+      { text: "" },
+    ]);
+  });
+
   it("puts each extension's context in the order extensionsFor lists them, leaving out what adds none", async () => {
     const { instance, script, requests } = start({
       extensions: () => [

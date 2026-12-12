@@ -1,4 +1,5 @@
-import { MAX_TITLE_LENGTH, replyAddressSchema, titleOf } from "@chia1104/motoko-wire";
+import { imageSchema, MAX_TITLE_LENGTH, replyAddressSchema, titleOf } from "@chia1104/motoko-wire";
+import type { Image } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import type { ApprovalRule, SubmitInput, ToolSelection } from "./session.ts";
@@ -104,9 +105,48 @@ export function isGated(
  */
 export function refusedAsk(input: SubmitInput, canReply: boolean): string | undefined {
   if (input.metadata !== undefined) return "An ask takes no `metadata`";
+  if (input.images !== undefined) return "An ask takes no `images`";
   if (!canReply) return "This runtime cannot reply to an ask: it has no `deliverReply`";
   if (input.whenBusy === "reject") return 'An ask always queues: `replyTo` takes no `whenBusy: "reject"`';
   if (input.whenBusy === "steer") return 'An ask always queues: `replyTo` takes no `whenBusy: "steer"`';
   if (!replyAddressSchema.safeParse(input.replyTo).success) return "`replyTo` is not a reply address";
   return undefined;
+}
+
+/** Each image as the schema parses it, `{ mimeType, data }` and nothing else, or `undefined` for anything else. */
+function parsedImages(value: unknown): Image[] | undefined {
+  if (!isList(value)) return undefined;
+  const images: Image[] = [];
+  for (const image of value) {
+    const parsed = imageSchema.safeParse(image);
+    if (!parsed.success) return undefined;
+    images.push(parsed.data);
+  }
+  return images;
+}
+
+/** Why `submit` refuses its `images`, or `undefined` for none or a list of images of a type a model takes. */
+export function refusedImages({ images }: SubmitInput): string | undefined {
+  if (images === undefined || parsedImages(images) !== undefined) return undefined;
+  return "`images` is not a list of images: base64 `data` and a `mimeType` of image/png, image/jpeg, image/gif or image/webp";
+}
+
+/**
+ * The images `submit` stores, as their schema parses them: `{ mimeType, data }` alone, so no other field of the app's
+ * reaches the model, the log or a client. Call it once `refusedImages` took them.
+ */
+export function submittedImages({ images }: SubmitInput): Image[] {
+  return images === undefined ? [] : (parsedImages(images) ?? []);
+}
+
+/**
+ * A tool result's images, as their schema parses them, for the model to read. Throws a `TypeError` for anything but a
+ * list of images.
+ */
+export function resultImages(toolName: string, images: unknown): readonly Image[] {
+  if (images === undefined) return [];
+  const parsed = parsedImages(images);
+  if (parsed === undefined)
+    throw new TypeError(`Tool \`${toolName}\` returned \`images\` that are not a list of images`);
+  return parsed;
 }

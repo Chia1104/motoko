@@ -20,7 +20,7 @@ client.startSession({ text, requestId? }): Promise<{ session, submissionId }>  /
 client.listSessions(): Promise<SessionInfo[]>       // { id, createdAt, updatedAt, title?, metadata? }, oldest first
 client.watchSessions(listener: (state: MotokoSessionsState) => void): () => void  // lists for its first watcher
 client.sessionsState(): MotokoSessionsState        // the same object until it changes
-client.submit(sessionId, { text, requestId, whenBusy?, replyTo? }): Promise<{ submissionId, title? }>  // whenBusy: queue · steer · reject
+client.submit(sessionId, { text, images?, requestId, whenBusy?, replyTo? }): Promise<{ submissionId, title? }>  // whenBusy: queue · steer · reject
 client.continue(sessionId, { requestId? }?): Promise<{ submissionId }>  // carries on a run; requestId: a fresh one by default
 client.withdraw(sessionId, submissionId): Promise<{ outcome }>  // withdrawn · already_placed · settled
 client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
@@ -46,7 +46,7 @@ isBusy(view) · canContinue(view) · delegateOf(item)  // wire's, with the view'
 
 // @chia1104/motoko-client/react
 useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & {
-  submit(text, { requestId?, whenBusy? }?): Promise<{ submissionId, title? }>  // requestId: a fresh one by default
+  submit(text, { images?, requestId?, whenBusy? }?): Promise<{ submissionId, title? }>  // requestId: a fresh one by default
   continue({ requestId? }?): Promise<{ submissionId }>  // carries on a run that ended without an answer
   withdraw(submissionId): Promise<{ outcome }>     // an input waiting in view.queued
   decide(decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>

@@ -230,6 +230,34 @@ describe("httpTransport against motokoHandler", () => {
     });
   });
 
+  it("submits a message's images, which come back on its user event and in the view, and refuses images of no image type", async () => {
+    const runtime = runtimeOf();
+    const { baseUrl } = await serve(runtime);
+    const client = clientOf(httpTransport({ baseUrl }));
+    const { id } = await client.createSession();
+    client.follow(id, () => undefined);
+    faux.setResponses([fauxAssistantMessage("A dot.")]);
+    const pixel = {
+      mimeType: "image/png" as const,
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    };
+    await client.submit(id, { text: "What is this?", images: [pixel], requestId: "r-1" });
+    await eventually(() => client.sessionState(id).view.items.some((item) => item.kind === "assistant"));
+    expect(client.sessionState(id).view.items[0]).toMatchObject({
+      kind: "user",
+      text: "What is this?",
+      images: [pixel],
+    });
+    await expect(
+      // SAFETY: what a caller that does not typecheck may send.
+      client.submit(id, {
+        text: "And this?",
+        images: [{ mimeType: "image/bmp", data: pixel.data }] as never,
+        requestId: "r-2",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
   it("makes one session when a createSession whose reply was lost is made again with its request ID", async () => {
     const runtime = runtimeOf();
     const { baseUrl } = await serve(runtime);

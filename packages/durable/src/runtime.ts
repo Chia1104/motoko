@@ -3,6 +3,7 @@ import {
   assertScope,
   InvalidRequestError,
   refusedAsk,
+  refusedImages,
   refusedTitle,
   SessionNotFoundError,
   SessionOwnedError,
@@ -53,7 +54,7 @@ export interface DurableRuntime extends MotokoRuntime {
 
 async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Promise<SubmitResult> {
   const refused =
-    input.replyTo === undefined ? undefined : refusedAsk(input, engine.options.deliverReply !== undefined);
+    input.replyTo === undefined ? refusedImages(input) : refusedAsk(input, engine.options.deliverReply !== undefined);
   if (refused !== undefined) throw new InvalidRequestError(refused);
   return engine.mutate(ref, submitted(input));
 }

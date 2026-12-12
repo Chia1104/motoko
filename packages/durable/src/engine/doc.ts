@@ -1,5 +1,5 @@
 import { DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
-import type { SessionInfo, SubmitResult } from "@chia1104/motoko-core";
+import type { Image, SessionInfo, SubmitResult } from "@chia1104/motoko-core";
 
 import { answerOf, startsRun } from "../log.ts";
 import type { EndEntry, Entry, LoggedEntry, ResultEntry } from "../log.ts";
@@ -154,6 +154,7 @@ export function resultEntry(
   status: ResultEntry["status"],
   text: string,
   details?: ResultEntry["details"],
+  images: readonly Image[] = [],
 ): ResultEntry {
   return {
     type: "result",
@@ -161,6 +162,7 @@ export function resultEntry(
     toolName,
     status,
     text,
+    ...(images.length > 0 && { images }),
     ...(details !== undefined && { details }),
     at: Date.now(),
   };
@@ -183,6 +185,7 @@ export function takeInputs(
     return {
       type: "user",
       text: input.text,
+      ...(input.images !== undefined && { images: input.images }),
       at: input.at,
       submissionId: input.submissionId,
       ...(joined !== undefined && { joined }),

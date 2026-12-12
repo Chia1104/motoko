@@ -8,7 +8,7 @@ runtime.get(agent, name): MotokoInstance         // the instance `name` of `agen
 runtime.close()                                 // lets go of what it holds; calls on its instances reject afterwards
 instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, metadata?, requestId? })
 instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }], oldest first
-session.submit({ text, requestId, whenBusy?, replyTo?, metadata? })  // idempotent on requestId; replyTo makes an ask
+session.submit({ text, images?, requestId, whenBusy?, replyTo?, metadata? })  // idempotent on requestId; replyTo makes an ask
 session.continue({ requestId })                 // carries on a run that ended without an answer; idempotent
 session.withdraw(submissionId)                  // { outcome: "withdrawn" | "already_placed" | "settled" }
 session.wait(submissionId, { signal? })         // { status: "answered", text } or { status: "unanswered", reason, code?, error? }
@@ -49,6 +49,8 @@ registerRuntimeConformance({ describe, it }, name, async (setup, use) => {
 
 - an answered message and its events;
 - `createSession` and `submit` idempotent on `requestId`;
+- a message's images and a tool result's, as the model reads them and the `user` event carries them, and images
+  `submit` refuses;
 - a tool call and its result;
 - a gated call parked until it is approved or declined, and a batch of decisions that applies all or none;
 - `whenBusy: "reject"`, `withdraw` and `abort`;

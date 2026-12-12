@@ -10,19 +10,19 @@ WebSocket to a Durable Object, and `@chia1104/motoko-node` over HTTP, and
 `@chia1104/motoko-client` makes them over either. A transport frames them in its own envelope and
 adds what only it has, such as following several sessions on one socket.
 
-| `method`        | `params`                                                       | `result`                    | `writes` |
-| --------------- | -------------------------------------------------------------- | --------------------------- | -------- |
-| `createSession` | `requestId?`                                                   | a session                   | yes      |
-| `listSessions`  | `{}`                                                           | `[session]`, oldest first   | no       |
-| `submit`        | `sessionId`, `text`, `requestId`, `whenBusy?`, `replyTo?`      | `{ submissionId, title? }`  | yes      |
-| `continue`      | `sessionId`, `requestId`                                       | `{ submissionId }`          | yes      |
-| `approve`       | `sessionId`, `decisions: [{ toolCallId, approved, comment? }]` | `[{ toolCallId, outcome }]` | yes      |
-| `reply`         | `sessionId`, `toolCallId`, `token`, `text`, `isError?`         | `{ outcome }`               | yes      |
-| `abort`         | `sessionId`                                                    | `null`                      | yes      |
-| `compact`       | `sessionId`, `instructions?`                                   | `null`                      | yes      |
-| `withdraw`      | `sessionId`, `submissionId`                                    | `{ outcome }`               | yes      |
-| `renameSession` | `sessionId`, `title: string \| null`                           | a session                   | yes      |
-| `deleteSession` | `sessionId`                                                    | `null`                      | yes      |
+| `method`        | `params`                                                             | `result`                    | `writes` |
+| --------------- | -------------------------------------------------------------------- | --------------------------- | -------- |
+| `createSession` | `requestId?`                                                         | a session                   | yes      |
+| `listSessions`  | `{}`                                                                 | `[session]`, oldest first   | no       |
+| `submit`        | `sessionId`, `text`, `images?`, `requestId`, `whenBusy?`, `replyTo?` | `{ submissionId, title? }`  | yes      |
+| `continue`      | `sessionId`, `requestId`                                             | `{ submissionId }`          | yes      |
+| `approve`       | `sessionId`, `decisions: [{ toolCallId, approved, comment? }]`       | `[{ toolCallId, outcome }]` | yes      |
+| `reply`         | `sessionId`, `toolCallId`, `token`, `text`, `isError?`               | `{ outcome }`               | yes      |
+| `abort`         | `sessionId`                                                          | `null`                      | yes      |
+| `compact`       | `sessionId`, `instructions?`                                         | `null`                      | yes      |
+| `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome }`               | yes      |
+| `renameSession` | `sessionId`, `title: string \| null`                                 | a session                   | yes      |
+| `deleteSession` | `sessionId`                                                          | `null`                      | yes      |
 
 ## Sessions
 
@@ -37,7 +37,7 @@ the project it is filed under; no call of a client sets it.
 
 ## Inputs
 
-`submit`'s `whenBusy` is `queue` (default), `steer` or `reject` ([Steering and the queue](/docs/wire/events#steering-and-the-queue)), and
+`submit`'s `images` are what the model reads with its text ([Images](/docs/core/images)), and its `whenBusy` is `queue` (default), `steer` or `reject` ([Steering and the queue](/docs/wire/events#steering-and-the-queue)), and
 its `submissionId` is what `withdraw` takes back while the input waits. Its `title` is the session's
 title once the input was admitted, as `listSessions` lists it then, absent for an ask. `withdraw`'s `outcome` is
 `withdrawn`, `already_placed` when a run took the input first, or `settled` when it was answered,

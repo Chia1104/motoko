@@ -6,7 +6,9 @@ import {
   InvalidRequestError,
   isGated,
   refusedAsk,
+  refusedImages,
   refusedTitle,
+  submittedImages,
   selectedTools,
   SessionBusyError,
   SessionNotFoundError,
@@ -40,7 +42,7 @@ import { idFromString } from "../ids.ts";
 
 import { decide, ruleOf } from "./approvals.ts";
 import { ask } from "./asks.ts";
-import { contextSession, inputEntry, resolveInput } from "./inputs.ts";
+import { contextSession, inputEntry, ownContent, resolveInput } from "./inputs.ts";
 import type { ResolvedInput, UnresolvedInput } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
@@ -105,7 +107,7 @@ async function resolvedInput(
   input: UnresolvedInput,
 ): Promise<ResolvedInput> {
   const contexts = opened.app.current.contextsOf(agent.kind);
-  const plain = { content: input.text, entry: inputEntry(input.steer, input.metadata) };
+  const plain = { content: ownContent(input.text, input.images), entry: inputEntry(input.steer, input.metadata) };
   if (contexts.length === 0) return plain;
   const known = await opened.harness.commit((tx) => tx.submissionByRequest(conversationId, requestId), context);
   return known === undefined ? resolveInput(contexts, input) : plain;
@@ -131,7 +133,10 @@ export class Session implements MotokoSession {
 
   submit(input: SubmitInput): Promise<SubmitResult> {
     const { replyTo } = input;
-    const refused = replyTo === undefined ? refusedMetadata(input) : refusedAsk(input, this.#home.takesAsks);
+    const refused =
+      replyTo === undefined
+        ? (refusedMetadata(input) ?? refusedImages(input))
+        : refusedAsk(input, this.#home.takesAsks);
     if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
     const sessionId = this.id;
     return this.#serve(OWN, ({ opened, conversation, agent, starting }) =>
@@ -142,6 +147,7 @@ export class Session implements MotokoSession {
         const resolved = await resolvedInput(opened, conversation.id, agent, requestId, {
           session: contextSession(sessionId, opened.sessions?.sessions[sessionId]?.metadata),
           text,
+          images: submittedImages(input),
           ...(input.metadata !== undefined && { metadata: input.metadata }),
           steer,
         });

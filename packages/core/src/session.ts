@@ -1,7 +1,7 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 
-import type { Cursor, ReplyAddress, RunEndReason, StreamItem } from "@chia1104/motoko-wire";
+import type { Cursor, Image, ReplyAddress, RunEndReason, StreamItem } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import type { JsonObject } from "./json.ts";
@@ -143,6 +143,11 @@ export interface SessionSettings {
 
 export interface SubmitInput {
   readonly text: string;
+  /**
+   * Images the model reads with the text, before it, in order: base64 `data` of a `mimeType` of image/png, image/jpeg,
+   * image/gif or image/webp. A model that takes no images reads a placeholder in their place. An ask takes none.
+   */
+  readonly images?: readonly Image[];
   /** An idempotency key. Submitting the same one again returns the first submission. */
   readonly requestId: string;
   /**

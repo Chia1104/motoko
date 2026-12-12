@@ -13,6 +13,13 @@ export const usageSchema = z.object({
 });
 export type Usage = z.infer<typeof usageSchema>;
 
+/** The image types a model takes: those every provider pi-ai reaches accepts. */
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+
+/** An image, as base64 data and its type. */
+export const imageSchema = z.object({ mimeType: z.enum(IMAGE_TYPES), data: z.base64().min(1) });
+export type Image = z.infer<typeof imageSchema>;
+
 /** How a tool call ended. An `aborted` call never produced a result, because it was stopped or cut off by a restart. */
 export const toolEndStatusSchema = z.enum(["ok", "error", "aborted"]);
 export type ToolEndStatus = z.infer<typeof toolEndStatusSchema>;
@@ -55,6 +62,8 @@ export const motokoEventSchema = z.discriminatedUnion("type", [
     /** The persisted entry id, live and replayed alike. */
     messageId: z.string(),
     text: z.string(),
+    /** The images submitted with the text, in order. */
+    images: z.array(imageSchema).optional(),
     /** Epoch milliseconds. */
     at: z.number().optional(),
     /** The input joined the run going on, after one of its tool rounds, instead of starting a run. */
