@@ -4,8 +4,11 @@ description: "How the durable runtime runs a session: inputs, tool calls, approv
 ---
 
 A session takes inputs with `submit`, whose `whenBusy` queues, steers or rejects them as
-[pi's](/docs/pi/the-runtime#inputs-to-a-busy-session) does. It runs tool calls, and parks a gated call until an
-operator decides it, one call at a time, after the round's calls that need no decision. It stops a run at `maxTurns`,
+[pi's](/docs/pi/the-runtime#inputs-to-a-busy-session) does. It runs a round's tool calls one at a time, and parks a
+gated call until an operator decides it. A round whose calls are all parallel runs the calls that need no decision
+first. A round with a [sequential](/docs/core/definitions#tools) call runs in call order, as pi-durable's does, so a
+call waits for the decision on an earlier one; its reply's entry records the order, so a later change to the session's
+`tools` leaves it alone. It stops a run at `maxTurns`,
 carries a run on with `continue`, sends a model request that failed for a passing reason again after a backoff, and
 stops on `abort`. A failed run leaves its waiting inputs for the next `submit` or `continue`, as pi-durable's
 `afterFailedRun: "keep"` does.
@@ -75,11 +78,13 @@ run's last reply, or why it has none, such as `The asked agent ended without an 
 the ask's input before a run takes it fixes the answer in its own commit, `The asked agent never answered.`, as an
 error, and starts the driver to deliver it.
 
-A delivery that resolves takes the answer off the pending list. One that rejects is reported as `reply_failed` with its
-attempt from 1, and goes again 1 second later, then after twice the wait each time, at most 5 minutes. A delivery a day
+A delivery that resolves takes the answer off the pending list. One that rejects keeps the answer with the ask, so
+every later delivery sends the same answer without reading the log back to its run. It is reported as `reply_failed`
+with its attempt from 1, and goes again 1 second later, then after twice the wait each time, at most 5 minutes. A delivery a day
 or more after the first is the last, and its report says `gaveUp`. Until the next delivery is due, `advance` returns
 `sleep` for at most the time left, also when the session's run parks at an approval or sleeps longer, and an idle
-session stays active, so the driver stays responsible for it.
+session stays active, so the driver stays responsible for it. An input that starts a run meanwhile, or a `continue`,
+starts the driver all the same, so the run does not wait for the delivery.
 
 <Callout type="warn" title="A delivery may come twice">
   A delivery is a step like any other: the session's next step waits for it. A crash after a delivery, or two workers
