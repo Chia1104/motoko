@@ -8,8 +8,8 @@ import { defineAgent, LeaseHeldError } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
 import type { MotokoHost } from "./host.ts";
+import type { InstanceReport } from "./options.ts";
 import { createPiRuntime } from "./runtime.ts";
-import type { InstanceReport } from "./runtime.ts";
 
 /** Calls `use` once with a host, then cleans up whatever the host holds, such as a directory or a database. */
 export type HostConformanceProvider = (use: (host: MotokoHost) => Promise<void>) => Promise<void>;

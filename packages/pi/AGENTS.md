@@ -2,7 +2,8 @@
 
 The runtime on pi-durable: `createPiRuntime`, which implements core's session API, and the host contract.
 `src/engine/` holds the moving parts, and `src/store/` the shared-database store that store-postgres and store-mysql
-build on.
+build on. In the engine, `instance.ts` opens, arms and releases an instance, and `session.ts` holds the calls on one of
+its sessions, which reach the instance only through `SessionHome`.
 
 ## Invariants
 

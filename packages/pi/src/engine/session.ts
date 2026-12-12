@@ -1,0 +1,344 @@
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { configure, ConversationBusy, LiveDoc } from "@earendil-works/pi-durable";
+import type { AgentChange, Conversation, SubmissionId } from "@earendil-works/pi-durable";
+
+import {
+  InvalidRequestError,
+  isGated,
+  refusedAsk,
+  refusedTitle,
+  selectedTools,
+  SessionBusyError,
+  SessionNotFoundError,
+  untilAborted,
+} from "@chia1104/motoko-core";
+import type {
+  AgentDefinition,
+  ApprovalDecision,
+  ApprovalOutcome,
+  CompactOptions,
+  ContinueInput,
+  EventsOptions,
+  ModelRef,
+  MotokoSession,
+  ReplyInput,
+  ReplyResult,
+  SessionChange,
+  SessionInfo,
+  SessionSettings,
+  StorageScope,
+  SubmissionOutcome,
+  SubmitInput,
+  SubmitResult,
+  WaitOptions,
+  WithdrawResult,
+} from "@chia1104/motoko-core";
+import { titleOf } from "@chia1104/motoko-wire";
+import type { StreamItem } from "@chia1104/motoko-wire";
+
+import { idFromString } from "../ids.ts";
+
+import { decide, ruleOf } from "./approvals.ts";
+import { ask } from "./asks.ts";
+import { inputEntry } from "./inputs.ts";
+import type { Opened } from "./opened.ts";
+import { outcomeOf } from "./outcomes.ts";
+import { applyReply } from "./replies.ts";
+import { infoOf, isJsonObject, SessionsDoc, touch } from "./sessions.ts";
+import { ContinueEntry } from "./transcriber.ts";
+
+const context = BACKGROUND_CONTEXT;
+
+/** One session of an open instance, for the length of a call on it. */
+export interface Serving {
+  readonly opened: Opened;
+  readonly conversation: Conversation;
+  /** The agent the session runs: the instance's own, or a delegate's sub-agent. */
+  readonly agent: AgentDefinition;
+  /** Runs `work` with the session's events followed, so what it commits reaches the session's readers. */
+  watched<T>(work: () => Promise<T>): Promise<T>;
+  /**
+   * Runs a call that can start work: with the session's events followed and an alarm host armed for it. `"refresh"`
+   * resolves `modelsFor` again first.
+   */
+  starting<T>(models: "refresh" | "keep", work: () => Promise<T>): Promise<T>;
+}
+
+/** What a session's calls take from the instance that serves them. */
+export interface SessionHome {
+  readonly scope: StorageScope;
+  /** The instance's own agent, whose tools and model a session it lists takes. */
+  readonly agent: AgentDefinition;
+  /** Whether the runtime has a `deliverReply`, so that a session takes asks. */
+  readonly takesAsks: boolean;
+  modelOf(requested: ModelRef | undefined): ModelRef;
+  /** Runs a call on the instance, which it opens first if it has to. */
+  run<R>(call: (opened: Opened) => Promise<R>): Promise<R>;
+  /**
+   * One of the instance's sessions, within `run`. Throws `SessionNotFoundError` for a session the instance does not
+   * list and, with `own`, `SessionOwnedError` for one a delegate's call owns.
+   */
+  serving(opened: Opened, sessionId: string, own: boolean): Promise<Serving>;
+  events(sessionId: string, options: EventsOptions | undefined): AsyncGenerator<StreamItem, void, undefined>;
+  /** Settles as `work` does, or rejects with `InstanceClosedError` once the instance ends. */
+  untilEnded<T>(work: Promise<T>): Promise<T>;
+  /** Whether a `deleteSession` is deleting the session: its abort settles the session's inputs. */
+  isDeleting(sessionId: string): boolean;
+  deleteSession(sessionId: string): Promise<void>;
+}
+
+/** A call that a session a delegate's call owns refuses. */
+const OWN = true;
+/** A call that such a session takes too: the operator decides, replies and aborts in it like in any other. */
+const ANY = false;
+
+function refusedMetadata({ metadata }: SubmitInput): string | undefined {
+  if (metadata === undefined) return undefined;
+  return isJsonObject(metadata) ? undefined : "`metadata` is not a JSON object";
+}
+
+export class Session implements MotokoSession {
+  readonly #home: SessionHome;
+  readonly id: string;
+
+  constructor(home: SessionHome, id: string) {
+    this.#home = home;
+    this.id = id;
+  }
+
+  #serve<R>(own: boolean, call: (serving: Serving) => Promise<R>): Promise<R> {
+    return this.#home.run(async (opened) => call(await this.#home.serving(opened, this.id, own)));
+  }
+
+  submit(input: SubmitInput): Promise<SubmitResult> {
+    const { replyTo } = input;
+    const refused = replyTo === undefined ? refusedMetadata(input) : refusedAsk(input, this.#home.takesAsks);
+    if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
+    const sessionId = this.id;
+    return this.#serve(OWN, ({ opened, conversation, starting }) =>
+      starting("refresh", async () => {
+        const { harness } = opened;
+        if (replyTo !== undefined) {
+          const { text, requestId } = input;
+          return {
+            submissionId: String(await ask(harness, conversation, opened.courier, { text, requestId, replyTo })),
+          };
+        }
+        try {
+          const entry = inputEntry(input.whenBusy === "steer", input.metadata);
+          const { text, requestId } = input;
+          const id = await harness.commit(async (tx) => {
+            // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
+            const known = await tx.submissionByRequest(conversation.id, requestId);
+            // pi's `followUp`, its default, is what `queue` asks for. A steer to an idle session starts a run.
+            const admitted = await conversation.admit(tx, {
+              type: "input",
+              content: text,
+              requestId,
+              ...(input.whenBusy === "steer" && { whenBusy: "steer" as const }),
+              ...(input.whenBusy === "reject" && { whenBusy: "reject" as const }),
+              ...(entry !== undefined && { entry }),
+            });
+            const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
+            if (known === undefined) touch(record, text);
+            return { admitted, title: record?.title ?? record?.firstMessage };
+          }, context);
+          return { submissionId: String(id.admitted), ...(id.title !== undefined && { title: id.title }) };
+        } catch (error) {
+          throw error instanceof ConversationBusy ? new SessionBusyError(sessionId) : error;
+        }
+      }),
+    );
+  }
+
+  continue(input: ContinueInput): Promise<SubmitResult> {
+    const sessionId = this.id;
+    return this.#serve(OWN, ({ opened, conversation, starting }) =>
+      starting("refresh", async () => {
+        try {
+          const { requestId } = input;
+          const id = await opened.harness.commit(async (tx) => {
+            // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
+            const known = await tx.submissionByRequest(conversation.id, requestId);
+            const admitted = await conversation.admit(tx, { type: "continue", requestId });
+            const alone = (await tx.doc(LiveDoc, conversation.id)).run?.inputs.length === 1;
+            if (known === undefined && alone) {
+              await tx.appendEntry(ContinueEntry, conversation.id, { data: { submissionId: admitted } });
+            }
+            if (known === undefined) touch((await tx.doc(SessionsDoc)).sessions[sessionId]);
+            return admitted;
+          }, context);
+          return { submissionId: String(id) };
+        } catch (error) {
+          throw error instanceof ConversationBusy ? new SessionBusyError(sessionId) : error;
+        }
+      }),
+    );
+  }
+
+  events(options?: EventsOptions): AsyncIterable<StreamItem> {
+    return { [Symbol.asyncIterator]: () => this.#home.events(this.id, options) };
+  }
+
+  approve(decisions: readonly ApprovalDecision[]): Promise<ApprovalOutcome[]> {
+    return this.#serve(ANY, ({ opened, conversation, agent, starting }) =>
+      starting("refresh", () => {
+        const rule = ruleOf(opened.sessions, conversation.id);
+        const gated = (name: string) => isGated(agent, opened.app.current.catalog.tool(agent.kind, name), rule);
+        return decide(opened.harness, conversation.id, gated, decisions);
+      }),
+    );
+  }
+
+  reply(input: ReplyInput): Promise<ReplyResult> {
+    return this.#serve(ANY, ({ opened, conversation, starting }) =>
+      starting("keep", () => applyReply(opened.harness, conversation.id, input)),
+    );
+  }
+
+  abort(): Promise<void> {
+    return this.#serve(ANY, ({ conversation, starting }) => starting("keep", () => conversation.abort(context)));
+  }
+
+  compact(options?: CompactOptions): Promise<void> {
+    return this.#serve(OWN, ({ conversation, starting }) =>
+      starting("refresh", async () => {
+        await conversation.compact(options?.instructions, context);
+      }),
+    );
+  }
+
+  withdraw(submissionId: string): Promise<WithdrawResult> {
+    const sessionId = this.id;
+    return this.#serve(OWN, async ({ opened, conversation, watched }) => {
+      const { harness } = opened;
+      const id = idFromString<SubmissionId>(submissionId);
+      const record = id === undefined ? undefined : await (await harness.submission(id, context))?.status(context);
+      if (id === undefined || record?.type !== "input" || record.conversationId !== conversation.id) {
+        throw new InvalidRequestError(`Session ${sessionId} has no input ${submissionId}`);
+      }
+      if (record.notify !== undefined) {
+        throw new InvalidRequestError(`Input ${submissionId} is an ask: its asker waits for its answer`);
+      }
+      const outcome = await watched(() => harness.abortSubmission(id, context, conversation.id));
+      switch (outcome) {
+        case "aborted":
+          return { outcome: "withdrawn" };
+        case "not_found":
+          throw new InvalidRequestError(`Session ${sessionId} has no input ${submissionId}`);
+        default:
+          return { outcome };
+      }
+    });
+  }
+
+  /** pi-durable keeps every submission's lifecycle, and `Submission.wait()` resolves once it settles. */
+  wait(submissionId: string, options?: WaitOptions): Promise<SubmissionOutcome> {
+    const signal = options?.signal;
+    if (signal?.aborted === true) return Promise.reject(signal.reason);
+    const home = this.#home;
+    const sessionId = this.id;
+    const waiting = this.#serve(ANY, async ({ opened, conversation }) => {
+      const id = idFromString<SubmissionId>(submissionId);
+      const submission = id === undefined ? undefined : await opened.harness.submission(id, context);
+      const record = await submission?.status(context);
+      if (submission === undefined || record?.type === "write" || record?.conversationId !== conversation.id) {
+        throw new InvalidRequestError(`Session ${sessionId} has no input ${submissionId}`);
+      }
+      const settled = await submission.wait(signal === undefined ? context : withAbortSignal(signal, context));
+      if (home.isDeleting(sessionId)) throw new SessionNotFoundError(sessionId);
+      const outcome = await outcomeOf(conversation, settled);
+      await opened.conversation(sessionId);
+      return outcome;
+    });
+    return untilAborted(home.untilEnded(waiting), signal);
+  }
+
+  configure(change: SessionChange): Promise<void> {
+    const home = this.#home;
+    const sessionId = this.id;
+    let model: ModelRef | undefined;
+    let tools: string[] | null | undefined;
+    const { metadata } = change;
+    try {
+      if (change.model !== undefined) model = home.modelOf(change.model ?? undefined);
+      if (change.tools !== undefined) tools = change.tools === null ? null : selectedTools(home.agent, change.tools);
+      if (metadata !== undefined && metadata !== null && !isJsonObject(metadata)) {
+        throw new TypeError("`metadata` is not a JSON object");
+      }
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return home.run(async (opened) => {
+      const requiresApproval = change.requiresApproval;
+      const rule =
+        requiresApproval === undefined || requiresApproval === null
+          ? requiresApproval
+          : opened.storedRule(home.agent, requiresApproval);
+      const { conversation } = await home.serving(opened, sessionId, OWN);
+      const agentChange: AgentChange = {
+        ...(model !== undefined && { model }),
+        ...(change.thinkingLevel !== undefined && { thinkingLevel: change.thinkingLevel }),
+        ...(change.maxTurns !== undefined && { maxTurns: change.maxTurns }),
+        ...(tools !== undefined && opened.toolsChange(tools)),
+      };
+      const agentChanges = Object.keys(agentChange).length > 0;
+      if (!agentChanges && rule === undefined && metadata === undefined) return;
+      // One commit, so pi-durable's `RangeError` for a bad `maxTurns` discards the whole change.
+      await opened.harness.commit(async (tx) => {
+        if (agentChanges) await configure(tx, conversation.id, agentChange);
+        if (rule === undefined && metadata === undefined) return;
+        const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
+        if (record === undefined) throw new SessionNotFoundError(sessionId);
+        if (rule === null) delete record.requiresApproval;
+        else if (rule !== undefined) record.requiresApproval = rule;
+        if (metadata === null) delete record.metadata;
+        else if (metadata !== undefined) record.metadata = metadata;
+      }, context);
+      await opened.readSessions();
+    });
+  }
+
+  settings(): Promise<SessionSettings> {
+    const sessionId = this.id;
+    return this.#serve(ANY, async ({ opened, conversation, agent: definition }) => {
+      const agent = await conversation.agent(context);
+      if (agent.model === undefined) throw new Error(`Session ${sessionId} has no model`);
+      // pi-durable resolves the tools a session enables into those offered to the model, those other tools may call
+      // and the lazy ones `tool_search` has yet to load. Motoko never narrows `modelTools`, so each is in one of them.
+      const enabled = new Set([...agent.tools, ...agent.callable, ...agent.deferred].map((tool) => tool.name));
+      const rule = ruleOf(opened.sessions, conversation.id);
+      const metadata = opened.sessions?.sessions[sessionId]?.metadata;
+      return {
+        model: { provider: agent.model.provider, modelId: agent.model.modelId },
+        thinkingLevel: agent.thinkingLevel,
+        ...(agent.maxTurns !== undefined && { maxTurns: agent.maxTurns }),
+        tools: definition.tools.map((tool) => tool.name).filter((name) => enabled.has(name)),
+        ...(rule !== undefined && { requiresApproval: rule }),
+        ...(metadata !== undefined && { metadata }),
+      };
+    });
+  }
+
+  rename(title: string | null): Promise<SessionInfo> {
+    const refused = title === null ? undefined : refusedTitle(title);
+    if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
+    const sessionId = this.id;
+    return this.#serve(OWN, async ({ opened }) => {
+      const renamed = await opened.harness.commit(async (tx) => {
+        const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
+        if (record === undefined) throw new SessionNotFoundError(sessionId);
+        const named = title === null ? undefined : titleOf(title);
+        if (named === undefined) delete record.title;
+        else record.title = named;
+        return infoOf(sessionId, record);
+      }, context);
+      await opened.readSessions();
+      return renamed;
+    });
+  }
+
+  delete(): Promise<void> {
+    return this.#home.deleteSession(this.id);
+  }
+}
