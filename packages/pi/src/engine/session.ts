@@ -39,6 +39,7 @@ import type {
   MotokoSession,
   ReplyInput,
   ReplyResult,
+  RuntimeImages,
   SessionChange,
   SessionInfo,
   SessionSettings,
@@ -58,7 +59,6 @@ import { idFromString } from "../ids.ts";
 
 import { decide, ruleOf } from "./approvals.ts";
 import { ask } from "./asks.ts";
-import type { PiImages } from "./images.ts";
 import { contextSession, inputEntry, ownContent, resolveInput } from "./inputs.ts";
 import type { ResolvedInput, UnresolvedInput } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
@@ -90,7 +90,7 @@ export interface Serving {
 export interface SessionHome {
   readonly scope: StorageScope;
   /** The runtime's image store, which keeps a message's images before it is admitted. */
-  readonly images: PiImages | undefined;
+  readonly images: RuntimeImages | undefined;
   /** The instance's own agent, whose tools and model a session it lists takes. */
   readonly agent: AgentDefinition;
   /** Whether the runtime has a `deliverReply`, so that a session takes asks. */
@@ -185,7 +185,7 @@ async function answeredReply(
  * already puts none, since its admission returns the first submission, which keeps its own.
  */
 async function keptImages(
-  home: { readonly scope: StorageScope; readonly images: PiImages | undefined },
+  home: { readonly scope: StorageScope; readonly images: RuntimeImages | undefined },
   harness: Harness,
   conversationId: ConversationId,
   input: SubmitInput,
@@ -194,7 +194,7 @@ async function keptImages(
   if (home.images === undefined || images.length === 0) return images;
   const known = await harness.commit((tx) => tx.submissionByRequest(conversationId, input.requestId), context);
   if (known !== undefined) return [];
-  return (await storeImages(home.images, home.scope, String(conversationId), images)).images;
+  return storeImages(home.images, home.scope, String(conversationId), images);
 }
 
 function refusedMetadata({ metadata }: SubmitInput): string | undefined {

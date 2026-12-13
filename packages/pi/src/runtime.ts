@@ -4,11 +4,11 @@ import {
   LeaseHeldError,
   MAX_TIMEOUT_MS,
   replyRetryOption,
+  runtimeImages,
   scopeKey,
 } from "@chia1104/motoko-core";
 import type { AgentDefinition, MotokoRuntime, StorageScope } from "@chia1104/motoko-core";
 
-import { piImages } from "./engine/images.ts";
 import { Instance } from "./engine/instance.ts";
 import type { PiInstance, RuntimeCore } from "./engine/instance.ts";
 import type { Clock, InstanceInspection } from "./engine/lifecycle.ts";
@@ -105,7 +105,7 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
     options: options as PiRuntimeOptions<unknown>,
     clock: systemClock,
     replyRetry: replyRetryOption(options.replyRetry),
-    images: options.images === undefined ? undefined : piImages(options.images),
+    images: options.images === undefined ? undefined : runtimeImages(options.images),
     hold: (instance) => void held.add(instance),
     letGo: (instance) => void held.delete(instance),
   };

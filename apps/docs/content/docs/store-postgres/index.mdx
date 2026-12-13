@@ -74,7 +74,7 @@ anywhere else would fence nothing, and the storage refuses one. Splitting the pa
   closed: each conversation, the conversations its tasks made, and their entries, tasks, submissions, documents and
   revisions, in one statement each. The statement is fenced as a commit is (it locks the scope's row and requires the
   lease's token, unexpired), and it leaves a conversation that still has unfinished work or that another forks from.
-  It resolves the conversations it erased. Record IDs stay claimed, so none is handed out twice.
+  Record IDs stay claimed, so none is handed out twice.
 - `store.deleteScope(scope)` removes everything a scope owns. To delete a scope you hold, pass its lease from
   `store.lease()`.
 

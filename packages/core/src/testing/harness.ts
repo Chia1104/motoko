@@ -192,9 +192,6 @@ export function testImageStore(): TestImageStore {
       }
       return objects.get(key)?.slice();
     },
-    async deletePrefix(prefix) {
-      for (const key of [...objects.keys()]) if (key.startsWith(prefix)) objects.delete(key);
-    },
   };
   return store;
 }

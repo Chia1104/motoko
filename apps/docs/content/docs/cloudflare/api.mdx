@@ -77,8 +77,8 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
       default: "durableObjectStore(the object's storage, scope)",
     },
     images: {
-      type: "PiImageOptions",
-      typeDescription: "{ store, cacheBytes?, retry?, readRetry? }",
+      type: "ImageStoreOptions",
+      typeDescription: "{ store, cacheBytes?, retry? }",
       description: (
         <>
           <code>createPiRuntime</code>'s: keeps the bytes of messages' and tool results' images in <code>store</code>,

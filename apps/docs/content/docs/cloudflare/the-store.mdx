@@ -33,7 +33,8 @@ A `store` of the app's own takes the default's place; the object's alarm stays t
 capability as `images: { store: r2ImageStore(env.IMAGES) }`, it keeps the bytes of the object's images in the bucket, and the
 object's database holds each by reference, so a session with many screenshots stays small. Each image is an object
 under the runtime's key, with its type as the object's `Content-Type`, so a Worker that serves the bucket serves it as
-it is. `deletePrefix` lists the prefix's objects a page at a time and deletes each page in one call. The runtime keeps
+it is. The bucket's lifecycle rules, or the app, delete the objects ([Who deletes an
+image](/docs/core/images#who-deletes-an-image)). The runtime keeps
 the newest 16 MiB of images it read in memory (`OBJECT_IMAGE_CACHE_BYTES`), an eighth of the isolate's 128 MB, unless
 `images.cacheBytes` says otherwise. Its tests run the
 image store suite against an R2 binding in workerd.

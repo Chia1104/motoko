@@ -9,8 +9,8 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineTool, imageOwnerPrefix, memoryImageStore } from "@chia1104/motoko-core";
-import type { ImageStore, MotokoRuntime, StorageScope } from "@chia1104/motoko-core";
+import { defineAgent, defineTool } from "@chia1104/motoko-core";
+import type { MotokoRuntime, StorageScope } from "@chia1104/motoko-core";
 import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import type { InstanceReport } from "@chia1104/motoko-pi";
 
@@ -35,7 +35,6 @@ const wait = defineTool({
 });
 
 const agent = defineAgent({ kind: "chat", instructions: "Chat.", tools: [wait] });
-const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 let directory: string;
 const runtimes: MotokoRuntime[] = [];
@@ -48,7 +47,7 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function runtimeOn(reports: InstanceReport[] = [], images?: ImageStore) {
+function runtimeOn(reports: InstanceReport[] = []) {
   const faux = fauxProvider();
   const models = createModels();
   models.setProvider(faux.provider);
@@ -58,7 +57,6 @@ function runtimeOn(reports: InstanceReport[] = [], images?: ImageStore) {
     models,
     ports: {},
     defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    ...(images !== undefined && { images: { store: images, retry: { firstMs: 1 } } }),
     onReport: (report) => reports.push(report),
   });
   runtimes.push(runtime);
@@ -155,135 +153,10 @@ describe("deleting a session on sqliteStore", () => {
     expect(await runtime.get(agent, "eraser").listSessions()).toMatchObject([{ id: kept.id, title: "Kept question" }]);
   });
 
-  it("deletes its images at a later close when the image store could not delete them after the erase", async () => {
-    const memory = memoryImageStore();
-    const failing = { now: false };
-    const put: string[] = [];
-    const deleted: string[] = [];
-    const images: ImageStore = {
-      ...memory,
-      async put(key, bytes, mimeType) {
-        put.push(key);
-        await memory.put(key, bytes, mimeType);
-      },
-      async deletePrefix(prefix) {
-        deleted.push(prefix);
-        if (failing.now) throw new Error("The image store is down");
-        await memory.deletePrefix(prefix);
-      },
-    };
-    const reports: InstanceReport[] = [];
-    const { runtime, faux } = runtimeOn(reports, images);
-    const instance = runtime.get(agent, "pictures");
-    const { id } = await instance.createSession();
-    faux.setResponses([fauxAssistantMessage("A dot.")]);
-    const image = { mimeType: "image/png" as const, data: PIXEL };
-    await instance.session(id).submit({ text: "What is this?", images: [image], requestId: "m" });
-    await eventually(() => faux.state.callCount === 1);
-    await eventually(() => runtime.inspect().instances.every((held) => held.operations === 0));
-    const prefix = await imageOwnerPrefix(instance.scope, id);
-    expect(put).toHaveLength(1);
-    expect(put[0]!.startsWith(prefix)).toBe(true);
-
-    await instance.session(id).delete();
-    failing.now = true;
-    await instance.close();
-    expect(reports).toMatchObject([{ source: "runtime", kind: "image_delete_failed" }]);
-    expect(await memory.get(put[0]!)).toBeDefined();
-
-    failing.now = false;
-    const again = runtime.get(agent, "pictures");
-    expect(await again.listSessions()).toEqual([]);
-    await again.close();
-    expect(await memory.get(put[0]!)).toBeUndefined();
-    const deletes = deleted.length;
-    const third = runtime.get(agent, "pictures");
-    await third.listSessions();
-    await third.close();
-    expect(deleted).toHaveLength(deletes);
-  });
-
-  it("keeps its images to delete while a runtime without the image store closes, and deletes them with one", async () => {
-    const memory = memoryImageStore();
-    const failing = { now: false };
-    const put: string[] = [];
-    const images: ImageStore = {
-      ...memory,
-      async put(key, bytes, mimeType) {
-        put.push(key);
-        await memory.put(key, bytes, mimeType);
-      },
-      async deletePrefix(prefix) {
-        if (failing.now) throw new Error("The image store is down");
-        await memory.deletePrefix(prefix);
-      },
-    };
-    const first = runtimeOn([], images);
-    const instance = first.runtime.get(agent, "pictures");
-    const { id } = await instance.createSession();
-    first.faux.setResponses([fauxAssistantMessage("A dot.")]);
-    const image = { mimeType: "image/png" as const, data: PIXEL };
-    await instance.session(id).submit({ text: "What is this?", images: [image], requestId: "m" });
-    await eventually(() => first.faux.state.callCount === 1);
-    await eventually(() => first.runtime.inspect().instances.every((held) => held.operations === 0));
-    await instance.session(id).delete();
-    failing.now = true;
-    await first.runtime.close();
-    failing.now = false;
-
-    const reports: InstanceReport[] = [];
-    const without = runtimeOn(reports);
-    await without.runtime.get(agent, "pictures").listSessions();
-    await without.runtime.close();
-    expect(reports).toMatchObject([{ source: "runtime", kind: "image_delete_failed" }]);
-    expect(await memory.get(put[0]!)).toBeDefined();
-
-    const again = runtimeOn([], images);
-    await again.runtime.get(agent, "pictures").listSessions();
-    await again.runtime.close();
-    expect(await memory.get(put[0]!)).toBeUndefined();
-  });
-
-  it("deletes its images with the image store when a runtime without it deleted the session", async () => {
-    const memory = memoryImageStore();
-    const put: string[] = [];
-    const images: ImageStore = {
-      ...memory,
-      async put(key, bytes, mimeType) {
-        put.push(key);
-        await memory.put(key, bytes, mimeType);
-      },
-    };
-    const first = runtimeOn([], images);
-    const { id } = await first.runtime.get(agent, "pictures").createSession();
-    first.faux.setResponses([fauxAssistantMessage("A dot.")]);
-    const image = { mimeType: "image/png" as const, data: PIXEL };
-    await first.runtime
-      .get(agent, "pictures")
-      .session(id)
-      .submit({ text: "What?", images: [image], requestId: "m" });
-    await eventually(() => first.faux.state.callCount === 1);
-    await eventually(() => first.runtime.inspect().instances.every((held) => held.operations === 0));
-    await first.runtime.close();
-
-    const reports: InstanceReport[] = [];
-    const without = runtimeOn(reports);
-    const instance = without.runtime.get(agent, "pictures");
-    await instance.session(id).delete();
-    await instance.close();
-    await without.runtime.get(agent, "pictures").listSessions();
-    await without.runtime.close();
-    expect(reports).toMatchObject([{ source: "runtime", kind: "image_delete_failed" }]);
-    expect(await memory.get(put[0]!)).toBeDefined();
-
-    const again = runtimeOn([], images);
-    await again.runtime.get(agent, "pictures").listSessions();
-    await again.runtime.close();
-    expect(await memory.get(put[0]!)).toBeUndefined();
-  });
-
   it("erases nothing from a file that does not exist", async () => {
-    await expect(eraseSqliteConversations(join(directory, "none.sqlite"), [])).resolves.toEqual([]);
-    await expect(eraseSqliteConversations(join(directory, "none.sqlite"), [2 as ConversationId])).resolves.toEqual([]);
+    await expect(eraseSqliteConversations(join(directory, "none.sqlite"), [])).resolves.toBeUndefined();
+    await expect(
+      eraseSqliteConversations(join(directory, "none.sqlite"), [2 as ConversationId]),
+    ).resolves.toBeUndefined();
   });
 });

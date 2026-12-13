@@ -23,7 +23,7 @@ FORWARDED_BY = "motoko-forwarded-by"                      // the header a forwar
 sqliteStore({ directory } | { path }, lease?): MotokoStore // sqliteStorage with unfinished and erase
 sqliteStorage({ directory } | { path }): StorageFactory
 sqliteScopes(directory): AsyncIterable<StorageScope>     // every scope with a file under directory
-eraseSqliteConversations(file, conversations, { prefix? }): Promise<ConversationId[]>
+eraseSqliteConversations(file, conversations, { prefix? })
 scopeFile(directory, scope) · scopeFileSegment(value)
 type StorageFactory = (scope: StorageScope, lease: Lease) => Promise<Storage>;
 type LeaseProvider = (scope: StorageScope) => Promise<Lease>;

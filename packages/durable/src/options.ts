@@ -19,8 +19,9 @@ import type { LiveChannel, SessionStore } from "./store.ts";
 
 /**
  * A failure that fails no call of the app's. `advance_failed` is a throw of `advance` that the in-process loop will
- * call again. `image_missing` names an image the image store no longer holds, which the model read as text instead.
- * `image_delete_failed` is the image store failing to delete a session's images once its log was deleted. `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
+ * call again. `image_missing` names an image the image store no longer holds, which the model read as text instead,
+ * and `image_read_failed` one the store failed to give after its retries, which the model read as text too.
+ * `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
  * `usage_failed` is a throw of `onUsage`, which leaves that request unmetered. `reply_failed` names an ask whose answer
  * `deliverReply` failed to deliver: the delivery from 1, where it went without its token, and whether it was the last.
  */
@@ -34,8 +35,7 @@ export type DurableReport =
         | "models_failed"
         | "ports_failed"
         | "cancel_failed"
-        | "usage_failed"
-        | "image_delete_failed";
+        | "usage_failed";
       readonly error: unknown;
       readonly toolCallId?: string;
     }
@@ -44,6 +44,13 @@ export type DurableReport =
       readonly sessionId: string;
       readonly kind: "image_missing";
       readonly ref: string;
+    }
+  | {
+      readonly scope: StorageScope;
+      readonly sessionId: string;
+      readonly kind: "image_read_failed";
+      readonly ref: string;
+      readonly error: unknown;
     }
   | {
       readonly scope: StorageScope;

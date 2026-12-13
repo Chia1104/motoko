@@ -4,7 +4,14 @@ import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { defineAgent, IMAGE_REF_DATA, IMAGE_UNAVAILABLE, imageOwnerPrefix } from "@chia1104/motoko-core";
+import {
+  defineAgent,
+  IMAGE_REF_DATA,
+  IMAGE_UNAVAILABLE,
+  IMAGE_UNREADABLE,
+  imageOwnerPrefix,
+  ImageStoreError,
+} from "@chia1104/motoko-core";
 import type { ImageStore, StorageScope } from "@chia1104/motoko-core";
 
 import { createPiRuntime } from "../src/index.ts";
@@ -21,7 +28,7 @@ const scope = { kind: agent.kind, name: "alice" };
 
 function recordingStore() {
   const objects = new Map<string, Uint8Array>();
-  const failing = { deletes: 0, gets: 0, keep: true };
+  const failing = { gets: 0, keep: true };
   const store: ImageStore = {
     async put(key, bytes) {
       if (failing.keep) objects.set(key, bytes);
@@ -33,25 +40,20 @@ function recordingStore() {
       }
       return objects.get(key);
     },
-    async deletePrefix(prefix) {
-      if (failing.deletes > 0) {
-        failing.deletes -= 1;
-        throw new Error("The image store is down");
-      }
-      for (const key of [...objects.keys()]) if (key.startsWith(prefix)) objects.delete(key);
-    },
   };
   return { store, objects, failing };
 }
 
-/** A host that erases every conversation it is asked to, as a store does once nothing holds them. */
-function erasingHost(): MotokoHost {
-  return {
+/** A host that erases sessions, keeping the conversations it was asked to erase. */
+function erasingHost(): { host: MotokoHost; asked: string[] } {
+  const asked: string[] = [];
+  const host: MotokoHost = {
     ...durableMemoryHost(),
     async erase(_scope: StorageScope, _lease, conversations) {
-      return [...conversations];
+      asked.push(...conversations.map(String));
     },
   };
+  return { host, asked };
 }
 
 let runtime: PiRuntime | undefined;
@@ -63,7 +65,7 @@ afterEach(async () => {
 function start(
   images: ImageStore | undefined,
   reports: InstanceReport[] = [],
-  host: MotokoHost = erasingHost(),
+  host: MotokoHost = durableMemoryHost(),
   read: Message[][] = [],
 ) {
   const models = fauxModels();
@@ -79,7 +81,7 @@ function start(
     models: models.models,
     ports: {},
     defaultModel: models.model,
-    ...(images !== undefined && { images: { store: images, retry: { firstMs: 1 }, readRetry: { firstMs: 1 } } }),
+    ...(images !== undefined && { images: { store: images, retry: { firstMs: 1 } } }),
     onReport: (report) => reports.push(report),
   });
   return runtime.get(agent, scope.name);
@@ -97,45 +99,44 @@ const keysUnder = async (objects: Map<string, Uint8Array>, sessionId: string) =>
 };
 
 describe("a session's images", () => {
-  it("go once the host erased the session, as the instance closes, and the other sessions keep theirs", async () => {
+  it("stay in the image store when the host erased their session, for the app to delete", async () => {
     const { store, objects } = recordingStore();
-    const instance = start(store);
-    const kept = await instance.createSession();
-    const doomed = await instance.createSession();
-    await answered(instance, kept.id, "k");
-    await answered(instance, doomed.id, "d");
-    await instance.session(doomed.id).delete();
-    expect(await keysUnder(objects, doomed.id)).toHaveLength(1);
-    await instance.close();
-    expect(await keysUnder(objects, doomed.id)).toEqual([]);
-    expect(await keysUnder(objects, kept.id)).toHaveLength(1);
-  });
-
-  it("stay when the store cannot delete them, which is reported as image_delete_failed", async () => {
-    const { store, objects, failing } = recordingStore();
     const reports: InstanceReport[] = [];
-    const instance = start(store, reports);
+    const { host, asked } = erasingHost();
+    const instance = start(store, reports, host);
     const { id } = await instance.createSession();
     await answered(instance, id, "d");
     await instance.session(id).delete();
-    failing.deletes = 99;
     await instance.close();
-    expect(reports).toMatchObject([{ source: "runtime", kind: "image_delete_failed" }]);
+    expect(asked).toEqual([id]);
     expect(await keysUnder(objects, id)).toHaveLength(1);
+    expect(reports).toEqual([]);
   });
 
-  it("are read again after a failed read, reported as image_read_failed, and one gone as image_missing", async () => {
+  it("are read as text, reported as image_read_failed once the store failed after its retries, and image_missing once gone", async () => {
     const { store, failing } = recordingStore();
     const reports: InstanceReport[] = [];
-    const instance = start(store, reports, durableMemoryHost());
+    const read: Message[][] = [];
+    const instance = start(store, reports, durableMemoryHost(), read);
     const first = await instance.createSession();
-    failing.gets = 1;
+    failing.gets = Number.POSITIVE_INFINITY;
     await answered(instance, first.id, "1");
+    failing.gets = 0;
+    expect(read[0]?.find((message) => message.role === "user")?.content).toEqual([
+      { type: "text", text: IMAGE_UNREADABLE },
+      { type: "text", text: "What is this?" },
+    ]);
     failing.keep = false;
     const second = await instance.createSession();
     await answered(instance, second.id, "2");
     expect(reports).toMatchObject([
-      { source: "runtime", kind: "image_read_failed", sessionId: first.id },
+      {
+        source: "runtime",
+        kind: "image_read_failed",
+        sessionId: first.id,
+        ref: expect.any(String),
+        error: expect.any(ImageStoreError),
+      },
       { source: "runtime", kind: "image_missing", sessionId: second.id, ref: expect.any(String) },
     ]);
   });

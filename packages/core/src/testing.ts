@@ -112,7 +112,8 @@ export function registerRuntimeConformance(
           models,
           defaultModel,
           deliverReply,
-          ...(title in imagesCases && { images: { store: images } }),
+          // Retries a millisecond apart, so a case of a failing store takes no longer than one of a working store.
+          ...(title in imagesCases && { images: { store: images, retry: { firstMs: 1, maxMs: 1 } } }),
         };
         await withRuntime(setup, async (runtime) => {
           current = runtime;

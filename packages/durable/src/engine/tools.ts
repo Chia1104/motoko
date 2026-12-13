@@ -9,6 +9,7 @@ import {
   PortsUnavailableError,
   resultImages,
   SessionNotFoundError,
+  storeImages,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
@@ -65,14 +66,11 @@ export async function callTools(
     details?: ResultEntry["details"],
     spent = 0,
     images?: ResultEntry["images"],
-    keys: readonly string[] = [],
   ) => {
-    const byRef = images?.some((image) => "ref" in image) === true;
-    const committed = await engine.commitAt(ref, at, (fresh) => ({
-      doc: { ...spend(fresh, spent), ...(byRef && { storedImages: true as const }) },
+    await engine.commitAt(ref, at, (fresh) => ({
+      doc: spend(fresh, spent),
       entries: [resultEntry(call.id, call.name, status, text, details, images)],
     }));
-    if (!committed) await engine.forgetImagesOfGone(ref, keys);
     return CONTINUE;
   };
   const tool = offered.get(call.name);
@@ -167,18 +165,15 @@ export async function callTools(
     if (time !== undefined && work.timedOut()) return timeUp(engine, ref, agent, at, calls, time.limit);
     return CONTINUE;
   }
-  let keys: readonly string[] = [];
   if (engine.images !== undefined && outcome.status === "ok" && produced.length > 0) {
     try {
-      const stored = await engine.storeImages(ref, produced);
-      outcome = { ...outcome, images: stored.images };
-      keys = stored.keys;
+      outcome = { ...outcome, images: await storeImages(engine.images, ref.scope, ref.sessionId, produced) };
     } catch (error) {
       // The tool ran already, so its call ends with an error the model reads instead of running again.
       outcome = { status: "error", text: messageOf(error) };
     }
   }
-  return finish(at, outcome.status, outcome.text, outcome.details, work.spent(), outcome.images, keys);
+  return finish(at, outcome.status, outcome.text, outcome.details, work.spent(), outcome.images);
 }
 
 /** Ends a run whose time is up, after cancelling what its open calls wait for. */

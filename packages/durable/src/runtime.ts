@@ -2,7 +2,6 @@ import {
   assertRunnable,
   assertScope,
   BudgetExceededError,
-  deleteImagesOf,
   InvalidRequestError,
   nothingSpent,
   overBudget,
@@ -12,6 +11,7 @@ import {
   refusedTitle,
   SessionNotFoundError,
   SessionOwnedError,
+  storeImages,
   submittedImages,
   sumSpent,
 } from "@chia1104/motoko-core";
@@ -84,39 +84,24 @@ async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Prom
   // A retry of a request admitted already returns the first submission, which keeps its images, so it puts none.
   if (admitted || engine.images === undefined || images.length === 0) return engine.mutate(ref, submitted(input));
   // The images go to the store first, so no commit refers to an image the store does not hold.
-  const stored = await engine.storeImages(ref, images);
-  try {
-    return await engine.mutate(ref, submitted(input, false, stored.images));
-  } catch (error) {
-    if (error instanceof SessionNotFoundError) await engine.forgetImagesOfGone(ref, stored.keys);
-    throw error;
-  }
+  return engine.mutate(
+    ref,
+    submitted(input, false, await storeImages(engine.images, ref.scope, ref.sessionId, images)),
+  );
 }
 
 /**
- * Deletes the session and, first, the child sessions its delegates' calls made. With an image store, each session's
- * images are deleted before its log and once more after it, for an image a commit that landed meanwhile refers to. A
- * failure of that last delete, after which the session is gone and a retry finds nothing, is reported as
- * `image_delete_failed` with the session, whose images the app deletes under `imageOwnerPrefix(scope, sessionId)`; so
- * is a session that holds images by reference when the runtime has no image store.
+ * Deletes the session and, first, the child sessions its delegates' calls made. Their images stay in the image store,
+ * for the app to keep or delete.
  */
 async function remove(engine: Engine, ref: SessionRef): Promise<void> {
   const sessions = await engine.store.list(ref.scope);
-  const { images } = engine;
-  const removeWithChildren = async (sessionId: string, storedImages: boolean) => {
-    for (const { id, doc } of sessions) {
-      if (doc.parent?.sessionId === sessionId) await removeWithChildren(id, doc.storedImages === true);
-    }
-    const failed = (error: unknown) =>
-      engine.report({ scope: ref.scope, sessionId, kind: "image_delete_failed", error });
-    if (images !== undefined) await deleteImagesOf(images, ref.scope, [sessionId]);
+  const removeWithChildren = async (sessionId: string) => {
+    for (const { id, doc } of sessions) if (doc.parent?.sessionId === sessionId) await removeWithChildren(id);
     await engine.store.delete(ref.scope, sessionId);
     engine.publish({ scope: ref.scope, sessionId }, { type: "changed" });
-    if (images !== undefined) await deleteImagesOf(images, ref.scope, [sessionId]).catch(failed);
-    else if (storedImages) failed(new Error("The runtime has no image store to delete the session's images"));
   };
-  const own = sessions.find(({ id }) => id === ref.sessionId);
-  await removeWithChildren(ref.sessionId, own?.doc.storedImages === true);
+  await removeWithChildren(ref.sessionId);
 }
 
 function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): MotokoSession {

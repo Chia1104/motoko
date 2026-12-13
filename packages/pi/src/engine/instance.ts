@@ -15,7 +15,6 @@ import {
   agentsOf,
   assertScope,
   defineAgent,
-  deleteImagesOf,
   InstanceClosedError,
   isGated,
   MotokoRuntimeError,
@@ -32,6 +31,7 @@ import type {
   MotokoSession,
   PortsTarget,
   ReplyRetry,
+  RuntimeImages,
   SessionInfo,
   SessionOptions,
   Spent,
@@ -52,7 +52,6 @@ import { agentExtensions } from "./bind.ts";
 import { appExtensions } from "./extensions.ts";
 import type { AppExtensions } from "./extensions.ts";
 import { imageHooks } from "./images.ts";
-import type { PiImages } from "./images.ts";
 import { InstanceLifecycle } from "./lifecycle.ts";
 import type { Clock, InstanceInspection, InstanceState } from "./lifecycle.ts";
 import { ModelAccess } from "./models.ts";
@@ -102,7 +101,7 @@ export interface RuntimeCore {
   /** How an ask's answer that failed to be delivered is tried again. */
   readonly replyRetry: ReplyRetry;
   /** The runtime's image store, and the reader every instance's model requests share. */
-  readonly images: PiImages | undefined;
+  readonly images: RuntimeImages | undefined;
   hold(instance: Instance): void;
   letGo(instance: Instance): void;
 }
@@ -114,7 +113,7 @@ const toollessAgent = (kind: string): AgentDefinition => defineAgent({ kind, ins
 export class Instance implements PiInstance, SessionHome {
   readonly scope: StorageScope;
   readonly agent: AgentDefinition;
-  readonly images: PiImages | undefined;
+  readonly images: RuntimeImages | undefined;
   readonly #agents: ReadonlyMap<string, AgentDefinition>;
   readonly #options: PiRuntimeOptions<unknown>;
   readonly #replyRetry: ReplyRetry;
@@ -242,7 +241,6 @@ export class Instance implements PiInstance, SessionHome {
         courier,
       });
       this.#endOnLostLeaseOrFailedHarness(opened);
-      if (this.images !== undefined) await this.#markStoresImages(harness);
       await this.#observeTaskGraph(harness);
       await this.#whileFollowingUnfinishedSessions(opened, () => this.#resumeWhatTheLastWriterLeft(opened));
       return opened;
@@ -255,17 +253,6 @@ export class Instance implements PiInstance, SessionHome {
       await lease.release().catch(() => undefined);
       throw error;
     }
-  }
-
-  /**
-   * Records once, in the sessions document, that an instance of the scope opened with an image store, which may then
-   * hold its sessions' images, so their conversations stay to erase until the store deleted them.
-   */
-  async #markStoresImages(harness: Harness): Promise<void> {
-    if ((await harness.snapshot(SessionsDoc, context))?.storesImages === true) return;
-    await harness.commit(async (tx) => {
-      (await tx.doc(SessionsDoc)).storesImages = true;
-    }, context);
   }
 
   #throwIfLeaseLost(lease: Lease): void {
@@ -299,8 +286,8 @@ export class Instance implements PiInstance, SessionHome {
         images: this.images,
         missing: (sessionId, ref) =>
           this.#report({ source: "runtime", scope: this.scope, kind: "image_missing", sessionId, ref }),
-        readFailed: (sessionId, error) =>
-          this.#report({ source: "runtime", scope: this.scope, kind: "image_read_failed", sessionId, error }),
+        readFailed: (sessionId, { ref, error }) =>
+          this.#report({ source: "runtime", scope: this.scope, kind: "image_read_failed", sessionId, ref, error }),
       }),
     });
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
@@ -440,45 +427,27 @@ export class Instance implements PiInstance, SessionHome {
     }
     await harness.close(context).catch((error: unknown) => this.#runtimeReport("close_failed", error));
     if (doomed.length > 0 && erase !== undefined && !lease.signal.aborted) {
-      const erased = await erase
+      await erase
         .call(this.#options.host, this.scope, lease, doomed)
-        .catch((error: unknown): readonly ConversationId[] => {
-          this.#runtimeReport("erase_failed", error);
-          return [];
-        });
-      if (this.images !== undefined && erased.length > 0) {
-        await deleteImagesOf(
-          this.images,
-          this.scope,
-          erased.map((id) => String(id)),
-        ).catch((error: unknown) => this.#runtimeReport("image_delete_failed", error));
-      }
+        .catch((error: unknown) => this.#runtimeReport("erase_failed", error));
     }
     await lease.release(wake).catch((error: unknown) => this.#runtimeReport("lease_release_failed", error));
   }
 
-  /**
-   * The conversations of deleted sessions left to erase. One erased already leaves the list, in a scope that
-   * `storesImages`, only once its images are deleted, so a later close makes good an erase or an image delete that
-   * failed partway, also after a close of a runtime started without the image store.
-   */
   async #toErase(harness: Harness): Promise<ConversationId[]> {
     try {
-      const doc = await harness.snapshot(SessionsDoc, context);
-      const erasing = doc?.erasing ?? [];
+      const erasing = (await harness.snapshot(SessionsDoc, context))?.erasing ?? [];
       if (erasing.length === 0) return [];
-      const gone: number[] = [];
       const left: ConversationId[] = [];
       for (const id of erasing) {
         const conversation = await harness.conversation(idFromNumber<ConversationId>(id), context);
-        if (conversation === undefined) gone.push(id);
-        else left.push(conversation.id);
+        if (conversation !== undefined) left.push(conversation.id);
       }
-      const done = doc?.storesImages === true ? await this.#deleteImagesOf(gone) : new Set(gone);
-      if (done.size > 0) {
+      if (left.length < erasing.length) {
+        const kept = new Set<number>(left);
         await harness.commit(async (tx) => {
-          const fresh = await tx.doc(SessionsDoc);
-          fresh.erasing = fresh.erasing.filter((id) => !done.has(id));
+          const doc = await tx.doc(SessionsDoc);
+          doc.erasing = doc.erasing.filter((id) => kept.has(id));
         }, context);
       }
       return left;
@@ -486,30 +455,6 @@ export class Instance implements PiInstance, SessionHome {
       this.#runtimeReport("erase_failed", error);
       return [];
     }
-  }
-
-  /**
-   * Deletes the images of erased conversations `ids`, and resolves those whose images it deleted. A failure, or a
-   * runtime without an image store, is reported as `image_delete_failed`.
-   */
-  async #deleteImagesOf(ids: readonly number[]): Promise<Set<number>> {
-    const deleted = new Set<number>();
-    if (ids.length === 0) return deleted;
-    const { images } = this;
-    if (images === undefined) {
-      const error = new Error(`The runtime has no image store to delete the images of ${ids.length} erased sessions`);
-      this.#runtimeReport("image_delete_failed", error);
-      return deleted;
-    }
-    for (const id of ids) {
-      try {
-        await deleteImagesOf(images, this.scope, [String(id)]);
-        deleted.add(id);
-      } catch (error) {
-        this.#runtimeReport("image_delete_failed", error);
-      }
-    }
-    return deleted;
   }
 
   /**

@@ -108,7 +108,9 @@ uncaught, as an `EventTarget`'s listener is, and the others still hear the state
 `client.image` reads an image a session's events show by reference, and keeps the images it read last in memory, up
 to `imageCacheBytes` of base64, 32 MiB by default (`CLIENT_IMAGE_CACHE_BYTES`), since a reference always names the same
 bytes; `imageCacheBytes: 0` keeps none. Reads of one image under way at once share one call. A failed read, and an
-image not found, are not kept. `deleteSession` drops the session's images, and `close` drops them all.
+image not found, are not kept. `deleteSession` drops the session's images, and `close` drops them all. A kept image
+still shows after the app deleted its object from the [image store](/docs/core/images#who-deletes-an-image), so an app that
+must stop showing one at once sets `imageCacheBytes: 0`.
 
 ## Errors and retries
 

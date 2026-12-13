@@ -2,8 +2,6 @@ import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
 import type { SqliteDatabase, SqliteExecutor } from "@earendil-works/chord/sqlite";
 import type { ConversationId } from "@earendil-works/pi-durable";
 
-import { idFromNumber } from "./ids.ts";
-
 /**
  * The pi-durable SQLite schema version the statements below are written against. pi-durable has no way to delete a
  * conversation, so these read and delete its tables directly. A database in any other version is refused unchanged.
@@ -30,11 +28,8 @@ const ids = (rows: readonly { id: number }[]) => JSON.stringify(rows.map((row) =
 
 const IN_IDS = "IN (SELECT value FROM json_each(?))";
 
-/**
- * Erases conversation `id` and the conversations it owns, and resolves them, or none when it skips them. `record_ids`
- * keeps the ids, which hold no content, so none is handed out twice.
- */
-async function eraseOne(tx: SqliteExecutor, t: Tables, id: ConversationId): Promise<ConversationId[]> {
+/** `record_ids` keeps the ids, which hold no content, so none is handed out twice. */
+async function eraseOne(tx: SqliteExecutor, t: Tables, id: ConversationId): Promise<void> {
   const conversations = ids(
     await tx.all<{ id: number }>(
       `WITH RECURSIVE owned(id) AS (
@@ -46,7 +41,7 @@ async function eraseOne(tx: SqliteExecutor, t: Tables, id: ConversationId): Prom
       id,
     ),
   );
-  if (conversations === "[]") return [];
+  if (conversations === "[]") return;
   const busy = await tx.get<{ count: number }>(
     `SELECT count(*) AS count FROM ${t.tasks} WHERE conversation_id ${IN_IDS} AND status != 'terminal'`,
     conversations,
@@ -58,7 +53,7 @@ async function eraseOne(tx: SqliteExecutor, t: Tables, id: ConversationId): Prom
     conversations,
     conversations,
   );
-  if ((busy?.count ?? 0) > 0 || (forks?.count ?? 0) > 0) return [];
+  if ((busy?.count ?? 0) > 0 || (forks?.count ?? 0) > 0) return;
   const tasks = ids(
     await tx.all<{ id: number }>(`SELECT id FROM ${t.tasks} WHERE conversation_id ${IN_IDS}`, conversations),
   );
@@ -76,7 +71,6 @@ async function eraseOne(tx: SqliteExecutor, t: Tables, id: ConversationId): Prom
   await tx.run(`DELETE FROM ${t.tasks} WHERE id ${IN_IDS}`, tasks);
   await tx.run(`DELETE FROM ${t.entries} WHERE conversation_id ${IN_IDS}`, conversations);
   await tx.run(`DELETE FROM ${t.conversations} WHERE id ${IN_IDS}`, conversations);
-  return (JSON.parse(conversations) as number[]).map((erased) => idFromNumber<ConversationId>(erased));
 }
 
 export interface EraseConversationsOptions {
@@ -89,19 +83,18 @@ export interface EraseConversationsOptions {
 /**
  * Erases `conversations` from pi-durable's SQLite tables in `database`, each with what it owns, in one transaction,
  * while no storage has them open. A conversation that still has unfinished work, or that another conversation forks
- * from, stays, and so does one the database does not hold. Resolves the conversations it erased, those it was given and
- * those they own. Rejects, erasing nothing, for a database in a pi-durable schema version other than the one this is
- * written against. The rows are deleted. Whether their bytes are overwritten
+ * from, stays, and so does one the database does not hold. Rejects, erasing nothing, for a database in a pi-durable
+ * schema version other than the one this is written against. The rows are deleted. Whether their bytes are overwritten
  * as well is the store's to arrange, with `PRAGMA secure_delete` where the database allows it.
  */
 export async function eraseConversations(
   database: Pick<SqliteDatabase, "transaction">,
   conversations: readonly ConversationId[],
   options: EraseConversationsOptions = {},
-): Promise<ConversationId[]> {
-  if (conversations.length === 0) return [];
+): Promise<void> {
+  if (conversations.length === 0) return;
   const t = tablesOf(options.prefix ?? "");
-  return database.transaction(async (tx) => {
+  await database.transaction(async (tx) => {
     const schema = await tx.get<{ version: number }>(`SELECT version FROM ${t.durableSchema} WHERE singleton = 1`);
     if (schema?.version !== ERASABLE_SCHEMA_VERSION) {
       throw new Error(
@@ -109,8 +102,6 @@ export async function eraseConversations(
           `${String(schema?.version)}, not ${ERASABLE_SCHEMA_VERSION}`,
       );
     }
-    const erased: ConversationId[] = [];
-    for (const id of conversations) erased.push(...(await eraseOne(tx, t, id)));
-    return erased;
+    for (const id of conversations) await eraseOne(tx, t, id);
   });
 }

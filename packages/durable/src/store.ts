@@ -111,11 +111,6 @@ export interface SessionDoc {
   readonly replies?: readonly PendingReply[];
   /** What each `submit` and `continue` returned, by its `requestId`, and where its input went. */
   readonly submissions: Readonly<Record<string, StoredSubmission>>;
-  /**
-   * Set by the first commit that holds an image by reference, so a `delete` knows the image store holds some of the
-   * session's images, whatever image store the runtime has then.
-   */
-  readonly storedImages?: true;
 }
 
 /** A session as its store holds it. `version` changes with every commit. */

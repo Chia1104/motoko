@@ -57,7 +57,8 @@ registerRuntimeConformance({ describe, it }, name, async (setup, use) => {
 - with an [image store](/docs/core/images#an-image-store), which the cases that need one give the runtime as
   `setup.images`, its `images` option: images kept there and read back for the model and for `image(ref)`, a `submit`
   and a tool result whose images the store cannot keep, a retried `submit` that returns the first submission while the
-  store cannot keep its images, an image the store no longer holds, and a read of the store that failed;
+  store cannot keep its images, a deleted session's images left in the store, an image the store no longer holds, a
+  read of the store that failed and is tried again, and one that still fails, which the model reads as text;
 - a tool call and its result;
 - an agent's structured answer: a call of `answer` that ends its run with no approval and gives `wait` its `data`, one
   the output refuses and the model's next, a reply of JSON text, and `answer` offered whatever a session's `tools`;

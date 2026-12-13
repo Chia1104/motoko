@@ -15,7 +15,7 @@ const hex = (length: number) =>
   Array.from(crypto.getRandomValues(new Uint8Array(length / 2)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 /** A key shaped as the runtime makes them, under a scope no other case uses. */
-const keyIn = (scope: string, owner = hex(64)) => `motoko/${scope}/${owner}/${hex(64)}`;
+const keyIn = (scope: string) => `motoko/${scope}/${hex(64)}/${hex(64)}`;
 
 function same(actual: Uint8Array | undefined, expected: Uint8Array, what: string): void {
   if (actual === undefined) fail(`${what}: expected ${expected.length} bytes, got none`);
@@ -34,35 +34,11 @@ const cases: Record<string, (store: ImageStore) => Promise<void>> = {
   },
 
   async "takes the same key again, as a retry puts it, and keeps one object"(store) {
-    const scope = hex(64);
-    const key = keyIn(scope);
+    const key = keyIn(hex(64));
     const bytes = Uint8Array.of(1, 2, 3);
     await store.put(key, bytes, "image/png");
     await store.put(key, bytes, "image/png");
     same(await store.get(key), bytes, "the bytes after a second put");
-    await store.deletePrefix(`motoko/${scope}/`);
-    assertEqual(await store.get(key), undefined, "the key after its scope was deleted");
-  },
-
-  async "deletes what a prefix names, a whole key included, and keeps what shares only its start"(store) {
-    const scope = hex(64);
-    const owner = hex(64);
-    const mine = [keyIn(scope, owner), keyIn(scope, owner)];
-    const other = keyIn(scope);
-    // Shares the owner's first characters without being under it.
-    const near = `motoko/${scope}/${owner.slice(0, 63)}/${hex(64)}`;
-    const single = keyIn(scope);
-    const bytes = Uint8Array.of(7);
-    for (const key of [...mine, other, near, single]) await store.put(key, bytes, "image/webp");
-    await store.deletePrefix(`motoko/${scope}/${owner}/`);
-    for (const key of mine) assertEqual(await store.get(key), undefined, `${key} under the deleted prefix`);
-    same(await store.get(other), bytes, "another owner's image");
-    same(await store.get(near), bytes, "an image under a prefix that only starts the same");
-    await store.deletePrefix(single);
-    assertEqual(await store.get(single), undefined, "an image deleted by its whole key");
-    same(await store.get(other), bytes, "another owner's image, after a whole key's delete");
-    await store.deletePrefix(`motoko/${scope}/`);
-    if ((await store.get(other)) !== undefined) fail("the scope's delete left an image");
   },
 
   async "keeps an image of 4.5 MiB, the most pi-durable fits one to"(store) {
@@ -74,9 +50,8 @@ const cases: Record<string, (store: ImageStore) => Promise<void>> = {
 };
 
 /**
- * Registers what every image store must do under `name`: give back exactly the bytes it was given, take a key again,
- * and delete what a prefix names and nothing else. Each case works on keys no other case uses, so one store, such as
- * a shared bucket, may serve them all.
+ * Registers what every image store must do under `name`: give back exactly the bytes it was given, and take a key
+ * again. Each case works on keys no other case uses, so one store, such as a shared bucket, may serve them all.
  */
 export function registerImageStoreConformance(runner: Runner, name: string, withStore: ImageStoreProvider): void {
   runner.describe(name, () => {

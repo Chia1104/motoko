@@ -3,7 +3,6 @@ import type { ConversationId, Storage } from "@earendil-works/pi-durable";
 import type { StorageScope } from "@chia1104/motoko-core";
 
 import type { MotokoStore, Lease } from "../host.ts";
-import { idFromNumber } from "../ids.ts";
 
 import { LeaseHeldError, LeaseLostError } from "./errors.ts";
 import { acquireLease, FencedLease, LeaseRenewer, resolveLeaseOptions } from "./lease.ts";
@@ -36,10 +35,9 @@ export interface StoreDialect<S extends Storage> extends LeaseStatements {
   /**
    * Erases conversation `id` of `lease`'s scope, the conversations its tasks made, and everything they own, fenced as a
    * commit is, so only while `lease`'s token is current and unexpired. Skips it, erasing nothing, while any of them has
-   * unfinished work or another conversation forks from one of them. Resolves the ids of the conversations it erased,
-   * none when it skipped them, or `undefined` when the lease did not hold.
+   * unfinished work or another conversation forks from one of them. Resolves whether the lease held.
    */
-  erase(lease: LeaseRow, id: ConversationId): Promise<readonly number[] | undefined>;
+  erase(lease: LeaseRow, id: ConversationId): Promise<boolean>;
   /**
    * Deletes everything `scope` owns unless a lease other than `own` is unexpired. Resolves whether there was such a
    * scope, or who holds it.
@@ -79,10 +77,9 @@ export interface SharedStore<S extends Storage = Storage> extends MotokoStore {
   unfinished(): AsyncIterable<StorageScope>;
   /**
    * Erases deleted sessions of `lease`'s scope, each conversation with everything it owns, fenced by the lease as a
-   * commit is. Skips a conversation that still has unfinished work or that another forks from. Resolves the
-   * conversations it erased, those it was given and those they own.
+   * commit is. Skips a conversation that still has unfinished work or that another forks from.
    */
-  erase(scope: StorageScope, lease: FencedLease, conversations: readonly ConversationId[]): Promise<ConversationId[]>;
+  erase(scope: StorageScope, lease: FencedLease, conversations: readonly ConversationId[]): Promise<void>;
   /**
    * Deletes everything `scope` owns. Resolves `false` when there was no such scope. Rejects with `LeaseHeldError` while
    * another holder's lease is unexpired. Pass the scope's own lease to delete a scope you hold, and that lease is lost
@@ -122,13 +119,9 @@ export function createSharedStore<S extends Storage>(
     },
     async erase(scope, lease, conversations) {
       const held = own(validateScope(scope), lease);
-      const erased: ConversationId[] = [];
       for (const id of conversations) {
-        const ids = await dialect.erase(held, id);
-        if (ids === undefined) throw new LeaseLostError(held.scope, "expired");
-        erased.push(...ids.map((one) => idFromNumber<ConversationId>(one)));
+        if (!(await dialect.erase(held, id))) throw new LeaseLostError(held.scope, "expired");
       }
-      return erased;
     },
     async deleteScope(scope, lease) {
       const valid = validateScope(scope);

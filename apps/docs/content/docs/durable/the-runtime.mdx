@@ -116,17 +116,17 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 
 `onReport` gets `{ scope, sessionId, kind, error, ... }` for the failures that fail no call of the app's:
 
-| `kind`                | What failed                                                                                                                                                                        |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `advance_failed`      | a throw of `advance` that `memoryDriver` calls again                                                                                                                               |
-| `live_failed`         | a notice the live channel refused                                                                                                                                                  |
-| `models_failed`       | a `modelsFor` that threw, which ends the run as `model_error`                                                                                                                      |
-| `ports_failed`        | a `portsFor` that threw, which ends that call with an error result                                                                                                                 |
-| `cancel_failed`       | a deferred tool's `cancel` that threw, after which the call ends all the same                                                                                                      |
-| `usage_failed`        | an `onUsage` that threw, which leaves that request unmetered                                                                                                                       |
-| `reply_failed`        | a delivery of an ask's answer that failed ([Asks](/docs/durable/what-it-runs#asks))                                                                                                |
-| `image_delete_failed` | images of a deleted session left in the image store, for the app to delete: after its log was deleted, or by a runtime without the store, or put by a failed submit or tool result |
-| `image_missing`       | an image the image store no longer holds, named by `ref`, which the model read as text                                                                                             |
+| `kind`              | What failed                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `advance_failed`    | a throw of `advance` that `memoryDriver` calls again                                                                     |
+| `live_failed`       | a notice the live channel refused                                                                                        |
+| `models_failed`     | a `modelsFor` that threw, which ends the run as `model_error`                                                            |
+| `ports_failed`      | a `portsFor` that threw, which ends that call with an error result                                                       |
+| `cancel_failed`     | a deferred tool's `cancel` that threw, after which the call ends all the same                                            |
+| `usage_failed`      | an `onUsage` that threw, which leaves that request unmetered                                                             |
+| `reply_failed`      | a delivery of an ask's answer that failed ([Asks](/docs/durable/what-it-runs#asks))                                      |
+| `image_missing`     | an image the image store no longer holds, named by `ref`, which the model read as text                                   |
+| `image_read_failed` | an image, named by `ref`, the image store failed to give after the tries its `retry` gives, which the model read as text |
 
 ## Usage
 

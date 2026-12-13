@@ -323,7 +323,7 @@ export interface MotokoSession {
   /**
    * The base64 bytes of image `ref`, as the session's events show it by reference, read from the runtime's image store.
    * `undefined` for a reference the session did not store first, an image the store no longer holds, or a runtime
-   * with no image store.
+   * with no image store. Rejects with `ImageStoreError` when the store fails after the runtime's retries.
    */
   image(ref: string): Promise<string | undefined>;
   /**

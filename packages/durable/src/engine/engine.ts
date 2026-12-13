@@ -5,9 +5,7 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import {
   agentsOf,
   backoffMs,
-  forgetImages,
   holdsImageRefs,
-  imageKeysOf,
   runtimeImages,
   InstanceClosedError,
   MAX_TIMEOUT_MS,
@@ -17,11 +15,9 @@ import {
   replyRetryOption,
   resolveImages,
   SessionNotFoundError,
-  storeImages,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
-  Image,
   RuntimeImages,
   ModelRef,
   PortsTarget,
@@ -111,46 +107,18 @@ export class Engine {
 
   /**
    * `messages` for one model request, each image held by reference read from the image store. One the store no longer
-   * holds, or any when the runtime has no image store, is read as text and reported. A failure of the store rejects,
-   * so the step throws and the driver calls it again.
+   * holds, or any when the runtime has no image store, is read as text and reported as `image_missing`; one the store
+   * fails to give after its retries is read as text too, and reported as `image_read_failed`, so the request is made.
    */
   async resolveImages(ref: SessionRef, messages: Message[]): Promise<Message[]> {
     const { images } = this;
     if (!holdsImageRefs(messages)) return messages;
     const resolved = await resolveImages(messages, async (image) => images?.reader.read(ref.scope, image));
     for (const missing of resolved.missing) this.report({ ...ref, kind: "image_missing", ref: missing });
+    for (const { ref: image, error } of resolved.failed) {
+      this.report({ ...ref, kind: "image_read_failed", ref: image, error });
+    }
     return resolved.messages;
-  }
-
-  /**
-   * Puts `images`, of a submit or a tool result, in the image store under the session's keys, as `storeImages` does. A
-   * failure rejects as it did, once what landed is deleted for a session that went meanwhile, which nothing else would.
-   */
-  async storeImages(ref: SessionRef, images: readonly Image[]): ReturnType<typeof storeImages> {
-    const { images: kept } = this;
-    if (kept === undefined) throw new TypeError("This runtime has no image store");
-    try {
-      return await storeImages(kept, ref.scope, ref.sessionId, images);
-    } catch (error) {
-      await this.forgetImagesOfGone(ref, await imageKeysOf(ref.scope, ref.sessionId, images));
-      throw error;
-    }
-  }
-
-  /**
-   * Deletes the objects a call put in the image store for a session that is gone, which nothing refers to any more. A
-   * session that is still there may refer to them from another commit, since one key always names the same bytes, so a
-   * session the store cannot be read for keeps them. Never throws: a failure is reported as `image_delete_failed`.
-   */
-  async forgetImagesOfGone(ref: SessionRef, keys: readonly string[]): Promise<void> {
-    const { images } = this;
-    if (images === undefined || keys.length === 0) return;
-    try {
-      if ((await this.store.read(ref.scope, ref.sessionId)) !== undefined) return;
-      await forgetImages(images.store, keys);
-    } catch (error) {
-      this.report({ ...ref, kind: "image_delete_failed", error });
-    }
   }
 
   checkOpen(scope: StorageScope): void {

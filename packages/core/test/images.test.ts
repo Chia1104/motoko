@@ -8,6 +8,7 @@ import { IMAGE_REF_PATTERN } from "@chia1104/motoko-wire";
 import {
   holdsImageRefs,
   IMAGE_UNAVAILABLE,
+  IMAGE_UNREADABLE,
   imageContentOf,
   imageKey,
   imageOwnerPrefix,
@@ -29,39 +30,57 @@ const scope = { kind: "desk", name: "alice" };
 
 registerImageStoreConformance({ describe, it }, "memoryImageStore", async (use) => use(memoryImageStore()));
 
-function counting(store: ImageStore, failPuts = 0) {
+function counting(store: ImageStore, failPuts = 0, failGets = 0) {
   const calls = { puts: 0, gets: 0 };
-  let failing = failPuts;
+  let failingPuts = failPuts;
+  let failingGets = failGets;
   const counted: ImageStore = {
     async put(key, bytes, mimeType) {
       calls.puts += 1;
-      if (failing > 0) {
-        failing -= 1;
+      if (failingPuts > 0) {
+        failingPuts -= 1;
         throw new Error("store down");
       }
       return store.put(key, bytes, mimeType);
     },
     async get(key) {
       calls.gets += 1;
+      if (failingGets > 0) {
+        failingGets -= 1;
+        throw new Error("store down");
+      }
       return store.get(key);
     },
-    deletePrefix: (prefix) => store.deletePrefix(prefix),
   };
   return { store: counted, calls };
 }
 
+/** An image store over a map, whose objects a test deletes as an app would. */
+function mapStore() {
+  const objects = new Map<string, Uint8Array>();
+  const store: ImageStore = {
+    async put(key, bytes) {
+      objects.set(key, bytes.slice());
+    },
+    async get(key) {
+      return objects.get(key)?.slice();
+    },
+  };
+  return { store, objects };
+}
+
 describe("an image store's keys", () => {
   it("are hex under motoko/, the scope's, then the owner's, then the image's", async () => {
-    const store = memoryImageStore();
-    const { images, keys } = await storeImages(runtimeImages({ store }), scope, "session-1", [
+    const { store, objects } = mapStore();
+    const [image] = await storeImages(runtimeImages({ store }), scope, "session-1", [
       { mimeType: "image/png", data: PIXEL },
     ]);
-    const [image] = images;
     expect(image?.mimeType).toBe("image/png");
     expect(image?.ref).toMatch(IMAGE_REF_PATTERN);
-    expect(keys).toEqual([await imageKey(scope, image!.ref)]);
-    expect(keys[0]!.startsWith(await imageOwnerPrefix(scope, "session-1"))).toBe(true);
-    expect(keys[0]!.startsWith(await imageScopePrefix(scope))).toBe(true);
+    const key = await imageKey(scope, image!.ref);
+    expect([...objects.keys()]).toEqual([key]);
+    expect(key.startsWith(await imageOwnerPrefix(scope, "session-1"))).toBe(true);
+    expect(key.startsWith(await imageScopePrefix(scope))).toBe(true);
     expect(await ownsImage("session-1", image!.ref)).toBe(true);
     expect(await ownsImage("session-2", image!.ref)).toBe(false);
   });
@@ -72,21 +91,23 @@ describe("an image store's keys", () => {
     const first = await storeImages(runtimeImages({ store }), scope, "session-1", [image, image]);
     const again = await storeImages(runtimeImages({ store }), scope, "session-1", [image]);
     const other = await storeImages(runtimeImages({ store }), scope, "session-2", [image]);
-    const elsewhere = await storeImages(runtimeImages({ store }), { kind: "desk", name: "bob" }, "session-1", [image]);
-    expect(first.keys[0]).toBe(first.keys[1]);
-    expect(again.keys[0]).toBe(first.keys[0]);
-    expect(other.keys[0]).not.toBe(first.keys[0]);
-    expect(elsewhere.keys[0]).not.toBe(first.keys[0]);
-    expect(elsewhere.images[0]!.ref).toBe(first.images[0]!.ref);
+    const bob = { kind: "desk", name: "bob" };
+    const elsewhere = await storeImages(runtimeImages({ store }), bob, "session-1", [image]);
+    expect(first[0]!.ref).toBe(first[1]!.ref);
+    expect(again[0]!.ref).toBe(first[0]!.ref);
+    expect(other[0]!.ref).not.toBe(first[0]!.ref);
+    expect(elsewhere[0]!.ref).toBe(first[0]!.ref);
+    expect(await imageKey(bob, elsewhere[0]!.ref)).not.toBe(await imageKey(scope, first[0]!.ref));
   });
 });
 
 describe("storing images", () => {
   it("tries a failed put again, and keeps the bytes", async () => {
     const { store, calls } = counting(memoryImageStore(), 2);
-    const { keys } = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
+    const [image] = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
     expect(calls.puts).toBe(3);
-    expect(await store.get(keys[0]!)).toEqual(Uint8Array.from(atob(PIXEL), (char) => char.charCodeAt(0)));
+    const bytes = await store.get(await imageKey(scope, image!.ref));
+    expect(bytes).toEqual(Uint8Array.from(atob(PIXEL), (char) => char.charCodeAt(0)));
   });
 
   it("rejects with ImageStoreError once its tries run out", async () => {
@@ -139,7 +160,7 @@ describe("a runtime's images option", () => {
   it("keeps nothing in memory with cacheBytes 0, and reads the store each time", async () => {
     const { store, calls } = counting(memoryImageStore());
     const images = runtimeImages({ store, cacheBytes: 0 });
-    const { images: refs } = await storeImages(images, scope, "s", [image]);
+    const refs = await storeImages(images, scope, "s", [image]);
     await images.reader.read(scope, refs[0]!.ref);
     await images.reader.read(scope, refs[0]!.ref);
     expect(calls.gets).toBe(2);
@@ -159,9 +180,7 @@ describe("a runtime's images option", () => {
 describe("reading images for a model request", () => {
   it("gives a model message's references their base64, and reads each key once while it is kept", async () => {
     const { store, calls } = counting(memoryImageStore());
-    const { images } = await storeImages(runtimeImages({ store }), scope, "s", [
-      { mimeType: "image/png", data: PIXEL },
-    ]);
+    const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
     const reader = imageReader(store);
     const messages: Message[] = [
       { role: "user", content: [imageContentOf(images[0]!), { type: "text", text: "look" }], timestamp: 1 },
@@ -178,6 +197,7 @@ describe("reading images for a model request", () => {
     const first = await resolveImages(messages, (ref) => reader.read(scope, ref));
     await resolveImages(messages, (ref) => reader.read(scope, ref));
     expect(first.missing).toEqual([]);
+    expect(first.failed).toEqual([]);
     expect(holdsImageRefs(first.messages)).toBe(false);
     expect(first.messages[0]).toMatchObject({
       content: [
@@ -191,9 +211,7 @@ describe("reading images for a model request", () => {
 
   it("shares one get among reads of one image under way at once, and counts it once against cacheBytes", async () => {
     const { store, calls } = counting(memoryImageStore());
-    const { images } = await storeImages(runtimeImages({ store }), scope, "s", [
-      { mimeType: "image/png", data: PIXEL },
-    ]);
+    const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
     const reader = imageReader(store, PIXEL.length);
     const ref = images[0]!.ref;
     expect(await Promise.all([reader.read(scope, ref), reader.read(scope, ref)])).toEqual([PIXEL, PIXEL]);
@@ -203,16 +221,55 @@ describe("reading images for a model request", () => {
   });
 
   it("reads text in place of an image the store no longer holds, and names it", async () => {
-    const store = memoryImageStore();
-    const { images } = await storeImages(runtimeImages({ store }), scope, "s", [
-      { mimeType: "image/png", data: PIXEL },
-    ]);
-    await store.deletePrefix(await imageScopePrefix(scope));
+    const { store, objects } = mapStore();
+    const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
+    objects.clear();
     const messages: Message[] = [{ role: "user", content: [imageContentOf(images[0]!)], timestamp: 1 }];
     const reader = imageReader(store);
-    const { messages: resolved, missing } = await resolveImages(messages, (ref) => reader.read(scope, ref));
-    expect(resolved[0]).toMatchObject({ content: [{ type: "text", text: IMAGE_UNAVAILABLE }] });
-    expect(missing).toEqual([images[0]!.ref]);
+    const resolved = await resolveImages(messages, (ref) => reader.read(scope, ref));
+    expect(resolved.messages[0]).toMatchObject({ content: [{ type: "text", text: IMAGE_UNAVAILABLE }] });
+    expect(resolved.missing).toEqual([images[0]!.ref]);
+    expect(resolved.failed).toEqual([]);
+  });
+
+  it("tries a failed read again, as its retry says", async () => {
+    const { store, calls } = counting(memoryImageStore(), 0, 2);
+    const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
+    const reader = imageReader(store, undefined, { tries: 3, firstMs: 1, maxMs: 1 });
+    expect(await reader.read(scope, images[0]!.ref)).toBe(PIXEL);
+    expect(calls.gets).toBe(3);
+  });
+
+  it("reads text in place of an image the store fails to give after its retries, and names it with the error", async () => {
+    const { store, calls } = counting(memoryImageStore(), 0, 99);
+    const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
+    const messages: Message[] = [
+      { role: "user", content: [imageContentOf(images[0]!), { type: "text", text: "look" }], timestamp: 1 },
+    ];
+    const reader = imageReader(store, undefined, { tries: 2, firstMs: 1, maxMs: 1 });
+    const resolved = await resolveImages(messages, (ref) => reader.read(scope, ref));
+    expect(resolved.messages[0]).toMatchObject({
+      content: [
+        { type: "text", text: IMAGE_UNREADABLE },
+        { type: "text", text: "look" },
+      ],
+    });
+    expect(resolved.missing).toEqual([]);
+    expect(resolved.failed).toEqual([{ ref: images[0]!.ref, error: expect.any(ImageStoreError) }]);
+    expect(calls.gets).toBe(2);
+  });
+
+  it("gives an image it keeps after the app deleted its object, and none with cacheBytes 0", async () => {
+    const { store, objects } = mapStore();
+    const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
+    const ref = images[0]!.ref;
+    const keeping = imageReader(store);
+    const keepingNone = imageReader(store, 0);
+    expect(await keeping.read(scope, ref)).toBe(PIXEL);
+    expect(await keepingNone.read(scope, ref)).toBe(PIXEL);
+    objects.clear();
+    expect(await keeping.read(scope, ref)).toBe(PIXEL);
+    expect(await keepingNone.read(scope, ref)).toBeUndefined();
   });
 
   it("leaves base64 images as they are, and shows each kind as the events do", () => {

@@ -5,7 +5,7 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { foldEvents, IMAGE_REF_PATTERN } from "@chia1104/motoko-wire";
 
 import { SessionNotFoundError } from "../errors.ts";
-import { IMAGE_UNAVAILABLE, imageKey, imageScopePrefix, ImageStoreError } from "../images.ts";
+import { IMAGE_UNAVAILABLE, IMAGE_UNREADABLE, imageKey, imageScopePrefix, ImageStoreError } from "../images.ts";
 
 import {
   assertEqual,
@@ -173,6 +173,24 @@ export const imagesCases: Record<string, RuntimeCase> = {
     await assertRejects(() => instance.session(other.id).image(ref), SessionNotFoundError, "a deleted session's image");
   },
 
+  async "keeps a deleted session's images in the image store, for the app to delete, and gives them to no one"({
+    instance,
+    script,
+    images,
+  }) {
+    script([fauxAssistantMessage("A dot.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    const user = replayedEvents(items).find((event) => event.type === "user");
+    const first = user?.type === "user" ? user.images?.[0] : undefined;
+    const ref = first !== undefined && "ref" in first ? first.ref : fail(`the user event holds ${show(first)}`);
+    await session.delete();
+    assertEqual([...images.objects.keys()], [await imageKey(instance.scope, ref)], "what the image store holds");
+    await assertRejects(() => session.image(ref), SessionNotFoundError, "the deleted session's image");
+  },
+
   async "reads text in place of an image the image store no longer holds"({ instance, script, images }) {
     const read: Message[][] = [];
     script([reading(read, "Nothing to see.")]);
@@ -187,6 +205,27 @@ export const imagesCases: Record<string, RuntimeCase> = {
       "the message the model read",
     );
     assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+  },
+
+  async "reads text in place of an image the image store fails to give after its retries, and the run goes on"({
+    instance,
+    script,
+    images,
+  }) {
+    const read: Message[][] = [];
+    script([reading(read, "I cannot see it.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    images.failGets = Number.POSITIVE_INFINITY;
+    await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(
+      partsOf(userIn(read[0])),
+      [{ text: IMAGE_UNREADABLE }, { text: "What is this?" }],
+      "the message the model read",
+    );
+    assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
+    images.failGets = 0;
   },
 
   async "reads the image store again after it failed, and the model reads the image"({ instance, script, images }) {

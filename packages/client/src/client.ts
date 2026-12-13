@@ -256,7 +256,8 @@ export interface MotokoClientOptions {
   readonly lingerMs?: number;
   /**
    * How much base64 of the images `image` read last the client keeps in memory, in bytes, so showing one again reads
-   * nothing. 0 keeps none. Default: `CLIENT_IMAGE_CACHE_BYTES`, 32 MiB.
+   * nothing. A kept image still shows after the app deleted its object, until the client lets it go. 0 keeps none.
+   * Default: `CLIENT_IMAGE_CACHE_BYTES`, 32 MiB.
    */
   readonly imageCacheBytes?: number;
 }

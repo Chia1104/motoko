@@ -30,14 +30,12 @@ export {
 } from "./errors.ts";
 export { callErrorOf, runCall } from "./call.ts";
 export {
-  deleteImagesOf,
-  forgetImages,
-  imageKeysOf,
   holdsImageRefs,
   IMAGE_CACHE_BYTES,
-  IMAGE_PUT_RETRY,
   IMAGE_REF_DATA,
+  IMAGE_RETRY,
   IMAGE_UNAVAILABLE,
+  IMAGE_UNREADABLE,
   imageContentOf,
   imageKey,
   imageOwnerPrefix,
@@ -52,7 +50,7 @@ export {
   storedImageOf,
   storeImages,
 } from "./images.ts";
-export type { ImageReader, ImageRetry, ImageStore, ImageStoreOptions, RuntimeImages } from "./images.ts";
+export type { ImageReader, ImageRetry, ImageStore, ImageStoreOptions, RuntimeImages, UnreadImage } from "./images.ts";
 export type { RunCallOptions } from "./call.ts";
 export type { Image, ImageRef, ReplyAddress, Spent, StoredImage, UsageTotals } from "@chia1104/motoko-wire";
 export { addSpent, nothingSpent, noUsage, overBudget, storedBudget, sumSpent, tokensOf, totalsOf } from "./usage.ts";

@@ -10,12 +10,8 @@ under an open Harness: when the instance next closes (an idle close, `close()`, 
 after a crash) the runtime hands the deleted sessions to the host's
 [`erase()`](/docs/pi/the-host-contract), with the lease held.
 A failure is reported as `erase_failed` and tried again at the next close. A host without `erase()`
-only hides the session. With an [image store](/docs/core/images#an-image-store), the runtime then deletes the images of
-the conversations the host erased, and a failure of the store is reported as `image_delete_failed`. The record notes
-(`storesImages`) once an instance of the scope opened with an image store; from then on, an erased session stays in
-the record until its images are deleted, so a later close makes good an erase or an image delete that failed partway,
-also a delete made while the runtime had no image store. A close of a runtime without the image store reports such a
-session and keeps it.
+only hides the session. Its images in an [image store](/docs/core/images#who-deletes-an-image) stay, for the app to
+delete.
 
 ## The sessions record
 
@@ -32,13 +28,13 @@ A store on pi-durable's SQLite schema erases with `@chia1104/motoko-pi/sqlite`, 
 such store shares:
 
 ```ts
-eraseConversations(database, conversations, { prefix?, label? }): Promise<ConversationId[]>
+eraseConversations(database, conversations, { prefix?, label? }): Promise<void>
 ```
 
 `database` is chord's `SqliteDatabase` (`@earendil-works/chord/sqlite`), over a file in Node or a
 Durable Object's database. In one transaction it erases each conversation, the conversations its tasks
 made, and their entries, tasks, submissions and documents; it skips a conversation that still has
-unfinished work or that another conversation forks from, and resolves the conversations it erased. pi-durable has no way to delete a
+unfinished work or that another conversation forks from. pi-durable has no way to delete a
 conversation, so it writes pi-durable's tables directly, against its SQLite schema version 3
 (pi-durable 1.8 and later), and refuses a database in any other version, changing nothing. It deletes rows;
 overwriting their bytes (`PRAGMA secure_delete`) is the store's to arrange where its database allows it.

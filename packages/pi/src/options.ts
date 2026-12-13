@@ -3,6 +3,7 @@ import type { BlockedReason, HarnessOptions, Report } from "@earendil-works/pi-d
 import type {
   AgentDefinition,
   DeliverReply,
+  ImageStoreOptions,
   ModelRef,
   ModelsResolver,
   ModelsSource,
@@ -13,14 +14,12 @@ import type {
 
 import type { ReplyFailure } from "./engine/asks.ts";
 import type { ExtensionsResolver } from "./engine/extensions.ts";
-import type { PiImageOptions } from "./engine/images.ts";
 import type { MotokoHost } from "./host.ts";
 
 /**
  * Why the runtime itself reports: a session's commit it could not turn into events, a failed cleanup or host call,
- * `modelsFor` failing for an instance, a reopen for a due sleep that failed, the host failing to erase deleted
- * sessions, which the runtime tries again at the instance's next close, or the image store failing to delete the images
- * of sessions the host erased.
+ * `modelsFor` failing for an instance, a reopen for a due sleep that failed, or the host failing to erase deleted
+ * sessions, which the runtime tries again at the instance's next close.
  */
 export type PiReportKind =
   | "listener_error"
@@ -29,8 +28,7 @@ export type PiReportKind =
   | "arm_failed"
   | "models_failed"
   | "reopen_failed"
-  | "erase_failed"
-  | "image_delete_failed";
+  | "erase_failed";
 
 /**
  * A failure about one instance that fails no call of the app's. `source: "pi"` carries pi-durable's report exactly as
@@ -42,8 +40,8 @@ export type PiReportKind =
  * its state, as `task_too_old` or `migration_failed`. The task keeps its session busy until an open provides the
  * definition again or the session is aborted. Each open reports a task once, whether it is blocked when the instance
  * opens or becomes blocked later. `image_missing` names an image the image store no longer holds, which the model read as
- * text instead. `image_read_failed` is a model request's read of the image store that failed; the request waits and
- * reads it again until it answers or the run is aborted.
+ * text instead, and `image_read_failed` one the store failed to give after its retries, which the model read as text
+ * too.
  */
 export type InstanceReport =
   | { readonly source: "pi"; readonly scope: StorageScope; readonly report: Report }
@@ -82,6 +80,7 @@ export type InstanceReport =
       readonly scope: StorageScope;
       readonly kind: "image_read_failed";
       readonly sessionId: string;
+      readonly ref: string;
       readonly error: unknown;
     }
   | ({ readonly source: "runtime"; readonly scope: StorageScope; readonly kind: "reply_failed" } & ReplyFailure);
@@ -94,7 +93,7 @@ interface PiRuntimeCommonOptions<Ports> {
    * session's entries hold them by reference; how much of them the runtime keeps in memory; and how it retries the
    * store. Without it, the entries hold the images themselves.
    */
-  readonly images?: PiImageOptions;
+  readonly images?: ImageStoreOptions;
   /** The model of a new session that names none and whose agent names none. */
   readonly defaultModel?: ModelRef;
   /**

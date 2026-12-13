@@ -2,75 +2,33 @@ import { GenerationTask, hook, ToolTask } from "@earendil-works/pi-durable";
 import type { HookRegistration } from "@earendil-works/pi-durable";
 
 import {
-  backoffMs,
-  backoffOption,
   holdsImageRefs,
   imageContentOf,
   refOfData,
   resolveImages,
-  runtimeImages,
   storeImages,
   storedImageOf,
 } from "@chia1104/motoko-core";
-import type { Backoff, Image, ImageStoreOptions, RuntimeImages, StorageScope } from "@chia1104/motoko-core";
-
-/** The pi runtime's `images` option: core's, and how a model request reads a failing image store again. */
-export interface PiImageOptions extends ImageStoreOptions {
-  /**
-   * How long a model request waits before it reads a failing image store again: `firstMs`, then twice as long each
-   * time, up to `maxMs`, until the store answers or the run is aborted. Each field left out takes
-   * `IMAGE_READ_RETRY`'s: from 200 ms up to 30 s.
-   */
-  readonly readRetry?: Partial<Backoff>;
-}
-
-/** What the pi runtime's `images.readRetry` defaults to: from 200 ms, doubling, up to 30 s. */
-export const IMAGE_READ_RETRY: Backoff = { firstMs: 200, maxMs: 30_000 };
-
-/** The pi runtime's image store as its `images` option sets it up. */
-export interface PiImages extends RuntimeImages {
-  readonly readRetry: Backoff;
-}
-
-/** The pi runtime's `images` option, each value left out given its default. Throws a TypeError for one out of range. */
-export function piImages(options: PiImageOptions): PiImages {
-  return {
-    ...runtimeImages(options),
-    readRetry: backoffOption("images.readRetry", options.readRetry, IMAGE_READ_RETRY),
-  };
-}
+import type { Image, RuntimeImages, StorageScope, UnreadImage } from "@chia1104/motoko-core";
 
 export interface ImageHooksOptions {
   readonly scope: StorageScope;
   /** The runtime's image store, or `undefined` for a runtime that has none. */
-  readonly images: PiImages | undefined;
+  readonly images: RuntimeImages | undefined;
   readonly missing: (sessionId: string, ref: string) => void;
-  readonly readFailed: (sessionId: string, error: unknown) => void;
+  readonly readFailed: (sessionId: string, image: UnreadImage) => void;
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** Resolves after `ms`, or as soon as `signal` aborts. */
-function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener("abort", done, { once: true });
-  });
-}
 
 /**
  * The hooks that keep a runtime's images in its image store. `afterTool` puts a model-issued call's images in the store
  * before pi-durable commits the result, which then holds them by reference; a nested call's result goes to the program
  * that made the call, so it keeps its images. A put that fails after its retries ends the call with an error result,
- * since the tool ran already. `beforeRequest` reads each image held by reference for that request alone. pi-durable
- * swallows what a hook throws and sends the request as it was, so it never throws: it reads a failing store again until
- * it answers or the run is aborted, and an image the store no longer holds becomes text. A runtime without an image
- * store gets `beforeRequest` alone, which makes text of every image held by reference, since it can read none.
+ * since the tool ran already. `beforeRequest` reads each image held by reference for that request alone, each failed
+ * read tried again as `images.retry` says; an image the store no longer holds, or fails to give, becomes text, so the
+ * request is made and the model knows the image was there. A runtime without an image store gets `beforeRequest`
+ * alone, which makes text of every image held by reference, since it can read none.
  */
 export function imageHooks({ scope, images, missing, readFailed }: ImageHooksOptions): HookRegistration[] {
   if (images === undefined) {
@@ -100,7 +58,7 @@ export function imageHooks({ scope, images, missing, readFailed }: ImageHooksOpt
         return {
           ...result,
           output: output.map((part) =>
-            part.type === "image" && refOfData(part.data) === undefined ? imageContentOf(stored.images[next++]!) : part,
+            part.type === "image" && refOfData(part.data) === undefined ? imageContentOf(stored[next++]!) : part,
           ),
         };
       } catch (error) {
@@ -110,24 +68,13 @@ export function imageHooks({ scope, images, missing, readFailed }: ImageHooksOpt
     },
   });
   const readRequest = hook(GenerationTask, {
-    async beforeRequest({ messages }, api, context) {
+    async beforeRequest({ messages }, api) {
       if (!holdsImageRefs(messages)) return undefined;
       const sessionId = String(api.conversationId);
-      const signal = context.abortSignal;
-      // A function, so a check after an await reads the signal again.
-      const stopped = () => signal?.aborted === true;
-      for (let retry = 0; ; retry += 1) {
-        try {
-          const resolved = await resolveImages(messages, (ref) => images.reader.read(scope, ref));
-          for (const ref of resolved.missing) missing(sessionId, ref);
-          return { messages: resolved.messages };
-        } catch (error) {
-          if (stopped()) throw signal!.reason;
-          readFailed(sessionId, error);
-          await pause(backoffMs(images.readRetry, retry), signal);
-          if (stopped()) throw signal!.reason;
-        }
-      }
+      const resolved = await resolveImages(messages, (ref) => images.reader.read(scope, ref));
+      for (const ref of resolved.missing) missing(sessionId, ref);
+      for (const image of resolved.failed) readFailed(sessionId, image);
+      return { messages: resolved.messages };
     },
   });
   return [storeResult, readRequest];
