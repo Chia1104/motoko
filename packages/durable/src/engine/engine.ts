@@ -109,11 +109,12 @@ export class Engine {
    * `messages` for one model request, each image held by reference read from the image store. One the store no longer
    * holds, or any when the runtime has no image store, is read as text and reported as `image_missing`; one the store
    * fails to give after its retries is read as text too, and reported as `image_read_failed`, so the request is made.
+   * Rejects with `signal`'s reason once it aborts.
    */
-  async resolveImages(ref: SessionRef, messages: Message[]): Promise<Message[]> {
+  async resolveImages(ref: SessionRef, messages: Message[], signal: AbortSignal): Promise<Message[]> {
     const { images } = this;
     if (!holdsImageRefs(messages)) return messages;
-    const resolved = await resolveImages(messages, async (image) => images?.reader.read(ref.scope, image));
+    const resolved = await resolveImages(messages, async (image) => images?.reader.read(ref.scope, image), signal);
     for (const missing of resolved.missing) this.report({ ...ref, kind: "image_missing", ref: missing });
     for (const { ref: image, error } of resolved.failed) {
       this.report({ ...ref, kind: "image_read_failed", ref: image, error });

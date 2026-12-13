@@ -2,7 +2,7 @@ import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 
 import type { Image, ImageRef, StoredImage } from "@chia1104/motoko-wire";
 
-import { backoffMs, backoffOption, countOption } from "./async.ts";
+import { backoffMs, backoffOption, countOption, untilAborted } from "./async.ts";
 import type { Backoff } from "./async.ts";
 import { MotokoRuntimeError } from "./errors.ts";
 import { scopeKey } from "./scope.ts";
@@ -17,7 +17,11 @@ import type { StorageScope } from "./scope.ts";
 export interface ImageStore {
   /** Keeps `bytes` under `key`. Putting a key again puts the same bytes, so a retry is harmless. */
   put(key: string, bytes: Uint8Array, mimeType: string): Promise<void>;
-  /** The bytes under `key`, or `undefined` when the store holds none. A failure to read rejects. */
+  /**
+   * The bytes under `key`, or `undefined` when the store holds none. A failure to read rejects. It settles in a time
+   * the store's client bounds: a `get` that never settles holds every model request that reads its image until the
+   * request's run stops, so the client gives each request a timeout.
+   */
   get(key: string): Promise<Uint8Array | undefined>;
 }
 
@@ -283,11 +287,15 @@ export interface UnreadImage {
  * `messages` with each image held by reference read through `read`, for one model request: its base64, or text in its
  * place, so the request is made whatever the image store does. An image `read` finds none of reads as
  * `IMAGE_UNAVAILABLE`, which `missing` lists, and one `read` rejects for as `IMAGE_UNREADABLE`, which `failed` lists.
+ * Once `signal`, the request's, aborts, it rejects with the signal's reason at once, so a read that hangs holds no run
+ * that is stopped; a read it leaves goes on for whoever else shares it.
  */
 export async function resolveImages(
   messages: readonly Message[],
   read: (ref: string) => Promise<string | undefined>,
+  signal?: AbortSignal,
 ): Promise<{ readonly messages: Message[]; readonly missing: string[]; readonly failed: UnreadImage[] }> {
+  signal?.throwIfAborted();
   const missing: string[] = [];
   const failed: UnreadImage[] = [];
   const resolve = async (part: TextContent | ImageContent): Promise<TextContent | ImageContent> => {
@@ -296,8 +304,9 @@ export async function resolveImages(
     if (ref === undefined) return part;
     let data: string | undefined;
     try {
-      data = await read(ref);
+      data = await untilAborted(read(ref), signal);
     } catch (error) {
+      if (signal?.aborted === true) throw signal.reason;
       failed.push({ ref, error });
       return { type: "text", text: IMAGE_UNREADABLE };
     }

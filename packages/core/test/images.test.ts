@@ -259,6 +259,27 @@ describe("reading images for a model request", () => {
     expect(calls.gets).toBe(2);
   });
 
+  it("stops at its signal's abort while a read hangs, and leaves the read to another request that shares it", async () => {
+    const { store } = mapStore();
+    const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    const reader = imageReader({
+      put: (key, bytes, mimeType) => store.put(key, bytes, mimeType),
+      get: async (key) => {
+        await held;
+        return store.get(key);
+      },
+    });
+    const messages: Message[] = [{ role: "user", content: [imageContentOf(images[0]!)], timestamp: 1 }];
+    const controller = new AbortController();
+    const stopped = resolveImages(messages, (ref) => reader.read(scope, ref), controller.signal);
+    const other = resolveImages(messages, (ref) => reader.read(scope, ref));
+    controller.abort(new Error("The run was aborted"));
+    await expect(stopped).rejects.toThrow("The run was aborted");
+    release();
+    expect((await other).messages[0]).toMatchObject({ content: [{ type: "image", data: PIXEL }] });
+  });
+
   it("gives an image it keeps after the app deleted its object, and none with cacheBytes 0", async () => {
     const { store, objects } = mapStore();
     const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);

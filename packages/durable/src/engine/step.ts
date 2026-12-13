@@ -225,11 +225,12 @@ async function ask(
     description: tool.description,
     parameters: tool.jsonSchema.offered,
   }));
-  // Read before the work starts: a store that fails throws the step, and the driver calls it again.
-  const request = await engine.resolveImages(ref, messages);
   const work = engine.work(ref, step.run, time);
-  let message: AssistantMessage;
+  let message: AssistantMessage | undefined;
   try {
+    // The images are read within the work, so an abort, a delete, the runtime's close or the time limit stops a read
+    // that hangs, before any request is sent.
+    const request = await engine.resolveImages(ref, messages, work.signal);
     const stream = models.streamSimple(
       model,
       { systemPrompt: instructionsOf(agent), messages: request, tools },
@@ -245,8 +246,16 @@ async function ask(
       }
     }
     message = await stream.result();
+  } catch (error) {
+    if (!work.signal.aborted) throw error;
   } finally {
     work.end();
+  }
+  if (message === undefined) {
+    // Stopped before the model answered: a read of the images that hung, or a stream that threw as it was aborted.
+    engine.checkOpen(ref.scope);
+    if (time !== undefined && work.timedOut()) return end(timeLimit(time.limit));
+    return CONTINUE;
   }
   const spent = work.spent();
   engine.meter(ref, "reply", message);

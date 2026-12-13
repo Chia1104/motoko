@@ -141,6 +141,28 @@ describe("a session's images", () => {
     ]);
   });
 
+  it("stop being read at the run's abort while the store's get hangs, and no model request is sent", async () => {
+    const { store } = recordingStore();
+    const asked = { get: false };
+    // Never resolved.
+    const { promise: never } = Promise.withResolvers<undefined>();
+    const hanging: ImageStore = {
+      put: (key, bytes, mimeType) => store.put(key, bytes, mimeType),
+      get: () => {
+        asked.get = true;
+        return never;
+      },
+    };
+    const read: Message[][] = [];
+    const instance = start(hanging, [], durableMemoryHost(), read);
+    const session = instance.session((await instance.createSession()).id);
+    const { submissionId } = await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
+    await eventually(() => asked.get);
+    await session.abort();
+    expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
+    expect(read).toEqual([]);
+  });
+
   it("are read as text, and reported as image_missing, by a runtime started without the image store", async () => {
     const { store } = recordingStore();
     const place = memoryPlace();

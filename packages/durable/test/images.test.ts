@@ -19,6 +19,8 @@ import type { ImageStore } from "@chia1104/motoko-core";
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, DurableRuntime, SessionStore } from "../src/index.ts";
 
+import { pollUntil } from "./helpers.ts";
+
 const PIXEL = {
   mimeType: "image/png",
   data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -49,9 +51,13 @@ interface Started {
   readonly sessions?: SessionStore;
   /** Where each model request's messages go. */
   readonly read?: Message[][];
+  readonly maxRunMs?: number;
 }
 
-function start(images: ImageStore | undefined, { reports = [], sessions, read = [] }: Started = {}): DurableRuntime {
+function start(
+  images: ImageStore | undefined,
+  { reports = [], sessions, read = [], maxRunMs }: Started = {},
+): DurableRuntime {
   const faux = fauxProvider();
   faux.setResponses(
     Array.from({ length: 4 }, () => (context: { messages: Message[] }) => {
@@ -68,8 +74,25 @@ function start(images: ImageStore | undefined, { reports = [], sessions, read = 
     defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
     ports: {},
     ...(images !== undefined && { images: { store: images, retry: { firstMs: 1 } } }),
+    ...(maxRunMs !== undefined && { maxRunMs: () => maxRunMs }),
     onReport: (report) => reports.push(report),
   });
+}
+
+/** An image store whose puts land and whose gets never settle, and whether one was asked. */
+function hangingStore() {
+  const { store } = recordingStore();
+  const asked = { get: false };
+  // Never resolved.
+  const { promise: never } = Promise.withResolvers<undefined>();
+  const hanging: ImageStore = {
+    put: (key, bytes, mimeType) => store.put(key, bytes, mimeType),
+    get: () => {
+      asked.get = true;
+      return never;
+    },
+  };
+  return { store: hanging, asked };
 }
 
 async function answered(runtime: DurableRuntime, sessionId: string, requestId: string): Promise<void> {
@@ -163,6 +186,38 @@ describe("a session's images", () => {
       expect(reports).toMatchObject([
         { kind: "image_read_failed", sessionId: id, ref: expect.any(String), error: expect.any(ImageStoreError) },
       ]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("stop being read at the run's abort while the store's get hangs, and no model request is sent", async () => {
+    const { store, asked } = hangingStore();
+    const read: Message[][] = [];
+    const runtime = start(store, { read });
+    try {
+      const instance = runtime.get(agent, "alice");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
+      await pollUntil(() => asked.get);
+      await session.abort();
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
+      expect(read).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("stop being read once the run's time limit passes while the store's get hangs, which ends the run", async () => {
+    const { store } = hangingStore();
+    const read: Message[][] = [];
+    const runtime = start(store, { read, maxRunMs: 100 });
+    try {
+      const instance = runtime.get(agent, "alice");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", code: "time_limit" });
+      expect(read).toEqual([]);
     } finally {
       await runtime.close();
     }
