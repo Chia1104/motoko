@@ -34,6 +34,31 @@ describe("the durable runtime's compaction", () => {
     });
   });
 
+  it("asks for a summary of 1 token or more, even with a reserveTokens of 0", async () => {
+    const maxTokens: (number | undefined)[] = [];
+    const summary = fauxAssistantMessage("SUMMARY: a note.");
+    await withNotes(
+      [
+        noted,
+        noted,
+        (_context, options) => {
+          maxTokens.push(options?.maxTokens);
+          return summary;
+        },
+      ],
+      { compaction: { reserveTokens: 0 } },
+      async ({ session }) => {
+        const reading = read(session, (events) => events.at(-1)?.type === "compaction:end");
+        await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+        await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+        await read(session, runEnds(2)).done;
+        await session.compact();
+        await reading.done;
+        expect(maxTokens).toEqual([1]);
+      },
+    );
+  });
+
   it("runs a compaction asked for while a retry sleeps, without waiting the sleep out", async () => {
     const unavailable = fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" });
     const replies = [noted, unavailable, fauxAssistantMessage("SUMMARY: the first note.")];

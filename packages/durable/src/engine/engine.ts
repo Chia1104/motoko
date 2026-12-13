@@ -108,13 +108,13 @@ export class Engine {
 
   /**
    * `messages` for one model request, each image held by reference read from the image store. One the store no longer
-   * holds is read as text and reported. A failure of the store rejects, so the step throws and the driver calls it
-   * again.
+   * holds, or any when the runtime has no image store, is read as text and reported. A failure of the store rejects,
+   * so the step throws and the driver calls it again.
    */
   async resolveImages(ref: SessionRef, messages: Message[]): Promise<Message[]> {
     const { images } = this;
-    if (images === undefined || !holdsImageRefs(messages)) return messages;
-    const resolved = await resolveImages(messages, (image) => images.reader.read(ref.scope, image));
+    if (!holdsImageRefs(messages)) return messages;
+    const resolved = await resolveImages(messages, async (image) => images?.reader.read(ref.scope, image));
     for (const missing of resolved.missing) this.report({ ...ref, kind: "image_missing", ref: missing });
     return resolved.messages;
   }

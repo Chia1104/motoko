@@ -11,7 +11,9 @@ after a crash) the runtime hands the deleted sessions to the host's
 [`erase()`](/docs/pi/the-host-contract), with the lease held.
 A failure is reported as `erase_failed` and tried again at the next close. A host without `erase()`
 only hides the session. With an [image store](/docs/core/images#an-image-store), the runtime then deletes the images of
-the conversations the host erased, and a failure of the store is reported as `image_delete_failed`.
+the conversations the host erased, and a failure of the store is reported as `image_delete_failed`. A session erased
+by a close whose erase or image delete failed partway stays in the record until its images are deleted, so the next
+close deletes them.
 
 ## The sessions record
 

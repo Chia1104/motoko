@@ -96,6 +96,26 @@ describe("storing images", () => {
     ).rejects.toBeInstanceOf(ImageStoreError);
     expect(calls.puts).toBe(4);
   });
+
+  it("rejects only once every other put has ended, so none lands after it", async () => {
+    const memory = memoryImageStore();
+    const other = { mimeType: "image/png" as const, data: btoa("other") };
+    let slowDone = false;
+    const store: ImageStore = {
+      ...memory,
+      async put(key, bytes, mimeType) {
+        if (bytes.length !== 5) throw new Error("store down");
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        await memory.put(key, bytes, mimeType);
+        slowDone = true;
+      },
+    };
+    const images = runtimeImages({ store, retry: { tries: 1 } });
+    await expect(
+      storeImages(images, scope, "s", [{ mimeType: "image/png", data: PIXEL }, other]),
+    ).rejects.toBeInstanceOf(ImageStoreError);
+    expect(slowDone).toBe(true);
+  });
 });
 
 describe("a runtime's images option", () => {
@@ -104,7 +124,7 @@ describe("a runtime's images option", () => {
   it("tries a put as often as retry.tries says, and waits as long as its backoff says", async () => {
     const { store, calls } = counting(memoryImageStore(), 99);
     const started = Date.now();
-    const images = runtimeImages({ store, retry: { tries: 2, firstMs: 0 } });
+    const images = runtimeImages({ store, retry: { tries: 2, firstMs: 1 } });
     await expect(storeImages(images, scope, "s", [image])).rejects.toBeInstanceOf(ImageStoreError);
     expect(calls.puts).toBe(2);
     expect(Date.now() - started).toBeLessThan(150);
@@ -130,6 +150,7 @@ describe("a runtime's images option", () => {
     expect(() => runtimeImages({ store, cacheBytes: -1 })).toThrow(/`images.cacheBytes`/);
     expect(() => runtimeImages({ store, retry: { tries: 0 } })).toThrow(/`images.retry.tries`/);
     expect(() => runtimeImages({ store, retry: { firstMs: Number.NaN } })).toThrow(/`images.retry.firstMs`/);
+    expect(() => runtimeImages({ store, retry: { firstMs: 0 } })).toThrow(/`images.retry.firstMs`/);
     expect(() => runtimeImages({ store, retry: { firstMs: 500, maxMs: 100 } })).toThrow(/`images.retry.maxMs`/);
     expect(() => runtimeImages({ store: undefined as unknown as ImageStore })).toThrow(/`images.store`/);
   });
@@ -165,6 +186,19 @@ describe("reading images for a model request", () => {
       ],
     });
     expect(first.messages[1]).toMatchObject({ content: [{ type: "text" }, { type: "image", data: PIXEL }] });
+    expect(calls.gets).toBe(1);
+  });
+
+  it("shares one get among reads of one image under way at once, and counts it once against cacheBytes", async () => {
+    const { store, calls } = counting(memoryImageStore());
+    const { images } = await storeImages(runtimeImages({ store }), scope, "s", [
+      { mimeType: "image/png", data: PIXEL },
+    ]);
+    const reader = imageReader(store, PIXEL.length);
+    const ref = images[0]!.ref;
+    expect(await Promise.all([reader.read(scope, ref), reader.read(scope, ref)])).toEqual([PIXEL, PIXEL]);
+    await reader.read(scope, ref);
+    await reader.read(scope, ref);
     expect(calls.gets).toBe(1);
   });
 

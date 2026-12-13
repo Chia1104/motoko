@@ -773,6 +773,18 @@ describe("an ask", () => {
     expect(deliveries).toEqual([]);
   });
 
+  it("gives up once its next delivery would come later than giveUpMs after its first", async () => {
+    const { faux, deliveries, reports, session } = await askSetup({
+      failures: Number.POSITIVE_INFINITY,
+      replyRetry: { firstMs: 60_000, giveUpMs: 500 },
+    });
+    scripts(faux, { alice: [askCall("Why?")], bob: [fauxAssistantMessage("Because.")] });
+    await session.submit({ text: "Ask Bob", requestId: "1" });
+    await eventually(() => replyFailures(reports).some((failure) => failure.gaveUp));
+    expect(replyFailures(reports)).toMatchObject([{ attempt: 1, gaveUp: true }]);
+    expect(deliveries).toEqual([]);
+  });
+
   it.each([
     [
       "fails",

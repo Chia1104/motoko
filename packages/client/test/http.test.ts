@@ -634,6 +634,9 @@ describe("httpTransport's event stream", () => {
     expect(() => httpTransport({ baseUrl: "http://motoko.test", reconnect: { firstMs: -1 } })).toThrow(
       /`reconnect.firstMs`/,
     );
+    expect(() => httpTransport({ baseUrl: "http://motoko.test", reconnect: { firstMs: 0 } })).toThrow(
+      /`reconnect.firstMs`/,
+    );
     expect(() => httpTransport({ baseUrl: "http://motoko.test", reconnect: { firstMs: 10, maxMs: 5 } })).toThrow(
       /`reconnect.maxMs`/,
     );

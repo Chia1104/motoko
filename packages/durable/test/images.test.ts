@@ -1,14 +1,15 @@
 // Each test expects what the core docs' "Images" and the durable docs' "The runtime" say of an image store.
 
+import type { Message } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 
-import { defineAgent, imageOwnerPrefix } from "@chia1104/motoko-core";
+import { defineAgent, IMAGE_REF_DATA, IMAGE_UNAVAILABLE, imageOwnerPrefix } from "@chia1104/motoko-core";
 import type { ImageStore } from "@chia1104/motoko-core";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
-import type { DurableReport, DurableRuntime } from "../src/index.ts";
+import type { DurableReport, DurableRuntime, SessionStore } from "../src/index.ts";
 
 const PIXEL = {
   mimeType: "image/png",
@@ -38,18 +39,30 @@ function recordingStore() {
 
 const agent = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [] });
 
-function start(images: ImageStore, reports: DurableReport[] = []): DurableRuntime {
+interface Started {
+  readonly reports?: DurableReport[];
+  readonly sessions?: SessionStore;
+  /** Where each model request's messages go. */
+  readonly read?: Message[][];
+}
+
+function start(images: ImageStore | undefined, { reports = [], sessions, read = [] }: Started = {}): DurableRuntime {
   const faux = fauxProvider();
-  faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage("A dot.")));
+  faux.setResponses(
+    Array.from({ length: 4 }, () => (context: { messages: Message[] }) => {
+      read.push(structuredClone(context.messages));
+      return fauxAssistantMessage("A dot.");
+    }),
+  );
   const models = createModels();
   models.setProvider(faux.provider);
   return createDurableRuntime({
     agents: [agent],
-    store: memorySessionStore(),
+    store: sessions ?? memorySessionStore(),
     models,
     defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
     ports: {},
-    images: { store: images, retry: { firstMs: 1 } },
+    ...(images !== undefined && { images: { store: images, retry: { firstMs: 1 } } }),
     onReport: (report) => reports.push(report),
   });
 }
@@ -115,7 +128,7 @@ describe("a session's images", () => {
         get: (key) => store.get(key),
         deletePrefix: (prefix) => store.deletePrefix(prefix),
       },
-      reports,
+      { reports },
     );
     try {
       const { id } = await runtime.get(agent, "alice").createSession();
@@ -123,6 +136,32 @@ describe("a session's images", () => {
       expect(reports).toMatchObject([{ kind: "image_missing", sessionId: id, ref: expect.any(String) }]);
     } finally {
       await runtime.close();
+    }
+  });
+
+  it("are read as text, and reported as image_missing, by a runtime started without the image store", async () => {
+    const { store } = recordingStore();
+    const sessions = memorySessionStore();
+    const first = start(store, { sessions });
+    const { id } = await first.get(agent, "alice").createSession();
+    await answered(first, id, "m1");
+    await first.close();
+    const reports: DurableReport[] = [];
+    const read: Message[][] = [];
+    const second = start(undefined, { reports, sessions, read });
+    try {
+      const session = second.get(agent, "alice").session(id);
+      const { submissionId } = await session.submit({ text: "And now?", requestId: "m2" });
+      await session.wait(submissionId);
+      const user = read[0]?.find((message) => message.role === "user");
+      expect(user?.content).toEqual([
+        { type: "text", text: IMAGE_UNAVAILABLE },
+        { type: "text", text: "What is this?" },
+      ]);
+      expect(JSON.stringify(read)).not.toContain(IMAGE_REF_DATA);
+      expect(reports).toMatchObject([{ kind: "image_missing", sessionId: id, ref: expect.any(String) }]);
+    } finally {
+      await second.close();
     }
   });
 });

@@ -4,10 +4,10 @@ description: "The client's calls and follows, its two transports, the React hook
 ---
 
 ```ts
-motokoClient(transport: MotokoTransport, { lingerMs? }?): MotokoClient  // one per transport, shared by every caller
+motokoClient(transport: MotokoTransport, { lingerMs?, imageCacheBytes? }?): MotokoClient  // one per transport, shared by every caller
 webSocketTransport(socket: MotokoSocket): MotokoTransport  // one per socket
 httpTransport({ baseUrl, fetch?, headers?, paths?, reconnect?: { firstMs?, maxMs? } }): MotokoTransport
-LINGER_MS · HTTP_RECONNECT                               // what lingerMs and reconnect default to
+LINGER_MS · CLIENT_IMAGE_CACHE_BYTES · HTTP_RECONNECT   // what lingerMs, imageCacheBytes and reconnect default to
 interface MotokoSocket {                                 // AgentClient, useAgent's socket, or a WebSocket
   readyState: number; send(data: string): void;
   addEventListener(type: "open" | "close" | "message", listener: (event: Event) => void): void;
@@ -28,7 +28,7 @@ client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcom
 client.reply(sessionId, { toolCallId, token, text, isError? }): Promise<{ outcome }>  // applied · already_replied
 client.abort(sessionId): Promise<void>
 client.usage(sessionId): Promise<{ total, models }>  // what the session spent, its child sessions' included
-client.image(sessionId, { mimeType, ref }): Promise<{ mimeType, data } | undefined>  // an image shown by reference, kept in memory
+client.image(sessionId, { mimeType, ref }): Promise<{ mimeType, data } | undefined>  // an image shown by reference
 client.compact(sessionId, instructions?): Promise<void>  // view.compaction: running, or why it failed
 client.renameSession(sessionId, title | null): Promise<SessionInfo>  // null puts back the first message's
 client.deleteSession(sessionId): Promise<void>
@@ -102,6 +102,13 @@ Every follower of a session shares one follow. Once the last one leaves, the cli
 comes back meanwhile, as a remounted component or React's `StrictMode` does, picks the follow up where it is instead of
 replaying the session from its start. A follow the server ended is not kept. A listener that throws is reported as
 uncaught, as an `EventTarget`'s listener is, and the others still hear the state.
+
+## Images
+
+`client.image` reads an image a session's events show by reference, and keeps the images it read last in memory, up
+to `imageCacheBytes` of base64, 32 MiB by default (`CLIENT_IMAGE_CACHE_BYTES`), since a reference always names the same
+bytes; `imageCacheBytes: 0` keeps none. Reads of one image under way at once share one call. A failed read, and an
+image not found, are not kept. `deleteSession` drops the session's images, and `close` drops them all.
 
 ## Errors and retries
 

@@ -42,7 +42,8 @@ export type HttpHeaders = NonNullable<RequestInit["headers"]>;
 type SentCall = { readonly [M in CallMethod]: { readonly method: M; readonly params: CallParams<M> } }[CallMethod];
 
 function reconnectOf(given: HttpTransportOptions["reconnect"]): (retries: number) => number {
-  const firstMs = msOf("reconnect.firstMs", given?.firstMs ?? HTTP_RECONNECT.firstMs);
+  // At least 1 ms, so a follow the server cannot serve never reconnects in a tight loop.
+  const firstMs = msOf("reconnect.firstMs", given?.firstMs ?? HTTP_RECONNECT.firstMs, 1);
   const maxMs = msOf("reconnect.maxMs", given?.maxMs ?? Math.max(HTTP_RECONNECT.maxMs, firstMs));
   if (maxMs < firstMs) throw new TypeError("`reconnect.maxMs` must be at least `reconnect.firstMs`");
   return (retries) => Math.min(maxMs, firstMs * 2 ** retries) * (0.5 + Math.random() / 2);

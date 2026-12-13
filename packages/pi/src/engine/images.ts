@@ -42,7 +42,8 @@ export function piImages(options: PiImageOptions): PiImages {
 
 export interface ImageHooksOptions {
   readonly scope: StorageScope;
-  readonly images: PiImages;
+  /** The runtime's image store, or `undefined` for a runtime that has none. */
+  readonly images: PiImages | undefined;
   readonly missing: (sessionId: string, ref: string) => void;
   readonly readFailed: (sessionId: string, error: unknown) => void;
 }
@@ -68,9 +69,21 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
  * that made the call, so it keeps its images. A put that fails after its retries ends the call with an error result,
  * since the tool ran already. `beforeRequest` reads each image held by reference for that request alone. pi-durable
  * swallows what a hook throws and sends the request as it was, so it never throws: it reads a failing store again until
- * it answers or the run is aborted, and an image the store no longer holds becomes text.
+ * it answers or the run is aborted, and an image the store no longer holds becomes text. A runtime without an image
+ * store gets `beforeRequest` alone, which makes text of every image held by reference, since it can read none.
  */
 export function imageHooks({ scope, images, missing, readFailed }: ImageHooksOptions): HookRegistration[] {
+  if (images === undefined) {
+    const unreadable = hook(GenerationTask, {
+      async beforeRequest({ messages }, api) {
+        if (!holdsImageRefs(messages)) return undefined;
+        const resolved = await resolveImages(messages, async () => undefined);
+        for (const ref of resolved.missing) missing(String(api.conversationId), ref);
+        return { messages: resolved.messages };
+      },
+    });
+    return [unreadable];
+  }
   const storeResult = hook(ToolTask, {
     async afterTool(call, result, api) {
       const output = result.output;

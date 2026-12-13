@@ -1,7 +1,15 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { configure, ConversationBusy, LiveDoc } from "@earendil-works/pi-durable";
-import type { AgentChange, Conversation, ConversationId, Cursor, SubmissionId, Tx } from "@earendil-works/pi-durable";
+import type {
+  AgentChange,
+  Conversation,
+  ConversationId,
+  Cursor,
+  Harness,
+  SubmissionId,
+  Tx,
+} from "@earendil-works/pi-durable";
 
 import {
   endsAnswered,
@@ -173,15 +181,19 @@ async function answeredReply(
 
 /**
  * A submission's images as its session keeps them: put in the image store first, under the conversation's keys, when
- * the runtime has one, so no admitted input refers to an image the store does not hold.
+ * the runtime has one, so no admitted input refers to an image the store does not hold. A retry of a request admitted
+ * already puts none, since its admission returns the first submission, which keeps its own.
  */
 async function keptImages(
   home: { readonly scope: StorageScope; readonly images: PiImages | undefined },
+  harness: Harness,
   conversationId: ConversationId,
   input: SubmitInput,
 ): Promise<readonly StoredImage[]> {
   const images = submittedImages(input);
   if (home.images === undefined || images.length === 0) return images;
+  const known = await harness.commit((tx) => tx.submissionByRequest(conversationId, input.requestId), context);
+  if (known !== undefined) return [];
   return (await storeImages(home.images, home.scope, String(conversationId), images)).images;
 }
 
@@ -220,7 +232,7 @@ export class Session implements MotokoSession {
         const resolved = await resolvedInput(opened, conversation.id, agent, requestId, {
           session: contextSession(sessionId, opened.sessions?.sessions[sessionId]?.metadata),
           text,
-          images: await keptImages(this.#home, conversation.id, input),
+          images: await keptImages(this.#home, harness, conversation.id, input),
           ...(input.metadata !== undefined && { metadata: input.metadata }),
           steer,
         });

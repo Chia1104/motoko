@@ -178,8 +178,9 @@ export interface MotokoClient {
   usage(sessionId: string): Promise<Spent>;
   /**
    * The bytes of an image the session's events show by reference, as a `user` event's `{ mimeType, ref }`, or
-   * `undefined` when the session did not store it or the image store no longer holds it. Each answer is kept in memory,
-   * since a reference always names the same bytes; a failed read is not.
+   * `undefined` when the session did not store it or the image store no longer holds it. The images read last are kept
+   * in memory, up to the client's `imageCacheBytes`, since a reference always names the same bytes; a failed read and
+   * an image not found are not, and `deleteSession` and `close` drop what they keep.
    */
   image(sessionId: string, image: ImageRef): Promise<Image | undefined>;
   /**
@@ -239,6 +240,9 @@ function tell<S>(listeners: ReadonlySet<(state: S) => void>, state: S) {
 /** What `motokoClient`'s `lingerMs` defaults to: 5 seconds. */
 export const LINGER_MS = 5_000;
 
+/** What `motokoClient`'s `imageCacheBytes` defaults to: 32 MiB. */
+export const CLIENT_IMAGE_CACHE_BYTES = 32 * 1024 * 1024;
+
 /** `setTimeout`'s longest delay, in ms. */
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
@@ -250,12 +254,17 @@ export interface MotokoClientOptions {
    * `LINGER_MS`, 5000.
    */
   readonly lingerMs?: number;
+  /**
+   * How much base64 of the images `image` read last the client keeps in memory, in bytes, so showing one again reads
+   * nothing. 0 keeps none. Default: `CLIENT_IMAGE_CACHE_BYTES`, 32 MiB.
+   */
+  readonly imageCacheBytes?: number;
 }
 
-/** Option `name` of milliseconds. Throws a TypeError unless it is a number from 0 to `MAX_TIMEOUT_MS`. */
-export function msOf(name: string, ms: number): number {
-  if (!(typeof ms === "number" && ms >= 0 && ms <= MAX_TIMEOUT_MS)) {
-    throw new TypeError(`\`${name}\` must be a number of milliseconds from 0 to ${MAX_TIMEOUT_MS}`);
+/** Option `name` of milliseconds. Throws a TypeError unless it is a number from `min` to `MAX_TIMEOUT_MS`. */
+export function msOf(name: string, ms: number, min = 0): number {
+  if (!(typeof ms === "number" && ms >= min && ms <= MAX_TIMEOUT_MS)) {
+    throw new TypeError(`\`${name}\` must be a number of milliseconds from ${min} to ${MAX_TIMEOUT_MS}`);
   }
   return ms;
 }
@@ -270,8 +279,11 @@ interface Follow {
 class TransportClient implements MotokoClient {
   readonly #transport: MotokoTransport;
   readonly #follows = new Map<string, Follow>();
-  /** The images read by reference, by session and reference. */
-  readonly #images = new Map<string, Promise<Image | undefined>>();
+  /** The images read by reference that the client keeps, by session and reference, the one read last at the end. */
+  readonly #images = new Map<string, { readonly sessionId: string; readonly image: Image }>();
+  /** The reads of images under way, by session and reference. */
+  readonly #reading = new Map<string, { readonly sessionId: string; readonly read: Promise<Image | undefined> }>();
+  #imageBytes = 0;
   readonly #closing = new AbortController();
   #sessions = NOT_LISTED;
   readonly #sessionWatchers = new Set<(state: MotokoSessionsState) => void>();
@@ -282,10 +294,16 @@ class TransportClient implements MotokoClient {
   #shownListing = -1;
 
   readonly #lingerMs: number;
+  readonly #imageCacheBytes: number;
 
   constructor(transport: MotokoTransport, options: MotokoClientOptions) {
     this.#transport = transport;
     this.#lingerMs = msOf("lingerMs", options.lingerMs ?? LINGER_MS);
+    const cacheBytes = options.imageCacheBytes ?? CLIENT_IMAGE_CACHE_BYTES;
+    if (!(Number.isSafeInteger(cacheBytes) && cacheBytes >= 0)) {
+      throw new TypeError("`imageCacheBytes` must be a whole number of 0 or more");
+    }
+    this.#imageCacheBytes = cacheBytes;
   }
 
   follow(sessionId: string, listener: (state: MotokoSessionState) => void): () => void {
@@ -401,13 +419,51 @@ class TransportClient implements MotokoClient {
   image(sessionId: string, { mimeType, ref }: ImageRef): Promise<Image | undefined> {
     const key = `${sessionId}/${ref}`;
     const kept = this.#images.get(key);
-    if (kept !== undefined) return kept;
-    const read = this.#call("image", { sessionId, ref }).then((result) =>
-      result === null ? undefined : { mimeType, data: result.data },
-    );
-    this.#images.set(key, read);
-    read.catch(() => this.#images.delete(key));
+    if (kept !== undefined) {
+      this.#images.delete(key);
+      this.#images.set(key, kept);
+      return Promise.resolve(kept.image);
+    }
+    const reading = this.#reading.get(key);
+    if (reading !== undefined) return reading.read;
+    // A read that `deleteSession` or `close` dropped while it was under way keeps nothing.
+    const current = () => this.#reading.get(key)?.read === read;
+    const read = this.#call("image", { sessionId, ref })
+      .then((result) => {
+        if (result === null) return undefined;
+        const image = { mimeType, data: result.data };
+        if (current()) this.#keepImage(key, sessionId, image);
+        return image;
+      })
+      .finally(() => {
+        if (current()) this.#reading.delete(key);
+      });
+    this.#reading.set(key, { sessionId, read });
     return read;
+  }
+
+  /** Keeps `image`, then drops the images read longest ago until what the client keeps fits `imageCacheBytes`. */
+  #keepImage(key: string, sessionId: string, image: Image) {
+    if (image.data.length > this.#imageCacheBytes || this.#images.has(key)) return;
+    this.#images.set(key, { sessionId, image });
+    this.#imageBytes += image.data.length;
+    for (const [oldest, kept] of this.#images) {
+      if (this.#imageBytes <= this.#imageCacheBytes) break;
+      this.#images.delete(oldest);
+      this.#imageBytes -= kept.image.data.length;
+    }
+  }
+
+  /** Drops the images the client keeps or is reading, `sessionId`'s alone if given. */
+  #dropImages(sessionId?: string) {
+    for (const [key, kept] of this.#images) {
+      if (sessionId !== undefined && kept.sessionId !== sessionId) continue;
+      this.#images.delete(key);
+      this.#imageBytes -= kept.image.data.length;
+    }
+    for (const [key, reading] of this.#reading) {
+      if (sessionId === undefined || reading.sessionId === sessionId) this.#reading.delete(key);
+    }
   }
 
   async compact(sessionId: string, instructions?: string): Promise<void> {
@@ -422,12 +478,14 @@ class TransportClient implements MotokoClient {
 
   async deleteSession(sessionId: string): Promise<void> {
     await this.#call("deleteSession", { sessionId });
+    this.#dropImages(sessionId);
     this.#change({ remove: sessionId });
   }
 
   close(): void {
     if (clients.get(this.#transport) === this) clients.delete(this.#transport);
     this.#closing.abort();
+    this.#dropImages();
     for (const follow of this.#follows.values()) {
       clearTimeout(follow.linger);
       follow.stop();

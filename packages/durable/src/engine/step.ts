@@ -87,7 +87,10 @@ async function takeStep(
   }
 }
 
-/** Delivers an ask's answer to its asker. A failed delivery is tried again later, with a backoff, for a day. */
+/**
+ * Delivers an ask's answer to its asker. A failed delivery is tried again later, with the backoff `replyRetry` gives,
+ * until its next try would come later than `giveUpMs` after its first.
+ */
 async function deliver(
   engine: Engine,
   ref: SessionRef,
@@ -111,7 +114,9 @@ async function deliver(
   }
   const attempts = (pending.failed?.attempts ?? 0) + 1;
   const since = pending.failed?.since ?? tried;
-  const gaveUp = failure !== undefined && Date.now() - since >= delivery.giveUpMs;
+  // It gives up when its next try would come later than `giveUpMs` after its first.
+  const at = Date.now() + backoffMs(delivery, attempts - 1);
+  const gaveUp = failure !== undefined && at - since > delivery.giveUpMs;
   if (failure !== undefined) {
     const { token: _token, ...to } = pending.to;
     const { requestId } = pending;
@@ -122,7 +127,6 @@ async function deliver(
     const index = replies.findIndex(({ requestId }) => requestId === pending.requestId);
     if (index === -1) return undefined;
     if (failure === undefined || gaveUp) return { doc: withReplies(fresh, replies.toSpliced(index, 1)) };
-    const at = Date.now() + backoffMs(delivery, attempts - 1);
     // The answer is kept with the ask, so the steps until it is delivered need not read back to its run.
     const failed = { ...replies[index]!, answer, failed: { attempts, at, since } };
     return { doc: withReplies(fresh, replies.with(index, failed)) };
@@ -340,8 +344,9 @@ async function compact(
       { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages: [summaryPrompt(plan.messages, compaction.instructions)] },
       {
         signal: work.signal,
+        // `reserveTokens` may be 0 or 1, and a request asks for 1 token or more.
         maxTokens: Math.min(
-          Math.floor(0.8 * engine.compaction.reserveTokens),
+          Math.max(1, Math.floor(0.8 * engine.compaction.reserveTokens)),
           model.maxTokens > 0 ? model.maxTokens : Infinity,
         ),
         cacheRetention: "none",

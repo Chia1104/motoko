@@ -54,9 +54,10 @@ registerRuntimeConformance({ describe, it }, name, async (setup, use) => {
 - `createSession` and `submit` idempotent on `requestId`;
 - a message's images and a tool result's, as the model reads them and the `user` event carries them, and images
   `submit` refuses;
-- with an [image store](/docs/core/images#an-image-store), which the cases that need one give the runtime as `setup.images`, its `images` option:
-  images kept there and read back for the model and for `image(ref)`, a `submit` and a tool result whose images the
-  store cannot keep, an image the store no longer holds, and a read of the store that failed;
+- with an [image store](/docs/core/images#an-image-store), which the cases that need one give the runtime as
+  `setup.images`, its `images` option: images kept there and read back for the model and for `image(ref)`, a `submit`
+  and a tool result whose images the store cannot keep, a retried `submit` that returns the first submission while the
+  store cannot keep its images, an image the store no longer holds, and a read of the store that failed;
 - a tool call and its result;
 - an agent's structured answer: a call of `answer` that ends its run with no approval and gives `wait` its `data`, one
   the output refuses and the model's next, a reply of JSON text, and `answer` offered whatever a session's `tools`;

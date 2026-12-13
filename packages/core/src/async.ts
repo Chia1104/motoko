@@ -33,10 +33,11 @@ export function countOption(name: string, value: number | undefined, fallback: n
 
 /**
  * Backoff option `name`, each field given over `defaults`'s. A `maxMs` left out is at least `firstMs`. Throws a
- * TypeError unless both are milliseconds as `msOption` takes them and `maxMs` is at least `firstMs`.
+ * TypeError unless both are milliseconds as `msOption` takes them, `firstMs` at least 1, so a retry never runs in a
+ * tight loop, and `maxMs` at least `firstMs`.
  */
 export function backoffOption(name: string, given: Partial<Backoff> | undefined, defaults: Backoff): Backoff {
-  const firstMs = msOption(`${name}.firstMs`, given?.firstMs, defaults.firstMs);
+  const firstMs = msOption(`${name}.firstMs`, given?.firstMs, defaults.firstMs, 1);
   const maxMs = msOption(`${name}.maxMs`, given?.maxMs, Math.max(defaults.maxMs, firstMs));
   if (maxMs < firstMs) throw new TypeError(`\`${name}.maxMs\` must be at least \`${name}.firstMs\``);
   return { firstMs, maxMs };

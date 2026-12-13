@@ -89,9 +89,10 @@ session:
 - `deliverReply` resolving means done: the reply was delivered, or refused for good. Map
   `reply_not_pending` and `session_not_found` to resolving. A rejection is reported as
   `reply_failed`, and the courier sleeps before it tries again, as the runtime's `replyRetry` option
-  says: `firstMs`, doubling, at most `maxMs`, by default 1 second up to 5 minutes. It gives up
-  `giveUpMs` after its first try, a day by default, with a last report; `Infinity` never gives up.
-  Each field left out takes `REPLY_RETRY`'s.
+  says: `firstMs`, doubling, at most `maxMs`, by default 1 second up to 5 minutes; `firstMs` is at
+  least 1. It gives up, with a last report, once its next try would come later than `giveUpMs`
+  after its first, a day by default; `Infinity` never gives up. Each field left out takes
+  `REPLY_RETRY`'s.
 - Deleting the asked session aborts its courier, which sends nothing: the asker's deadline ends its
   call. Aborting the asker stops its call, not the asked run; the reply that comes later is refused,
   and the courier ends.

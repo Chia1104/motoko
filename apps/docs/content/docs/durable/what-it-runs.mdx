@@ -88,10 +88,10 @@ budget's stop, that drops the ask's input before a run takes it fixes the answer
 A delivery that resolves takes the answer off the pending list. One that rejects keeps the answer with the ask, so every
 later delivery sends the same answer without reading the log back to its run. It is reported as `reply_failed` with its
 attempt from 1, and goes again as the runtime's `replyRetry` option says: 1 second later by default, then after twice
-the wait each time, at most 5 minutes. A delivery `giveUpMs`, by default a day, or more after the first is the last, and
-its report says `gaveUp`. Until the next delivery is due, `advance` returns `sleep` for at most the time left, also when
-the session's run parks at an approval or sleeps longer, and an idle session stays active, so the driver stays
-responsible for it. An input that starts a run meanwhile, or a `continue`, starts the driver all the same, so the run
+the wait each time, at most 5 minutes. A delivery whose next would come later than `giveUpMs` after the first, by
+default a day, is the last, and its report says `gaveUp`. Until the next delivery is due, `advance` returns `sleep` for
+at most the time left, also when the session's run parks at an approval or sleeps longer, and an idle session stays
+active, so the driver stays responsible for it. An input that starts a run meanwhile, or a `continue`, starts the driver all the same, so the run
 does not wait for the delivery.
 
 <Callout type="warn" title="A delivery may come twice">
@@ -126,9 +126,10 @@ either way:
 - after a request the provider refused as too long for the window (`overflow`), and then sends the request again; a
   refused request is never sent again as it was.
 
-The summary request asks for at most 80% of `reserveTokens`. With compaction not enabled, an overflow ends the run with
-the provider's error. Such a compaction holds its run up: when no summary lands, the run ends with `model_error`, and
-its error is `Compaction failed: ` and the compaction's error for a threshold, or the provider's error for an overflow.
+The summary request asks for at most 80% of `reserveTokens`, and for 1 token or more. With compaction not enabled, an
+overflow ends the run with the provider's error. Such a compaction holds its run up: when no summary lands, the run
+ends with `model_error`, and its error is `Compaction failed: ` and the compaction's error for a threshold, or the
+provider's error for an overflow.
 A threshold with nothing to cut lets the request go as it is. A compaction always summarizes entries the one before it
 kept, so it never repeats on a log that has not grown.
 

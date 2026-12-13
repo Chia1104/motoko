@@ -282,17 +282,14 @@ export class Instance implements PiInstance, SessionHome {
       app: () => app.current,
       nestedApprovalTimeoutMs: nestedApprovalTimeoutOf(this.#options),
       budgetGate: budgetGate(harness),
-      imageHooks:
-        this.images === undefined
-          ? []
-          : imageHooks({
-              scope: this.scope,
-              images: this.images,
-              missing: (sessionId, ref) =>
-                this.#report({ source: "runtime", scope: this.scope, kind: "image_missing", sessionId, ref }),
-              readFailed: (sessionId, error) =>
-                this.#report({ source: "runtime", scope: this.scope, kind: "image_read_failed", sessionId, error }),
-            }),
+      imageHooks: imageHooks({
+        scope: this.scope,
+        images: this.images,
+        missing: (sessionId, ref) =>
+          this.#report({ source: "runtime", scope: this.scope, kind: "image_missing", sessionId, ref }),
+        readFailed: (sessionId, error) =>
+          this.#report({ source: "runtime", scope: this.scope, kind: "image_read_failed", sessionId, error }),
+      }),
     });
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
     const { courier, extension: asks } = askCourier({
@@ -448,26 +445,43 @@ export class Instance implements PiInstance, SessionHome {
     await lease.release(wake).catch((error: unknown) => this.#runtimeReport("lease_release_failed", error));
   }
 
+  /**
+   * The conversations of deleted sessions left to erase. One erased already, by an earlier close whose erase or image
+   * delete failed partway, leaves the list only once its images are deleted, so a failure is made good by a later close.
+   */
   async #toErase(harness: Harness): Promise<ConversationId[]> {
     try {
       const erasing = (await harness.snapshot(SessionsDoc, context))?.erasing ?? [];
       if (erasing.length === 0) return [];
       const left: ConversationId[] = [];
+      const done = new Set<number>();
       for (const id of erasing) {
         const conversation = await harness.conversation(idFromNumber<ConversationId>(id), context);
         if (conversation !== undefined) left.push(conversation.id);
+        else if (await this.#imagesDeleted(id)) done.add(id);
       }
-      if (left.length < erasing.length) {
-        const kept = new Set<number>(left);
+      if (done.size > 0) {
         await harness.commit(async (tx) => {
           const doc = await tx.doc(SessionsDoc);
-          doc.erasing = doc.erasing.filter((id) => kept.has(id));
+          doc.erasing = doc.erasing.filter((id) => !done.has(id));
         }, context);
       }
       return left;
     } catch (error) {
       this.#runtimeReport("erase_failed", error);
       return [];
+    }
+  }
+
+  /** Deletes the images of erased conversation `id`, if the runtime has an image store. A failure is reported. */
+  async #imagesDeleted(id: number): Promise<boolean> {
+    if (this.images === undefined) return true;
+    try {
+      await deleteImagesOf(this.images, this.scope, [String(id)]);
+      return true;
+    } catch (error) {
+      this.#runtimeReport("image_delete_failed", error);
+      return false;
     }
   }
 

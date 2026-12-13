@@ -170,8 +170,9 @@ async function retried(retry: ImageRetry, action: () => Promise<void>, what: str
 
 /**
  * Puts each image in the store under the keys of `owner`, the log it goes to first, and gives their references in
- * order. A put that fails is tried again as `images.retry` says; the last failure rejects with `ImageStoreError`. A
- * caller that cannot commit the images after all deletes `keys`.
+ * order. A put that fails is tried again as `images.retry` says; the last failure rejects with `ImageStoreError`, once
+ * every other put has ended, so none lands after the call: what they put stays under `owner`'s keys, which deleting
+ * its session deletes. A caller that cannot commit the images after all deletes `keys`.
  */
 export async function storeImages(
   { store, retry }: RuntimeImages,
@@ -181,7 +182,7 @@ export async function storeImages(
 ): Promise<{ readonly images: ImageRef[]; readonly keys: string[] }> {
   const ownerKey = await sha256(owner);
   const prefix = await imageScopePrefix(scope);
-  const stored = await Promise.all(
+  const settled = await Promise.allSettled(
     images.map(async ({ mimeType, data }) => {
       const bytes = bytesOf(data);
       const ref = `${ownerKey}/${await sha256(bytes)}`;
@@ -190,6 +191,10 @@ export async function storeImages(
       return { image: { mimeType, ref }, key };
     }),
   );
+  const stored = settled.map((one) => {
+    if (one.status === "rejected") throw one.reason;
+    return one.value;
+  });
   return { images: stored.map((one) => one.image), keys: stored.map((one) => one.key) };
 }
 
@@ -222,11 +227,22 @@ export interface ImageReader {
 
 /**
  * Reads `store`, keeping up to `cacheBytes` of base64 of the images it read last. A key always names the same bytes,
- * so what it keeps never goes stale.
+ * so what it keeps never goes stale. Reads of one key under way at once share one `get`.
  */
 export function imageReader(store: ImageStore, cacheBytes = IMAGE_CACHE_BYTES): ImageReader {
   const kept = new Map<string, string>();
+  const reading = new Map<string, Promise<string | undefined>>();
   let size = 0;
+  const keep = (key: string, data: string) => {
+    if (data.length > cacheBytes || kept.has(key)) return;
+    kept.set(key, data);
+    size += data.length;
+    for (const [oldest, value] of kept) {
+      if (size <= cacheBytes) break;
+      kept.delete(oldest);
+      size -= value.length;
+    }
+  };
   return {
     async read(scope, ref) {
       const key = await imageKey(scope, ref);
@@ -236,18 +252,20 @@ export function imageReader(store: ImageStore, cacheBytes = IMAGE_CACHE_BYTES): 
         kept.set(key, hit);
         return hit;
       }
-      const bytes = await store.get(key);
-      if (bytes === undefined) return undefined;
-      const data = base64Of(bytes);
-      if (data.length > cacheBytes) return data;
-      kept.set(key, data);
-      size += data.length;
-      for (const [oldest, value] of kept) {
-        if (size <= cacheBytes) break;
-        kept.delete(oldest);
-        size -= value.length;
-      }
-      return data;
+      const pending = reading.get(key);
+      if (pending !== undefined) return pending;
+      // `get` starts a tick later, so the read is in `reading` before even a `get` that throws at once ends it.
+      const read = Promise.resolve()
+        .then(() => store.get(key))
+        .then((bytes) => {
+          if (bytes === undefined) return undefined;
+          const data = base64Of(bytes);
+          keep(key, data);
+          return data;
+        })
+        .finally(() => reading.delete(key));
+      reading.set(key, read);
+      return read;
     },
   };
 }

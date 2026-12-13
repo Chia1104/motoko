@@ -61,24 +61,28 @@ export interface DurableRuntime extends MotokoRuntime {
 }
 
 /**
- * Throws `BudgetExceededError` for an input to a session that spent its budget. A request admitted already passes, so
- * its retry returns the first submission.
+ * Whether the session admitted `requestId` already. Throws `BudgetExceededError` for any other input to a session that
+ * spent its budget, so a retry of a request admitted already returns the first submission.
  */
-async function refuseOverBudget(engine: Engine, ref: SessionRef, requestId: string): Promise<void> {
+async function refuseOverBudget(engine: Engine, ref: SessionRef, requestId: string): Promise<boolean> {
   const stored = await engine.store.read(ref.scope, ref.sessionId);
-  const budget = stored?.doc.budget;
-  if (budget === undefined || ownSubmission(stored!.doc.submissions, requestId) !== undefined) return;
+  if (stored === undefined) return false;
+  if (ownSubmission(stored.doc.submissions, requestId) !== undefined) return true;
+  const { budget } = stored.doc;
+  if (budget === undefined) return false;
   const spent = overBudget(budget, familySpent(await engine.store.list(ref.scope), ref.sessionId));
   if (spent !== undefined) throw new BudgetExceededError(ref.sessionId, spent);
+  return false;
 }
 
 async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Promise<SubmitResult> {
   const refused =
     input.replyTo === undefined ? refusedImages(input) : refusedAsk(input, engine.options.deliverReply !== undefined);
   if (refused !== undefined) throw new InvalidRequestError(refused);
-  await refuseOverBudget(engine, ref, input.requestId);
+  const admitted = await refuseOverBudget(engine, ref, input.requestId);
   const images = submittedImages(input);
-  if (engine.images === undefined || images.length === 0) return engine.mutate(ref, submitted(input));
+  // A retry of a request admitted already returns the first submission, which keeps its images, so it puts none.
+  if (admitted || engine.images === undefined || images.length === 0) return engine.mutate(ref, submitted(input));
   // The images go to the store first, so no commit refers to an image the store does not hold.
   const stored = await storeImages(engine.images, ref.scope, ref.sessionId, images);
   try {

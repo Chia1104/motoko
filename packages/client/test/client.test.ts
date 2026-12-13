@@ -168,6 +168,43 @@ describe("motokoClient", () => {
     expect(() => motokoClient(new FakeTransport(), { lingerMs: -1 })).toThrow(/`lingerMs`/);
   });
 
+  it("keeps the images it read last up to imageCacheBytes, and drops them at deleteSession and close", async () => {
+    const transport = new FakeTransport();
+    const client = motokoClient(transport, { imageCacheBytes: 8 });
+    const reads = () => transport.calls.filter((call) => call.method === "image").length;
+    const read = async (sessionId: string, ref: string, data: string | null) => {
+      const before = reads();
+      const image = client.image(sessionId, { mimeType: "image/png", ref });
+      if (reads() > before) transport.last("image").resolve(data === null ? null : { data });
+      return image;
+    };
+    expect(await read("7", "a", "AAAA")).toEqual({ mimeType: "image/png", data: "AAAA" });
+    await read("7", "b", "BBBB");
+    await read("7", "a", "AAAA");
+    expect(reads()).toBe(2);
+    // Keeping c passes 8 bytes, so b goes, the image read longest ago.
+    await read("7", "c", "CCCC");
+    await read("7", "a", "AAAA");
+    expect(reads()).toBe(3);
+    await read("7", "b", "BBBB");
+    expect(reads()).toBe(4);
+    // An image not found is not kept.
+    expect(await read("7", "gone", null)).toBeUndefined();
+    await read("7", "gone", null);
+    expect(reads()).toBe(6);
+    await read("8", "a", "AAAA");
+    const deleting = client.deleteSession("7");
+    transport.last("deleteSession").resolve(null);
+    await deleting;
+    await read("7", "a", "AAAA");
+    expect(reads()).toBe(8);
+    client.close();
+    await expect(client.image("8", { mimeType: "image/png", ref: "a" })).rejects.toMatchObject({
+      code: "connection_closed",
+    });
+    expect(() => motokoClient(new FakeTransport(), { imageCacheBytes: -1 })).toThrow(/`imageCacheBytes`/);
+  });
+
   it("counts a follower who leaves twice as leaving once", () => {
     vi.useFakeTimers();
     const transport = new FakeTransport();

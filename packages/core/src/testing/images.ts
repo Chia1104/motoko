@@ -112,6 +112,23 @@ export const imagesCases: Record<string, RuntimeCase> = {
     assertEqual((await instance.listSessions())[0]?.title, "What is this?", "the title once it was admitted");
   },
 
+  async "returns the first submission to a retried submit, even while the image store cannot keep its images"({
+    instance,
+    script,
+    images,
+  }) {
+    script([fauxAssistantMessage("A dot.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const input = { text: "What is this?", images: [PIXEL], requestId: "m1" };
+    const first = await session.submit(input);
+    await readUntil(session, isRunEnd);
+    images.failPuts = 99;
+    const retried = await session.submit(input);
+    assertEqual(retried.submissionId, first.submissionId, "the retried submit's submission");
+    images.failPuts = 0;
+  },
+
   async "ends a tool call with an error result the model reads when the image store cannot keep its images"({
     instance,
     script,

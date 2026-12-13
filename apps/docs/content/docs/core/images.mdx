@@ -64,14 +64,16 @@ registerImageStoreConformance(runner, name, (use) => ...)  // from @chia1104/mot
 {
   store: ImageStore
   cacheBytes?: number                        // default IMAGE_CACHE_BYTES, 64 MiB; 0 keeps none
-  retry?: { tries?, firstMs?, maxMs? }       // default IMAGE_PUT_RETRY: 4 tries, from 200 ms up to 2 s
+  retry?: { tries?, firstMs?, maxMs? }       // default IMAGE_PUT_RETRY: 4 tries, from 200 ms up to 2 s; firstMs ≥ 1
 }
 ```
 
 A runtime given an image store as its `images` option's `store`, such as S3, R2, GCS or Vercel Blob, keeps a message's
 images and a tool result's images there, and its session store holds each by reference, `{ mimeType, ref }`, of about 130
 characters. Without one, the session store holds the images themselves. Sessions stored before keep the images they
-hold, and a runtime reads either kind.
+hold, and a runtime reads either kind. A runtime started without the image store its sessions used reads each image
+they hold by reference as `IMAGE_UNAVAILABLE` text, as for one the store no longer holds, and reports it as
+`image_missing`; it never sends a reference to the model.
 
 The runtime makes every key: `motoko/`, then the SHA-256 of the scope's key, of the session the image was submitted to
 or whose tool made it, and of the image's bytes, in lowercase hex, so a key holds only hex and `/`. A `ref` is the last
@@ -79,13 +81,16 @@ two of those, and an image submitted to one session twice is one object, which n
 
 - **Submitted.** `submit` puts the images in the store before it admits the message. A put that fails is tried again
   as `retry` says: `tries` in all, `firstMs` apart and doubling up to `maxMs`, by default 4 tries from 200 ms. The
-  last failure rejects `submit` with `ImageStoreError` and admits nothing, and the same call may be made again.
+  last failure rejects `submit` with `ImageStoreError` and admits nothing, and the same call may be made again. A put
+  that fails waits for the message's other puts to end before it rejects, so none lands after it. A `submit` retried
+  after its request was admitted puts nothing, and returns the first submission even while the store is down.
 - **A tool's.** A tool result's images are put in the store before the result is committed. A put that fails after
   those tries ends the call with an error result the model reads, since the tool ran already. On motoko-pi, a nested
   call's result, which goes to the program that made the call, keeps its images.
 - **Read.** Each model request reads the images it sends from the store, and the model reads the same bytes as
   without a store. A runtime keeps the newest `cacheBytes` of base64 it read in memory, by default 64 MiB, which never
-  goes stale, since a key always names the same bytes. With `cacheBytes: 0` each request reads the store. A compaction's summary reads no images.
+  goes stale, since a key always names the same bytes, and reads of one image under way at once share one `get`.
+  With `cacheBytes: 0` each request reads the store. A compaction's summary reads no images.
 - **Shown.** A `user` event shows each image as `{ mimeType, ref }`, so a reader's stream carries no image bytes.
   `session.image(ref)`, the `image` call and the client's `client.image(sessionId, image)` read an image's base64 from
   the store, for the session that stored it alone, and give `undefined` (`null` on the wire) for any other reference
@@ -99,9 +104,11 @@ two of those, and an image submitted to one session twice is one object, which n
   up to 30 s, until it answers or the run is aborted, and each failure is reported as `image_read_failed`.
 
 - **Deleted.** A deleted session's images go with it. The durable runtime deletes them before the session's log, so a
-  `delete` that resolved left none, and once more after it, for an image a commit that landed meanwhile refers to; a
-  failure before the log is deleted, after the tries `retry` gives, rejects `delete`, and one after it is reported as `image_delete_failed`. motoko-pi
-  deletes them once its host erased the session, as the instance closes ([Deleting a
+  `delete` that resolved left none, and once more after it, for an image a commit that landed meanwhile refers to. A
+  failure before the log is deleted, after the tries `retry` gives, rejects `delete`, and one after it is reported as
+  `image_delete_failed`. A `delete` that rejects may have deleted the session's images already, which its later
+  requests read as `IMAGE_UNAVAILABLE`, so the app makes the call again. motoko-pi deletes them once its host erased the
+  session, as the instance closes, and at each later close until the store has deleted them ([Deleting a
   session](/docs/core/deleting-a-session)). A scope's images go with `imageStore.deletePrefix(imageScopePrefix(scope))`,
   which the app calls beside its store's `deleteScope`.
 

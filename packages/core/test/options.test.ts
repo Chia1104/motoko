@@ -23,6 +23,14 @@ describe("a runtime's option of milliseconds, counts and backoffs", () => {
     expect(backoffOption("retry", { firstMs: 5_000 }, defaults)).toEqual({ firstMs: 5_000, maxMs: 5_000 });
     expect(() => backoffOption("retry", { firstMs: 500, maxMs: 100 }, defaults)).toThrow(/`retry.maxMs`/);
   });
+
+  it("refuses a firstMs of 0, so a retry never runs in a tight loop", () => {
+    expect(backoffOption("retry", { firstMs: 1 }, { firstMs: 200, maxMs: 2_000 })).toEqual({
+      firstMs: 1,
+      maxMs: 2_000,
+    });
+    expect(() => backoffOption("retry", { firstMs: 0 }, { firstMs: 200, maxMs: 2_000 })).toThrow(/`retry.firstMs`/);
+  });
 });
 
 describe("replyRetry", () => {
@@ -32,5 +40,6 @@ describe("replyRetry", () => {
     expect(replyRetryOption({ giveUpMs: Number.POSITIVE_INFINITY }).giveUpMs).toBe(Number.POSITIVE_INFINITY);
     expect(() => replyRetryOption({ giveUpMs: -1 })).toThrow(/`replyRetry.giveUpMs`/);
     expect(() => replyRetryOption({ firstMs: -1 })).toThrow(/`replyRetry.firstMs`/);
+    expect(() => replyRetryOption({ firstMs: 0 })).toThrow(/`replyRetry.firstMs`/);
   });
 });

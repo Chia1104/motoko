@@ -1,15 +1,16 @@
 // Each test expects what the core docs' "Images" and the pi docs' "The runtime" say of an image store.
 
+import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { defineAgent, imageOwnerPrefix } from "@chia1104/motoko-core";
+import { defineAgent, IMAGE_REF_DATA, IMAGE_UNAVAILABLE, imageOwnerPrefix } from "@chia1104/motoko-core";
 import type { ImageStore, StorageScope } from "@chia1104/motoko-core";
 
 import { createPiRuntime } from "../src/index.ts";
 import type { InstanceReport, MotokoHost, PiRuntime } from "../src/index.ts";
 
-import { durableMemoryHost, fauxModels, isRunEnd, readUntil } from "./helpers.ts";
+import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryPlace, readUntil } from "./helpers.ts";
 
 const PIXEL = {
   mimeType: "image/png",
@@ -59,16 +60,26 @@ afterEach(async () => {
   runtime = undefined;
 });
 
-function start(images: ImageStore, reports: InstanceReport[] = [], host: MotokoHost = erasingHost()) {
+function start(
+  images: ImageStore | undefined,
+  reports: InstanceReport[] = [],
+  host: MotokoHost = erasingHost(),
+  read: Message[][] = [],
+) {
   const models = fauxModels();
-  models.faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage("A dot.")));
+  models.faux.setResponses(
+    Array.from({ length: 4 }, () => (context: { messages: Message[] }) => {
+      read.push(structuredClone(context.messages));
+      return fauxAssistantMessage("A dot.");
+    }),
+  );
   runtime = createPiRuntime({
     agents: [agent],
     host,
     models: models.models,
     ports: {},
     defaultModel: models.model,
-    images: { store: images, retry: { firstMs: 1 }, readRetry: { firstMs: 1 } },
+    ...(images !== undefined && { images: { store: images, retry: { firstMs: 1 }, readRetry: { firstMs: 1 } } }),
     onReport: (report) => reports.push(report),
   });
   return runtime.get(agent, scope.name);
@@ -126,6 +137,29 @@ describe("a session's images", () => {
     expect(reports).toMatchObject([
       { source: "runtime", kind: "image_read_failed", sessionId: first.id },
       { source: "runtime", kind: "image_missing", sessionId: second.id, ref: expect.any(String) },
+    ]);
+  });
+
+  it("are read as text, and reported as image_missing, by a runtime started without the image store", async () => {
+    const { store } = recordingStore();
+    const place = memoryPlace();
+    const first = start(store, [], durableMemoryHost(place));
+    const { id } = await first.createSession();
+    await answered(first, id, "m1");
+    await runtime!.close();
+    const reports: InstanceReport[] = [];
+    const read: Message[][] = [];
+    const session = start(undefined, reports, durableMemoryHost(place), read).session(id);
+    await session.submit({ text: "And now?", requestId: "m2" });
+    await eventually(() => read.length === 1);
+    const user = read[0]?.find((message) => message.role === "user");
+    expect(user?.content).toEqual([
+      { type: "text", text: IMAGE_UNAVAILABLE },
+      { type: "text", text: "What is this?" },
+    ]);
+    expect(JSON.stringify(read)).not.toContain(IMAGE_REF_DATA);
+    expect(reports).toMatchObject([
+      { source: "runtime", kind: "image_missing", sessionId: id, ref: expect.any(String) },
     ]);
   });
 });

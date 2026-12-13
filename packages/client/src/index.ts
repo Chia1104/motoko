@@ -1,4 +1,4 @@
-export { LINGER_MS, motokoClient, MotokoError } from "./client.ts";
+export { CLIENT_IMAGE_CACHE_BYTES, LINGER_MS, motokoClient, MotokoError } from "./client.ts";
 export type {
   ApprovalDecision,
   ApprovalOutcome,

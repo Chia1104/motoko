@@ -136,6 +136,26 @@ describe("the durable runtime's asks", () => {
     );
   });
 
+  it("gives up once its next try would come later than giveUpMs after its first", async () => {
+    let deliveries = 0;
+    const deliverReply: DeliverReply = async () => {
+      deliveries += 1;
+      throw new Error("Alice's home cannot be reached");
+    };
+    await withAsked(
+      { deliverReply, replyRetry: { firstMs: 60_000, giveUpMs: 500 } },
+      async ({ session, reports, pending }) => {
+        await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+        await pollUntil(() => reports.some((report) => report.kind === "reply_failed" && report.gaveUp));
+        expect(deliveries).toBe(1);
+        expect(reports.filter((report) => report.kind === "reply_failed")).toMatchObject([
+          { attempt: 1, gaveUp: true },
+        ]);
+        expect(await pending()).toBeUndefined();
+      },
+    );
+  });
+
   it("gives up delivering an ask's answer a day after its first try, with a last report", async () => {
     let skew = 0;
     const realNow = Date.now.bind(Date);

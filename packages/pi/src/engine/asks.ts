@@ -179,15 +179,15 @@ export function askCourier({ agent, contexts, deliver, retry, failed }: CourierO
         } catch (error) {
           // The instance is closing, and this phase runs again once it reopens.
           if (runtime.signal.aborted) throw error;
-          const { firstMs, maxMs, giveUpMs } = retry;
-          const gaveUp = runtime.now() - since >= giveUpMs;
+          // It gives up when its next try would come later than `giveUpMs` after its first.
+          const until = runtime.now() + backoffMs(retry, attempt - 1);
+          const gaveUp = until - since > retry.giveUpMs;
           const sessionId = String(runtime.conversationId);
           failed({ sessionId, requestId, to: addressOf(replyTo), attempt, gaveUp, error });
           if (gaveUp) {
             await finish(runtime, requestId, ctx);
             return;
           }
-          const until = runtime.now() + backoffMs({ firstMs, maxMs }, attempt - 1);
           await runtime.commit(
             () => ({ status: "sleeping", until, checkpoint: { phase: "deliver", reply, attempt: attempt + 1, since } }),
             ctx,
