@@ -37,6 +37,20 @@ export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"
 export const imageSchema = z.object({ mimeType: z.enum(IMAGE_TYPES), data: z.base64().min(1) });
 export type Image = z.infer<typeof imageSchema>;
 
+/**
+ * How a runtime refers to an image it keeps in the app's image store: the SHA-256 of the log that first stored it, then
+ * of its bytes, in lowercase hex.
+ */
+export const IMAGE_REF_PATTERN = /^[0-9a-f]{64}\/[0-9a-f]{64}$/;
+
+/** An image kept in the app's image store, by its reference. A session's `image(ref)` reads its bytes. */
+export const imageRefSchema = z.object({ mimeType: z.enum(IMAGE_TYPES), ref: z.string().regex(IMAGE_REF_PATTERN) });
+export type ImageRef = z.infer<typeof imageRefSchema>;
+
+/** An image as a session keeps it: its bytes, or a reference to them in the app's image store. */
+export const storedImageSchema = z.union([imageSchema, imageRefSchema]);
+export type StoredImage = z.infer<typeof storedImageSchema>;
+
 /** How a tool call ended. An `aborted` call never produced a result, because it was stopped or cut off by a restart. */
 export const toolEndStatusSchema = z.enum(["ok", "error", "aborted"]);
 export type ToolEndStatus = z.infer<typeof toolEndStatusSchema>;
@@ -79,8 +93,11 @@ export const motokoEventSchema = z.discriminatedUnion("type", [
     /** The persisted entry id, live and replayed alike. */
     messageId: z.string(),
     text: z.string(),
-    /** The images submitted with the text, in order. */
-    images: z.array(imageSchema).optional(),
+    /**
+     * The images submitted with the text, in order: by reference when the runtime keeps them in an image store, which
+     * the session's `image` call reads.
+     */
+    images: z.array(storedImageSchema).optional(),
     /** Epoch milliseconds. */
     at: z.number().optional(),
     /** The input joined the run going on, after one of its tool rounds, instead of starting a run. */

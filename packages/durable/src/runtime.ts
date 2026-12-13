@@ -2,14 +2,18 @@ import {
   assertRunnable,
   assertScope,
   BudgetExceededError,
+  deleteImagesOf,
   InvalidRequestError,
   nothingSpent,
   overBudget,
+  ownsImage,
   refusedAsk,
   refusedImages,
   refusedTitle,
   SessionNotFoundError,
   SessionOwnedError,
+  storeImages,
+  submittedImages,
   sumSpent,
 } from "@chia1104/motoko-core";
 import type {
@@ -73,16 +77,37 @@ async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Prom
     input.replyTo === undefined ? refusedImages(input) : refusedAsk(input, engine.options.deliverReply !== undefined);
   if (refused !== undefined) throw new InvalidRequestError(refused);
   await refuseOverBudget(engine, ref, input.requestId);
-  return engine.mutate(ref, submitted(input));
+  const images = submittedImages(input);
+  if (engine.images === undefined || images.length === 0) return engine.mutate(ref, submitted(input));
+  // The images go to the store first, so no commit refers to an image the store does not hold.
+  const stored = await storeImages(engine.images, ref.scope, ref.sessionId, images);
+  try {
+    return await engine.mutate(ref, submitted(input, false, stored.images));
+  } catch (error) {
+    if (error instanceof SessionNotFoundError) await engine.forgetImagesOfGone(ref, stored.keys);
+    throw error;
+  }
 }
 
-/** Deletes the session and, first, the child sessions its delegates' calls made. */
+/**
+ * Deletes the session and, first, the child sessions its delegates' calls made. With an image store, each session's
+ * images go before its log, so a `delete` that resolved left none, and once more after it, for an image a commit that
+ * landed meanwhile refers to. A failure of that last delete, after which the session is gone and a retry finds nothing,
+ * is reported as `image_delete_failed`.
+ */
 async function remove(engine: Engine, ref: SessionRef): Promise<void> {
   const sessions = await engine.store.list(ref.scope);
+  const { images } = engine;
   const removeWithChildren = async (sessionId: string) => {
     for (const { id, doc } of sessions) if (doc.parent?.sessionId === sessionId) await removeWithChildren(id);
+    if (images !== undefined) await deleteImagesOf(images, ref.scope, [sessionId]);
     await engine.store.delete(ref.scope, sessionId);
     engine.publish({ scope: ref.scope, sessionId }, { type: "changed" });
+    if (images !== undefined) {
+      await deleteImagesOf(images, ref.scope, [sessionId]).catch((error: unknown) =>
+        engine.report({ scope: ref.scope, sessionId, kind: "image_delete_failed", error }),
+      );
+    }
   };
   await removeWithChildren(ref.sessionId);
 }
@@ -126,6 +151,11 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
       const sessions = await engine.store.list(ref.scope);
       if (!sessions.some(({ id }) => id === ref.sessionId)) throw new SessionNotFoundError(ref.sessionId);
       return familySpent(sessions, ref.sessionId);
+    },
+    image: async (image) => {
+      await read();
+      if (engine.images === undefined || !(await ownsImage(ref.sessionId, image))) return undefined;
+      return engine.images.reader.read(ref.scope, image);
     },
     rename: (title) => {
       const refused = title === null ? undefined : refusedTitle(title);

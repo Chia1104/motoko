@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import { commitWrites, createExpectAssertions } from "@earendil-works/pi-durable/testing";
 import type { StorageConformanceRunner } from "@earendil-works/pi-durable/testing";
 
@@ -8,6 +9,7 @@ import { defineAgent, LeaseHeldError } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
 import type { MotokoHost } from "./host.ts";
+import { idFromString } from "./ids.ts";
 import type { InstanceReport } from "./options.ts";
 import { createPiRuntime } from "./runtime.ts";
 
@@ -211,14 +213,21 @@ function hostCases(runner: StorageConformanceRunner, single: boolean): Record<st
       }
       const scope = { kind, name };
       const lease = await host.lease(scope);
-      const storage = await host.storage(scope, lease);
       try {
-        const ids = (await storage.scanConversations({}, 10, undefined, context)).items.map((record) =>
-          String(record.id),
-        );
-        assert.deepEqual(ids, [keptId]);
+        const storage = await host.storage(scope, lease);
+        try {
+          const ids = (await storage.scanConversations({}, 10, undefined, context)).items.map((record) =>
+            String(record.id),
+          );
+          assert.deepEqual(ids, [keptId]);
+        } finally {
+          await storage.close(context);
+        }
+        // With the storage closed, as the runtime calls it: it resolves what it erased, and nothing it does not hold.
+        const kept = idFromString<ConversationId>(keptId)!;
+        assert.deepEqual((await host.erase(scope, lease, [kept])).map(String), [keptId]);
+        assert.deepEqual(await host.erase(scope, lease, [kept]), []);
       } finally {
-        await storage.close(context);
         await lease.release();
       }
     },

@@ -54,7 +54,7 @@ export function durableObjectStore(
     },
     async erase(asked, _lease, conversations) {
       served(asked);
-      await eraseConversations(new DurableObjectSqliteDatabase(storage), conversations, {
+      return eraseConversations(new DurableObjectSqliteDatabase(storage), conversations, {
         prefix,
         label: "this Durable Object's database",
       });

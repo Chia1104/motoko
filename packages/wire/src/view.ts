@@ -5,7 +5,7 @@ import type {
   MotokoEvent,
   MotokoEventOf,
   CompactionReason,
-  Image,
+  StoredImage,
   QueuedInput,
   RunEndReason,
   ToolEndStatus,
@@ -17,8 +17,8 @@ export interface MessageItem {
   /** The entry id once stored; a stream id while an assistant reply streams. */
   readonly messageId: string;
   readonly text: string;
-  /** A user message's images, in order. */
-  readonly images?: readonly Image[];
+  /** A user message's images, in order: their bytes, or references to them in the runtime's image store. */
+  readonly images?: readonly StoredImage[];
   readonly thinking?: string;
   readonly streaming: boolean;
   readonly stopReason?: string;

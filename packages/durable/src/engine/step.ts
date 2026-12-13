@@ -207,12 +207,14 @@ async function ask(
     description: tool.description,
     parameters: tool.jsonSchema.offered,
   }));
+  // Read before the work starts: a store that fails throws the step, and the driver calls it again.
+  const request = await engine.resolveImages(ref, messages);
   const work = engine.work(ref, step.run, time);
   let message: AssistantMessage;
   try {
     const stream = models.streamSimple(
       model,
-      { systemPrompt: instructionsOf(agent), messages, tools },
+      { systemPrompt: instructionsOf(agent), messages: request, tools },
       { signal: work.signal, ...(level !== "off" && { reasoning: level as ThinkingLevel }) },
     );
     const messageId = `stream-${doc.head + 1}`;

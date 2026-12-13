@@ -31,6 +31,19 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       typeDescriptionLink: "/docs/pi/the-host-contract",
       required: true,
     },
+    images: {
+      type: "PiImageOptions",
+      typeDescription: "{ store, cacheBytes?, retry?: { tries?, firstMs?, maxMs? }, readRetry?: { firstMs?, maxMs? } }",
+      description: (
+        <>
+          Keeps the bytes of messages' and tool results' images in <code>store</code>, which the entries then hold by
+          reference. <code>readRetry</code> is how a model request waits to read a failing store again: from 200 ms,
+          doubling, up to 30 s by default (<code>IMAGE_READ_RETRY</code>).
+        </>
+      ),
+      default: "none: the entries hold the images",
+      typeDescriptionLink: "/docs/core/images#an-image-store",
+    },
     models: {
       type: "ModelsSource",
       description: (
@@ -145,7 +158,7 @@ type InstanceReport =
   | { source: "pi"; scope: StorageScope; report: Report }   // pi-durable's Report, every field as pi gave it
   | { source: "runtime"; scope: StorageScope; error: unknown;
       kind: "listener_error" | "close_failed" | "lease_release_failed" | "arm_failed" | "models_failed"
-        | "reopen_failed" | "erase_failed" }
+        | "reopen_failed" | "erase_failed" | "image_delete_failed" }
   | { source: "runtime"; scope: StorageScope; error: unknown;
       kind: "ports_failed"; sessionId: string; toolCallId: string; toolName: string }
   | { source: "runtime"; scope: StorageScope;
@@ -154,8 +167,14 @@ type InstanceReport =
   | { source: "runtime"; scope: StorageScope; error: unknown;
       kind: "reply_failed"; sessionId: string; requestId: string;
       to: { scope, sessionId, toolCallId };  // the reply address, without its token
-      attempt: number; gaveUp: boolean };
+      attempt: number; gaveUp: boolean }
+  | { source: "runtime"; scope: StorageScope; kind: "image_missing"; sessionId: string; ref: string }
+  | { source: "runtime"; scope: StorageScope; error: unknown; kind: "image_read_failed"; sessionId: string };
 ```
+
+`image_missing` is an image the image store no longer holds, which the model read as text instead, and
+`image_read_failed` a model request's read of the store that failed; the request reads it again until the store
+answers or the run is aborted ([An image store](/docs/core/images#an-image-store)).
 
 `reply_failed` is an ask whose reply `deliverReply` failed to deliver: it is tried again unless `gaveUp`. It is also
 reported, with `gaveUp` and `attempt: 0`, for an ask whose request was first submitted without a reply address, whose

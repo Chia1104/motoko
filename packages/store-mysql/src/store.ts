@@ -34,7 +34,7 @@ export function createStore(db: PoolDatabase, options: MysqlStoreOptions = {}): 
       release: (lease, wake) => releaseLease(db, lease, wake),
       open: (lease, attempts) => openStorage(db, lease, attempts),
       unfinished: (after, limit) => unfinishedScopes(db, after, limit),
-      erase: async (lease, id) => (await eraseConversation(db, lease, id)) === "lease-held",
+      erase: (lease, id) => eraseConversation(db, lease, id),
       deleteScope: (scope, lease) => deleteScope(db, scope, lease),
       checkSchema: () => checkSchemaOf(db),
     },

@@ -9,6 +9,7 @@ import type { MotokoEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-wir
 
 import { defineAgent } from "../agent.ts";
 import type { AgentDefinition, ModelRef } from "../agent.ts";
+import type { ImageStore } from "../images.ts";
 import type { MotokoInstance, MotokoRuntime, MotokoSession, OutgoingReply } from "../session.ts";
 import { defineDeferredTool, defineDelegate, defineTool } from "../tool.ts";
 import type { DeferredContext } from "../tool.ts";
@@ -155,6 +156,47 @@ interface Case {
   readonly cancelled: Asked[];
   whenAsked(onStart: (asked: Asked) => Promise<void>): void;
   readonly delivered: OutgoingReply[];
+  /** The image store, which the runtime keeps images in only in the cases of the image store. */
+  readonly images: TestImageStore;
+}
+
+/**
+ * An image store a case watches and breaks: what it holds, how many of the next puts and gets fail, and whether a put
+ * keeps nothing, as a store whose objects expired at once.
+ */
+export interface TestImageStore extends ImageStore {
+  readonly objects: Map<string, Uint8Array>;
+  failPuts: number;
+  failGets: number;
+  losePuts: boolean;
+}
+
+export function testImageStore(): TestImageStore {
+  const objects = new Map<string, Uint8Array>();
+  const store: TestImageStore = {
+    objects,
+    failPuts: 0,
+    failGets: 0,
+    losePuts: false,
+    async put(key, bytes) {
+      if (store.failPuts > 0) {
+        store.failPuts -= 1;
+        throw new Error("The image store is down");
+      }
+      if (!store.losePuts) objects.set(key, bytes.slice());
+    },
+    async get(key) {
+      if (store.failGets > 0) {
+        store.failGets -= 1;
+        throw new Error("The image store is down");
+      }
+      return objects.get(key)?.slice();
+    },
+    async deletePrefix(prefix) {
+      for (const key of [...objects.keys()]) if (key.startsWith(prefix)) objects.delete(key);
+    },
+  };
+  return store;
 }
 
 interface Asked {

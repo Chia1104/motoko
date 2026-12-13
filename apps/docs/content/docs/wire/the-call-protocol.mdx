@@ -20,6 +20,7 @@ adds what only it has, such as following several sessions on one socket.
 | `reply`         | `sessionId`, `toolCallId`, `token`, `text`, `isError?`               | `{ outcome }`               | yes      |
 | `abort`         | `sessionId`                                                          | `null`                      | yes      |
 | `usage`         | `sessionId`                                                          | `{ total, models }`         | no       |
+| `image`         | `sessionId`, `ref`                                                   | `{ data }` or `null`        | no       |
 | `compact`       | `sessionId`, `instructions?`                                         | `null`                      | yes      |
 | `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome }`               | yes      |
 | `renameSession` | `sessionId`, `title: string \| null`                                 | a session                   | yes      |
@@ -45,6 +46,9 @@ title once the input was admitted, as `listSessions` lists it then, absent for a
 withdrawn or dropped already, so it may be sent again. `abort` drops every input waiting too.
 `compact` asks for a compaction, with `instructions` for what its summary should keep, and is answered
 once it is admitted; the stream shows it go ([Compactions](/docs/wire/events#compactions)).
+`image` reads the bytes of an image a `user` event shows by reference, as base64 `data`, or `null` when the session did
+not store it or the [image store](/docs/core/images#an-image-store) no longer holds it; a `ref` that is not a reference
+is `invalid_request`.
 
 ## Continuing a run
 

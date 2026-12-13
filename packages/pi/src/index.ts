@@ -4,6 +4,8 @@ export { createPiRuntime } from "./runtime.ts";
 export type { PiRuntime, PiRuntimeInspection, RecoverOptions, RecoverResult } from "./runtime.ts";
 export type { InstanceReport, PiModelsOption, PiPortsOption, PiReportKind, PiRuntimeOptions } from "./options.ts";
 export type { PiInstance } from "./engine/instance.ts";
+export { IMAGE_READ_RETRY } from "./engine/images.ts";
+export type { PiImageOptions } from "./engine/images.ts";
 export type {
   AppExtension,
   ContextInput,

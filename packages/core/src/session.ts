@@ -321,6 +321,12 @@ export interface MotokoSession {
    */
   usage(): Promise<Spent>;
   /**
+   * The base64 bytes of image `ref`, as the session's events show it by reference, read from the runtime's image store.
+   * `undefined` for a reference the session did not store first, an image the store no longer holds, or a runtime
+   * with no image store.
+   */
+  image(ref: string): Promise<string | undefined>;
+  /**
    * Names the session. `title` is its title from now on, on one line, and `null` puts back its default, the start of
    * its first message. Resolves the session as `listSessions` lists it now. Rejects with `InvalidRequestError` for a
    * title that is blank or longer than 100 characters, and changes nothing.

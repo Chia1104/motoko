@@ -1,13 +1,13 @@
-import type { AssistantMessage, ImageContent, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
-import { replyAnswer, summaryText, unansweredAnswer } from "@chia1104/motoko-core";
+import { imageContentOf, replyAnswer, summaryText, unansweredAnswer } from "@chia1104/motoko-core";
 import type { AgentDefinition, JsonObject, JsonValue } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type {
   MotokoEvent,
   MotokoEventOf,
   CompactionReason,
-  Image,
+  StoredImage,
   RunEndReason,
   ToolEndStatus,
   Usage,
@@ -17,8 +17,8 @@ import type {
 export interface UserEntry {
   readonly type: "user";
   readonly text: string;
-  /** The images submitted with the text, which the model reads before it. */
-  readonly images?: readonly Image[];
+  /** The images submitted with the text, which the model reads before it: by reference with an image store. */
+  readonly images?: readonly StoredImage[];
   readonly at: number;
   /** The `submissionId` of the input it came from. */
   readonly submissionId: string;
@@ -123,8 +123,8 @@ export interface ResultEntry {
   readonly toolName: string;
   readonly status: ToolEndStatus;
   readonly text: string;
-  /** The images the model reads after `text`. */
-  readonly images?: readonly Image[];
+  /** The images the model reads after `text`: by reference with an image store. */
+  readonly images?: readonly StoredImage[];
   readonly details?: JsonValue;
   readonly at: number;
 }
@@ -286,13 +286,11 @@ export function contextOf(log: readonly LoggedEntry[]): {
   return { ...(newest !== undefined && { summary: newest }), entries };
 }
 
-const imageContent = ({ mimeType, data }: Image): ImageContent => ({ type: "image", mimeType, data });
-
 /** An input's images and text as a user message's content: its text alone when it has no images. */
 function userContent({ text, images = [] }: UserEntry): UserMessage["content"] {
   if (images.length === 0) return text;
   // A provider may refuse an empty text block, so an input of images alone has none.
-  return [...images.map(imageContent), ...(text === "" ? [] : [{ type: "text" as const, text }])];
+  return [...images.map(imageContentOf), ...(text === "" ? [] : [{ type: "text" as const, text }])];
 }
 
 export function messagesOfEntry(entry: Entry): Message[] {
@@ -308,7 +306,7 @@ export function messagesOfEntry(entry: Entry): Message[] {
           role: "toolResult",
           toolCallId: entry.toolCallId,
           toolName: entry.toolName,
-          content: [{ type: "text", text: entry.text }, ...(entry.images ?? []).map(imageContent)],
+          content: [{ type: "text", text: entry.text }, ...(entry.images ?? []).map(imageContentOf)],
           isError: entry.status !== "ok",
           timestamp: entry.at,
         },

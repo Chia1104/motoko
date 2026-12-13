@@ -1,6 +1,6 @@
 ---
 title: "The store"
-description: "durableObjectStore, the default store: pi-durable's SQLite storage on the object's own database, its lease in memory, and how it erases deleted sessions."
+description: "durableObjectStore, the default store: pi-durable's SQLite storage on the object's own database, its lease in memory, how it erases deleted sessions, and r2ImageStore for images in R2."
 ---
 
 `durableObjectStore(storage, scope, { prefix })`, the default, is pi-durable's SQLite storage on the object's own
@@ -26,3 +26,14 @@ The runtime erases deleted sessions when the instance closes, and eviction close
 ## The app's own store
 
 A `store` of the app's own takes the default's place; the object's alarm stays the wake-up.
+
+## Images in R2
+
+`r2ImageStore(bucket)` is an [image store](/docs/core/images#an-image-store) on an R2 bucket binding. Given to the
+capability as `images: { store: r2ImageStore(env.IMAGES) }`, it keeps the bytes of the object's images in the bucket, and the
+object's database holds each by reference, so a session with many screenshots stays small. Each image is an object
+under the runtime's key, with its type as the object's `Content-Type`, so a Worker that serves the bucket serves it as
+it is. `deletePrefix` lists the prefix's objects a page at a time and deletes each page in one call. The runtime keeps
+the newest 16 MiB of images it read in memory (`OBJECT_IMAGE_CACHE_BYTES`), an eighth of the isolate's 128 MB, unless
+`images.cacheBytes` says otherwise. Its tests run the
+image store suite against an R2 binding in workerd.

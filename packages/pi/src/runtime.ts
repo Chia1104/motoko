@@ -3,6 +3,7 @@ import type { AgentDefinition, MotokoRuntime, StorageScope } from "@chia1104/mot
 
 import { COURIER_TIMING } from "./engine/asks.ts";
 import type { CourierTiming } from "./engine/asks.ts";
+import { piImages } from "./engine/images.ts";
 import { Instance } from "./engine/instance.ts";
 import type { PiInstance, RuntimeCore } from "./engine/instance.ts";
 import type { Clock, InstanceInspection } from "./engine/lifecycle.ts";
@@ -99,6 +100,7 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
     options: options as PiRuntimeOptions<unknown>,
     clock: systemClock,
     courier: COURIER_TIMING,
+    images: options.images === undefined ? undefined : piImages(options.images),
     hold: (instance) => void held.add(instance),
     letGo: (instance) => void held.delete(instance),
   };

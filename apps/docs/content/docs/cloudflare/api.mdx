@@ -1,6 +1,6 @@
 ---
 title: "API"
-description: "MotokoCapability's options and members, durableObjectStore, and how the capability installs on an Agent or a plain Durable Object."
+description: "MotokoCapability's options and members, durableObjectStore, r2ImageStore, and how the capability installs on an Agent or a plain Durable Object."
 ---
 
 ```ts
@@ -10,6 +10,8 @@ capability.scope: StorageScope                 // { kind: agent.kind, name: <the
 capability.host: MotokoHost                     // the store, with wake: { kind: "alarm", arm }
 capability.dispose(): Promise<void>            // the Lifecycle's teardown: closes the runtime, keeps the data
 durableObjectStore(storage, scope, { prefix? }): MotokoStore
+r2ImageStore(bucket: R2Bucket): ImageStore     // an image store on an R2 binding
+OBJECT_IMAGE_CACHE_BYTES                       // 16 MiB: what images.cacheBytes defaults to here
 type MotokoConnections = { getConnections(): Iterable<Connection> }
   & ({ isConnectionReadonly(connection): boolean } | { isReadonly(connection): boolean })  // Agent's | WebSockets'
 type MotokoCall = { method: "subscribe", params: { sessionId, from? } } | { method: "submit", params: ... } | ...
@@ -67,6 +69,19 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
       type: "MotokoStore",
       description: "The store; the object's alarm stays the wake-up.",
       default: "durableObjectStore(the object's storage, scope)",
+    },
+    images: {
+      type: "PiImageOptions",
+      typeDescription: "{ store, cacheBytes?, retry?, readRetry? }",
+      description: (
+        <>
+          <code>createPiRuntime</code>'s: keeps the bytes of messages' and tool results' images in <code>store</code>,
+          outside the object's database. <code>cacheBytes</code> defaults to 16 MiB here, an eighth of the
+          isolate's 128 MB.
+        </>
+      ),
+      default: "none: the object's database holds the images",
+      typeDescriptionLink: "/docs/cloudflare/the-store#images-in-r2",
     },
     connections: {
       type: "MotokoConnections",

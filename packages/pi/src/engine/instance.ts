@@ -15,6 +15,7 @@ import {
   agentsOf,
   assertScope,
   defineAgent,
+  deleteImagesOf,
   InstanceClosedError,
   isGated,
   MotokoRuntimeError,
@@ -49,6 +50,8 @@ import type { Courier, CourierTiming } from "./asks.ts";
 import { agentExtensions } from "./bind.ts";
 import { appExtensions } from "./extensions.ts";
 import type { AppExtensions } from "./extensions.ts";
+import { imageHooks } from "./images.ts";
+import type { PiImages } from "./images.ts";
 import { InstanceLifecycle } from "./lifecycle.ts";
 import type { Clock, InstanceInspection, InstanceState } from "./lifecycle.ts";
 import { ModelAccess } from "./models.ts";
@@ -96,6 +99,8 @@ export interface RuntimeCore {
   readonly options: PiRuntimeOptions<unknown>;
   readonly clock: Clock;
   courier: CourierTiming;
+  /** The runtime's image store, and the reader every instance's model requests share. */
+  readonly images: PiImages | undefined;
   hold(instance: Instance): void;
   letGo(instance: Instance): void;
 }
@@ -107,6 +112,7 @@ const toollessAgent = (kind: string): AgentDefinition => defineAgent({ kind, ins
 export class Instance implements PiInstance, SessionHome {
   readonly scope: StorageScope;
   readonly agent: AgentDefinition;
+  readonly images: PiImages | undefined;
   readonly #agents: ReadonlyMap<string, AgentDefinition>;
   readonly #options: PiRuntimeOptions<unknown>;
   readonly #courierTiming: () => CourierTiming;
@@ -125,6 +131,7 @@ export class Instance implements PiInstance, SessionHome {
     this.agent = agent;
     this.#agents = agentsOf([agent]);
     this.#options = runtime.options;
+    this.images = runtime.images;
     this.#courierTiming = () => runtime.courier;
     const { wake } = runtime.options.host;
     this.#lifecycle = new InstanceLifecycle({
@@ -273,6 +280,17 @@ export class Instance implements PiInstance, SessionHome {
       app: () => app.current,
       nestedApprovalTimeoutMs: nestedApprovalTimeoutOf(this.#options),
       budgetGate: budgetGate(harness),
+      imageHooks:
+        this.images === undefined
+          ? []
+          : imageHooks({
+              scope: this.scope,
+              images: this.images,
+              missing: (sessionId, ref) =>
+                this.#report({ source: "runtime", scope: this.scope, kind: "image_missing", sessionId, ref }),
+              readFailed: (sessionId, error) =>
+                this.#report({ source: "runtime", scope: this.scope, kind: "image_read_failed", sessionId, error }),
+            }),
     });
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
     const { courier, extension: asks } = askCourier({
@@ -411,9 +429,19 @@ export class Instance implements PiInstance, SessionHome {
     }
     await harness.close(context).catch((error: unknown) => this.#runtimeReport("close_failed", error));
     if (doomed.length > 0 && erase !== undefined && !lease.signal.aborted) {
-      await erase
+      const erased = await erase
         .call(this.#options.host, this.scope, lease, doomed)
-        .catch((error: unknown) => this.#runtimeReport("erase_failed", error));
+        .catch((error: unknown): readonly ConversationId[] => {
+          this.#runtimeReport("erase_failed", error);
+          return [];
+        });
+      if (this.images !== undefined && erased.length > 0) {
+        await deleteImagesOf(
+          this.images,
+          this.scope,
+          erased.map((id) => String(id)),
+        ).catch((error: unknown) => this.#runtimeReport("image_delete_failed", error));
+      }
     }
     await lease.release(wake).catch((error: unknown) => this.#runtimeReport("lease_release_failed", error));
   }

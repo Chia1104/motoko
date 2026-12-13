@@ -1,6 +1,7 @@
 export { agentsOf, assertRunnable, defineAgent } from "./agent.ts";
 export { ANSWER_INSTRUCTIONS, ANSWER_TOOL, endsAnswered, instructionsOf, replyAnswer } from "./answer.ts";
-export { backoffMs, MAX_TIMEOUT_MS, untilAborted } from "./async.ts";
+export { backoffMs, backoffOption, countOption, MAX_TIMEOUT_MS, msOption, untilAborted } from "./async.ts";
+export type { Backoff } from "./async.ts";
 export type {
   AgentDefinition,
   AgentDefinitionInput,
@@ -28,8 +29,31 @@ export {
   SessionOwnedError,
 } from "./errors.ts";
 export { callErrorOf, runCall } from "./call.ts";
+export {
+  deleteImagesOf,
+  forgetImages,
+  holdsImageRefs,
+  IMAGE_CACHE_BYTES,
+  IMAGE_PUT_RETRY,
+  IMAGE_REF_DATA,
+  IMAGE_UNAVAILABLE,
+  imageContentOf,
+  imageKey,
+  imageOwnerPrefix,
+  imageReader,
+  imageScopePrefix,
+  ImageStoreError,
+  memoryImageStore,
+  ownsImage,
+  refOfData,
+  resolveImages,
+  runtimeImages,
+  storedImageOf,
+  storeImages,
+} from "./images.ts";
+export type { ImageReader, ImageRetry, ImageStore, ImageStoreOptions, RuntimeImages } from "./images.ts";
 export type { RunCallOptions } from "./call.ts";
-export type { Image, ReplyAddress, Spent, UsageTotals } from "@chia1104/motoko-wire";
+export type { Image, ImageRef, ReplyAddress, Spent, StoredImage, UsageTotals } from "@chia1104/motoko-wire";
 export { addSpent, nothingSpent, noUsage, overBudget, storedBudget, sumSpent, tokensOf, totalsOf } from "./usage.ts";
 export type {
   MotokoInstance,

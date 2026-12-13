@@ -1,6 +1,6 @@
 ---
 title: "Images"
-description: "Images a message is submitted with and images a tool's result holds: what the model reads, what clients see, what is refused, and fitting them first."
+description: "Images a message is submitted with and images a tool's result holds: what the model reads, what clients see, what is refused, fitting them first, and keeping them in an image store."
 ---
 
 ```ts
@@ -18,7 +18,7 @@ may be images alone, with `text: ""`; the model then reads no text block. The im
 every later request of the session reads them as they were submitted, also after a restart.
 
 - **Seen.** The message's `user` event carries them as `images`, in order, and a view's user message holds them
-  ([wire](/docs/wire/events)). The session's title comes from the text alone, so a message of images alone gives none.
+  ([wire](/docs/wire/events)): by reference when the runtime has an [image store](#an-image-store). The session's title comes from the text alone, so a message of images alone gives none.
 - **Refused.** `images` that is not a list of images, an image of another type or whose `data` is not base64, rejects
   with `InvalidRequestError` and admits nothing. An ask takes none: `submit` with `replyTo` and `images` is refused
   the same way.
@@ -42,3 +42,83 @@ message gets its `user` event with them, so fit an image before it reaches the s
 `@earendil-works/pi-durable/images/fit` does it for a model's limits: `fitImage` before `submit`, and
 `createFitImagesExtension`, as one of motoko-pi's [app extensions](/docs/pi/app-extensions), for the images of tool
 results, before they are stored.
+
+A message's images travel in its `submit` call as base64, a third larger than their bytes. Over HTTP, `motokoHandler`
+refuses a call whose body passes its `maxBodyBytes`, 1 MiB by default, so an app that submits images of up to
+pi-durable's 4.5 MiB gives it about 7 MiB ([Calls and session events over
+HTTP](/docs/node/calls-and-session-events-over-http)).
+
+## An image store
+
+```ts
+interface ImageStore {
+  put(key, bytes, mimeType): Promise<void>  // one key always names the same bytes, so a retry is harmless
+  get(key): Promise<Uint8Array | undefined>  // undefined when it holds none; a failure to read rejects
+  deletePrefix(prefix): Promise<void>       // a scope's, a session's, or one image's key
+}
+memoryImageStore(): ImageStore              // in this process's memory, for tests
+imageKey(scope, ref) · imageScopePrefix(scope)
+registerImageStoreConformance(runner, name, (use) => ...)  // from @chia1104/motoko-core/testing
+
+// a runtime's `images` option
+{
+  store: ImageStore
+  cacheBytes?: number                        // default IMAGE_CACHE_BYTES, 64 MiB; 0 keeps none
+  retry?: { tries?, firstMs?, maxMs? }       // default IMAGE_PUT_RETRY: 4 tries, from 200 ms up to 2 s
+}
+```
+
+A runtime given an image store as its `images` option's `store`, such as S3, R2, GCS or Vercel Blob, keeps a message's
+images and a tool result's images there, and its session store holds each by reference, `{ mimeType, ref }`, of about 130
+characters. Without one, the session store holds the images themselves. Sessions stored before keep the images they
+hold, and a runtime reads either kind.
+
+The runtime makes every key: `motoko/`, then the SHA-256 of the scope's key, of the session the image was submitted to
+or whose tool made it, and of the image's bytes, in lowercase hex, so a key holds only hex and `/`. A `ref` is the last
+two of those, and an image submitted to one session twice is one object, which no other session or scope shares.
+
+- **Submitted.** `submit` puts the images in the store before it admits the message. A put that fails is tried again
+  as `retry` says: `tries` in all, `firstMs` apart and doubling up to `maxMs`, by default 4 tries from 200 ms. The
+  last failure rejects `submit` with `ImageStoreError` and admits nothing, and the same call may be made again.
+- **A tool's.** A tool result's images are put in the store before the result is committed. A put that fails after
+  those tries ends the call with an error result the model reads, since the tool ran already. On motoko-pi, a nested
+  call's result, which goes to the program that made the call, keeps its images.
+- **Read.** Each model request reads the images it sends from the store, and the model reads the same bytes as
+  without a store. A runtime keeps the newest `cacheBytes` of base64 it read in memory, by default 64 MiB, which never
+  goes stale, since a key always names the same bytes. With `cacheBytes: 0` each request reads the store. A compaction's summary reads no images.
+- **Shown.** A `user` event shows each image as `{ mimeType, ref }`, so a reader's stream carries no image bytes.
+  `session.image(ref)`, the `image` call and the client's `client.image(sessionId, image)` read an image's base64 from
+  the store, for the session that stored it alone, and give `undefined` (`null` on the wire) for any other reference
+  or an image the store no longer holds. A deleted session's `image` rejects at once, as its other calls do. An app
+  that serves images from its own bucket signs URLs for `imageKey(scope, ref)`. A tool result's images stay what the
+  model reads, never shown.
+- **Gone.** The model reads `IMAGE_UNAVAILABLE` text in place of an image the store no longer holds, and the runtime
+  reports it as `image_missing`, so the session goes on.
+- **Failing.** A read that fails throws the durable runtime's step, which its driver calls again. On motoko-pi, the
+  request waits and reads the store again, as its `images.readRetry` says, by default from 200 ms apart and doubling
+  up to 30 s, until it answers or the run is aborted, and each failure is reported as `image_read_failed`.
+
+- **Deleted.** A deleted session's images go with it. The durable runtime deletes them before the session's log, so a
+  `delete` that resolved left none, and once more after it, for an image a commit that landed meanwhile refers to; a
+  failure before the log is deleted, after the tries `retry` gives, rejects `delete`, and one after it is reported as `image_delete_failed`. motoko-pi
+  deletes them once its host erased the session, as the instance closes ([Deleting a
+  session](/docs/core/deleting-a-session)). A scope's images go with `imageStore.deletePrefix(imageScopePrefix(scope))`,
+  which the app calls beside its store's `deleteScope`.
+
+<Callout type="warn" title="Keep the objects">
+  Let no lifecycle rule expire the store's objects: an image it deletes is gone from every request of its session, and
+  the model reads text in its place.
+</Callout>
+
+`r2ImageStore` of [`@chia1104/motoko-cloudflare`](/docs/cloudflare/the-store#images-in-r2) is one on an R2 binding. For
+S3, GCS or Vercel Blob, an app writes the three methods on its own client: `put` and `get` of one object by key, and
+`deletePrefix` as a listing by prefix whose pages it deletes.
+
+### Checking a store
+
+`registerImageStoreConformance` is the suite an image store runs against itself, on the runner shape of
+[`registerRuntimeConformance`](/docs/core/the-session-contract#testing-a-runtime). Each case works on keys of its own,
+so one store, such as a shared bucket, may serve them all. It checks that the store gives back exactly the bytes it was
+given, every byte value and an image of 4.5 MiB included, and `undefined` for a key it never held; that it takes a key
+again; and that `deletePrefix` deletes what the prefix names, a whole key included, and keeps what only starts the
+same.

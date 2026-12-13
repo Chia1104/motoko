@@ -584,7 +584,7 @@ export function registerStoreConformance<S extends Storage>(
       const scope = { kind: agent.kind, name };
       const conversation = Number(id) as ConversationId;
       const lease = await target.store.lease(scope);
-      await target.store.erase(scope, lease, [conversation]);
+      assert.deepEqual(await target.store.erase(scope, lease, [conversation]), []);
       const storage = await target.store.storage(scope, lease);
       try {
         const left = (await storage.scanConversations({}, 10, undefined, context)).items.map((record) =>

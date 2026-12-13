@@ -60,9 +60,14 @@ export interface MotokoStore {
    * conversation owns its entries, tasks, submissions and documents, and the conversations its tasks made. The runtime
    * calls it with the scope's lease held and its storage closed. It skips a conversation that still has unfinished
    * work, one that another conversation forks from, and one it does not hold. The runtime asks again at the instance's
-   * next close. Without it, a deleted session is hidden and its data stays.
+   * next close. Resolves the conversations it erased, those it was given and those they own, so the runtime deletes
+   * their images from its image store. Without it, a deleted session is hidden and its data stays.
    */
-  erase?(scope: StorageScope, lease: Lease, conversations: readonly ConversationId[]): Promise<void>;
+  erase?(
+    scope: StorageScope,
+    lease: Lease,
+    conversations: readonly ConversationId[],
+  ): Promise<readonly ConversationId[]>;
 }
 
 /** What the runtime takes, a store plus the environment's wake-ups. */
@@ -111,7 +116,11 @@ export type ProcessStore<L extends Lease = Lease> = {
   /** The scopes that may have unfinished work, for `runtime.recover()`. See `MotokoStore.unfinished`. */
   readonly unfinished?: () => AsyncIterable<StorageScope>;
   /** Erases deleted sessions from a scope's storage. See `MotokoStore.erase`. */
-  readonly erase?: (scope: StorageScope, lease: NoInfer<L>, conversations: readonly ConversationId[]) => Promise<void>;
+  readonly erase?: (
+    scope: StorageScope,
+    lease: NoInfer<L>,
+    conversations: readonly ConversationId[],
+  ) => Promise<readonly ConversationId[]>;
 } & (Lease extends L
   ? {
       /** Default: `processLeases`, which every host of this process shares. */

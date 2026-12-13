@@ -23,6 +23,7 @@ import type {
   SessionChange,
   SessionInfo,
   SessionOptions,
+  StoredImage,
   SubmitInput,
   SubmitResult,
   WithdrawResult,
@@ -75,8 +76,15 @@ export function created(
   };
 }
 
-/** `delegated` says the input is a delegate's task for the child session its call owns. */
-export function submitted(input: SubmitInput, delegated = false): Build<SubmitResult> {
+/**
+ * `delegated` says the input is a delegate's task for the child session its call owns. `images` are the input's images as
+ * the session keeps them: by reference once the runtime put them in its image store.
+ */
+export function submitted(
+  input: SubmitInput,
+  delegated = false,
+  images: readonly StoredImage[] = submittedImages(input),
+): Build<SubmitResult> {
   const { replyTo } = input;
   return ({ stored }) => {
     const { doc } = stored;
@@ -86,7 +94,6 @@ export function submitted(input: SubmitInput, delegated = false): Build<SubmitRe
     if (doc.run !== undefined && input.whenBusy === "reject") throw new SessionBusyError(stored.id);
     const at = Date.now();
     const submissionId = crypto.randomUUID();
-    const images = submittedImages(input);
     const queued: QueuedInput = {
       submissionId,
       text: input.text,

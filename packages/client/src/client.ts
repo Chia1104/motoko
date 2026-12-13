@@ -5,6 +5,8 @@ import type {
   CallParams,
   CallResult,
   Cursor,
+  Image,
+  ImageRef,
   Spent,
   StreamItem,
 } from "@chia1104/motoko-wire";
@@ -175,6 +177,12 @@ export interface MotokoClient {
   /** What the session spent on model requests, its child sessions' included: `total`, and each model's part. */
   usage(sessionId: string): Promise<Spent>;
   /**
+   * The bytes of an image the session's events show by reference, as a `user` event's `{ mimeType, ref }`, or
+   * `undefined` when the session did not store it or the image store no longer holds it. Each answer is kept in memory,
+   * since a reference always names the same bytes; a failed read is not.
+   */
+  image(sessionId: string, image: ImageRef): Promise<Image | undefined>;
+  /**
    * Summarizes the session's older messages into what the model reads from then on, as `instructions` asks; the thread
    * keeps them. Resolves once the compaction is admitted; the view's `compaction` shows it going on, or why it failed.
    */
@@ -240,6 +248,8 @@ interface Follow {
 class TransportClient implements MotokoClient {
   readonly #transport: MotokoTransport;
   readonly #follows = new Map<string, Follow>();
+  /** The images read by reference, by session and reference. */
+  readonly #images = new Map<string, Promise<Image | undefined>>();
   readonly #closing = new AbortController();
   #sessions = NOT_LISTED;
   readonly #sessionWatchers = new Set<(state: MotokoSessionsState) => void>();
@@ -361,6 +371,18 @@ class TransportClient implements MotokoClient {
 
   usage(sessionId: string): Promise<Spent> {
     return this.#call("usage", { sessionId });
+  }
+
+  image(sessionId: string, { mimeType, ref }: ImageRef): Promise<Image | undefined> {
+    const key = `${sessionId}/${ref}`;
+    const kept = this.#images.get(key);
+    if (kept !== undefined) return kept;
+    const read = this.#call("image", { sessionId, ref }).then((result) =>
+      result === null ? undefined : { mimeType, data: result.data },
+    );
+    this.#images.set(key, read);
+    read.catch(() => this.#images.delete(key));
+    return read;
   }
 
   async compact(sessionId: string, instructions?: string): Promise<void> {

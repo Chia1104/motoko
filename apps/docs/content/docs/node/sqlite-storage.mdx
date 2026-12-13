@@ -84,8 +84,8 @@ Electron app has; a server with many instances per file directory pays one open 
 
 `eraseSqliteConversations(file, conversations)` is what `sqliteStore` erases deleted sessions with: each conversation,
 the conversations its tasks made, and their entries, tasks, submissions and documents, in one transaction on a
-connection of its own, while the instance's storage is closed. A conversation that still has unfinished work, or that
-another conversation forks from, is left for the next close.
+connection of its own, while the instance's storage is closed, and resolves the conversations it erased. A
+conversation that still has unfinished work, or that another conversation forks from, is left for the next close.
 
 The statements are [`eraseConversations`](/docs/core/deleting-a-session) of `@chia1104/motoko-pi/sqlite`, which write
 pi-durable's tables directly, against its SQLite schema version 3 (pi-durable 1.8 and later), and refuse a file in any other

@@ -556,6 +556,7 @@ function erasingHost(place = memoryPlace(), failing: { now: boolean } = { now: f
       if (lease.signal.aborted) throw new Error("erase without the lease");
       asked.push([...conversations]);
       if (failing.now) throw new Error("disk full");
+      return [];
     },
   };
   return { host, asked };

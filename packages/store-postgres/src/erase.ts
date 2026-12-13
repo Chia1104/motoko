@@ -7,11 +7,17 @@ import { rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";
 import { conversations, documentRevisions, documents, entries, scopes, submissions, tasks } from "./schema.ts";
 
-export type EraseResult = "lease-held" | "lease-lost";
-
-export async function eraseConversation(db: Database, lease: LeaseRow, id: ConversationId): Promise<EraseResult> {
+/**
+ * Erases conversation `id` and what it owns in one statement, fenced by `lease`. Resolves the ids of the conversations
+ * it erased, none when it skipped them, or `undefined` when the lease did not hold.
+ */
+export async function eraseConversation(
+  db: Database,
+  lease: LeaseRow,
+  id: ConversationId,
+): Promise<number[] | undefined> {
   const scope = sql`${lease.scopeId}::bigint`;
-  const rows = await rowsOf<{ fenced: unknown }>(
+  const rows = await rowsOf<{ fenced: unknown; erased: unknown }>(
     db,
     sql`WITH RECURSIVE
       fence AS (UPDATE ${scopes} SET ${sql.identifier(scopes.leaseToken.name)} = ${scopes.leaseToken}
@@ -53,8 +59,10 @@ export async function eraseConversation(db: Database, lease: LeaseRow, id: Conve
       erased_entries AS (DELETE FROM ${entries}
         WHERE scope_id = ${scope} AND conversation_id IN (SELECT id FROM doomed)),
       erased_conversations AS (DELETE FROM ${conversations}
-        WHERE scope_id = ${scope} AND id IN (SELECT id FROM doomed))
-      SELECT (SELECT count(*) FROM fence) AS fenced`,
+        WHERE scope_id = ${scope} AND id IN (SELECT id FROM doomed) RETURNING id)
+      SELECT (SELECT count(*) FROM fence) AS fenced,
+        (SELECT coalesce(json_agg(id), '[]'::json)::text FROM erased_conversations) AS erased`,
   );
-  return Number(rows[0]?.fenced ?? 0) > 0 ? "lease-held" : "lease-lost";
+  if (Number(rows[0]?.fenced ?? 0) === 0) return undefined;
+  return (JSON.parse(String(rows[0]?.erased ?? "[]")) as unknown[]).map(Number);
 }

@@ -9,8 +9,15 @@ import {
   PortsUnavailableError,
   resultImages,
   SessionNotFoundError,
+  storeImages,
 } from "@chia1104/motoko-core";
-import type { AgentDefinition, DeferredContext, DeferredDefinition, DelegateDefinition } from "@chia1104/motoko-core";
+import type {
+  AgentDefinition,
+  DeferredContext,
+  DeferredDefinition,
+  DelegateDefinition,
+  Image,
+} from "@chia1104/motoko-core";
 import type { MotokoEventOf } from "@chia1104/motoko-wire";
 
 import type { AdvanceResult, SessionRef } from "../driver.ts";
@@ -59,11 +66,13 @@ export async function callTools(
     details?: ResultEntry["details"],
     spent = 0,
     images?: ResultEntry["images"],
+    keys: readonly string[] = [],
   ) => {
-    await engine.commitAt(ref, at, (fresh) => ({
+    const committed = await engine.commitAt(ref, at, (fresh) => ({
       doc: spend(fresh, spent),
       entries: [resultEntry(call.id, call.name, status, text, details, images)],
     }));
+    if (!committed) await engine.forgetImagesOfGone(ref, keys);
     return CONTINUE;
   };
   const tool = offered.get(call.name);
@@ -118,6 +127,7 @@ export async function callTools(
   }
   const work = engine.work(ref, run, time);
   let outcome: Pick<ResultEntry, "status" | "text" | "details" | "images"> | undefined;
+  let produced: readonly Image[] = [];
   try {
     const ports = await engine.portsOf(ref, call, work.signal);
     work.signal.throwIfAborted();
@@ -139,10 +149,11 @@ export async function callTools(
         },
         update: async (details) => update({ details }),
       });
+      produced = resultImages(tool.name, result.images);
       outcome = {
         status: "ok",
         text: result.text,
-        images: resultImages(tool.name, result.images),
+        images: produced,
         ...(result.details !== undefined && { details: result.details }),
       };
     }
@@ -156,7 +167,19 @@ export async function callTools(
     if (time !== undefined && work.timedOut()) return timeUp(engine, ref, agent, at, calls, time.limit);
     return CONTINUE;
   }
-  return finish(at, outcome.status, outcome.text, outcome.details, work.spent(), outcome.images);
+  const { images } = engine;
+  let keys: readonly string[] = [];
+  if (images !== undefined && outcome.status === "ok" && produced.length > 0) {
+    try {
+      const stored = await storeImages(images, ref.scope, ref.sessionId, produced);
+      outcome = { ...outcome, images: stored.images };
+      keys = stored.keys;
+    } catch (error) {
+      // The tool ran already, so its call ends with an error the model reads instead of running again.
+      outcome = { status: "error", text: messageOf(error) };
+    }
+  }
+  return finish(at, outcome.status, outcome.text, outcome.details, work.spent(), outcome.images, keys);
 }
 
 /** Ends a run whose time is up, after cancelling what its open calls wait for. */

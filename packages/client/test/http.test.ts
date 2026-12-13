@@ -9,8 +9,8 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { callErrorOf, defineAgent, defineTool, runCall } from "@chia1104/motoko-core";
-import type { MotokoSession } from "@chia1104/motoko-core";
+import { callErrorOf, defineAgent, defineTool, memoryImageStore, runCall } from "@chia1104/motoko-core";
+import type { ImageStore, MotokoSession } from "@chia1104/motoko-core";
 import { nodeListener, sqliteStorage } from "@chia1104/motoko-node";
 import { motokoHandler, sessionEventStream, statusOf } from "@chia1104/motoko-node/http";
 import type { MotokoHandlerOptions, MotokoTarget } from "@chia1104/motoko-node/http";
@@ -59,13 +59,14 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function runtimeOf(): PiRuntime {
+function runtimeOf(images?: ImageStore): PiRuntime {
   const runtime = createPiRuntime({
     agents: [agent],
     host: processHost({ storage: sqliteStorage({ directory }) }),
     models,
     ports: {},
     defaultModel,
+    ...(images !== undefined && { images: { store: images } }),
   });
   runtimes.push(runtime);
   return runtime;
@@ -276,6 +277,30 @@ describe("httpTransport against motokoHandler", () => {
     await expect(client.submit(id, { text: "Again", requestId: "r-2" })).rejects.toMatchObject({
       code: "budget_exceeded",
     });
+  });
+
+  it("shows a message's images by reference with an image store, and reads their bytes through image", async () => {
+    const runtime = runtimeOf(memoryImageStore());
+    const { baseUrl } = await serve(runtime);
+    const client = clientOf(httpTransport({ baseUrl }));
+    const { id } = await client.createSession();
+    const other = await client.createSession();
+    client.follow(id, () => undefined);
+    faux.setResponses([fauxAssistantMessage("A dot.")]);
+    const pixel = {
+      mimeType: "image/png" as const,
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    };
+    await client.submit(id, { text: "What is this?", images: [pixel], requestId: "r-1" });
+    await eventually(() => client.sessionState(id).view.items.some((item) => item.kind === "assistant"));
+    const [first] = client.sessionState(id).view.items;
+    const shown = first?.kind === "user" ? first.images?.[0] : undefined;
+    if (shown === undefined || !("ref" in shown)) throw new Error(`the view shows ${JSON.stringify(shown)}`);
+    expect(shown.mimeType).toBe("image/png");
+    const read = client.image(id, shown);
+    expect(client.image(id, shown)).toBe(read);
+    expect(await read).toEqual(pixel);
+    expect(await client.image(other.id, shown)).toBeUndefined();
   });
 
   it("makes one session when a createSession whose reply was lost is made again with its request ID", async () => {

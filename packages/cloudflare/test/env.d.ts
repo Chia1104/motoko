@@ -10,5 +10,6 @@ declare namespace Cloudflare {
     MOTOKO: DurableObjectNamespace<import("./worker.ts").MotokoTestAgent>;
     CONFORMANCE: DurableObjectNamespace<import("./worker.ts").MotokoConformanceObject>;
     SOCKETS: DurableObjectNamespace<import("./worker.ts").MotokoSocketObject>;
+    IMAGES: R2Bucket;
   }
 }

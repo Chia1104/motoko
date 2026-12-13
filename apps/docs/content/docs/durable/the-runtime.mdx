@@ -51,6 +51,18 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
       description: "How often a model request that failed for a passing reason is sent again.",
       default: "3 times, from 2000 ms, doubling up to 60 s",
     },
+    images: {
+      type: "ImageStoreOptions",
+      typeDescription: "{ store, cacheBytes?, retry?: { tries?, firstMs?, maxMs? } }",
+      description: (
+        <>
+          Keeps the bytes of messages' and tool results' images in <code>store</code>, which the log then holds by
+          reference.
+        </>
+      ),
+      default: "none: the log holds the images",
+      typeDescriptionLink: "/docs/core/images#an-image-store",
+    },
     live: {
       type: "LiveChannel",
       description: "Carries live events and changes between the processes that serve a session.",
@@ -86,15 +98,17 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 
 `onReport` gets `{ scope, sessionId, kind, error, ... }` for the failures that fail no call of the app's:
 
-| `kind`           | What failed                                                                         |
-| ---------------- | ----------------------------------------------------------------------------------- |
-| `advance_failed` | a throw of `advance` that `memoryDriver` calls again                                |
-| `live_failed`    | a notice the live channel refused                                                   |
-| `models_failed`  | a `modelsFor` that threw, which ends the run as `model_error`                       |
-| `ports_failed`   | a `portsFor` that threw, which ends that call with an error result                  |
-| `cancel_failed`  | a deferred tool's `cancel` that threw, after which the call ends all the same       |
-| `usage_failed`   | an `onUsage` that threw, which leaves that request unmetered                        |
-| `reply_failed`   | a delivery of an ask's answer that failed ([Asks](/docs/durable/what-it-runs#asks)) |
+| `kind`                | What failed                                                                            |
+| --------------------- | -------------------------------------------------------------------------------------- |
+| `advance_failed`      | a throw of `advance` that `memoryDriver` calls again                                   |
+| `live_failed`         | a notice the live channel refused                                                      |
+| `models_failed`       | a `modelsFor` that threw, which ends the run as `model_error`                          |
+| `ports_failed`        | a `portsFor` that threw, which ends that call with an error result                     |
+| `cancel_failed`       | a deferred tool's `cancel` that threw, after which the call ends all the same          |
+| `usage_failed`        | an `onUsage` that threw, which leaves that request unmetered                           |
+| `reply_failed`        | a delivery of an ask's answer that failed ([Asks](/docs/durable/what-it-runs#asks))    |
+| `image_delete_failed` | the image store failing to delete a session's images once its log was deleted          |
+| `image_missing`       | an image the image store no longer holds, named by `ref`, which the model read as text |
 
 ## Usage
 

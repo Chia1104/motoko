@@ -1,17 +1,28 @@
 import { retryDelayMs } from "@earendil-works/pi-ai";
-import type { AssistantMessage, ModelThinkingLevel, ToolCall } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, ModelThinkingLevel, ToolCall } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 
 import {
   agentsOf,
   backoffMs,
+  forgetImages,
+  holdsImageRefs,
+  runtimeImages,
   InstanceClosedError,
   MAX_TIMEOUT_MS,
   ModelsUnavailableError,
   PortsUnavailableError,
+  resolveImages,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
-import type { AgentDefinition, ModelRef, PortsTarget, StorageScope, ToolDefinition } from "@chia1104/motoko-core";
+import type {
+  AgentDefinition,
+  RuntimeImages,
+  ModelRef,
+  PortsTarget,
+  StorageScope,
+  ToolDefinition,
+} from "@chia1104/motoko-core";
 
 import type { AdvanceResult, SessionRef } from "../driver.ts";
 import type { LoggedEntry } from "../log.ts";
@@ -71,6 +82,8 @@ export class Engine {
   readonly agents: ReadonlyMap<string, AgentDefinition>;
   readonly store: SessionStore;
   readonly live: LiveChannel;
+  /** The image store, its retries and its reader, when the runtime has one. */
+  readonly images: RuntimeImages | undefined;
   /** Aborts once the runtime closes. */
   readonly closing = new AbortController();
   readonly #start: (ref: SessionRef) => void | Promise<void>;
@@ -80,7 +93,31 @@ export class Engine {
     this.agents = agentsOf(options.agents);
     this.store = options.store;
     this.live = options.live ?? memoryLiveChannel();
+    this.images = options.images === undefined ? undefined : runtimeImages(options.images);
     this.#start = start;
+  }
+
+  /**
+   * `messages` for one model request, each image held by reference read from the image store. One the store no longer
+   * holds is read as text and reported. A failure of the store rejects, so the step throws and the driver calls it
+   * again.
+   */
+  async resolveImages(ref: SessionRef, messages: Message[]): Promise<Message[]> {
+    const { images } = this;
+    if (images === undefined || !holdsImageRefs(messages)) return messages;
+    const resolved = await resolveImages(messages, (image) => images.reader.read(ref.scope, image));
+    for (const missing of resolved.missing) this.report({ ...ref, kind: "image_missing", ref: missing });
+    return resolved.messages;
+  }
+
+  /**
+   * Deletes the objects a call put in the image store for a session that is gone, which nothing refers to any more. A
+   * session that is still there may refer to them from another commit, since one key always names the same bytes.
+   */
+  async forgetImagesOfGone(ref: SessionRef, keys: readonly string[]): Promise<void> {
+    const { images } = this;
+    if (images === undefined || keys.length === 0) return;
+    if ((await this.store.read(ref.scope, ref.sessionId)) === undefined) await forgetImages(images.store, keys);
   }
 
   checkOpen(scope: StorageScope): void {

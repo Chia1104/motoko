@@ -581,6 +581,7 @@ function erasingHost(place = memoryPlace()) {
     ...durableMemoryHost(place),
     async erase(_scope: StorageScope, _lease, conversations) {
       asked.push([...conversations]);
+      return [];
     },
   };
   return { host, asked };

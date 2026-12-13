@@ -154,9 +154,7 @@ describe("deleting a session on sqliteStore", () => {
   });
 
   it("erases nothing from a file that does not exist", async () => {
-    await expect(eraseSqliteConversations(join(directory, "none.sqlite"), [])).resolves.toBeUndefined();
-    await expect(
-      eraseSqliteConversations(join(directory, "none.sqlite"), [2 as ConversationId]),
-    ).resolves.toBeUndefined();
+    await expect(eraseSqliteConversations(join(directory, "none.sqlite"), [])).resolves.toEqual([]);
+    await expect(eraseSqliteConversations(join(directory, "none.sqlite"), [2 as ConversationId])).resolves.toEqual([]);
   });
 });

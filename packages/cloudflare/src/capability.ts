@@ -24,11 +24,12 @@ import type { WakeTiming } from "./wake.ts";
 /**
  * What `MotokoCapability` takes: the one agent the object runs, the runtime options of `createPiRuntime` for it,
  * optionally its store, and the connections to serve its socket protocol on. The runtime options are model access and
- * ports, `closeIdleAfterMs`, `defaultModel`, `onReport`, `settings` and `deliverReply`.
+ * ports, `closeIdleAfterMs`, `defaultModel`, `onReport`, `settings`, `deliverReply` and `images`, whose `cacheBytes`
+ * defaults to `OBJECT_IMAGE_CACHE_BYTES` here.
  */
 export type MotokoCapabilityOptions<Ports> = Pick<
   PiRuntimeOptions<Ports>,
-  "closeIdleAfterMs" | "defaultModel" | "onReport" | "settings" | "deliverReply"
+  "closeIdleAfterMs" | "defaultModel" | "onReport" | "settings" | "deliverReply" | "images"
 > &
   PiModelsOption &
   PiPortsOption<Ports> & {
@@ -60,6 +61,9 @@ const WAKE_JOB = "motoko-wake";
 const WAKE_FN = "wake";
 
 const MAX_BACKOFF_MS = 10 * 60_000;
+
+/** What `images.cacheBytes` defaults to in a Durable Object: 16 MiB, an eighth of its isolate's 128 MB of memory. */
+export const OBJECT_IMAGE_CACHE_BYTES = 16 * 1024 * 1024;
 const WAKE_ERRORS_KEY = "motoko:wake-errors";
 
 let setTiming: (capability: MotokoCapability, timing: Partial<WakeTiming>) => void;
@@ -139,8 +143,15 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
 
   #instance(): PiInstance {
     if (this.#runtime === undefined) {
-      const { agent, store: _store, ...options } = this.#options;
-      this.#runtime = createPiRuntime({ ...options, agents: [agent], host: this.host });
+      const { agent, store: _store, images, ...options } = this.#options;
+      this.#runtime = createPiRuntime({
+        ...options,
+        ...(images !== undefined && {
+          images: { ...images, cacheBytes: images.cacheBytes ?? OBJECT_IMAGE_CACHE_BYTES },
+        }),
+        agents: [agent],
+        host: this.host,
+      });
     }
     return this.#runtime.get(this.#options.agent, this.lifecycle.name);
   }

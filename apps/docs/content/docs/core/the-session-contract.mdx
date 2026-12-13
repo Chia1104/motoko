@@ -21,6 +21,7 @@ session.compact({ instructions? })              // resolves once admitted; the s
 session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata? })  // one commit; null puts back the agent's
 session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, budget?, metadata? }
 session.usage()                                 // { total, models }: what it and its child sessions spent
+session.image(ref)                              // base64 of an image it stored by reference, or undefined
 session.rename(title | null)                    // its title; null puts back its first message's
 session.delete()                                // with its child sessions
 ```
@@ -37,7 +38,7 @@ runtime that implements them.
 import { registerRuntimeConformance } from "@chia1104/motoko-core/testing";
 
 registerRuntimeConformance({ describe, it }, name, async (setup, use) => {
-  // setup: { agents, models, defaultModel }, for the runtime under test
+  // setup: { agents, models, defaultModel, deliverReply, images? }, for the runtime under test
   const runtime = makeRuntime(setup);
   try {
     await use(runtime);
@@ -53,6 +54,9 @@ registerRuntimeConformance({ describe, it }, name, async (setup, use) => {
 - `createSession` and `submit` idempotent on `requestId`;
 - a message's images and a tool result's, as the model reads them and the `user` event carries them, and images
   `submit` refuses;
+- with an [image store](/docs/core/images#an-image-store), which the cases that need one give the runtime as `setup.images`, its `images` option:
+  images kept there and read back for the model and for `image(ref)`, a `submit` and a tool result whose images the
+  store cannot keep, an image the store no longer holds, and a read of the store that failed;
 - a tool call and its result;
 - an agent's structured answer: a call of `answer` that ends its run with no approval and gives `wait` its `data`, one
   the output refuses and the model's next, a reply of JSON text, and `answer` offered whatever a session's `tools`;

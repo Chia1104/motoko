@@ -1,9 +1,10 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { ImageContent, Message, TextContent, UserMessage } from "@earendil-works/pi-ai";
+import type { Message, TextContent, UserMessage } from "@earendil-works/pi-ai";
 import { AssistantEntry, LiveDoc } from "@earendil-works/pi-durable";
 import type { Cursor, EntryRecord, HookApi, InputEntry, JsonObject } from "@earendil-works/pi-durable";
 
-import type { Image, JsonObject as MetadataObject } from "@chia1104/motoko-core";
+import { imageContentOf } from "@chia1104/motoko-core";
+import type { JsonObject as MetadataObject, StoredImage } from "@chia1104/motoko-core";
 
 import { isObject } from "./approvals.ts";
 import type { ContextSession, SelectedContext } from "./extensions.ts";
@@ -58,7 +59,7 @@ export interface ResolvedInput {
 export interface UnresolvedInput {
   readonly session: ContextSession;
   readonly text: string;
-  readonly images?: readonly Image[];
+  readonly images?: readonly StoredImage[];
   readonly metadata?: MetadataObject;
   readonly steer: boolean;
 }
@@ -71,13 +72,10 @@ export function contextSession(id: string, metadata: JsonObject | undefined): Co
 }
 
 /** An input's images and text as a user message's content: its text alone when it has no images. */
-export function ownContent(text: string, images: readonly Image[] = []): UserMessage["content"] {
+export function ownContent(text: string, images: readonly StoredImage[] = []): UserMessage["content"] {
   if (images.length === 0) return text;
   // A provider may refuse an empty text block, so an input of images alone has none.
-  return [
-    ...images.map(({ mimeType, data }): ImageContent => ({ type: "image", mimeType, data })),
-    ...(text === "" ? [] : [{ type: "text" as const, text }]),
-  ];
+  return [...images.map(imageContentOf), ...(text === "" ? [] : [{ type: "text" as const, text }])];
 }
 
 /** Runs each `context`, in order, and puts what they return after the input's own content, one text block each. */

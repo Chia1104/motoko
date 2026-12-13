@@ -73,7 +73,8 @@ server.
 - A writer stalled in the middle of its commit's transaction holds the scope's row, so another holder's takeover waits
   for that transaction to end (or for `innodb_lock_wait_timeout`) instead of overtaking it.
 - `store.erase()` reads what each conversation owns, then deletes it in one transaction, fenced as a commit is and only
-  if no commit changed the scope since the read (its `next_seq`); after one, it reads again. It takes two round trips,
+  if no commit changed the scope since the read (its `next_seq`); after one, it reads again. It resolves the
+  conversations it erased, which the read named. It takes two round trips,
   not one: MySQL refuses a `DELETE` whose subqueries read the table it deletes from, so the deletes cannot find the
   conversations by themselves.
 

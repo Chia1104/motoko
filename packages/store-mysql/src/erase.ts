@@ -15,12 +15,16 @@ const ids = (value: unknown): number[] => {
 };
 
 /**
- * Erasing takes more than one round trip. MySQL refuses a DELETE whose subqueries read the table it deletes from, so
- * the packet cannot find the conversations it deletes by itself. The deletes need what an earlier read found.
+ * Erases conversation `id` and what it owns, fenced by `lease`. Resolves the ids of the conversations it erased, none
+ * when it skipped them, or `undefined` when the lease did not hold. Erasing takes more than one round trip. MySQL
+ * refuses a DELETE whose subqueries read the table it deletes from, so the packet cannot find the conversations it
+ * deletes by itself. The deletes need what an earlier read found.
  */
-export type EraseResult = "lease-held" | "lease-lost";
-
-export async function eraseConversation(db: PoolDatabase, lease: LeaseRow, id: ConversationId): Promise<EraseResult> {
+export async function eraseConversation(
+  db: PoolDatabase,
+  lease: LeaseRow,
+  id: ConversationId,
+): Promise<number[] | undefined> {
   const scopeId = lease.scopeId;
   for (;;) {
     const [found] = await rowsOf<{
@@ -48,10 +52,10 @@ export async function eraseConversation(db: PoolDatabase, lease: LeaseRow, id: C
         FROM ${scopes} AS s
         WHERE s.scope_id = ${scopeId} AND s.lease_token = ${lease.token} AND s.lease_expires_at > ${now}`,
     );
-    if (found === undefined) return "lease-lost";
+    if (found === undefined) return undefined;
     const doomed = ids(found.owned);
     if (doomed.length === 0 || Number(found.unfinished_tasks) === 1 || Number(found.orphaned_forks) === 1) {
-      return "lease-held";
+      return [];
     }
     const doomedTasks = ids(found.tasks);
     const ownedDocuments = or(
@@ -86,7 +90,7 @@ export async function eraseConversation(db: PoolDatabase, lease: LeaseRow, id: C
           FROM (SELECT 1) AS one LEFT JOIN ${scopes} AS s ON s.scope_id = ${scopeId}`,
       };
     });
-    if (Number(outcome.erased) === 1) return "lease-held";
-    if (Number(outcome.held) !== 1) return "lease-lost";
+    if (Number(outcome.erased) === 1) return doomed;
+    if (Number(outcome.held) !== 1) return undefined;
   }
 }

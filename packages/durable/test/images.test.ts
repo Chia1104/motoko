@@ -1,0 +1,128 @@
+// Each test expects what the core docs' "Images" and the durable docs' "The runtime" say of an image store.
+
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { describe, expect, it } from "vite-plus/test";
+
+import { defineAgent, imageOwnerPrefix } from "@chia1104/motoko-core";
+import type { ImageStore } from "@chia1104/motoko-core";
+
+import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
+import type { DurableReport, DurableRuntime } from "../src/index.ts";
+
+const PIXEL = {
+  mimeType: "image/png",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+} as const;
+
+function recordingStore() {
+  const objects = new Map<string, Uint8Array>();
+  const failing = { deletes: 0 };
+  const store: ImageStore = {
+    async put(key, bytes) {
+      objects.set(key, bytes);
+    },
+    async get(key) {
+      return objects.get(key);
+    },
+    async deletePrefix(prefix) {
+      if (failing.deletes > 0) {
+        failing.deletes -= 1;
+        throw new Error("The image store is down");
+      }
+      for (const key of [...objects.keys()]) if (key.startsWith(prefix)) objects.delete(key);
+    },
+  };
+  return { store, objects, failing };
+}
+
+const agent = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [] });
+
+function start(images: ImageStore, reports: DurableReport[] = []): DurableRuntime {
+  const faux = fauxProvider();
+  faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage("A dot.")));
+  const models = createModels();
+  models.setProvider(faux.provider);
+  return createDurableRuntime({
+    agents: [agent],
+    store: memorySessionStore(),
+    models,
+    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+    ports: {},
+    images: { store: images, retry: { firstMs: 1 } },
+    onReport: (report) => reports.push(report),
+  });
+}
+
+async function answered(runtime: DurableRuntime, sessionId: string, requestId: string): Promise<void> {
+  const session = runtime.get(agent, "alice").session(sessionId);
+  const { submissionId } = await session.submit({ text: "What is this?", images: [PIXEL], requestId });
+  await session.wait(submissionId);
+}
+
+const keysUnder = async (objects: Map<string, Uint8Array>, sessionId: string) => {
+  const prefix = await imageOwnerPrefix({ kind: agent.kind, name: "alice" }, sessionId);
+  return [...objects.keys()].filter((key) => key.startsWith(prefix));
+};
+
+describe("a session's images", () => {
+  it("go with the session, and the other sessions keep theirs", async () => {
+    const { store, objects } = recordingStore();
+    const runtime = start(store);
+    try {
+      const instance = runtime.get(agent, "alice");
+      const kept = await instance.createSession();
+      const doomed = await instance.createSession();
+      await answered(runtime, kept.id, "k");
+      await answered(runtime, doomed.id, "d");
+      expect(await keysUnder(objects, doomed.id)).toHaveLength(1);
+      await instance.session(doomed.id).delete();
+      expect(await keysUnder(objects, doomed.id)).toEqual([]);
+      expect(await keysUnder(objects, kept.id)).toHaveLength(1);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("keep the session when the store cannot delete them, so the delete may be made again", async () => {
+    const { store, objects, failing } = recordingStore();
+    const runtime = start(store);
+    try {
+      const instance = runtime.get(agent, "alice");
+      const { id } = await instance.createSession();
+      await answered(runtime, id, "d");
+      failing.deletes = 99;
+      await expect(instance.session(id).delete()).rejects.toThrow("delete a session's images");
+      expect((await instance.listSessions()).map((session) => session.id)).toEqual([id]);
+      failing.deletes = 0;
+      await instance.session(id).delete();
+      expect(await instance.listSessions()).toEqual([]);
+      expect(await keysUnder(objects, id)).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("report an image the store no longer holds as image_missing", async () => {
+    const { store, objects } = recordingStore();
+    const reports: DurableReport[] = [];
+    const runtime = start(
+      {
+        put: async (key, bytes, mimeType) => {
+          await store.put(key, bytes, mimeType);
+          objects.clear();
+        },
+        get: (key) => store.get(key),
+        deletePrefix: (prefix) => store.deletePrefix(prefix),
+      },
+      reports,
+    );
+    try {
+      const { id } = await runtime.get(agent, "alice").createSession();
+      await answered(runtime, id, "m");
+      expect(reports).toMatchObject([{ kind: "image_missing", sessionId: id, ref: expect.any(String) }]);
+    } finally {
+      await runtime.close();
+    }
+  });
+});

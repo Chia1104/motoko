@@ -3,6 +3,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type {
   AgentDefinition,
   DeliverReply,
+  ImageStoreOptions,
   ModelRef,
   ModelsResolver,
   ModelsSource,
@@ -16,7 +17,8 @@ import type { LiveChannel, SessionStore } from "./store.ts";
 
 /**
  * A failure that fails no call of the app's. `advance_failed` is a throw of `advance` that the in-process loop will
- * call again. `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
+ * call again. `image_missing` names an image the image store no longer holds, which the model read as text instead.
+ * `image_delete_failed` is the image store failing to delete a session's images once its log was deleted. `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
  * `usage_failed` is a throw of `onUsage`, which leaves that request unmetered. `reply_failed` names an ask whose answer
  * `deliverReply` failed to deliver: the delivery from 1, where it went without its token, and whether it was the last.
  */
@@ -30,9 +32,16 @@ export type DurableReport =
         | "models_failed"
         | "ports_failed"
         | "cancel_failed"
-        | "usage_failed";
+        | "usage_failed"
+        | "image_delete_failed";
       readonly error: unknown;
       readonly toolCallId?: string;
+    }
+  | {
+      readonly scope: StorageScope;
+      readonly sessionId: string;
+      readonly kind: "image_missing";
+      readonly ref: string;
     }
   | {
       readonly scope: StorageScope;
@@ -62,6 +71,12 @@ export interface DurableUsage {
 interface DurableRuntimeCommonOptions<Ports> {
   readonly agents: readonly AgentDefinition<Ports>[];
   readonly store: SessionStore;
+  /**
+   * The app's image store, which keeps the bytes of a message's images and a tool result's images, so the session's
+   * log holds them by reference; how much of them the runtime keeps in memory; and how it retries the store. Without
+   * it, the log holds the images themselves.
+   */
+  readonly images?: ImageStoreOptions;
   /** Carries live events and changes between the processes that serve a session. It defaults to this process's. */
   readonly live?: LiveChannel;
   /**

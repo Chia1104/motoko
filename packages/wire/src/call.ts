@@ -1,7 +1,7 @@
 import * as z from "zod";
 
 import { cursorSchema } from "./cursor.ts";
-import { imageSchema, motokoEventSchema, spentSchema } from "./events.ts";
+import { IMAGE_REF_PATTERN, imageSchema, motokoEventSchema, spentSchema } from "./events.ts";
 
 export const sessionIdSchema = z.string().min(1).max(64);
 
@@ -133,6 +133,15 @@ const schemas = {
   abort: { params: z.object({ sessionId: sessionIdSchema }), result: z.null(), writes: true },
   /** What the session spent on model requests, its child sessions' included. */
   usage: { params: z.object({ sessionId: sessionIdSchema }), result: spentSchema, writes: false },
+  /**
+   * The bytes of an image the session's events show by reference, `{ ref }` of a `user` event's images, or `null` when
+   * the session did not store it or the image store no longer holds it.
+   */
+  image: {
+    params: z.object({ sessionId: sessionIdSchema, ref: z.string().regex(IMAGE_REF_PATTERN) }),
+    result: z.object({ data: z.base64() }).nullable(),
+    writes: false,
+  },
   /**
    * Summarizes the session's older messages into what the model reads from then on, with `instructions` for what the
    * summary should keep. The thread keeps the messages. The call is answered once the compaction is admitted, and the
