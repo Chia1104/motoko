@@ -3,20 +3,25 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type {
   AgentDefinition,
   DeliverReply,
+  ImageStoreOptions,
   ModelRef,
   ModelsResolver,
   ModelsSource,
   PortsResolver,
+  ReplyRetry,
   StorageScope,
 } from "@chia1104/motoko-core";
 import type { ReplyAddress, Usage } from "@chia1104/motoko-wire";
 
+import type { CompactionPolicy } from "./compaction.ts";
 import type { SessionRef } from "./driver.ts";
 import type { LiveChannel, SessionStore } from "./store.ts";
 
 /**
  * A failure that fails no call of the app's. `advance_failed` is a throw of `advance` that the in-process loop will
- * call again. `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
+ * call again. `image_missing` names an image the image store no longer holds, which the model read as text instead,
+ * and `image_read_failed` one the store failed to give after its retries, which the model read as text too.
+ * `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
  * `usage_failed` is a throw of `onUsage`, which leaves that request unmetered. `reply_failed` names an ask whose answer
  * `deliverReply` failed to deliver: the delivery from 1, where it went without its token, and whether it was the last.
  */
@@ -33,6 +38,19 @@ export type DurableReport =
         | "usage_failed";
       readonly error: unknown;
       readonly toolCallId?: string;
+    }
+  | {
+      readonly scope: StorageScope;
+      readonly sessionId: string;
+      readonly kind: "image_missing";
+      readonly ref: string;
+    }
+  | {
+      readonly scope: StorageScope;
+      readonly sessionId: string;
+      readonly kind: "image_read_failed";
+      readonly ref: string;
+      readonly error: unknown;
     }
   | {
       readonly scope: StorageScope;
@@ -62,6 +80,12 @@ export interface DurableUsage {
 interface DurableRuntimeCommonOptions<Ports> {
   readonly agents: readonly AgentDefinition<Ports>[];
   readonly store: SessionStore;
+  /**
+   * The app's image store, which keeps the bytes of a message's images and a tool result's images, so the session's
+   * log holds them by reference; how much of them the runtime keeps in memory; and how it retries the store. Without
+   * it, the log holds the images themselves.
+   */
+  readonly images?: ImageStoreOptions;
   /** Carries live events and changes between the processes that serve a session. It defaults to this process's. */
   readonly live?: LiveChannel;
   /**
@@ -85,6 +109,12 @@ interface DurableRuntimeCommonOptions<Ports> {
    * refuses `replyTo`.
    */
   readonly deliverReply?: DeliverReply;
+  /**
+   * How an ask's answer that `deliverReply` failed to deliver is tried again: after `firstMs`, then twice as long each
+   * time, up to `maxMs`, until `giveUpMs` after its first try, each failure reported as `reply_failed`. `giveUpMs` may
+   * be `Infinity`. Each field left out takes core's `REPLY_RETRY`'s: from 1 s up to 5 min, for a day.
+   */
+  readonly replyRetry?: Partial<ReplyRetry>;
   readonly onReport?: (report: DurableReport) => void;
   /** Gets the usage of each model request, to meter it. A throw is reported as `usage_failed`. */
   readonly onUsage?: (usage: DurableUsage) => void;
@@ -94,6 +124,18 @@ interface DurableRuntimeCommonOptions<Ports> {
    * count. Undefined: no limit.
    */
   readonly maxRunMs?: (session: { readonly scope: StorageScope; readonly agent: string }) => number | undefined;
+  /**
+   * When a run compacts its context and how much of it a summary keeps, as pi-durable's compaction policy says. Each
+   * field left out takes `COMPACTION_POLICY`'s: enabled, 16 384 tokens kept free for the answer, about 20 000 of the
+   * newest kept as they are.
+   */
+  readonly compaction?: Partial<CompactionPolicy>;
+  /**
+   * How long a `wait` goes without reading the session when no `changed` notice comes, in ms, so a notice the live
+   * channel lost delays it at most this. A shorter one finds a lost notice sooner; a longer one reads the store less
+   * while many waits are open. Default: 10 000.
+   */
+  readonly waitRecheckMs?: number;
 }
 
 /** Model access, either one `models` for every instance or `modelsFor`, resolved for each model request. */

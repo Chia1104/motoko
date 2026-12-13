@@ -15,8 +15,8 @@ import type {
   Tx,
 } from "@earendil-works/pi-durable";
 
-import { backoffMs, DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
-import type { AgentDefinition, DeliverReply } from "@chia1104/motoko-core";
+import { backoffMs, DROPPED_ASK_ANSWER, REPLY_DEADLINE_PASSED } from "@chia1104/motoko-core";
+import type { AgentDefinition, DeliverReply, ReplyRetry } from "@chia1104/motoko-core";
 import type { ReplyAddress } from "@chia1104/motoko-wire";
 
 import { answerOf } from "./answers.ts";
@@ -26,14 +26,6 @@ import type { ResolvedInput } from "./inputs.ts";
 import { SessionsDoc } from "./sessions.ts";
 
 const context = BACKGROUND_CONTEXT;
-
-export interface CourierTiming {
-  readonly firstMs: number;
-  readonly maxMs: number;
-  readonly giveUpMs: number;
-}
-
-export const COURIER_TIMING: CourierTiming = { firstMs: 1_000, maxMs: 5 * 60_000, giveUpMs: 24 * 60 * 60_000 };
 
 /** A delivery that failed, or a reply that can never be sent. */
 export interface ReplyFailure {
@@ -77,7 +69,7 @@ interface CourierOptions {
   /** The context of the asked sessions' app extensions. */
   readonly contexts: () => readonly SelectedContext[];
   readonly deliver: DeliverReply | undefined;
-  readonly timing: () => CourierTiming;
+  readonly retry: ReplyRetry;
   readonly failed: (failure: ReplyFailure) => void;
 }
 
@@ -130,7 +122,7 @@ const finish = (runtime: CourierRuntime, requestId: string, ctx: Context) =>
     return { status: "terminal", outcome: { status: "completed", result: null } };
   }, ctx);
 
-export function askCourier({ agent, contexts, deliver, timing, failed }: CourierOptions): {
+export function askCourier({ agent, contexts, deliver, retry, failed }: CourierOptions): {
   courier: Courier;
   extension: Extension;
 } {
@@ -181,21 +173,28 @@ export function askCourier({ agent, contexts, deliver, timing, failed }: Courier
       deliver: async (task, runtime, ctx) => {
         const { requestId, replyTo } = task.input;
         const { reply, attempt, since } = task.state.checkpoint;
+        const sessionId = String(runtime.conversationId);
+        // A try that runs later than `giveUpMs` after the first, after a late wake or a restart, is not made.
+        if (attempt > 1 && runtime.now() - since > retry.giveUpMs) {
+          const error = new Error(REPLY_DEADLINE_PASSED);
+          failed({ sessionId, requestId, to: addressOf(replyTo), attempt: attempt - 1, gaveUp: true, error });
+          await finish(runtime, requestId, ctx);
+          return;
+        }
         try {
           if (deliver === undefined) throw new Error("This runtime has no `deliverReply`");
           await deliver({ to: replyTo, ...reply }, runtime.signal);
         } catch (error) {
           // The instance is closing, and this phase runs again once it reopens.
           if (runtime.signal.aborted) throw error;
-          const { firstMs, maxMs, giveUpMs } = timing();
-          const gaveUp = runtime.now() - since >= giveUpMs;
-          const sessionId = String(runtime.conversationId);
+          // It gives up when its next try would come later than `giveUpMs` after its first.
+          const until = runtime.now() + backoffMs(retry, attempt - 1);
+          const gaveUp = until - since > retry.giveUpMs;
           failed({ sessionId, requestId, to: addressOf(replyTo), attempt, gaveUp, error });
           if (gaveUp) {
             await finish(runtime, requestId, ctx);
             return;
           }
-          const until = runtime.now() + backoffMs({ firstMs, maxMs }, attempt - 1);
           await runtime.commit(
             () => ({ status: "sleeping", until, checkpoint: { phase: "deliver", reply, attempt: attempt + 1, since } }),
             ctx,

@@ -189,59 +189,68 @@ describe("the durable runtime's wait", () => {
     },
   );
 
-  it("reads the session again in time when the live channel lost the notice a wait waits for", async () => {
-    const live = memoryLiveChannel();
-    let deaf = false;
-    const lossy: LiveChannel = {
-      publish: (topic, notice) => (deaf && notice.type === "changed" ? undefined : live.publish(topic, notice)),
-      subscribe: (topic, listener) => live.subscribe(topic, listener),
-    };
-    const remove = defineTool({
-      name: "remove",
-      description: "Delete a note",
-      tier: "write",
-      parameters: z.object({ key: z.string() }),
-      execute: async ({ key }) => ({ text: `deleted ${key}` }),
-    });
-    const agent = defineAgent({
-      kind: "notes",
-      instructions: "You take notes.",
-      tools: [remove],
-      policy: { requiresApproval: ["write"] },
-    });
-    const faux = fauxProvider();
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "rm-1" }), { stopReason: "toolUse" }),
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store: memorySessionStore(),
-      live: lossy,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-    });
-    try {
-      const instance = runtime.get(agent, "a");
-      const session = instance.session((await instance.createSession()).id);
-      await session.submit({ text: "Remove a", requestId: "m1" });
-      await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
-      const queued = await session.submit({ text: "Later", requestId: "m2" });
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      const waiting = session.wait(queued.submissionId);
-      await vi.advanceTimersByTimeAsync(0);
-      deaf = true;
-      await session.withdraw(queued.submissionId);
-      await vi.advanceTimersByTimeAsync(10_000);
-      const settled = await Promise.race([waiting, new Promise((resolve) => setImmediate(resolve, "still waiting"))]);
-      expect(settled).toEqual({ status: "unanswered", reason: "withdrawn" });
-    } finally {
-      vi.useRealTimers();
-      await runtime.close();
-    }
-  });
+  it.each([
+    { option: {}, recheckMs: 10_000 },
+    { option: { waitRecheckMs: 500 }, recheckMs: 500 },
+  ])(
+    "reads the session again after $recheckMs ms when the live channel lost the notice a wait waits for",
+    async ({ option, recheckMs }) => {
+      const live = memoryLiveChannel();
+      let deaf = false;
+      const lossy: LiveChannel = {
+        publish: (topic, notice) => (deaf && notice.type === "changed" ? undefined : live.publish(topic, notice)),
+        subscribe: (topic, listener) => live.subscribe(topic, listener),
+      };
+      const remove = defineTool({
+        name: "remove",
+        description: "Delete a note",
+        tier: "write",
+        parameters: z.object({ key: z.string() }),
+        execute: async ({ key }) => ({ text: `deleted ${key}` }),
+      });
+      const agent = defineAgent({
+        kind: "notes",
+        instructions: "You take notes.",
+        tools: [remove],
+        policy: { requiresApproval: ["write"] },
+      });
+      const faux = fauxProvider();
+      faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "rm-1" }), { stopReason: "toolUse" }),
+      ]);
+      const models = createModels();
+      models.setProvider(faux.provider);
+      const runtime = createDurableRuntime({
+        agents: [agent],
+        store: memorySessionStore(),
+        live: lossy,
+        models,
+        defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+        ports: {},
+        ...option,
+      });
+      try {
+        const instance = runtime.get(agent, "a");
+        const session = instance.session((await instance.createSession()).id);
+        await session.submit({ text: "Remove a", requestId: "m1" });
+        await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
+        const queued = await session.submit({ text: "Later", requestId: "m2" });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const waiting = session.wait(queued.submissionId);
+        await vi.advanceTimersByTimeAsync(0);
+        deaf = true;
+        await session.withdraw(queued.submissionId);
+        const now = () => Promise.race([waiting, new Promise((resolve) => setImmediate(resolve, "still waiting"))]);
+        await vi.advanceTimersByTimeAsync(recheckMs - 1);
+        expect(await now()).toBe("still waiting");
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await now()).toEqual({ status: "unanswered", reason: "withdrawn" });
+      } finally {
+        vi.useRealTimers();
+        await runtime.close();
+      }
+    },
+  );
 
   it("reads a wait's entries from the one its input became, not from the log's start", async () => {
     const store = memorySessionStore();

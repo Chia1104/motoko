@@ -15,6 +15,7 @@ import {
   defineDeferredTool,
   defineDelegate,
   InvalidRequestError,
+  REPLY_DEADLINE_PASSED,
   ReplyNotPendingError,
   runCall,
   scopeKey,
@@ -26,7 +27,6 @@ import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-w
 
 import { createPiRuntime } from "../src/index.ts";
 import type { MotokoHost, PiRuntime, PiRuntimeOptions, InstanceReport } from "../src/index.ts";
-import { setCourierTimingForTests } from "../src/runtime.ts";
 
 import {
   durableMemoryHost,
@@ -508,6 +508,7 @@ interface AskOptions {
   readonly closeIdleAfterMs?: number;
   readonly settings?: PiRuntimeOptions<Ports>["settings"];
   readonly wrapDeliver?: (deliver: DeliverReply) => DeliverReply;
+  readonly replyRetry?: PiRuntimeOptions<Ports>["replyRetry"];
 }
 
 async function askSetup(options: AskOptions = {}) {
@@ -540,9 +541,9 @@ async function askSetup(options: AskOptions = {}) {
     onReport: (report) => reports.push(report),
     ...(options.closeIdleAfterMs !== undefined && { closeIdleAfterMs: options.closeIdleAfterMs }),
     ...(options.settings !== undefined && { settings: options.settings }),
+    replyRetry: options.replyRetry ?? { firstMs: 5, maxMs: 20 },
   });
   runtime = created;
-  setCourierTimingForTests(created, { firstMs: 5, maxMs: 20 });
   const bobs = (await created.get(responder, "bob").createSession()).id;
   ports.onStart = async ({ requestId, replyTo }) => {
     const { question } = ports.started.at(-1)!;
@@ -757,14 +758,10 @@ describe("an ask", () => {
   });
 
   it("gives up a day after its first delivery, and says so", async () => {
-    const {
-      faux,
-      deliveries,
-      reports,
-      session,
-      runtime: both,
-    } = await askSetup({ failures: Number.POSITIVE_INFINITY });
-    setCourierTimingForTests(both, { firstMs: 5, maxMs: 5, giveUpMs: 60 });
+    const { faux, deliveries, reports, session } = await askSetup({
+      failures: Number.POSITIVE_INFINITY,
+      replyRetry: { firstMs: 5, maxMs: 5, giveUpMs: 60 },
+    });
     scripts(faux, { alice: [askCall("Why?")], bob: [fauxAssistantMessage("Because.")] });
     await session.submit({ text: "Ask Bob", requestId: "1" });
     await eventually(() => replyFailures(reports).some((failure) => failure.gaveUp));
@@ -774,6 +771,48 @@ describe("an ask", () => {
     expect(failed.at(-1)).toMatchObject({ gaveUp: true });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(replyFailures(reports)).toHaveLength(failed.length);
+    expect(deliveries).toEqual([]);
+  });
+
+  it("gives up once its next delivery would come later than giveUpMs after its first", async () => {
+    const { faux, deliveries, reports, session } = await askSetup({
+      failures: Number.POSITIVE_INFINITY,
+      replyRetry: { firstMs: 60_000, giveUpMs: 500 },
+    });
+    scripts(faux, { alice: [askCall("Why?")], bob: [fauxAssistantMessage("Because.")] });
+    await session.submit({ text: "Ask Bob", requestId: "1" });
+    await eventually(() => replyFailures(reports).some((failure) => failure.gaveUp));
+    expect(replyFailures(reports)).toMatchObject([{ attempt: 1, gaveUp: true }]);
+    expect(deliveries).toEqual([]);
+  });
+
+  it("gives up without trying when its next delivery runs later than giveUpMs after its first", async () => {
+    const place = memoryPlace();
+    // An alarm that never fires, so the closed instance resumes its courier only once it is opened again.
+    const host: MotokoHost = { ...durableMemoryHost(place), wake: { kind: "alarm", arm: async () => undefined } };
+    const {
+      faux,
+      deliveries,
+      reports,
+      session,
+      runtime: both,
+    } = await askSetup({
+      place,
+      host,
+      failures: Number.POSITIVE_INFINITY,
+      replyRetry: { firstMs: 300, giveUpMs: 500 },
+    });
+    scripts(faux, { alice: [askCall("Why?")], bob: [fauxAssistantMessage("Because.")] });
+    await session.submit({ text: "Ask Bob", requestId: "1" });
+    await eventually(() => replyFailures(reports).length === 1);
+    await both.get(responder, "bob").close();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await both.get(responder, "bob").open();
+    await eventually(() => replyFailures(reports).some((failure) => failure.gaveUp));
+    expect(replyFailures(reports)).toMatchObject([
+      { attempt: 1, gaveUp: false },
+      { attempt: 1, gaveUp: true, error: expect.objectContaining({ message: REPLY_DEADLINE_PASSED }) },
+    ]);
     expect(deliveries).toEqual([]);
   });
 

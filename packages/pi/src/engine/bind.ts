@@ -59,6 +59,8 @@ interface BindOptions {
   readonly nestedApprovalTimeoutMs: number;
   /** Stops a run of a session that spent its budget, before its first request. */
   readonly budgetGate: HookRegistration;
+  /** Keep the images of tool results in the image store, and read them for each model request. */
+  readonly imageHooks: readonly HookRegistration[];
 }
 
 function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed }: BindOptions): ToolRegistration {
@@ -338,6 +340,7 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
       hooks: [
         approvalGate(agent, (name) => options.app().catalog.tool(agent.kind, name), options.nestedApprovalTimeoutMs),
         options.budgetGate,
+        ...options.imageHooks,
       ],
     });
     extensions.set(agent.kind, extension);

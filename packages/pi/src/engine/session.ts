@@ -1,12 +1,21 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { configure, ConversationBusy, LiveDoc } from "@earendil-works/pi-durable";
-import type { AgentChange, Conversation, ConversationId, Cursor, SubmissionId, Tx } from "@earendil-works/pi-durable";
+import type {
+  AgentChange,
+  Conversation,
+  ConversationId,
+  Cursor,
+  Harness,
+  SubmissionId,
+  Tx,
+} from "@earendil-works/pi-durable";
 
 import {
   endsAnswered,
   InvalidRequestError,
   isGated,
+  ownsImage,
   refusedAsk,
   refusedImages,
   refusedTitle,
@@ -16,6 +25,7 @@ import {
   SessionBusyError,
   SessionNotFoundError,
   storedBudget,
+  storeImages,
   untilAborted,
 } from "@chia1104/motoko-core";
 import type {
@@ -29,11 +39,13 @@ import type {
   MotokoSession,
   ReplyInput,
   ReplyResult,
+  RuntimeImages,
   SessionChange,
   SessionInfo,
   SessionSettings,
   Spent,
   StorageScope,
+  StoredImage,
   SubmissionOutcome,
   SubmitInput,
   SubmitResult,
@@ -77,6 +89,8 @@ export interface Serving {
 /** What a session's calls take from the instance that serves them. */
 export interface SessionHome {
   readonly scope: StorageScope;
+  /** The runtime's image store, which keeps a message's images before it is admitted. */
+  readonly images: RuntimeImages | undefined;
   /** The instance's own agent, whose tools and model a session it lists takes. */
   readonly agent: AgentDefinition;
   /** Whether the runtime has a `deliverReply`, so that a session takes asks. */
@@ -165,6 +179,24 @@ async function answeredReply(
   };
 }
 
+/**
+ * A submission's images as its session keeps them: put in the image store first, under the conversation's keys, when
+ * the runtime has one, so no admitted input refers to an image the store does not hold. A retry of a request admitted
+ * already puts none, since its admission returns the first submission, which keeps its own.
+ */
+async function keptImages(
+  home: { readonly scope: StorageScope; readonly images: RuntimeImages | undefined },
+  harness: Harness,
+  conversationId: ConversationId,
+  input: SubmitInput,
+): Promise<readonly StoredImage[]> {
+  const images = submittedImages(input);
+  if (home.images === undefined || images.length === 0) return images;
+  const known = await harness.commit((tx) => tx.submissionByRequest(conversationId, input.requestId), context);
+  if (known !== undefined) return [];
+  return storeImages(home.images, home.scope, String(conversationId), images);
+}
+
 function refusedMetadata({ metadata }: SubmitInput): string | undefined {
   if (metadata === undefined) return undefined;
   return isJsonObject(metadata) ? undefined : "`metadata` is not a JSON object";
@@ -200,7 +232,7 @@ export class Session implements MotokoSession {
         const resolved = await resolvedInput(opened, conversation.id, agent, requestId, {
           session: contextSession(sessionId, opened.sessions?.sessions[sessionId]?.metadata),
           text,
-          images: submittedImages(input),
+          images: await keptImages(this.#home, harness, conversation.id, input),
           ...(input.metadata !== undefined && { metadata: input.metadata }),
           steer,
         });
@@ -413,6 +445,15 @@ export class Session implements MotokoSession {
   usage(): Promise<Spent> {
     const sessionId = this.id;
     return this.#serve(ANY, ({ opened }) => familySpent(opened.harness, opened.sessions, sessionId));
+  }
+
+  image(ref: string): Promise<string | undefined> {
+    const sessionId = this.id;
+    const { images, scope } = this.#home;
+    return this.#serve(ANY, async () => {
+      if (images === undefined || !(await ownsImage(sessionId, ref))) return undefined;
+      return images.reader.read(scope, ref);
+    });
   }
 
   rename(title: string | null): Promise<SessionInfo> {

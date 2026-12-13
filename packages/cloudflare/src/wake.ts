@@ -1,12 +1,43 @@
 import type { Wake } from "@earendil-works/pi-durable";
 import type { LifecycleJobOutcome } from "agents/lifecycle";
 
+import { msOption } from "@chia1104/motoko-core";
 import type { PiInstance, PiRuntime } from "@chia1104/motoko-pi";
 
+/** How the capability's wake job waits on the instance's work, as its `wake` option says. */
 export interface WakeTiming {
-  /** The longest one wake waits inside an alarm, which may run 15 minutes. Longer work is waited on across alarms. */
+  /**
+   * The longest one wake waits on running work inside an alarm, which may run 15 minutes, so it is less than that.
+   * Longer work is waited on across alarms.
+   */
   readonly waitBudgetMs: number;
+  /**
+   * How soon the job is due again while work runs, so an evicted object is restarted to carry it on. It is also the
+   * first wait after the job failed.
+   */
   readonly heartbeatMs: number;
+  /** The longest wait after failed jobs, which doubles from `heartbeatMs` while the failures go on. */
+  readonly maxBackoffMs: number;
+}
+
+/** What the capability's `wake` defaults to: 10 minutes in one alarm, a 30 s heartbeat, failures up to 10 min apart. */
+export const WAKE_TIMING: WakeTiming = { waitBudgetMs: 10 * 60_000, heartbeatMs: 30_000, maxBackoffMs: 10 * 60_000 };
+
+/** How long an alarm may run. */
+const ALARM_MS = 15 * 60_000;
+
+/** The `wake` option, each field left out given `WAKE_TIMING`'s. Throws a TypeError for one out of range. */
+export function wakeTimingOption(given: Partial<WakeTiming> | undefined): WakeTiming {
+  const waitBudgetMs = msOption("wake.waitBudgetMs", given?.waitBudgetMs, WAKE_TIMING.waitBudgetMs);
+  if (waitBudgetMs >= ALARM_MS) throw new TypeError("`wake.waitBudgetMs` must be less than an alarm's 15 minutes");
+  const heartbeatMs = msOption("wake.heartbeatMs", given?.heartbeatMs, WAKE_TIMING.heartbeatMs, 1);
+  const maxBackoffMs = msOption(
+    "wake.maxBackoffMs",
+    given?.maxBackoffMs,
+    Math.max(WAKE_TIMING.maxBackoffMs, heartbeatMs),
+    heartbeatMs,
+  );
+  return { waitBudgetMs, heartbeatMs, maxBackoffMs };
 }
 
 /** What the wake loop resumes, and how it keeps the wake job. */
@@ -35,13 +66,14 @@ const STEPPING: Phase = { kind: "stepping" };
  * an arm only records the newest wake, so the job is never moved under itself.
  */
 export class WakeLoop {
-  timing: WakeTiming = { waitBudgetMs: 10 * 60_000, heartbeatMs: 30_000 };
+  readonly timing: WakeTiming;
   readonly #target: WakeTarget;
   #wake: Wake | undefined;
   #phase: Phase = IDLE;
 
-  constructor(target: WakeTarget) {
+  constructor(target: WakeTarget, timing: WakeTiming) {
     this.#target = target;
+    this.timing = timing;
   }
 
   async arm(wake: Wake): Promise<void> {

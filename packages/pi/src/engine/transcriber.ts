@@ -21,11 +21,12 @@ import type {
   ToolSlot,
 } from "@earendil-works/pi-durable";
 
+import { storedImageOf } from "@chia1104/motoko-core";
 import type {
   MotokoEvent,
   MotokoEventOf,
   CursorPosition,
-  Image,
+  StoredImage,
   QueuedInput,
   RunEndReason,
   Usage,
@@ -275,13 +276,10 @@ export function inputContent(data: unknown, content: UserMessage["content"]): Us
   return context === 0 || typeof content === "string" ? content : content.slice(0, -context);
 }
 
-/** The images of a user message's content, as the wire carries them. */
-function imagesOf(content: UserMessage["content"]): Image[] {
+/** The images of a user message's content, as the wire carries them: by reference when the image store keeps them. */
+function imagesOf(content: UserMessage["content"]): StoredImage[] {
   if (typeof content === "string") return [];
-  // SAFETY: an input's images are of the types `submit` takes, which are the wire's.
-  return content.flatMap((part) =>
-    part.type === "image" ? [{ mimeType: part.mimeType as Image["mimeType"], data: part.data }] : [],
-  );
+  return content.flatMap((part) => (part.type === "image" ? [storedImageOf(part)] : []));
 }
 
 export const isInput = (entry: EntryRecord) =>

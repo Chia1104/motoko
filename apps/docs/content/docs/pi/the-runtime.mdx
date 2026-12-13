@@ -31,6 +31,18 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       typeDescriptionLink: "/docs/pi/the-host-contract",
       required: true,
     },
+    images: {
+      type: "ImageStoreOptions",
+      typeDescription: "{ store, cacheBytes?, retry?: { tries?, firstMs?, maxMs? } }",
+      description: (
+        <>
+          Keeps the bytes of messages' and tool results' images in <code>store</code>, which the entries then hold by
+          reference.
+        </>
+      ),
+      default: "none: the entries hold the images",
+      typeDescriptionLink: "/docs/core/images#an-image-store",
+    },
     models: {
       type: "ModelsSource",
       description: (
@@ -106,6 +118,12 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       description: "How an ask's answer reaches its asker.",
       typeDescriptionLink: "/docs/core/deferred-tools#asks",
     },
+    replyRetry: {
+      type: "{ firstMs?, maxMs?, giveUpMs? }",
+      description: "How an ask's answer that failed to be delivered is tried again.",
+      default: "REPLY_RETRY: from 1 s up to 5 min, for a day",
+      typeDescriptionLink: "/docs/core/deferred-tools#asks",
+    },
   }}
 />
 
@@ -154,8 +172,14 @@ type InstanceReport =
   | { source: "runtime"; scope: StorageScope; error: unknown;
       kind: "reply_failed"; sessionId: string; requestId: string;
       to: { scope, sessionId, toolCallId };  // the reply address, without its token
-      attempt: number; gaveUp: boolean };
+      attempt: number; gaveUp: boolean }
+  | { source: "runtime"; scope: StorageScope; kind: "image_missing"; sessionId: string; ref: string }
+  | { source: "runtime"; scope: StorageScope; error: unknown; kind: "image_read_failed"; sessionId: string; ref: string };
 ```
+
+`image_missing` is an image the image store no longer holds, which the model read as text instead, and
+`image_read_failed` one the store failed to give after the tries its `retry` gives, which the model read as text too
+([An image store](/docs/core/images#an-image-store)).
 
 `reply_failed` is an ask whose reply `deliverReply` failed to deliver: it is tried again unless `gaveUp`. It is also
 reported, with `gaveUp` and `attempt: 0`, for an ask whose request was first submitted without a reply address, whose

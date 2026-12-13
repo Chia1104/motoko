@@ -5,15 +5,20 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { ReplyNotPendingError, SessionNotFoundError } from "./errors.ts";
+import type { ImageStoreOptions } from "./images.ts";
 import type { MotokoRuntime, DeliverReply, OutgoingReply } from "./session.ts";
 import { answersCases } from "./testing/answers.ts";
-import { show, caseAgent, extractorAgent } from "./testing/harness.ts";
+import { show, caseAgent, extractorAgent, testImageStore } from "./testing/harness.ts";
 import type { Asking, RuntimeCase } from "./testing/harness.ts";
+import { imagesCases } from "./testing/images.ts";
 import { inputsCases } from "./testing/inputs.ts";
 import { repliesCases } from "./testing/replies.ts";
 import { sessionsCases } from "./testing/sessions.ts";
 import { toolsCases } from "./testing/tools.ts";
 import { usageCases } from "./testing/usage.ts";
+
+export { registerImageStoreConformance } from "./testing/image-store.ts";
+export type { ImageStoreProvider } from "./testing/image-store.ts";
 
 /** The test runner's `describe` and `it`, such as Vitest's. */
 export interface ConformanceRunner {
@@ -31,6 +36,11 @@ export interface RuntimeConformanceSetup {
   readonly models: Models;
   readonly defaultModel: ModelRef;
   readonly deliverReply: DeliverReply;
+  /**
+   * Given in the cases of the image store alone: the runtime keeps the images of messages and tool results in its
+   * store, as its `images` option says.
+   */
+  readonly images?: ImageStoreOptions;
 }
 
 /** Calls `use` once with a runtime made from `setup`, then closes it and cleans up whatever it holds. */
@@ -49,6 +59,7 @@ const cases: Record<string, RuntimeCase> = {
   ...inputsCases,
   ...answersCases,
   ...usageCases,
+  ...imagesCases,
 };
 
 /**
@@ -95,7 +106,16 @@ export function registerRuntimeConformance(
             if (!refusedForGood(error)) throw error;
           }
         };
-        await withRuntime({ agents: [agent, extractor], models, defaultModel, deliverReply }, async (runtime) => {
+        const images = testImageStore();
+        const setup: RuntimeConformanceSetup = {
+          agents: [agent, extractor],
+          models,
+          defaultModel,
+          deliverReply,
+          // Retries a millisecond apart, so a case of a failing store takes no longer than one of a working store.
+          ...(title in imagesCases && { images: { store: images, retry: { firstMs: 1, maxMs: 1 } } }),
+        };
+        await withRuntime(setup, async (runtime) => {
           current = runtime;
           const instance = runtime.get(agent, crypto.randomUUID());
           await run({
@@ -114,6 +134,7 @@ export function registerRuntimeConformance(
               asking.onStart = onStart;
             },
             delivered,
+            images,
           });
         });
       });

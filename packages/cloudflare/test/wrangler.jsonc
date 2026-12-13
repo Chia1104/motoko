@@ -9,6 +9,7 @@
       { "name": "SOCKETS", "class_name": "MotokoSocketObject" },
     ],
   },
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "motoko-test-images" }],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["MotokoTestAgent", "MotokoConformanceObject"] },
     { "tag": "v2", "new_sqlite_classes": ["MotokoSocketObject"] },

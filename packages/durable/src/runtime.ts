@@ -5,11 +5,14 @@ import {
   InvalidRequestError,
   nothingSpent,
   overBudget,
+  ownsImage,
   refusedAsk,
   refusedImages,
   refusedTitle,
   SessionNotFoundError,
   SessionOwnedError,
+  storeImages,
+  submittedImages,
   sumSpent,
 } from "@chia1104/motoko-core";
 import type {
@@ -57,26 +60,40 @@ export interface DurableRuntime extends MotokoRuntime {
 }
 
 /**
- * Throws `BudgetExceededError` for an input to a session that spent its budget. A request admitted already passes, so
- * its retry returns the first submission.
+ * Whether the session admitted `requestId` already. Throws `SessionNotFoundError` for a session that is gone, before
+ * any image is put, and `BudgetExceededError` for any other input to a session that spent its budget, so a retry of a
+ * request admitted already returns the first submission.
  */
-async function refuseOverBudget(engine: Engine, ref: SessionRef, requestId: string): Promise<void> {
+async function admittedBefore(engine: Engine, ref: SessionRef, requestId: string): Promise<boolean> {
   const stored = await engine.store.read(ref.scope, ref.sessionId);
-  const budget = stored?.doc.budget;
-  if (budget === undefined || ownSubmission(stored!.doc.submissions, requestId) !== undefined) return;
+  if (stored === undefined) throw new SessionNotFoundError(ref.sessionId);
+  if (ownSubmission(stored.doc.submissions, requestId) !== undefined) return true;
+  const { budget } = stored.doc;
+  if (budget === undefined) return false;
   const spent = overBudget(budget, familySpent(await engine.store.list(ref.scope), ref.sessionId));
   if (spent !== undefined) throw new BudgetExceededError(ref.sessionId, spent);
+  return false;
 }
 
 async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Promise<SubmitResult> {
   const refused =
     input.replyTo === undefined ? refusedImages(input) : refusedAsk(input, engine.options.deliverReply !== undefined);
   if (refused !== undefined) throw new InvalidRequestError(refused);
-  await refuseOverBudget(engine, ref, input.requestId);
-  return engine.mutate(ref, submitted(input));
+  const admitted = await admittedBefore(engine, ref, input.requestId);
+  const images = submittedImages(input);
+  // A retry of a request admitted already returns the first submission, which keeps its images, so it puts none.
+  if (admitted || engine.images === undefined || images.length === 0) return engine.mutate(ref, submitted(input));
+  // The images go to the store first, so no commit refers to an image the store does not hold.
+  return engine.mutate(
+    ref,
+    submitted(input, false, await storeImages(engine.images, ref.scope, ref.sessionId, images)),
+  );
 }
 
-/** Deletes the session and, first, the child sessions its delegates' calls made. */
+/**
+ * Deletes the session and, first, the child sessions its delegates' calls made. Their images stay in the image store,
+ * for the app to keep or delete.
+ */
 async function remove(engine: Engine, ref: SessionRef): Promise<void> {
   const sessions = await engine.store.list(ref.scope);
   const removeWithChildren = async (sessionId: string) => {
@@ -98,7 +115,7 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
     id: ref.sessionId,
     submit: (input) => submit(engine, ref, input),
     continue: async (input) => {
-      await refuseOverBudget(engine, ref, input.requestId);
+      await admittedBefore(engine, ref, input.requestId);
       return engine.mutate(ref, continued(input));
     },
     withdraw: (submissionId) => engine.mutate(ref, withdrawn(submissionId)),
@@ -126,6 +143,11 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
       const sessions = await engine.store.list(ref.scope);
       if (!sessions.some(({ id }) => id === ref.sessionId)) throw new SessionNotFoundError(ref.sessionId);
       return familySpent(sessions, ref.sessionId);
+    },
+    image: async (image) => {
+      await read();
+      if (engine.images === undefined || !(await ownsImage(ref.sessionId, image))) return undefined;
+      return engine.images.reader.read(ref.scope, image);
     },
     rename: (title) => {
       const refused = title === null ? undefined : refusedTitle(title);

@@ -21,7 +21,6 @@ import type { OutgoingReply, ReplyAddress, ReplyInput } from "@chia1104/motoko-c
 import type { PiInstance, MotokoStore } from "@chia1104/motoko-pi";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
-import { setWakeTimingForTests } from "../src/capability.ts";
 import { durableObjectStore, MotokoCapability } from "../src/index.ts";
 import type { MotokoAuthorize, MotokoCall, MotokoCapabilityOptions } from "../src/index.ts";
 
@@ -210,7 +209,7 @@ function echo(connection: Connection, message: WSMessage, seen: string[]) {
 
 type FixtureOptions = Pick<
   MotokoCapabilityOptions<unknown>,
-  "closeIdleAfterMs" | "store" | "authorize" | "sessionOptions"
+  "closeIdleAfterMs" | "store" | "authorize" | "sessionOptions" | "wake"
 >;
 
 const ownStore = (name: string, storage: DurableObjectStorage) =>
@@ -218,6 +217,7 @@ const ownStore = (name: string, storage: DurableObjectStorage) =>
 
 const fixtures = {
   idle: () => ({ closeIdleAfterMs: 200 }),
+  budgeted: () => ({ wake: { heartbeatMs: 60_000, waitBudgetMs: 300 } }),
   held: (name, storage) => ({ store: holdable(name, ownStore(name, storage)) }),
   gated: (name, storage) => ({ store: gated(name, ownStore(name, storage)) }),
   guarded: (name) => ({ authorize: guard(name) }),
@@ -253,13 +253,13 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
     ports: {},
     connections: this,
     deliverReply: (reply) => deliver(this.name, reply),
+    wake: { heartbeatMs: 200 },
     ...fixtureOptions(this.name, this.ctx.storage),
   });
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
     this.lifecycle.use(this.motoko);
-    setWakeTimingForTests(this.motoko, { heartbeatMs: 200 });
   }
 
   override onMessage(connection: Connection, message: WSMessage): void {
@@ -330,10 +330,6 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
     held.delete(this.name);
     resolve?.(text);
     return resolve !== undefined;
-  }
-
-  async wakeTiming(timing: { readonly heartbeatMs?: number; readonly waitBudgetMs?: number }): Promise<void> {
-    setWakeTimingForTests(this.motoko, timing);
   }
 
   async createSession(): Promise<string> {

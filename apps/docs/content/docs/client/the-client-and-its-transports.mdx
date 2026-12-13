@@ -60,11 +60,12 @@ The transport reads the stream as the SSE spec does: lines that end in CRLF, LF 
 lines, and an `ended` event that ends the follow. It leaves `id` and `retry` alone: the cursor is in each event's data,
 and the client keeps its own.
 
-When the stream ends without `ended`, or the server cannot be reached, the transport follows again after a backoff
-(half a second at first, doubling up to 30 seconds, with jitter), sending `Last-Event-ID` with the client's cursor, so
-the server resumes after the last event the client folded. A server that cannot serve the follow now is tried again
-the same way: a 408, a 429, or any 5xx, such as a proxy's 502 during a deploy or a 503 `lease_held` while the
-instance's home fails over.
+When the stream ends without `ended`, or the server cannot be reached, the transport follows again after a backoff, as
+its `reconnect` option says: a random time from half to all of `firstMs`, then of twice as long each time, up to
+`maxMs`, by default half a second up to 30 seconds (`HTTP_RECONNECT`), with `firstMs` at least 1 ms, sending
+`Last-Event-ID` with the client's cursor, so the server resumes after the last event the client folded. A server that
+cannot serve the follow now is tried again the same way: a 408, a 429, or any 5xx, such as a proxy's 502 during a
+deploy or a 503 `lease_held` while the instance's home fails over.
 
 Any other answer before the stream starts is the server's answer to the follow: a cursor it cannot honour (400
 `invalid_cursor`), a caller it does not let (401, 403), a session that is gone (404). The follow ends with that error

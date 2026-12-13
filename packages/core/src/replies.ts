@@ -1,3 +1,5 @@
+import { backoffOption } from "./async.ts";
+import type { Backoff } from "./async.ts";
 import { scopeKey } from "./scope.ts";
 import type { StorageScope } from "./scope.ts";
 
@@ -18,6 +20,35 @@ export function sameReplyToken(expected: string, given: string): boolean {
 /** The `requestId` a deferred call's `start` and `cancel` get. */
 export const deferredRequestId = (scope: StorageScope, sessionId: string, toolCallId: string): string =>
   `deferred:${scopeKey(scope)}:${sessionId}:${toolCallId}`;
+
+/**
+ * How a runtime tries an ask's answer that `deliverReply` failed to deliver again: after `firstMs`, then twice as long
+ * each time, up to `maxMs`, until `giveUpMs` after its first try.
+ */
+export interface ReplyRetry extends Backoff {
+  readonly giveUpMs: number;
+}
+
+/** What a runtime's `replyRetry` defaults to: from 1 s, doubling, up to 5 min, until a day after the first try. */
+export const REPLY_RETRY: ReplyRetry = { firstMs: 1_000, maxMs: 5 * 60_000, giveUpMs: 24 * 60 * 60_000 };
+
+/**
+ * A runtime's `replyRetry` option, each field left out given `REPLY_RETRY`'s. `giveUpMs` may be `Infinity`, which never
+ * gives up. Throws a TypeError for a value out of range.
+ */
+export function replyRetryOption(given: Partial<ReplyRetry> | undefined): ReplyRetry {
+  const giveUpMs = given?.giveUpMs ?? REPLY_RETRY.giveUpMs;
+  if (!(typeof giveUpMs === "number" && giveUpMs >= 0)) {
+    throw new TypeError("`replyRetry.giveUpMs` must be a number of milliseconds of 0 or more, or Infinity");
+  }
+  return { ...backoffOption("replyRetry", given, REPLY_RETRY), giveUpMs };
+}
+
+/**
+ * The error a runtime reports, as the last `reply_failed`, for a delivery whose step came later than `giveUpMs` after
+ * its first try, which it gives up without trying.
+ */
+export const REPLY_DEADLINE_PASSED = "The delivery's giveUpMs passed before its next try";
 
 /** The answer to an ask whose input an abort dropped. */
 export const DROPPED_ASK_ANSWER = { text: "The asked agent never answered.", isError: true } as const;

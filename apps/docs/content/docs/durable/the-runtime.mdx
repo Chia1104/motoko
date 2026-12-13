@@ -51,6 +51,18 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
       description: "How often a model request that failed for a passing reason is sent again.",
       default: "3 times, from 2000 ms, doubling up to 60 s",
     },
+    images: {
+      type: "ImageStoreOptions",
+      typeDescription: "{ store, cacheBytes?, retry?: { tries?, firstMs?, maxMs? } }",
+      description: (
+        <>
+          Keeps the bytes of messages' and tool results' images in <code>store</code>, which the log then holds by
+          reference.
+        </>
+      ),
+      default: "none: the log holds the images",
+      typeDescriptionLink: "/docs/core/images#an-image-store",
+    },
     live: {
       type: "LiveChannel",
       description: "Carries live events and changes between the processes that serve a session.",
@@ -72,12 +84,30 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
       ),
       typeDescriptionLink: "/docs/durable/what-it-runs#asks",
     },
+    replyRetry: {
+      type: "{ firstMs?, maxMs?, giveUpMs? }",
+      description: "How an ask's answer that failed to be delivered is tried again.",
+      default: "REPLY_RETRY: from 1 s up to 5 min, for a day",
+      typeDescriptionLink: "/docs/durable/what-it-runs#asks",
+    },
     onReport: { type: "(report: DurableReport) => void", description: "Failures that fail no call of the app's." },
     onUsage: { type: "(usage: DurableUsage) => void", description: "The usage of each model request, to meter it." },
     maxRunMs: {
       type: "({ scope, agent }) => number | undefined",
       description: "How long a run may work, or undefined for no limit.",
       typeDescriptionLink: "/docs/durable/what-it-runs#time-limit",
+    },
+    compaction: {
+      type: "{ enabled?, reserveTokens?, keepRecentTokens? }",
+      description: "When a run compacts its context, and how much of it a summary keeps.",
+      default: "COMPACTION_POLICY: enabled, 16,384 and 20,000 tokens",
+      typeDescriptionLink: "/docs/durable/what-it-runs#compaction",
+    },
+    waitRecheckMs: {
+      type: "number",
+      description: "How long a wait goes without reading the session when no notice comes.",
+      default: "10000",
+      typeDescriptionLink: "/docs/durable/the-session-store#the-live-channel",
     },
   }}
 />
@@ -86,15 +116,17 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 
 `onReport` gets `{ scope, sessionId, kind, error, ... }` for the failures that fail no call of the app's:
 
-| `kind`           | What failed                                                                         |
-| ---------------- | ----------------------------------------------------------------------------------- |
-| `advance_failed` | a throw of `advance` that `memoryDriver` calls again                                |
-| `live_failed`    | a notice the live channel refused                                                   |
-| `models_failed`  | a `modelsFor` that threw, which ends the run as `model_error`                       |
-| `ports_failed`   | a `portsFor` that threw, which ends that call with an error result                  |
-| `cancel_failed`  | a deferred tool's `cancel` that threw, after which the call ends all the same       |
-| `usage_failed`   | an `onUsage` that threw, which leaves that request unmetered                        |
-| `reply_failed`   | a delivery of an ask's answer that failed ([Asks](/docs/durable/what-it-runs#asks)) |
+| `kind`              | What failed                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `advance_failed`    | a throw of `advance` that `memoryDriver` calls again                                                                     |
+| `live_failed`       | a notice the live channel refused                                                                                        |
+| `models_failed`     | a `modelsFor` that threw, which ends the run as `model_error`                                                            |
+| `ports_failed`      | a `portsFor` that threw, which ends that call with an error result                                                       |
+| `cancel_failed`     | a deferred tool's `cancel` that threw, after which the call ends all the same                                            |
+| `usage_failed`      | an `onUsage` that threw, which leaves that request unmetered                                                             |
+| `reply_failed`      | a delivery of an ask's answer that failed ([Asks](/docs/durable/what-it-runs#asks))                                      |
+| `image_missing`     | an image the image store no longer holds, named by `ref`, which the model read as text                                   |
+| `image_read_failed` | an image, named by `ref`, the image store failed to give after the tries its `retry` gives, which the model read as text |
 
 ## Usage
 

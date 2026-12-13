@@ -9,7 +9,7 @@ import {
   sumSpent,
   totalsOf,
 } from "@chia1104/motoko-core";
-import type { AgentDefinition, Image, SessionInfo, Spent, SubmitResult } from "@chia1104/motoko-core";
+import type { AgentDefinition, SessionInfo, Spent, StoredImage, SubmitResult } from "@chia1104/motoko-core";
 
 import { answerOf, startsRun } from "../log.ts";
 import type { EndEntry, Entry, LoggedEntry, ResultEntry } from "../log.ts";
@@ -189,7 +189,7 @@ export function resultEntry(
   status: ResultEntry["status"],
   text: string,
   details?: ResultEntry["details"],
-  images: readonly Image[] = [],
+  images: readonly StoredImage[] = [],
 ): ResultEntry {
   return {
     type: "result",

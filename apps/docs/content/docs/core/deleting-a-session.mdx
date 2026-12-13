@@ -10,7 +10,8 @@ under an open Harness: when the instance next closes (an idle close, `close()`, 
 after a crash) the runtime hands the deleted sessions to the host's
 [`erase()`](/docs/pi/the-host-contract), with the lease held.
 A failure is reported as `erase_failed` and tried again at the next close. A host without `erase()`
-only hides the session.
+only hides the session. Its images in an [image store](/docs/core/images#who-deletes-an-image) stay, for the app to
+delete.
 
 ## The sessions record
 

@@ -1,11 +1,18 @@
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ThinkingLevel, Tool } from "@earendil-works/pi-ai";
 
-import { backoffMs, endsAnswered, instructionsOf, SUMMARY_SYSTEM_PROMPT } from "@chia1104/motoko-core";
+import {
+  backoffMs,
+  endsAnswered,
+  holdsImageRefs,
+  instructionsOf,
+  REPLY_DEADLINE_PASSED,
+  SUMMARY_SYSTEM_PROMPT,
+} from "@chia1104/motoko-core";
 import type { AgentDefinition } from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
-import { contextTokens, planCompaction, RESERVE_TOKENS, summaryOf, summaryPrompt } from "../compaction.ts";
+import { contextTokens, planCompaction, summaryOf, summaryPrompt } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
 import { answeredRound, callsOf, clip, endOf, messagesOf, nextStep } from "../log.ts";
 import type { Entry, LoggedEntry, Step } from "../log.ts";
@@ -27,7 +34,7 @@ import {
   withReplies,
 } from "./doc.ts";
 import type { Ending, RunningCompaction } from "./doc.ts";
-import { CONTINUE, DONE, TIMING } from "./engine.ts";
+import { CONTINUE, DONE } from "./engine.ts";
 import type { Engine } from "./engine.ts";
 import { callTools, cancel } from "./tools.ts";
 
@@ -87,31 +94,42 @@ async function takeStep(
   }
 }
 
-/** Delivers an ask's answer to its asker. A failed delivery is tried again later, with a backoff, for a day. */
+/**
+ * Delivers an ask's answer to its asker. A failed delivery is tried again later, with the backoff `replyRetry` gives,
+ * until its next try would come later than `giveUpMs` after its first. A try whose step comes later than that, after a
+ * slow driver or a restart, is not made.
+ */
 async function deliver(
   engine: Engine,
   ref: SessionRef,
   pending: PendingReply,
   answer: { readonly text: string; readonly isError: boolean },
 ): Promise<AdvanceResult> {
-  const { delivery } = TIMING;
+  const delivery = engine.replyRetry;
   const tried = Date.now();
-  const work = engine.work(ref, undefined);
+  const late = pending.failed !== undefined && tried - pending.failed.since > delivery.giveUpMs;
   let failure: { readonly error: unknown } | undefined;
-  try {
-    const deliver = engine.options.deliverReply;
-    if (deliver === undefined) throw new Error("This runtime has no `deliverReply`");
-    await deliver({ to: pending.to, ...answer }, work.signal);
-  } catch (error) {
-    if (work.signal.aborted) return CONTINUE;
-    failure = { error };
-  } finally {
-    work.end();
-    engine.checkOpen(ref.scope);
+  if (late) {
+    failure = { error: new Error(REPLY_DEADLINE_PASSED) };
+  } else {
+    const work = engine.work(ref, undefined);
+    try {
+      const deliver = engine.options.deliverReply;
+      if (deliver === undefined) throw new Error("This runtime has no `deliverReply`");
+      await deliver({ to: pending.to, ...answer }, work.signal);
+    } catch (error) {
+      if (work.signal.aborted) return CONTINUE;
+      failure = { error };
+    } finally {
+      work.end();
+      engine.checkOpen(ref.scope);
+    }
   }
-  const attempts = (pending.failed?.attempts ?? 0) + 1;
+  const attempts = (pending.failed?.attempts ?? 0) + (late ? 0 : 1);
   const since = pending.failed?.since ?? tried;
-  const gaveUp = failure !== undefined && Date.now() - since >= delivery.giveUpMs;
+  // It gives up when its next try would come later than `giveUpMs` after its first.
+  const at = Date.now() + backoffMs(delivery, attempts - 1);
+  const gaveUp = failure !== undefined && (late || at - since > delivery.giveUpMs);
   if (failure !== undefined) {
     const { token: _token, ...to } = pending.to;
     const { requestId } = pending;
@@ -122,7 +140,6 @@ async function deliver(
     const index = replies.findIndex(({ requestId }) => requestId === pending.requestId);
     if (index === -1) return undefined;
     if (failure === undefined || gaveUp) return { doc: withReplies(fresh, replies.toSpliced(index, 1)) };
-    const at = Date.now() + backoffMs(delivery, attempts - 1);
     // The answer is kept with the ask, so the steps until it is delivered need not read back to its run.
     const failed = { ...replies[index]!, answer, failed: { attempts, at, since } };
     return { doc: withReplies(fresh, replies.with(index, failed)) };
@@ -193,10 +210,12 @@ async function ask(
     return end({ reason: "error", code: "no_model", error: `No model ${provider}/${modelId}` });
   }
   const { models, model } = found;
+  const { compaction } = engine;
   if (
+    compaction.enabled &&
     model.contextWindow > 0 &&
-    contextTokens(log) > model.contextWindow - RESERVE_TOKENS &&
-    planCompaction(log) !== undefined
+    contextTokens(log) > model.contextWindow - compaction.reserveTokens &&
+    planCompaction(log, compaction.keepRecentTokens) !== undefined
   ) {
     return startCompaction(engine, ref, doc.head, { reason: "threshold", holds: { run: step.run } });
   }
@@ -208,11 +227,21 @@ async function ask(
     parameters: tool.jsonSchema.offered,
   }));
   const work = engine.work(ref, step.run, time);
-  let message: AssistantMessage;
+  let message: AssistantMessage | undefined;
   try {
+    // The images are read within the work, so an abort, a delete, the runtime's close or the time limit stops a read
+    // that hangs, before any request is sent.
+    const request = await engine.resolveImages(ref, messages, work.signal);
+    if (holdsImageRefs(messages)) {
+      // An abort, a delete, or another worker's end of the run, that came while the images were read may not have
+      // reached the watch, which reads the session on a notice: the session is read again, so such a run sends
+      // nothing, and a read that fails throws the step for its driver to call again.
+      await work.recheck();
+      work.signal.throwIfAborted();
+    }
     const stream = models.streamSimple(
       model,
-      { systemPrompt: instructionsOf(agent), messages, tools },
+      { systemPrompt: instructionsOf(agent), messages: request, tools },
       { signal: work.signal, ...(level !== "off" && { reasoning: level as ThinkingLevel }) },
     );
     const messageId = `stream-${doc.head + 1}`;
@@ -225,8 +254,16 @@ async function ask(
       }
     }
     message = await stream.result();
+  } catch (error) {
+    if (!work.signal.aborted) throw error;
   } finally {
     work.end();
+  }
+  if (message === undefined) {
+    // Stopped before the model answered: a read of the images that hung, or a stream that threw as it was aborted.
+    engine.checkOpen(ref.scope);
+    if (time !== undefined && work.timedOut()) return end(timeLimit(time.limit));
+    return CONTINUE;
   }
   const spent = work.spent();
   engine.meter(ref, "reply", message);
@@ -239,7 +276,7 @@ async function ask(
     return CONTINUE;
   }
   const overflow = message.stopReason === "error" && isContextOverflow(message);
-  if (overflow && planCompaction(log) !== undefined) {
+  if (overflow && engine.compaction.enabled && planCompaction(log, engine.compaction.keepRecentTokens) !== undefined) {
     return startCompaction(
       engine,
       ref,
@@ -318,7 +355,7 @@ async function compact(
   };
   const fail = (error: string) =>
     settle({ status: "failed", error: clip(error) }, [], holds && (holds.overflow ?? `Compaction failed: ${error}`));
-  const plan = planCompaction(log);
+  const plan = planCompaction(log, engine.compaction.keepRecentTokens);
   if (plan === undefined) return settle(undefined, [], holds?.overflow);
   if (compaction.retry !== undefined && compaction.retry.at > Date.now()) {
     return { kind: "sleep", ms: compaction.retry.at - Date.now() };
@@ -336,7 +373,11 @@ async function compact(
       { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages: [summaryPrompt(plan.messages, compaction.instructions)] },
       {
         signal: work.signal,
-        maxTokens: Math.min(Math.floor(0.8 * RESERVE_TOKENS), model.maxTokens > 0 ? model.maxTokens : Infinity),
+        // `reserveTokens` may be 0 or 1, and a request asks for 1 token or more.
+        maxTokens: Math.min(
+          Math.max(1, Math.floor(0.8 * engine.compaction.reserveTokens)),
+          model.maxTokens > 0 ? model.maxTokens : Infinity,
+        ),
         cacheRetention: "none",
         ...(level !== "off" && { reasoning: level as ThinkingLevel }),
       },

@@ -9,8 +9,15 @@ import {
   PortsUnavailableError,
   resultImages,
   SessionNotFoundError,
+  storeImages,
 } from "@chia1104/motoko-core";
-import type { AgentDefinition, DeferredContext, DeferredDefinition, DelegateDefinition } from "@chia1104/motoko-core";
+import type {
+  AgentDefinition,
+  DeferredContext,
+  DeferredDefinition,
+  DelegateDefinition,
+  Image,
+} from "@chia1104/motoko-core";
 import type { MotokoEventOf } from "@chia1104/motoko-wire";
 
 import type { AdvanceResult, SessionRef } from "../driver.ts";
@@ -118,6 +125,7 @@ export async function callTools(
   }
   const work = engine.work(ref, run, time);
   let outcome: Pick<ResultEntry, "status" | "text" | "details" | "images"> | undefined;
+  let produced: readonly Image[] = [];
   try {
     const ports = await engine.portsOf(ref, call, work.signal);
     work.signal.throwIfAborted();
@@ -139,10 +147,11 @@ export async function callTools(
         },
         update: async (details) => update({ details }),
       });
+      produced = resultImages(tool.name, result.images);
       outcome = {
         status: "ok",
         text: result.text,
-        images: resultImages(tool.name, result.images),
+        images: produced,
         ...(result.details !== undefined && { details: result.details }),
       };
     }
@@ -155,6 +164,14 @@ export async function callTools(
   if (outcome === undefined) {
     if (time !== undefined && work.timedOut()) return timeUp(engine, ref, agent, at, calls, time.limit);
     return CONTINUE;
+  }
+  if (engine.images !== undefined && outcome.status === "ok" && produced.length > 0) {
+    try {
+      outcome = { ...outcome, images: await storeImages(engine.images, ref.scope, ref.sessionId, produced) };
+    } catch (error) {
+      // The tool ran already, so its call ends with an error the model reads instead of running again.
+      outcome = { status: "error", text: messageOf(error) };
+    }
   }
   return finish(at, outcome.status, outcome.text, outcome.details, work.spent(), outcome.images);
 }

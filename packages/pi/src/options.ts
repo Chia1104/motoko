@@ -3,10 +3,12 @@ import type { BlockedReason, HarnessOptions, Report } from "@earendil-works/pi-d
 import type {
   AgentDefinition,
   DeliverReply,
+  ImageStoreOptions,
   ModelRef,
   ModelsResolver,
   ModelsSource,
   PortsResolver,
+  ReplyRetry,
   StorageScope,
 } from "@chia1104/motoko-core";
 
@@ -37,7 +39,9 @@ export type PiReportKind =
  * on this open. Either no extension provides its definition, as `missing_task`, or the one that does cannot take over
  * its state, as `task_too_old` or `migration_failed`. The task keeps its session busy until an open provides the
  * definition again or the session is aborted. Each open reports a task once, whether it is blocked when the instance
- * opens or becomes blocked later.
+ * opens or becomes blocked later. `image_missing` names an image the image store no longer holds, which the model read as
+ * text instead, and `image_read_failed` one the store failed to give after its retries, which the model read as text
+ * too.
  */
 export type InstanceReport =
   | { readonly source: "pi"; readonly scope: StorageScope; readonly report: Report }
@@ -64,11 +68,32 @@ export type InstanceReport =
       readonly taskKind: string;
       readonly reason: BlockedReason;
     }
+  | {
+      readonly source: "runtime";
+      readonly scope: StorageScope;
+      readonly kind: "image_missing";
+      readonly sessionId: string;
+      readonly ref: string;
+    }
+  | {
+      readonly source: "runtime";
+      readonly scope: StorageScope;
+      readonly kind: "image_read_failed";
+      readonly sessionId: string;
+      readonly ref: string;
+      readonly error: unknown;
+    }
   | ({ readonly source: "runtime"; readonly scope: StorageScope; readonly kind: "reply_failed" } & ReplyFailure);
 
 interface PiRuntimeCommonOptions<Ports> {
   readonly agents: readonly AgentDefinition<Ports>[];
   readonly host: MotokoHost;
+  /**
+   * The app's image store, which keeps the bytes of a message's images and a model-issued tool call's images, so the
+   * session's entries hold them by reference; how much of them the runtime keeps in memory; and how it retries the
+   * store. Without it, the entries hold the images themselves.
+   */
+  readonly images?: ImageStoreOptions;
   /** The model of a new session that names none and whose agent names none. */
   readonly defaultModel?: ModelRef;
   /**
@@ -124,6 +149,12 @@ interface PiRuntimeCommonOptions<Ports> {
    * and `session_not_found` to resolving. Reject to have it tried again later. Without it, `submit` refuses `replyTo`.
    */
   readonly deliverReply?: DeliverReply;
+  /**
+   * How an ask's answer that `deliverReply` failed to deliver is tried again: after `firstMs`, then twice as long each
+   * time, up to `maxMs`, until `giveUpMs` after its first try, each failure reported as `reply_failed`. `giveUpMs` may
+   * be `Infinity`. Each field left out takes core's `REPLY_RETRY`'s: from 1 s up to 5 min, for a day.
+   */
+  readonly replyRetry?: Partial<ReplyRetry>;
 }
 
 /**

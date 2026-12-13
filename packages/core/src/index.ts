@@ -1,6 +1,7 @@
 export { agentsOf, assertRunnable, defineAgent } from "./agent.ts";
 export { ANSWER_INSTRUCTIONS, ANSWER_TOOL, endsAnswered, instructionsOf, replyAnswer } from "./answer.ts";
-export { backoffMs, MAX_TIMEOUT_MS, untilAborted } from "./async.ts";
+export { backoffMs, backoffOption, countOption, MAX_TIMEOUT_MS, msOption, untilAborted } from "./async.ts";
+export type { Backoff } from "./async.ts";
 export type {
   AgentDefinition,
   AgentDefinitionInput,
@@ -28,8 +29,30 @@ export {
   SessionOwnedError,
 } from "./errors.ts";
 export { callErrorOf, runCall } from "./call.ts";
+export {
+  holdsImageRefs,
+  IMAGE_CACHE_BYTES,
+  IMAGE_REF_DATA,
+  IMAGE_RETRY,
+  IMAGE_UNAVAILABLE,
+  IMAGE_UNREADABLE,
+  imageContentOf,
+  imageKey,
+  imageOwnerPrefix,
+  imageReader,
+  imageScopePrefix,
+  ImageStoreError,
+  memoryImageStore,
+  ownsImage,
+  refOfData,
+  resolveImages,
+  runtimeImages,
+  storedImageOf,
+  storeImages,
+} from "./images.ts";
+export type { ImageReader, ImageRetry, ImageStore, ImageStoreOptions, RuntimeImages, UnreadImage } from "./images.ts";
 export type { RunCallOptions } from "./call.ts";
-export type { Image, ReplyAddress, Spent, UsageTotals } from "@chia1104/motoko-wire";
+export type { Image, ImageRef, ReplyAddress, Spent, StoredImage, UsageTotals } from "@chia1104/motoko-wire";
 export { addSpent, nothingSpent, noUsage, overBudget, storedBudget, sumSpent, tokensOf, totalsOf } from "./usage.ts";
 export type {
   MotokoInstance,
@@ -60,7 +83,17 @@ export type {
   WithdrawResult,
 } from "./session.ts";
 export { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";
-export { deferredRequestId, DROPPED_ASK_ANSWER, newReplyToken, sameReplyToken, unansweredAnswer } from "./replies.ts";
+export {
+  deferredRequestId,
+  DROPPED_ASK_ANSWER,
+  newReplyToken,
+  REPLY_DEADLINE_PASSED,
+  REPLY_RETRY,
+  replyRetryOption,
+  sameReplyToken,
+  unansweredAnswer,
+} from "./replies.ts";
+export type { ReplyRetry } from "./replies.ts";
 export {
   isGated,
   refusedAsk,

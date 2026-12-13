@@ -204,8 +204,7 @@ describe("the wake job", () => {
   });
 
   it("waits on running work at most its budget in one alarm, then waits on in a fresh one", async () => {
-    const stub = fresh();
-    await stub.wakeTiming({ heartbeatMs: 60_000, waitBudgetMs: 300 });
+    const stub = fresh(objectName("budgeted"));
     await stub.script([{ hold: true }]);
     const session = await stub.createSession();
     await stub.submit(session, "Work", "r-1");

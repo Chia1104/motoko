@@ -83,7 +83,9 @@ The channel carries notices from the worker whose step streams to every reader o
 `memoryLiveChannel` reaches only the readers in its own process. Across processes, back it with the
 app's own pub/sub, such as Redis or Postgres `LISTEN`. A lost notice costs a reader at most a reply's
 streamed text, because the next commit publishes `changed`, and so does a step that returns `park` or
-`done`.
+`done`. A `wait` reads the session again every `waitRecheckMs` without a notice, 10 seconds by default, so a lost
+notice delays it at most that long: shorten it for a channel that loses notices, or lengthen it to read the store less
+while many waits are open.
 
 ## Cursors
 

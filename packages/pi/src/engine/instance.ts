@@ -30,6 +30,8 @@ import type {
   MotokoInstance,
   MotokoSession,
   PortsTarget,
+  ReplyRetry,
+  RuntimeImages,
   SessionInfo,
   SessionOptions,
   Spent,
@@ -45,10 +47,11 @@ import type { InstanceReport, PiReportKind, PiRuntimeOptions } from "../options.
 
 import { ruleOf } from "./approvals.ts";
 import { askCourier } from "./asks.ts";
-import type { Courier, CourierTiming } from "./asks.ts";
+import type { Courier } from "./asks.ts";
 import { agentExtensions } from "./bind.ts";
 import { appExtensions } from "./extensions.ts";
 import type { AppExtensions } from "./extensions.ts";
+import { imageHooks } from "./images.ts";
 import { InstanceLifecycle } from "./lifecycle.ts";
 import type { Clock, InstanceInspection, InstanceState } from "./lifecycle.ts";
 import { ModelAccess } from "./models.ts";
@@ -95,7 +98,10 @@ export interface PiInstance extends MotokoInstance {
 export interface RuntimeCore {
   readonly options: PiRuntimeOptions<unknown>;
   readonly clock: Clock;
-  courier: CourierTiming;
+  /** How an ask's answer that failed to be delivered is tried again. */
+  readonly replyRetry: ReplyRetry;
+  /** The runtime's image store, and the reader every instance's model requests share. */
+  readonly images: RuntimeImages | undefined;
   hold(instance: Instance): void;
   letGo(instance: Instance): void;
 }
@@ -107,9 +113,10 @@ const toollessAgent = (kind: string): AgentDefinition => defineAgent({ kind, ins
 export class Instance implements PiInstance, SessionHome {
   readonly scope: StorageScope;
   readonly agent: AgentDefinition;
+  readonly images: RuntimeImages | undefined;
   readonly #agents: ReadonlyMap<string, AgentDefinition>;
   readonly #options: PiRuntimeOptions<unknown>;
-  readonly #courierTiming: () => CourierTiming;
+  readonly #replyRetry: ReplyRetry;
   readonly #lifecycle: InstanceLifecycle<Opened>;
   readonly #watches = new SessionWatches<Opened>({
     info: (opened, conversation) => this.#toolInfo(opened, conversation.id),
@@ -125,7 +132,8 @@ export class Instance implements PiInstance, SessionHome {
     this.agent = agent;
     this.#agents = agentsOf([agent]);
     this.#options = runtime.options;
-    this.#courierTiming = () => runtime.courier;
+    this.images = runtime.images;
+    this.#replyRetry = runtime.replyRetry;
     const { wake } = runtime.options.host;
     this.#lifecycle = new InstanceLifecycle({
       scope: this.scope,
@@ -273,13 +281,21 @@ export class Instance implements PiInstance, SessionHome {
       app: () => app.current,
       nestedApprovalTimeoutMs: nestedApprovalTimeoutOf(this.#options),
       budgetGate: budgetGate(harness),
+      imageHooks: imageHooks({
+        scope: this.scope,
+        images: this.images,
+        missing: (sessionId, ref) =>
+          this.#report({ source: "runtime", scope: this.scope, kind: "image_missing", sessionId, ref }),
+        readFailed: (sessionId, { ref, error }) =>
+          this.#report({ source: "runtime", scope: this.scope, kind: "image_read_failed", sessionId, ref, error }),
+      }),
     });
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
     const { courier, extension: asks } = askCourier({
       agent: this.agent,
       contexts: () => app.current.contextsOf(this.agent.kind),
       deliver: this.#options.deliverReply,
-      timing: this.#courierTiming,
+      retry: this.#replyRetry,
       failed: (failure) => this.#report({ source: "runtime", scope: this.scope, kind: "reply_failed", ...failure }),
     });
     registry.install(asks);

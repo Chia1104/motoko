@@ -57,6 +57,10 @@ const handlers: {
     return null;
   },
   usage: (instance, { sessionId }) => instance.session(sessionId).usage(),
+  image: async (instance, { sessionId, ref }) => {
+    const data = await instance.session(sessionId).image(ref);
+    return data === undefined ? null : { data };
+  },
   withdraw: (instance, { sessionId, submissionId }) => instance.session(sessionId).withdraw(submissionId),
   compact: async (instance, { sessionId, instructions }) => {
     await instance.session(sessionId).compact(instructions === undefined ? {} : { instructions });

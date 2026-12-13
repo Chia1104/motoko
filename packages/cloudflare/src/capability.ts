@@ -18,17 +18,18 @@ import type {
 import { MotokoSockets } from "./socket.ts";
 import type { MotokoAuthorize, MotokoConnections, MotokoSessionOptions } from "./socket.ts";
 import { durableObjectStore } from "./store.ts";
-import { WakeLoop } from "./wake.ts";
+import { WakeLoop, wakeTimingOption } from "./wake.ts";
 import type { WakeTiming } from "./wake.ts";
 
 /**
  * What `MotokoCapability` takes: the one agent the object runs, the runtime options of `createPiRuntime` for it,
  * optionally its store, and the connections to serve its socket protocol on. The runtime options are model access and
- * ports, `closeIdleAfterMs`, `defaultModel`, `onReport`, `settings` and `deliverReply`.
+ * ports, `closeIdleAfterMs`, `defaultModel`, `onReport`, `settings`, `deliverReply`, `replyRetry` and `images`, whose
+ * `cacheBytes` defaults to `OBJECT_IMAGE_CACHE_BYTES` here.
  */
 export type MotokoCapabilityOptions<Ports> = Pick<
   PiRuntimeOptions<Ports>,
-  "closeIdleAfterMs" | "defaultModel" | "onReport" | "settings" | "deliverReply"
+  "closeIdleAfterMs" | "defaultModel" | "onReport" | "settings" | "deliverReply" | "replyRetry" | "images"
 > &
   PiModelsOption &
   PiPortsOption<Ports> & {
@@ -52,6 +53,12 @@ export type MotokoCapabilityOptions<Ports> = Pick<
      * request ID. Asked for each such call, a retry's too. Default: the agent's and the runtime's defaults.
      */
     readonly sessionOptions?: MotokoSessionOptions;
+    /**
+     * How the wake job waits on the instance's work: at most `waitBudgetMs` in one alarm, due again `heartbeatMs` later
+     * meanwhile, and after a failed job due again from `heartbeatMs`, doubling, up to `maxBackoffMs`. Each field left
+     * out takes `WAKE_TIMING`'s: 10 minutes, 30 s and 10 minutes.
+     */
+    readonly wake?: Partial<WakeTiming>;
   };
 
 /** The capability's id, which is also its jobs' owner. It is fixed, so a pending job keeps its owner across deploys. */
@@ -59,14 +66,9 @@ const CAPABILITY_ID = "motoko";
 const WAKE_JOB = "motoko-wake";
 const WAKE_FN = "wake";
 
-const MAX_BACKOFF_MS = 10 * 60_000;
+/** What `images.cacheBytes` defaults to in a Durable Object: 16 MiB, an eighth of its isolate's 128 MB of memory. */
+export const OBJECT_IMAGE_CACHE_BYTES = 16 * 1024 * 1024;
 const WAKE_ERRORS_KEY = "motoko:wake-errors";
-
-let setTiming: (capability: MotokoCapability, timing: Partial<WakeTiming>) => void;
-
-export function setWakeTimingForTests(capability: MotokoCapability, timing: Partial<WakeTiming>): void {
-  setTiming(capability, timing);
-}
 
 /**
  * Motoko's runtime in a Durable Object, as an Agents SDK capability. It runs one instance, whose scope is
@@ -75,30 +77,28 @@ export function setWakeTimingForTests(capability: MotokoCapability, timing: Part
  * The runtime arms the host with pi-durable's wake, and the capability keeps one Lifecycle job for it: due now while
  * work can run, due at the earliest sleep, and cancelled when nothing is due. When the job runs, it resumes the
  * instance. Resuming opens the instance if need be and carries on the work a lost isolate left. While work runs, the
- * job waits on it, at most ten minutes in one alarm, with the job due again one heartbeat later, so an evicted object
- * is restarted to carry the work on.
+ * job waits on it, at most `wake.waitBudgetMs` in one alarm, with the job due again one heartbeat later, so an evicted
+ * object is restarted to carry the work on.
  */
 export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
   readonly #options: MotokoCapabilityOptions<Ports>;
   #host: MotokoHost | undefined;
   #runtime: PiRuntime | undefined;
-  readonly #wakeLoop = new WakeLoop({
-    runtime: () => this.#runtime,
-    instance: () => this.#instance(),
-    schedule: (wake) => this.#schedule(wake),
-    trackAlarmWork: (work) => this.lifecycle.trackAlarmWork(work),
-  });
+  readonly #wakeLoop: WakeLoop;
   readonly #sockets: MotokoSockets | undefined;
-
-  static {
-    setTiming = (capability, timing) => {
-      capability.#wakeLoop.timing = { ...capability.#wakeLoop.timing, ...timing };
-    };
-  }
 
   constructor(options: MotokoCapabilityOptions<Ports>) {
     super(CAPABILITY_ID);
     this.#options = options;
+    this.#wakeLoop = new WakeLoop(
+      {
+        runtime: () => this.#runtime,
+        instance: () => this.#instance(),
+        schedule: (wake) => this.#schedule(wake),
+        trackAlarmWork: (work) => this.lifecycle.trackAlarmWork(work),
+      },
+      wakeTimingOption(options.wake),
+    );
     this.#sockets =
       options.connections &&
       new MotokoSockets(
@@ -139,8 +139,15 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
 
   #instance(): PiInstance {
     if (this.#runtime === undefined) {
-      const { agent, store: _store, ...options } = this.#options;
-      this.#runtime = createPiRuntime({ ...options, agents: [agent], host: this.host });
+      const { agent, store: _store, images, wake: _wake, ...options } = this.#options;
+      this.#runtime = createPiRuntime({
+        ...options,
+        ...(images !== undefined && {
+          images: { ...images, cacheBytes: images.cacheBytes ?? OBJECT_IMAGE_CACHE_BYTES },
+        }),
+        agents: [agent],
+        host: this.host,
+      });
     }
     return this.#runtime.get(this.#options.agent, this.lifecycle.name);
   }
@@ -184,7 +191,7 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
   /**
    * Runs when the wake job failed through the Lifecycle's retries, as when the instance cannot open. The Lifecycle
    * would then complete the job, and nothing would wake the instance's work again. So the capability runs the job again
-   * later, one heartbeat out at first, doubling the delay while the failures go on, up to ten minutes.
+   * later, one heartbeat out at first, doubling the delay while the failures go on, up to `wake.maxBackoffMs`.
    */
   onJobError({ job }: LifecycleJobContext, error: unknown): LifecycleJobOutcome {
     if (job.id !== WAKE_JOB || job.fn !== WAKE_FN) return undefined;
@@ -192,8 +199,8 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
     const { kv } = this.lifecycle.storage;
     const errors = (kv.get<number>(WAKE_ERRORS_KEY) ?? 0) + 1;
     kv.put(WAKE_ERRORS_KEY, errors);
-    const { heartbeatMs } = this.#wakeLoop.timing;
-    return { rescheduleAt: Date.now() + backoffMs({ firstMs: heartbeatMs, maxMs: MAX_BACKOFF_MS }, errors - 1) };
+    const { heartbeatMs, maxBackoffMs } = this.#wakeLoop.timing;
+    return { rescheduleAt: Date.now() + backoffMs({ firstMs: heartbeatMs, maxMs: maxBackoffMs }, errors - 1) };
   }
 
   /**

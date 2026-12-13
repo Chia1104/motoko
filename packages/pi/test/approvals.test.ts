@@ -149,6 +149,7 @@ async function conversationOf(
     app: () => installed,
     nestedApprovalTimeoutMs,
     budgetGate: budgetGate(opening.promise),
+    imageHooks: [],
   });
   for (const extension of [...more, ...app.map(({ extension }) => extension), own]) registry.install(extension);
   const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);

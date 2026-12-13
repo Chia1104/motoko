@@ -1,6 +1,8 @@
 export { memoryDriver } from "./driver.ts";
 export type { Advance, AdvanceResult, MemoryDriver, SessionRef } from "./driver.ts";
 export { createDurableRuntime } from "./runtime.ts";
+export { COMPACTION_POLICY } from "./compaction.ts";
+export type { CompactionPolicy } from "./compaction.ts";
 export type { DurableRuntime } from "./runtime.ts";
 export type {
   DurableModelsOption,

@@ -1,18 +1,34 @@
 import { retryDelayMs } from "@earendil-works/pi-ai";
-import type { AssistantMessage, ModelThinkingLevel, ToolCall } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, ModelThinkingLevel, ToolCall } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 
 import {
   agentsOf,
   backoffMs,
+  holdsImageRefs,
+  runtimeImages,
   InstanceClosedError,
   MAX_TIMEOUT_MS,
   ModelsUnavailableError,
+  msOption,
   PortsUnavailableError,
+  replyRetryOption,
+  resolveImages,
   SessionNotFoundError,
+  untilAborted,
 } from "@chia1104/motoko-core";
-import type { AgentDefinition, ModelRef, PortsTarget, StorageScope, ToolDefinition } from "@chia1104/motoko-core";
+import type {
+  AgentDefinition,
+  RuntimeImages,
+  ModelRef,
+  PortsTarget,
+  ReplyRetry,
+  StorageScope,
+  ToolDefinition,
+} from "@chia1104/motoko-core";
 
+import { compactionOption } from "../compaction.ts";
+import type { CompactionPolicy } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
 import type { LoggedEntry } from "../log.ts";
 import { usageOf } from "../log.ts";
@@ -29,14 +45,9 @@ export const DONE: AdvanceResult = { kind: "done" };
 
 /** The runtime's own waits, in ms. */
 export const TIMING = {
-  /**
-   * A failed delivery of an ask's answer is tried again after `firstMs`, then after twice as long each time, up to
-   * `maxMs`, until `giveUpMs` after its first try.
-   */
-  delivery: { firstMs: 1_000, maxMs: 5 * 60_000, giveUpMs: 24 * 60 * 60_000 },
   /** A step's work whose read of its session failed reads again after `firstMs`, then twice as long, up to `maxMs`. */
   watchRetry: { firstMs: 100, maxMs: 5_000 },
-  /** How long a `wait` goes without reading the session, so a notice the live channel lost delays it at most this. */
+  /** What the `waitRecheckMs` option defaults to. */
   recheckMs: 10_000,
   /** What the `retry` option defaults to. */
   retry: { maxRetries: 3, baseDelayMs: 2000 },
@@ -50,7 +61,8 @@ export interface TimeLeft {
 
 /**
  * A piece of a step's work that takes time: a model request, a tool call, a delivery. Its signal aborts when the run it
- * works for is aborted, when its session is deleted, when the runtime closes, and when the run's time is up.
+ * works for is aborted or has ended, when its session is deleted, when the runtime closes, and when the run's time is
+ * up.
  */
 export interface Work {
   readonly signal: AbortSignal;
@@ -58,6 +70,13 @@ export interface Work {
   timedOut(): boolean;
   /** The milliseconds of the run's time limit it took so far, or 0 for a run without one. */
   spent(): number;
+  /**
+   * Reads the session now, before the work sends what cannot be taken back, and stops the work as the watch would,
+   * whether or not a notice of the change came. Unlike the watch's own reads, a read that fails rejects, so the step
+   * throws and its driver calls it again; and a read that hangs is left as soon as the work stops otherwise, rejecting
+   * with the signal's reason.
+   */
+  recheck(): Promise<void>;
   /** Stops watching for a reason to stop. */
   end(): void;
 }
@@ -71,6 +90,14 @@ export class Engine {
   readonly agents: ReadonlyMap<string, AgentDefinition>;
   readonly store: SessionStore;
   readonly live: LiveChannel;
+  /** The image store, its retries and its reader, when the runtime has one. */
+  readonly images: RuntimeImages | undefined;
+  /** How an ask's answer that failed to be delivered is tried again. */
+  readonly replyRetry: ReplyRetry;
+  /** When a run compacts its context, and how much of it a summary keeps. */
+  readonly compaction: CompactionPolicy;
+  /** How long a `wait` goes without reading the session when no notice comes. */
+  readonly waitRecheckMs: number;
   /** Aborts once the runtime closes. */
   readonly closing = new AbortController();
   readonly #start: (ref: SessionRef) => void | Promise<void>;
@@ -80,7 +107,28 @@ export class Engine {
     this.agents = agentsOf(options.agents);
     this.store = options.store;
     this.live = options.live ?? memoryLiveChannel();
+    this.images = options.images === undefined ? undefined : runtimeImages(options.images);
+    this.replyRetry = replyRetryOption(options.replyRetry);
+    this.compaction = compactionOption(options.compaction);
+    this.waitRecheckMs = msOption("waitRecheckMs", options.waitRecheckMs, TIMING.recheckMs, 1);
     this.#start = start;
+  }
+
+  /**
+   * `messages` for one model request, each image held by reference read from the image store. One the store no longer
+   * holds, or any when the runtime has no image store, is read as text and reported as `image_missing`; one the store
+   * fails to give after its retries is read as text too, and reported as `image_read_failed`, so the request is made.
+   * Rejects with `signal`'s reason once it aborts.
+   */
+  async resolveImages(ref: SessionRef, messages: Message[], signal: AbortSignal): Promise<Message[]> {
+    const { images } = this;
+    if (!holdsImageRefs(messages)) return messages;
+    const resolved = await resolveImages(messages, async (image) => images?.reader.read(ref.scope, image), signal);
+    for (const missing of resolved.missing) this.report({ ...ref, kind: "image_missing", ref: missing });
+    for (const { ref: image, error } of resolved.failed) {
+      this.report({ ...ref, kind: "image_read_failed", ref: image, error });
+    }
+    return resolved.messages;
   }
 
   checkOpen(scope: StorageScope): void {
@@ -184,11 +232,15 @@ export class Engine {
     let watching = true;
     let failures = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    // The work goes on while its session is there and, for work of a run, while that run goes and is not aborted: an
+    // abort's run may end, which clears the abort with it, before the work reads it, on another worker.
+    const going = (stored: StoredSession | undefined) =>
+      stored !== undefined && (run === undefined || (stored.doc.run === run && stored.doc.abort !== run));
     const check = async () => {
       try {
         const stored = await this.store.read(ref.scope, ref.sessionId);
         failures = 0;
-        if (stored === undefined || (run !== undefined && stored.doc.abort === run)) controller.abort();
+        if (!going(stored)) controller.abort();
       } catch {
         if (!watching || controller.signal.aborted || retry !== undefined) return;
         const ms = backoffMs(TIMING.watchRetry, failures++);
@@ -219,6 +271,10 @@ export class Engine {
       signal: controller.signal,
       timedOut: () => timedOut,
       spent: () => (time === undefined ? 0 : Date.now() - started),
+      recheck: async () => {
+        if (!going(await untilAborted(this.store.read(ref.scope, ref.sessionId), controller.signal)))
+          controller.abort();
+      },
       end: () => {
         watching = false;
         clearTimeout(retry);
