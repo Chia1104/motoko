@@ -93,7 +93,9 @@ two of those, and an image submitted to one session twice is one object, which n
   `get`. A key always names the same bytes, so what it keeps is never other bytes than the store's, but it outlives
   an object the app deleted: the runtime reads a kept image until it lets it go or restarts. With `cacheBytes: 0` each
   request reads the store, which an app that must stop serving an image at once sets. A compaction's summary reads no
-  images.
+  images. A run that stops while its images are read, by an abort and, on the durable runtime, a delete, the runtime's
+  close or its time limit, stops waiting at once and sends no request, also for an abort that returned just before
+  the reads ended; the store's client bounds a `get`'s own time.
 - **Shown.** A `user` event shows each image as `{ mimeType, ref }`, so a reader's stream carries no image bytes.
   `session.image(ref)`, the `image` call and the client's `client.image(sessionId, image)` read an image's base64 from
   the store, for the session that stored it alone, and give `undefined` (`null` on the wire) for any other reference
@@ -125,9 +127,10 @@ sessions its delegates made, or under `imageScopePrefix(scope)` with a scope, or
 is for. Every key is under those prefixes, so a listing by prefix finds them.
 
 A scope whose session store is deleted and then used again, as after a `deleteScope` or a removed SQLite file, deletes
-its images with it, under `imageScopePrefix(scope)`. motoko-pi numbers a scope's sessions afresh in a new store, so a
-new session may take an old one's id, and with it the old session's keys: `session.image` would give the old images
-to anyone who holds their references.
+its images with it, under `imageScopePrefix(scope)`, and starts afresh the runtimes that served it, whose memory may
+still hold them and reads of them under way; or it goes on under another name. motoko-pi numbers a scope's sessions
+afresh in a new store, so a new session may take an old one's id, and with it the old session's keys: `session.image`
+would give the old images to anyone who holds their references.
 
 <Callout type="warn" title="Expiring images">
   An object a lifecycle rule expires, or the app deletes, is gone from the requests of the sessions that refer to it

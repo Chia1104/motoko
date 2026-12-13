@@ -77,7 +77,7 @@ anywhere else would fence nothing, and the storage refuses one. Splitting the pa
   Record IDs stay claimed, so none is handed out twice.
 - `store.deleteScope(scope)` removes everything a scope owns. To delete a scope you hold, pass its lease from
   `store.lease()`. A scope used again afterwards numbers its sessions afresh, so the app deletes the scope's images
-  with it ([Who deletes an image](/docs/core/images#who-deletes-an-image)).
+  with it and starts afresh the runtimes that served it ([Who deletes an image](/docs/core/images#who-deletes-an-image)).
 
 ## Round trips
 

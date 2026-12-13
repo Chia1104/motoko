@@ -27,11 +27,13 @@ when asked and when its context nears the model's window ([Compaction](#compacti
 ## Time limit
 
 With `maxRunMs`, a run may spend that many milliseconds in model requests and app tool calls, summed over the run in
-its session's document. The request or call going on when the time runs out is stopped, the round's calls that have
-not ended end as `aborted`, and the run ends as `error` with the code `time_limit`.
+its session's document. A model request's time includes reading its images from the
+[image store](/docs/core/images#an-image-store), the waits between a read's tries too. The request or call going on
+when the time runs out is stopped, a read of images before its request is sent, the round's calls that have not ended
+end as `aborted`, and the run ends as `error` with the code `time_limit`.
 
-Waits for an operator's decision, a deferred call's reply, a child session or a retry do not count, and neither do a
-compaction's summary request and a deferred call's `start`. A call that ignores its signal and returns late keeps its
+Waits for an operator's decision, a deferred call's reply, a child session or a retry of a model request do not count,
+and neither do a compaction's summary request and a deferred call's `start`. A call that ignores its signal and returns late keeps its
 result, and the run ends before its next request or call, or a steer joins it, and the steer waits for the next run.
 A child session's runs take the limit of its sub-agent.
 

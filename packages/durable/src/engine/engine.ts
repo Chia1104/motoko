@@ -68,6 +68,11 @@ export interface Work {
   timedOut(): boolean;
   /** The milliseconds of the run's time limit it took so far, or 0 for a run without one. */
   spent(): number;
+  /**
+   * Reads the session now, and stops the work for an abort or a delete it finds, whether or not a notice of it came. A
+   * read that fails leaves the work going, as the watch's own reads do.
+   */
+  recheck(): Promise<void>;
   /** Stops watching for a reason to stop. */
   end(): void;
 }
@@ -258,6 +263,7 @@ export class Engine {
       signal: controller.signal,
       timedOut: () => timedOut,
       spent: () => (time === undefined ? 0 : Date.now() - started),
+      recheck: check,
       end: () => {
         watching = false;
         clearTimeout(retry);

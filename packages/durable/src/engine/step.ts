@@ -4,6 +4,7 @@ import type { AssistantMessage, ThinkingLevel, Tool } from "@earendil-works/pi-a
 import {
   backoffMs,
   endsAnswered,
+  holdsImageRefs,
   instructionsOf,
   REPLY_DEADLINE_PASSED,
   SUMMARY_SYSTEM_PROMPT,
@@ -231,6 +232,12 @@ async function ask(
     // The images are read within the work, so an abort, a delete, the runtime's close or the time limit stops a read
     // that hangs, before any request is sent.
     const request = await engine.resolveImages(ref, messages, work.signal);
+    if (holdsImageRefs(messages)) {
+      // An abort or a delete that returned while the images were read may not have reached the watch yet, which reads
+      // the session on a notice: the session is read again, so such a run sends nothing.
+      await work.recheck();
+      work.signal.throwIfAborted();
+    }
     const stream = models.streamSimple(
       model,
       { systemPrompt: instructionsOf(agent), messages: request, tools },

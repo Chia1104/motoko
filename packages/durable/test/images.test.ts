@@ -208,6 +208,44 @@ describe("a session's images", () => {
     }
   });
 
+  it("send nothing for a run whose abort returned while they were read, however slow the session store", async () => {
+    const { store } = recordingStore();
+    const memory = memorySessionStore();
+    // Each read of the session takes 25 ms, so the watch, which reads it on the abort's notice, learns of the abort only
+    // after the images are read.
+    const sessions: SessionStore = {
+      ...memory,
+      read: async (scope, id) => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return memory.read(scope, id);
+      },
+    };
+    const asked = { get: false };
+    const { promise: gate, resolve: open } = Promise.withResolvers<void>();
+    const gated: ImageStore = {
+      put: (key, bytes, mimeType) => store.put(key, bytes, mimeType),
+      get: async (key) => {
+        asked.get = true;
+        await gate;
+        return store.get(key);
+      },
+    };
+    const read: Message[][] = [];
+    const runtime = start(gated, { sessions, read });
+    try {
+      const instance = runtime.get(agent, "alice");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
+      await pollUntil(() => asked.get);
+      await session.abort();
+      open();
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
+      expect(read).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("stop being read once the run's time limit passes while the store's get hangs, which ends the run", async () => {
     const { store } = hangingStore();
     const read: Message[][] = [];
