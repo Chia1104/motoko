@@ -1,4 +1,5 @@
-import type { AssistantMessage, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage, getToolStateChanges } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, SystemMessage, Tool, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
 import { imageContentOf, replyAnswer, summaryText, unansweredAnswer } from "@chia1104/motoko-core";
 import type { AgentDefinition, JsonObject, JsonValue } from "@chia1104/motoko-core";
@@ -38,6 +39,32 @@ export interface ContinueEntry {
   readonly type: "continue";
   readonly at: number;
   readonly submissionId: string;
+}
+
+/** A tool as a system entry declares it to the model, with the JSON text of its parameters' schema. */
+export interface DeclaredTool {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: string;
+}
+
+/**
+ * A change to what the model is told before the conversation: the agent's instructions and the tools it may call. The
+ * first after the newest compaction, or the log's first, tells it all of them. It goes in with the reply of the request
+ * that sent it, and the model reads it as pi-ai's system message (`messagesOf`).
+ */
+export interface SystemEntry {
+  readonly type: "system";
+  /** The agent's instructions, when they changed. */
+  readonly instructions?: string;
+  /**
+   * The tools that are new or redefined. Their parameters are kept as text because a store may reorder an object's
+   * keys, and the model must read them back as they were sent.
+   */
+  readonly toolsAdded?: readonly DeclaredTool[];
+  /** The names of the tools that are gone or redefined. */
+  readonly toolsRemoved?: readonly string[];
+  readonly at: number;
 }
 
 /** A reply of the model, as pi-ai returned it. */
@@ -154,6 +181,7 @@ export interface EndEntry {
 export type Entry =
   | UserEntry
   | ContinueEntry
+  | SystemEntry
   | AssistantEntry
   | AskEntry
   | DecisionEntry
@@ -275,15 +303,23 @@ export const summaryMessage = ({ summary, at }: CompactionEntry): UserMessage =>
   timestamp: at,
 });
 
+/**
+ * The newest compaction's summary and the entries the model reads after it: those it kept, but for the system entries
+ * before it, as the first system entry after it tells everything again.
+ */
 export function contextOf(log: readonly LoggedEntry[]): {
   readonly summary?: CompactionEntry;
   readonly entries: readonly LoggedEntry[];
 } {
-  const newest = log.findLast(({ entry }) => entry.type === "compaction")?.entry as CompactionEntry | undefined;
+  const at = log.findLastIndex(({ entry }) => entry.type === "compaction");
+  const newest = at === -1 ? undefined : log[at]!;
+  const summary = newest?.entry as CompactionEntry | undefined;
   const entries = log.filter(
-    ({ seq, entry }) => entry.type !== "compaction" && (newest === undefined || seq >= newest.firstKept),
+    ({ seq, entry }) =>
+      entry.type !== "compaction" &&
+      (newest === undefined || (seq >= summary!.firstKept && (entry.type !== "system" || seq > newest.seq))),
   );
-  return { ...(newest !== undefined && { summary: newest }), entries };
+  return { ...(summary !== undefined && { summary }), entries };
 }
 
 /** An input's images and text as a user message's content: its text alone when it has no images. */
@@ -295,6 +331,8 @@ function userContent({ text, images = [] }: UserEntry): UserMessage["content"] {
 
 export function messagesOfEntry(entry: Entry): Message[] {
   switch (entry.type) {
+    case "system":
+      return [systemMessageOf(entry)];
     case "user":
       return [{ role: "user", content: userContent(entry), timestamp: entry.at }];
     case "assistant":
@@ -316,12 +354,73 @@ export function messagesOfEntry(entry: Entry): Message[] {
   }
 }
 
+/** The section of the system prompt that holds the agent's instructions, as in motoko-pi. */
+const INSTRUCTIONS = "runtime:agent";
+
+function systemMessageOf(entry: SystemEntry): SystemMessage {
+  return {
+    role: "system",
+    content: "",
+    ...(entry.instructions !== undefined && { sections: { [INSTRUCTIONS]: entry.instructions } }),
+    ...(entry.toolsRemoved !== undefined && { toolsRemoved: entry.toolsRemoved.map((name) => ({ name })) }),
+    ...(entry.toolsAdded !== undefined && {
+      toolsAdded: entry.toolsAdded.map(({ name, description, parameters }) => ({
+        name,
+        description,
+        parameters: JSON.parse(parameters) as object,
+      })),
+    }),
+    timestamp: entry.at,
+  };
+}
+
+/**
+ * What the model reads: the system entries as pi-ai's system messages, the newest compaction's summary and the messages
+ * of the entries it kept.
+ */
 export function messagesOf(log: readonly LoggedEntry[]): Message[] {
   const { summary, entries } = contextOf(log);
+  // The first system entry tells everything. It leads although the run's input comes before it in the log, and so do
+  // the messages a compaction kept: a provider reads only a leading system message as the prompt and tools, and a
+  // later tool change would otherwise rewrite the request's tools and lose its cached prefix.
+  const first = entries.map(({ entry }) => entry).find((entry): entry is SystemEntry => entry.type === "system");
   return [
+    ...(first === undefined ? [] : [systemMessageOf(first)]),
     ...(summary === undefined ? [] : [summaryMessage(summary)]),
-    ...entries.flatMap(({ entry }) => messagesOfEntry(entry)),
+    ...entries.flatMap(({ entry }) => (entry === first ? [] : messagesOfEntry(entry))),
   ];
+}
+
+/**
+ * The system entry that brings what the log tells the model to the agent's `instructions` and `tools`, or `undefined`
+ * when it tells them already. After a compaction with no system entry since, or in a log without one, that is all of
+ * them, even no instructions and no tools, so a later change goes after what the model read. Otherwise it holds only
+ * what changed: the instructions when they differ, and the tools pi-ai's `getToolStateChanges` finds new, gone or
+ * redefined. A tool keeps its place unless it is redefined, so the same tools in another order change nothing.
+ */
+export function systemChange(
+  log: readonly LoggedEntry[],
+  instructions: string,
+  tools: readonly Tool[],
+  at: number,
+): SystemEntry | undefined {
+  const told = getCurrentSystemMessage(messagesOf(log));
+  const changed = instructions !== told?.sections?.[INSTRUCTIONS];
+  const { toolsAdded, toolsRemoved } = getToolStateChanges(told?.toolsAdded ?? [], tools);
+  if (!changed && toolsAdded.length === 0 && toolsRemoved.length === 0) return undefined;
+  return {
+    type: "system",
+    ...(changed && { instructions }),
+    ...(toolsRemoved.length > 0 && { toolsRemoved: toolsRemoved.map(({ name }) => name) }),
+    ...(toolsAdded.length > 0 && {
+      toolsAdded: toolsAdded.map(({ name, description, parameters }) => ({
+        name,
+        description,
+        parameters: JSON.stringify(parameters),
+      })),
+    }),
+    at,
+  };
 }
 
 export const clip = (text: string, max = 500) => (text.length > max ? `${text.slice(0, max)}…` : text);
@@ -397,6 +496,8 @@ export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): M
       ];
     case "continue":
       return [{ type: "run:start" }];
+    case "system":
+      return [];
     case "assistant":
       return [
         assistantEnd(seq, entry.message),

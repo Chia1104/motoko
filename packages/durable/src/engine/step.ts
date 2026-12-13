@@ -14,8 +14,8 @@ import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { contextTokens, planCompaction, summaryOf, summaryPrompt } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
-import { answeredRound, callsOf, clip, endOf, messagesOf, nextStep } from "../log.ts";
-import type { Entry, LoggedEntry, Step } from "../log.ts";
+import { answeredRound, callsOf, clip, endOf, messagesOf, nextStep, systemChange } from "../log.ts";
+import type { AssistantEntry, Entry, LoggedEntry, Step } from "../log.ts";
 import type { CompactionState, PendingReply, SessionDoc } from "../store.ts";
 
 import {
@@ -189,9 +189,22 @@ async function ask(
     });
     return CONTINUE;
   }
-  const messages = messagesOf(log);
+  const offered = engine.offeredOf(agent, doc);
+  const tools = offered.map((tool): Tool => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.jsonSchema.offered,
+  }));
+  // Only what changed in the instructions and tools is sent, after what the model read before, so the request keeps the
+  // previous one's cached prefix.
+  const system = systemChange(log, instructionsOf(agent), tools, Date.now());
+  const context = system === undefined ? log : [...log, { seq: doc.head + 1, entry: system }];
+  // The system entry goes in with the reply of the request that sent it, so a request sent again sends it again.
+  const sent = (reply: AssistantEntry): Entry[] => (system === undefined ? [reply] : [system, reply]);
+  const messages = messagesOf(context);
   // A context that ends in an answer, a reply or a round of the agent's `answer`, has nothing to answer.
-  const answered = (messages.at(-1)?.role ?? "assistant") === "assistant" || endsAnswered(agent, messages);
+  const last = messages.findLast((message) => message.role !== "system");
+  const answered = (last?.role ?? "assistant") === "assistant" || endsAnswered(agent, messages);
   if (step.continued && !step.afterTools && answered) {
     return end({ reason: "error", code: "nothing_to_answer" });
   }
@@ -214,18 +227,12 @@ async function ask(
   if (
     compaction.enabled &&
     model.contextWindow > 0 &&
-    contextTokens(log) > model.contextWindow - compaction.reserveTokens &&
+    contextTokens(context) > model.contextWindow - compaction.reserveTokens &&
     planCompaction(log, compaction.keepRecentTokens) !== undefined
   ) {
     return startCompaction(engine, ref, doc.head, { reason: "threshold", holds: { run: step.run } });
   }
   const level = engine.thinkingLevel(doc);
-  const offered = engine.offeredOf(agent, doc);
-  const tools: Tool[] = offered.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    parameters: tool.jsonSchema.offered,
-  }));
   const work = engine.work(ref, step.run, time);
   let message: AssistantMessage | undefined;
   try {
@@ -241,7 +248,7 @@ async function ask(
     }
     const stream = models.streamSimple(
       model,
-      { systemPrompt: instructionsOf(agent), messages: request, tools },
+      { messages: request },
       { signal: work.signal, ...(level !== "off" && { reasoning: level as ThinkingLevel }) },
     );
     const messageId = `stream-${doc.head + 1}`;
@@ -271,7 +278,7 @@ async function ask(
   if (time !== undefined && work.timedOut()) {
     const stopped = callsOf(message).map((call) => resultEntry(call.id, call.name, "aborted", CALL_ENDED.timedOut));
     await engine.commitAt(ref, doc.head, (fresh) =>
-      ended(spend(fresh, 0, message), timeLimit(time.limit), [{ type: "assistant", message }, ...stopped]),
+      ended(spend(fresh, 0, message), timeLimit(time.limit), [...sent({ type: "assistant", message }), ...stopped]),
     );
     return CONTINUE;
   }
@@ -282,7 +289,7 @@ async function ask(
       ref,
       doc.head,
       { reason: "overflow", holds: { run: step.run, overflow: clip(message.errorMessage ?? "Context overflow") } },
-      [{ type: "assistant", message }],
+      sent({ type: "assistant", message }),
       spent,
       message,
     );
@@ -306,9 +313,9 @@ async function ask(
     ending === undefined
       ? {
           doc: spend(fresh, spent, message),
-          entries: [{ type: "assistant", message, ...(sequential && { sequential }) }],
+          entries: sent({ type: "assistant", message, ...(sequential && { sequential }) }),
         }
-      : ended(spend(fresh, 0, message), ending, [{ type: "assistant", message }]),
+      : ended(spend(fresh, 0, message), ending, sent({ type: "assistant", message })),
   );
   return CONTINUE;
 }
