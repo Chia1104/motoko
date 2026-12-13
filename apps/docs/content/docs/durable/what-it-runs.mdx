@@ -1,6 +1,6 @@
 ---
 title: "What it runs"
-description: "How the durable runtime runs a session: inputs, tool calls, approvals, retries and the time limit, then deferred tools, delegates, asks and compaction, step by step in the session's log."
+description: "How the durable runtime runs a session: inputs, tool calls, approvals, retries, what each request tells the model and the time limit, then deferred tools, delegates, asks and compaction, step by step in the session's log."
 ---
 
 A session takes inputs with `submit`, whose `whenBusy` queues, steers or rejects them as
@@ -23,6 +23,31 @@ it.
 It runs [deferred tools](#deferred-tools) and [delegates](#delegates), answers [asks](#asks), and compacts a session
 when asked and when its context nears the model's window ([Compaction](#compaction)). Its stream sends
 [wire's events](/docs/wire/events), which fold into the same view live, replayed or resumed.
+
+## What the model is told
+
+A request tells the model the agent's instructions and the session's tools only where they changed, as pi-durable
+does. The first request tells all of them, even when there are no instructions and no tools. A later one sends, after
+what the model read before, the instructions when they differ and the tools that are new, gone or redefined, as
+pi-ai's `getToolStateChanges` finds them. A redefined tool is removed and added again, and the same tools in another
+order send nothing. The model reads the instructions as the system prompt's `runtime:agent` section, as on motoko-pi,
+so a change reads as that section's update.
+
+So each request starts with the one before it, and a change to the session's `tools`, or an agent deployed with new
+instructions, rewrites nothing the model read. Whether the provider's prompt cache keeps that prefix depends on the
+model, as pi-ai sends the changes: a model that takes tool changes mid-conversation keeps it, one that takes only
+added tools sends a removal in its request's tools, and one that takes no system message mid-conversation reads
+every change folded into the leading one.
+
+A change goes in the log as a `system` entry, committed with the reply of the request that sent it. A request that
+fails and goes again sends it again. The first `system` entry leads every request, ahead of the input that came before
+it in the log, as a provider reads only a leading system message as the prompt and tools. After a
+[compaction](#compaction), the next request tells everything again, and the model no longer reads the `system` entries
+the compaction kept. A compaction counts the estimated tokens of the `system` entries the model reads, as pi-durable's
+does, so a session whose tools keep changing compacts like any other. The entry keeps each tool's parameter schema as
+its JSON text, so a store that keeps entries in a JSON column type that reorders an object's keys, such as MySQL's
+`JSON` or Postgres' `jsonb`, gives back the tools as they were sent. store-postgres and store-mysql keep entries as
+text.
 
 ## Time limit
 

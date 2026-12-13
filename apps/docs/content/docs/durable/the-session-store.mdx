@@ -30,8 +30,9 @@ A session is one JSON document and one append-only log of entries, numbered from
   where each one's input went, the log's head, the open run, the first entry the model reads after the newest compaction, the asks whose answers wait
   and the entry each one's input became, an abort, a retry's wait, and `active`, which says whether a driver steps it.
   A child session's document also names its sub-agent and the delegate's call that owns it.
-- The entries record what happened: inputs, a `continue`, replies, approval questions and decisions, claims, a
-  delegate's child, results, and the end of each run.
+- The entries record what happened: inputs, a `continue`, what the model is told of the agent's instructions and
+  tools ([What the model is told](/docs/durable/what-it-runs#what-the-model-is-told)), replies, approval questions
+  and decisions, claims, a delegate's child, results, and the end of each run.
 
 What the model reads and what the stream sends both derive from the log. A reader that replays it and a reader that
 followed it live fold the same view.

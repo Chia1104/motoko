@@ -365,7 +365,7 @@ describe("the durable runtime's tool calls", () => {
     await returning;
     await new Promise((resolve) => setTimeout(resolve, 20));
     const entries = await store.entries(instance.scope, id, 0);
-    expect(entries.map(({ entry }) => entry.type)).toEqual(["user", "assistant", "claim"]);
+    expect(entries.map(({ entry }) => entry.type)).toEqual(["user", "system", "assistant", "claim"]);
   });
 });
 
