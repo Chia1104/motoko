@@ -110,7 +110,8 @@ to `imageCacheBytes` of base64, 32 MiB by default (`CLIENT_IMAGE_CACHE_BYTES`), 
 bytes; `imageCacheBytes: 0` keeps none. Reads of one image under way at once share one call. A failed read, and an
 image not found, are not kept. `deleteSession` drops the session's images, and `close` drops them all. A kept image
 still shows after the app deleted its object from the [image store](/docs/core/images#who-deletes-an-image), so an app that
-must stop showing one at once sets `imageCacheBytes: 0`.
+must stop showing one sets `imageCacheBytes: 0`; a read already under way may still give it to the reads that share
+it.
 
 ## Errors and retries
 

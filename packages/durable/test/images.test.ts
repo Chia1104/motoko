@@ -12,12 +12,13 @@ import {
   IMAGE_UNREADABLE,
   imageOwnerPrefix,
   ImageStoreError,
+  InstanceClosedError,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
 import type { ImageStore } from "@chia1104/motoko-core";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
-import type { DurableReport, DurableRuntime, SessionStore } from "../src/index.ts";
+import type { DurableReport, DurableRuntime, LiveChannel, SessionStore } from "../src/index.ts";
 
 import { pollUntil } from "./helpers.ts";
 
@@ -285,5 +286,125 @@ describe("a session's images", () => {
     } finally {
       await second.close();
     }
+  });
+});
+
+/**
+ * A runtime the test drives itself, calling `advance` as two workers might, on a live channel that carries no notice,
+ * so a work's watch learns of nothing after its first read. Its image store's gets wait for `open`, and its session
+ * store's next read fails or hangs as `next` says, and `next.hung` once one hangs.
+ */
+function driven() {
+  const { store: images } = recordingStore();
+  const asked = { get: false };
+  const { promise: gate, resolve: open } = Promise.withResolvers<void>();
+  const memory = memorySessionStore();
+  const next = { read: "works" as "works" | "fails" | "hangs", hung: false };
+  // Never resolved.
+  const { promise: never } = Promise.withResolvers<undefined>();
+  const sessions: SessionStore = {
+    ...memory,
+    read: async (scope, id) => {
+      const now = next.read;
+      next.read = "works";
+      if (now === "fails") throw new Error("The database is down");
+      if (now === "hangs") {
+        next.hung = true;
+        return never;
+      }
+      return memory.read(scope, id);
+    },
+  };
+  const silent: LiveChannel = { publish: () => undefined, subscribe: () => () => undefined };
+  const read: Message[][] = [];
+  const faux = fauxProvider();
+  faux.setResponses(
+    Array.from({ length: 2 }, () => (context: { messages: Message[] }) => {
+      read.push(structuredClone(context.messages));
+      return fauxAssistantMessage("A dot.");
+    }),
+  );
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const runtime = createDurableRuntime({
+    agents: [agent],
+    store: sessions,
+    live: silent,
+    models,
+    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+    ports: {},
+    images: {
+      store: {
+        put: (key, bytes, mimeType) => images.put(key, bytes, mimeType),
+        get: async (key) => {
+          asked.get = true;
+          await gate;
+          return images.get(key);
+        },
+      },
+      retry: { firstMs: 1 },
+    },
+    waitRecheckMs: 10,
+    start: () => undefined,
+  });
+  return { runtime, asked, open, next, read };
+}
+
+describe("a request whose images were read", () => {
+  it("is not sent once another worker ended its aborted run while they were read", async () => {
+    const { runtime, asked, open, read } = driven();
+    try {
+      const instance = runtime.get(agent, "alice");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
+      const ref = { scope: instance.scope, sessionId: session.id };
+      const first = runtime.advance(ref);
+      await pollUntil(() => asked.get);
+      await session.abort();
+      await runtime.advance(ref);
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
+      open();
+      await first;
+      expect(read).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("is not sent when the read of its session before it fails, which throws the step to be taken again", async () => {
+    const { runtime, asked, open, next, read } = driven();
+    try {
+      const instance = runtime.get(agent, "alice");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
+      const ref = { scope: instance.scope, sessionId: session.id };
+      const first = runtime.advance(ref);
+      await pollUntil(() => asked.get);
+      await session.abort();
+      next.read = "fails";
+      open();
+      await expect(first).rejects.toThrow("The database is down");
+      expect(read).toEqual([]);
+      await runtime.advance(ref);
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
+      expect(read).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("stops waiting on a read of its session that hangs once the runtime closes", async () => {
+    const { runtime, asked, open, next, read } = driven();
+    const instance = runtime.get(agent, "alice");
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
+    const first = runtime.advance({ scope: instance.scope, sessionId: session.id });
+    await pollUntil(() => asked.get);
+    next.read = "hangs";
+    open();
+    await pollUntil(() => next.hung);
+    await runtime.close();
+    await expect(first).rejects.toBeInstanceOf(InstanceClosedError);
+    expect(read).toEqual([]);
   });
 });

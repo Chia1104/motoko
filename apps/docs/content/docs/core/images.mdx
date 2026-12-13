@@ -91,8 +91,9 @@ two of those, and an image submitted to one session twice is one object, which n
   without a store. A `get` that fails is tried again as `retry` says, as a put is. A runtime keeps the newest
   `cacheBytes` of base64 it read in memory, by default 64 MiB, and reads of one image under way at once share one
   `get`. A key always names the same bytes, so what it keeps is never other bytes than the store's, but it outlives
-  an object the app deleted: the runtime reads a kept image until it lets it go or restarts. With `cacheBytes: 0` each
-  request reads the store, which an app that must stop serving an image at once sets. A compaction's summary reads no
+  an object the app deleted: the runtime reads a kept image until it lets it go or restarts. With `cacheBytes: 0` it
+  keeps none, and each request reads the store, which an app that must stop serving an image sets; a read already
+  under way as the app deletes the object may still give the image to the reads that share it. A compaction's summary reads no
   images. A run that stops while its images are read, by an abort and, on the durable runtime, a delete, the runtime's
   close or its time limit, stops waiting at once and sends no request, also for an abort that returned just before
   the reads ended; the store's client bounds a `get`'s own time.
@@ -134,7 +135,8 @@ would give the old images to anyone who holds their references.
 
 <Callout type="warn" title="Expiring images">
   An object a lifecycle rule expires, or the app deletes, is gone from the requests of the sessions that refer to it
-  once the runtime's cache lets it go, at once with `cacheBytes: 0`: the model reads `IMAGE_UNAVAILABLE` in its place,
+  once the runtime's cache lets it go, and with `cacheBytes: 0` once the reads under way end: the model reads
+  `IMAGE_UNAVAILABLE` in its place,
   and `session.image` gives `undefined`. Expire an image only once the sessions that show it are done with it.
 </Callout>
 

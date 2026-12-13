@@ -134,8 +134,8 @@ export interface ImageStoreOptions {
   /**
    * How much base64 the runtime keeps in memory of the images it read last, in bytes, so a model request reads each
    * kept image without the store. A kept image is still read after the app deleted its object, until the runtime lets
-   * it go or restarts, so an app that must stop serving an image at once keeps none. 0 keeps none. Default:
-   * `IMAGE_CACHE_BYTES`, 64 MiB.
+   * it go or restarts, so an app that must stop serving an image keeps none; a read under way as the object goes may
+   * still give it to the reads that share it. 0 keeps none. Default: `IMAGE_CACHE_BYTES`, 64 MiB.
    */
   readonly cacheBytes?: number;
   /**

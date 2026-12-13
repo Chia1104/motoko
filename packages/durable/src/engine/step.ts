@@ -233,8 +233,9 @@ async function ask(
     // that hangs, before any request is sent.
     const request = await engine.resolveImages(ref, messages, work.signal);
     if (holdsImageRefs(messages)) {
-      // An abort or a delete that returned while the images were read may not have reached the watch yet, which reads
-      // the session on a notice: the session is read again, so such a run sends nothing.
+      // An abort, a delete, or another worker's end of the run, that came while the images were read may not have
+      // reached the watch, which reads the session on a notice: the session is read again, so such a run sends
+      // nothing, and a read that fails throws the step for its driver to call again.
       await work.recheck();
       work.signal.throwIfAborted();
     }

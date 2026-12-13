@@ -15,6 +15,7 @@ import {
   replyRetryOption,
   resolveImages,
   SessionNotFoundError,
+  untilAborted,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
@@ -69,8 +70,10 @@ export interface Work {
   /** The milliseconds of the run's time limit it took so far, or 0 for a run without one. */
   spent(): number;
   /**
-   * Reads the session now, and stops the work for an abort or a delete it finds, whether or not a notice of it came. A
-   * read that fails leaves the work going, as the watch's own reads do.
+   * Reads the session now, before the work sends what cannot be taken back, and stops the work unless the session is
+   * there with its run `run` still going and not aborted, whether or not a notice of the change came. Unlike the watch's
+   * own reads, a read that fails rejects, so the step throws and its driver calls it again; and a read that hangs is
+   * left as soon as the work stops otherwise, rejecting with the signal's reason.
    */
   recheck(): Promise<void>;
   /** Stops watching for a reason to stop. */
@@ -263,7 +266,11 @@ export class Engine {
       signal: controller.signal,
       timedOut: () => timedOut,
       spent: () => (time === undefined ? 0 : Date.now() - started),
-      recheck: check,
+      recheck: async () => {
+        const stored = await untilAborted(this.store.read(ref.scope, ref.sessionId), controller.signal);
+        const going = run === undefined || (stored?.doc.run === run && stored.doc.abort !== run);
+        if (stored === undefined || !going) controller.abort();
+      },
       end: () => {
         watching = false;
         clearTimeout(retry);
