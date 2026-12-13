@@ -89,7 +89,8 @@ A delivery that resolves takes the answer off the pending list. One that rejects
 later delivery sends the same answer without reading the log back to its run. It is reported as `reply_failed` with its
 attempt from 1, and goes again as the runtime's `replyRetry` option says: 1 second later by default, then after twice
 the wait each time, at most 5 minutes. A delivery whose next would come later than `giveUpMs` after the first, by
-default a day, is the last, and its report says `gaveUp`. Until the next delivery is due, `advance` returns `sleep` for
+default a day, is the last, and its report says `gaveUp`. A step that comes later than that, after a slow driver or a
+restart, tries nothing and gives up, with `REPLY_DEADLINE_PASSED` as its report's error. Until the next delivery is due, `advance` returns `sleep` for
 at most the time left, also when the session's run parks at an approval or sleeps longer, and an idle session stays
 active, so the driver stays responsible for it. An input that starts a run meanwhile, or a `continue`, starts the driver all the same, so the run
 does not wait for the delivery.

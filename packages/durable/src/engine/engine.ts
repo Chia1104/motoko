@@ -121,12 +121,16 @@ export class Engine {
 
   /**
    * Deletes the objects a call put in the image store for a session that is gone, which nothing refers to any more. A
-   * session that is still there may refer to them from another commit, since one key always names the same bytes.
+   * session that is still there may refer to them from another commit, since one key always names the same bytes. A
+   * failure is reported as `image_delete_failed`.
    */
   async forgetImagesOfGone(ref: SessionRef, keys: readonly string[]): Promise<void> {
     const { images } = this;
     if (images === undefined || keys.length === 0) return;
-    if ((await this.store.read(ref.scope, ref.sessionId)) === undefined) await forgetImages(images.store, keys);
+    if ((await this.store.read(ref.scope, ref.sessionId)) !== undefined) return;
+    await forgetImages(images.store, keys).catch((error: unknown) =>
+      this.report({ ...ref, kind: "image_delete_failed", error }),
+    );
   }
 
   checkOpen(scope: StorageScope): void {

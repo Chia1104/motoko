@@ -15,7 +15,7 @@ import type {
   Tx,
 } from "@earendil-works/pi-durable";
 
-import { backoffMs, DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
+import { backoffMs, DROPPED_ASK_ANSWER, REPLY_DEADLINE_PASSED } from "@chia1104/motoko-core";
 import type { AgentDefinition, DeliverReply, ReplyRetry } from "@chia1104/motoko-core";
 import type { ReplyAddress } from "@chia1104/motoko-wire";
 
@@ -173,6 +173,14 @@ export function askCourier({ agent, contexts, deliver, retry, failed }: CourierO
       deliver: async (task, runtime, ctx) => {
         const { requestId, replyTo } = task.input;
         const { reply, attempt, since } = task.state.checkpoint;
+        const sessionId = String(runtime.conversationId);
+        // A try that runs later than `giveUpMs` after the first, after a late wake or a restart, is not made.
+        if (attempt > 1 && runtime.now() - since > retry.giveUpMs) {
+          const error = new Error(REPLY_DEADLINE_PASSED);
+          failed({ sessionId, requestId, to: addressOf(replyTo), attempt: attempt - 1, gaveUp: true, error });
+          await finish(runtime, requestId, ctx);
+          return;
+        }
         try {
           if (deliver === undefined) throw new Error("This runtime has no `deliverReply`");
           await deliver({ to: replyTo, ...reply }, runtime.signal);
@@ -182,7 +190,6 @@ export function askCourier({ agent, contexts, deliver, retry, failed }: CourierO
           // It gives up when its next try would come later than `giveUpMs` after its first.
           const until = runtime.now() + backoffMs(retry, attempt - 1);
           const gaveUp = until - since > retry.giveUpMs;
-          const sessionId = String(runtime.conversationId);
           failed({ sessionId, requestId, to: addressOf(replyTo), attempt, gaveUp, error });
           if (gaveUp) {
             await finish(runtime, requestId, ctx);

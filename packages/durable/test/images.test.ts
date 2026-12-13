@@ -5,7 +5,14 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 
-import { defineAgent, IMAGE_REF_DATA, IMAGE_UNAVAILABLE, imageOwnerPrefix } from "@chia1104/motoko-core";
+import {
+  defineAgent,
+  IMAGE_REF_DATA,
+  IMAGE_UNAVAILABLE,
+  imageOwnerPrefix,
+  ImageStoreError,
+  SessionNotFoundError,
+} from "@chia1104/motoko-core";
 import type { ImageStore } from "@chia1104/motoko-core";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
@@ -111,6 +118,55 @@ describe("a session's images", () => {
       await instance.session(id).delete();
       expect(await instance.listSessions()).toEqual([]);
       expect(await keysUnder(objects, id)).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("are never put for a submit to a deleted session, which is refused first", async () => {
+    const { store, objects } = recordingStore();
+    let puts = 0;
+    const runtime = start({
+      ...store,
+      async put(key, bytes, mimeType) {
+        puts += 1;
+        await store.put(key, bytes, mimeType);
+      },
+    });
+    try {
+      const instance = runtime.get(agent, "alice");
+      const { id } = await instance.createSession();
+      await instance.session(id).delete();
+      const submitted = instance.session(id).submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
+      await expect(submitted).rejects.toBeInstanceOf(SessionNotFoundError);
+      expect(puts).toBe(0);
+      expect(objects.size).toBe(0);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("are deleted when their submit failed partway and its session was deleted meanwhile", async () => {
+    const { store, objects } = recordingStore();
+    const other = { mimeType: "image/png", data: btoa("other") } as const;
+    let sessionId = "";
+    let deleting: Promise<void> | undefined;
+    // The first put deletes the session; then the put of `other`, 5 bytes, fails, and the pixel's lands.
+    const runtime: DurableRuntime = start({
+      ...store,
+      async put(key, bytes, mimeType) {
+        deleting ??= runtime.get(agent, "alice").session(sessionId).delete();
+        await deleting;
+        if (bytes.length === 5) throw new Error("The image store is down");
+        await store.put(key, bytes, mimeType);
+      },
+    });
+    try {
+      sessionId = (await runtime.get(agent, "alice").createSession()).id;
+      const session = runtime.get(agent, "alice").session(sessionId);
+      const submitted = session.submit({ text: "What are these?", images: [PIXEL, other], requestId: "m" });
+      await expect(submitted).rejects.toBeInstanceOf(ImageStoreError);
+      expect(objects.size).toBe(0);
     } finally {
       await runtime.close();
     }

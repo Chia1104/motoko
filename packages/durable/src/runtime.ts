@@ -3,6 +3,7 @@ import {
   assertScope,
   BudgetExceededError,
   deleteImagesOf,
+  imageKeysOf,
   InvalidRequestError,
   nothingSpent,
   overBudget,
@@ -61,12 +62,13 @@ export interface DurableRuntime extends MotokoRuntime {
 }
 
 /**
- * Whether the session admitted `requestId` already. Throws `BudgetExceededError` for any other input to a session that
- * spent its budget, so a retry of a request admitted already returns the first submission.
+ * Whether the session admitted `requestId` already. Throws `SessionNotFoundError` for a session that is gone, before
+ * any image is put, and `BudgetExceededError` for any other input to a session that spent its budget, so a retry of a
+ * request admitted already returns the first submission.
  */
-async function refuseOverBudget(engine: Engine, ref: SessionRef, requestId: string): Promise<boolean> {
+async function admittedBefore(engine: Engine, ref: SessionRef, requestId: string): Promise<boolean> {
   const stored = await engine.store.read(ref.scope, ref.sessionId);
-  if (stored === undefined) return false;
+  if (stored === undefined) throw new SessionNotFoundError(ref.sessionId);
   if (ownSubmission(stored.doc.submissions, requestId) !== undefined) return true;
   const { budget } = stored.doc;
   if (budget === undefined) return false;
@@ -79,12 +81,19 @@ async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Prom
   const refused =
     input.replyTo === undefined ? refusedImages(input) : refusedAsk(input, engine.options.deliverReply !== undefined);
   if (refused !== undefined) throw new InvalidRequestError(refused);
-  const admitted = await refuseOverBudget(engine, ref, input.requestId);
+  const admitted = await admittedBefore(engine, ref, input.requestId);
   const images = submittedImages(input);
   // A retry of a request admitted already returns the first submission, which keeps its images, so it puts none.
   if (admitted || engine.images === undefined || images.length === 0) return engine.mutate(ref, submitted(input));
   // The images go to the store first, so no commit refers to an image the store does not hold.
-  const stored = await storeImages(engine.images, ref.scope, ref.sessionId, images);
+  let stored: Awaited<ReturnType<typeof storeImages>>;
+  try {
+    stored = await storeImages(engine.images, ref.scope, ref.sessionId, images);
+  } catch (error) {
+    // Some puts may have landed, and if the session went meanwhile, nothing deletes them but this.
+    await engine.forgetImagesOfGone(ref, await imageKeysOf(ref.scope, ref.sessionId, images));
+    throw error;
+  }
   try {
     return await engine.mutate(ref, submitted(input, false, stored.images));
   } catch (error) {
@@ -95,9 +104,10 @@ async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Prom
 
 /**
  * Deletes the session and, first, the child sessions its delegates' calls made. With an image store, each session's
- * images go before its log, so a `delete` that resolved left none, and once more after it, for an image a commit that
- * landed meanwhile refers to. A failure of that last delete, after which the session is gone and a retry finds nothing,
- * is reported as `image_delete_failed`.
+ * images go before its log, so a `delete` that resolved left none that a commit before it refers to, and once more
+ * after it, for an image a commit that landed meanwhile refers to. A failure of that last delete, after which the
+ * session is gone and a retry finds nothing, is reported as `image_delete_failed` with the session, whose images the
+ * app deletes under `imageOwnerPrefix(scope, sessionId)`.
  */
 async function remove(engine: Engine, ref: SessionRef): Promise<void> {
   const sessions = await engine.store.list(ref.scope);
@@ -127,7 +137,7 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
     id: ref.sessionId,
     submit: (input) => submit(engine, ref, input),
     continue: async (input) => {
-      await refuseOverBudget(engine, ref, input.requestId);
+      await admittedBefore(engine, ref, input.requestId);
       return engine.mutate(ref, continued(input));
     },
     withdraw: (submissionId) => engine.mutate(ref, withdrawn(submissionId)),

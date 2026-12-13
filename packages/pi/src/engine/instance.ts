@@ -446,24 +446,29 @@ export class Instance implements PiInstance, SessionHome {
   }
 
   /**
-   * The conversations of deleted sessions left to erase. One erased already, by an earlier close whose erase or image
-   * delete failed partway, leaves the list only once its images are deleted, so a failure is made good by a later close.
+   * The conversations of deleted sessions left to erase. The images of one erased already, by an earlier close whose
+   * erase or image delete failed partway, are deleted now, and it stays in `imagesErasing` until they are, so a later
+   * close makes the failure good, also one whose runtime was started without the image store.
    */
   async #toErase(harness: Harness): Promise<ConversationId[]> {
     try {
-      const erasing = (await harness.snapshot(SessionsDoc, context))?.erasing ?? [];
-      if (erasing.length === 0) return [];
+      const doc = await harness.snapshot(SessionsDoc, context);
+      const erasing = doc?.erasing ?? [];
+      const imagesErasing = doc?.imagesErasing ?? [];
+      if (erasing.length === 0 && imagesErasing.length === 0) return [];
+      const gone = new Set<number>();
       const left: ConversationId[] = [];
-      const done = new Set<number>();
-      for (const id of erasing) {
+      for (const id of new Set([...erasing, ...imagesErasing])) {
         const conversation = await harness.conversation(idFromNumber<ConversationId>(id), context);
-        if (conversation !== undefined) left.push(conversation.id);
-        else if (await this.#imagesDeleted(id)) done.add(id);
+        if (conversation === undefined) gone.add(id);
+        else if (erasing.includes(id)) left.push(conversation.id);
       }
-      if (done.size > 0) {
+      const imagesDeleted = await this.#deleteImagesOf(imagesErasing.filter((id) => gone.has(id)));
+      if (gone.size > 0) {
         await harness.commit(async (tx) => {
-          const doc = await tx.doc(SessionsDoc);
-          doc.erasing = doc.erasing.filter((id) => !done.has(id));
+          const fresh = await tx.doc(SessionsDoc);
+          fresh.erasing = fresh.erasing.filter((id) => !gone.has(id));
+          fresh.imagesErasing = fresh.imagesErasing.filter((id) => !imagesDeleted.has(id));
         }, context);
       }
       return left;
@@ -473,16 +478,28 @@ export class Instance implements PiInstance, SessionHome {
     }
   }
 
-  /** Deletes the images of erased conversation `id`, if the runtime has an image store. A failure is reported. */
-  async #imagesDeleted(id: number): Promise<boolean> {
-    if (this.images === undefined) return true;
-    try {
-      await deleteImagesOf(this.images, this.scope, [String(id)]);
-      return true;
-    } catch (error) {
+  /**
+   * Deletes the images of erased conversations `ids`, and resolves those whose images it deleted. A failure, or a
+   * runtime without an image store, is reported as `image_delete_failed`.
+   */
+  async #deleteImagesOf(ids: readonly number[]): Promise<Set<number>> {
+    const deleted = new Set<number>();
+    if (ids.length === 0) return deleted;
+    const { images } = this;
+    if (images === undefined) {
+      const error = new Error(`The runtime has no image store to delete the images of ${ids.length} erased sessions`);
       this.#runtimeReport("image_delete_failed", error);
-      return false;
+      return deleted;
     }
+    for (const id of ids) {
+      try {
+        await deleteImagesOf(images, this.scope, [String(id)]);
+        deleted.add(id);
+      } catch (error) {
+        this.#runtimeReport("image_delete_failed", error);
+      }
+    }
+    return deleted;
   }
 
   /**
@@ -583,13 +600,17 @@ export class Instance implements PiInstance, SessionHome {
       let deleted: number[];
       try {
         await this.#armedFor(harness, () => conversation.abort(context, { background: true }));
+        // Only a host that erases ever lets a conversation go, after which its images are deleted.
+        const withImages = this.images !== undefined && this.#options.host.erase !== undefined;
         deleted = await harness.commit(async (tx) => {
           const doc = await tx.doc(SessionsDoc);
           const ids = withChildren(doc.sessions, sessionId).map(Number);
           const erasing = new Set(doc.erasing);
+          const imagesErasing = new Set(doc.imagesErasing);
           for (const id of ids) {
             delete doc.sessions[String(id)];
             if (!erasing.has(id)) doc.erasing.push(id);
+            if (withImages && !imagesErasing.has(id)) doc.imagesErasing.push(id);
           }
           return ids;
         }, context);

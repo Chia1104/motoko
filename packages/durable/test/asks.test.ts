@@ -1,11 +1,11 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { InvalidRequestError } from "@chia1104/motoko-core";
+import { InvalidRequestError, REPLY_DEADLINE_PASSED } from "@chia1104/motoko-core";
 import type { DeliverReply, OutgoingReply } from "@chia1104/motoko-core";
 
 import { memorySessionStore } from "../src/index.ts";
-import type { LoggedEntry, SessionStore } from "../src/index.ts";
+import type { DurableReport, LoggedEntry, SessionStore } from "../src/index.ts";
 
 import { long, noted, read, runEnds, ALICE, pollUntil, withAsked } from "./helpers.ts";
 
@@ -154,6 +154,37 @@ describe("the durable runtime's asks", () => {
         expect(await pending()).toBeUndefined();
       },
     );
+  });
+
+  it("gives up without trying when its next step comes later than giveUpMs after its first", async () => {
+    let seen: readonly DurableReport[] = [];
+    const realNow = Date.now.bind(Date);
+    // Once the first delivery failed, the clock is 10 s on: the step that tries again comes late, as after a restart.
+    const late = () => seen.some((report) => report.kind === "reply_failed");
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + (late() ? 10_000 : 0));
+    let deliveries = 0;
+    const deliverReply: DeliverReply = async () => {
+      deliveries += 1;
+      throw new Error("Alice's home cannot be reached");
+    };
+    try {
+      await withAsked(
+        { deliverReply, replyRetry: { firstMs: 100, giveUpMs: 500 } },
+        async ({ session, reports, pending }) => {
+          seen = reports;
+          await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+          await pollUntil(() => reports.some((report) => report.kind === "reply_failed" && report.gaveUp));
+          expect(deliveries).toBe(1);
+          expect(reports.filter((report) => report.kind === "reply_failed")).toMatchObject([
+            { attempt: 1, gaveUp: false },
+            { attempt: 1, gaveUp: true, error: expect.objectContaining({ message: REPLY_DEADLINE_PASSED }) },
+          ]);
+          expect(await pending()).toBeUndefined();
+        },
+      );
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("gives up delivering an ask's answer a day after its first try, with a last report", async () => {

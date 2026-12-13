@@ -23,14 +23,26 @@ export type SessionRecord = {
   parent?: { sessionId: string; toolCallId: string };
 };
 
-export const SessionsDoc = defineDoc<{ sessions: Record<string, SessionRecord>; erasing: number[] }>({
+/**
+ * The sessions of an instance, and the conversations of deleted sessions still to erase: `erasing`, until the host has
+ * erased them, and `imagesErasing`, those deleted while the runtime had an image store and a host that erases, until
+ * the store has deleted their images.
+ */
+export const SessionsDoc = defineDoc<{
+  sessions: Record<string, SessionRecord>;
+  erasing: number[];
+  imagesErasing: number[];
+}>({
   kind: "runtime.sessions",
-  version: 2,
+  version: 3,
   scope: "session",
-  initial: () => ({ sessions: {}, erasing: [] }),
-  // Version 2 gave a record its `budget`.
-  // SAFETY: a record of version 1 has no budget, so it is a record of version 2 as it is.
-  migrate: (value) => value as { sessions: Record<string, SessionRecord>; erasing: number[] },
+  initial: () => ({ sessions: {}, erasing: [], imagesErasing: [] }),
+  // Version 2 gave a record its `budget`, and version 3 gave the document its `imagesErasing`.
+  // SAFETY: a document of version 1 or 2 holds `sessions` and `erasing`, and a record of version 1 has no budget.
+  migrate: (value) => ({
+    imagesErasing: [],
+    ...(value as { sessions: Record<string, SessionRecord>; erasing: number[] }),
+  }),
   // A change that removes a session is stored whole, and pi-durable then drops the document's earlier revisions, since a
   // session-scoped document keeps only its current state. So the removed record's title, first message and metadata
   // leave storage in the commit that deletes it.
@@ -42,6 +54,7 @@ export const SessionsDoc = defineDoc<{ sessions: Record<string, SessionRecord>; 
 export interface SessionsState {
   readonly sessions: Readonly<Record<string, Readonly<SessionRecord>>>;
   readonly erasing: readonly number[];
+  readonly imagesErasing: readonly number[];
 }
 
 export function withChildren(sessions: Readonly<Record<string, SessionRecord>>, sessionId: string): string[] {

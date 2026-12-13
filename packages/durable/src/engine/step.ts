@@ -1,7 +1,13 @@
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ThinkingLevel, Tool } from "@earendil-works/pi-ai";
 
-import { backoffMs, endsAnswered, instructionsOf, SUMMARY_SYSTEM_PROMPT } from "@chia1104/motoko-core";
+import {
+  backoffMs,
+  endsAnswered,
+  instructionsOf,
+  REPLY_DEADLINE_PASSED,
+  SUMMARY_SYSTEM_PROMPT,
+} from "@chia1104/motoko-core";
 import type { AgentDefinition } from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
@@ -89,7 +95,8 @@ async function takeStep(
 
 /**
  * Delivers an ask's answer to its asker. A failed delivery is tried again later, with the backoff `replyRetry` gives,
- * until its next try would come later than `giveUpMs` after its first.
+ * until its next try would come later than `giveUpMs` after its first. A try whose step comes later than that, after a
+ * slow driver or a restart, is not made.
  */
 async function deliver(
   engine: Engine,
@@ -99,24 +106,29 @@ async function deliver(
 ): Promise<AdvanceResult> {
   const delivery = engine.replyRetry;
   const tried = Date.now();
-  const work = engine.work(ref, undefined);
+  const late = pending.failed !== undefined && tried - pending.failed.since > delivery.giveUpMs;
   let failure: { readonly error: unknown } | undefined;
-  try {
-    const deliver = engine.options.deliverReply;
-    if (deliver === undefined) throw new Error("This runtime has no `deliverReply`");
-    await deliver({ to: pending.to, ...answer }, work.signal);
-  } catch (error) {
-    if (work.signal.aborted) return CONTINUE;
-    failure = { error };
-  } finally {
-    work.end();
-    engine.checkOpen(ref.scope);
+  if (late) {
+    failure = { error: new Error(REPLY_DEADLINE_PASSED) };
+  } else {
+    const work = engine.work(ref, undefined);
+    try {
+      const deliver = engine.options.deliverReply;
+      if (deliver === undefined) throw new Error("This runtime has no `deliverReply`");
+      await deliver({ to: pending.to, ...answer }, work.signal);
+    } catch (error) {
+      if (work.signal.aborted) return CONTINUE;
+      failure = { error };
+    } finally {
+      work.end();
+      engine.checkOpen(ref.scope);
+    }
   }
-  const attempts = (pending.failed?.attempts ?? 0) + 1;
+  const attempts = (pending.failed?.attempts ?? 0) + (late ? 0 : 1);
   const since = pending.failed?.since ?? tried;
   // It gives up when its next try would come later than `giveUpMs` after its first.
   const at = Date.now() + backoffMs(delivery, attempts - 1);
-  const gaveUp = failure !== undefined && at - since > delivery.giveUpMs;
+  const gaveUp = failure !== undefined && (late || at - since > delivery.giveUpMs);
   if (failure !== undefined) {
     const { token: _token, ...to } = pending.to;
     const { requestId } = pending;

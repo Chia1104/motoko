@@ -168,11 +168,25 @@ async function retried(retry: ImageRetry, action: () => Promise<void>, what: str
   }
 }
 
+/** Each image's bytes, its reference under `owner`, and its key, in order. */
+async function planned(scope: StorageScope, owner: string, images: readonly Image[]) {
+  const ownerKey = await sha256(owner);
+  const prefix = await imageScopePrefix(scope);
+  return Promise.all(
+    images.map(async ({ mimeType, data }) => {
+      const bytes = bytesOf(data);
+      const ref = `${ownerKey}/${await sha256(bytes)}`;
+      return { mimeType, bytes, ref, key: `${prefix}${ref}` };
+    }),
+  );
+}
+
 /**
  * Puts each image in the store under the keys of `owner`, the log it goes to first, and gives their references in
  * order. A put that fails is tried again as `images.retry` says; the last failure rejects with `ImageStoreError`, once
  * every other put has ended, so none lands after the call: what they put stays under `owner`'s keys, which deleting
- * its session deletes. A caller that cannot commit the images after all deletes `keys`.
+ * its session deletes. A caller that cannot commit the images after all deletes `keys`, or `imageKeysOf` the images
+ * after a failure, once their session is gone.
  */
 export async function storeImages(
   { store, retry }: RuntimeImages,
@@ -180,13 +194,8 @@ export async function storeImages(
   owner: string,
   images: readonly Image[],
 ): Promise<{ readonly images: ImageRef[]; readonly keys: string[] }> {
-  const ownerKey = await sha256(owner);
-  const prefix = await imageScopePrefix(scope);
   const settled = await Promise.allSettled(
-    images.map(async ({ mimeType, data }) => {
-      const bytes = bytesOf(data);
-      const ref = `${ownerKey}/${await sha256(bytes)}`;
-      const key = `${prefix}${ref}`;
+    (await planned(scope, owner, images)).map(async ({ mimeType, bytes, ref, key }) => {
       await retried(retry, () => store.put(key, bytes, mimeType), "keep an image");
       return { image: { mimeType, ref }, key };
     }),
@@ -196,6 +205,11 @@ export async function storeImages(
     return one.value;
   });
   return { images: stored.map((one) => one.image), keys: stored.map((one) => one.key) };
+}
+
+/** The keys `storeImages` puts `images` under for `owner`, whether it put them or not. */
+export async function imageKeysOf(scope: StorageScope, owner: string, images: readonly Image[]): Promise<string[]> {
+  return (await planned(scope, owner, images)).map(({ key }) => key);
 }
 
 /**
@@ -213,10 +227,14 @@ export async function deleteImagesOf(
   }
 }
 
-/** Deletes the objects `storeImages` put for a call that could not commit them. A failure leaves them, unreported. */
+/**
+ * Deletes the objects `storeImages` put for a call that could not commit them, each once. Rejects with the first
+ * failure once every delete has ended, so the caller reports it.
+ */
 export async function forgetImages(store: ImageStore, keys: readonly string[]): Promise<void> {
   // Every key has the same length, so the prefix that is a whole key is that key alone.
-  await Promise.all(keys.map((key) => store.deletePrefix(key).catch(() => undefined)));
+  const settled = await Promise.allSettled(keys.map((key) => store.deletePrefix(key)));
+  for (const one of settled) if (one.status === "rejected") throw one.reason;
 }
 
 /** Reads images from an image store as base64, keeping the newest in memory. */

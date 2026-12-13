@@ -32,6 +32,7 @@ export { callErrorOf, runCall } from "./call.ts";
 export {
   deleteImagesOf,
   forgetImages,
+  imageKeysOf,
   holdsImageRefs,
   IMAGE_CACHE_BYTES,
   IMAGE_PUT_RETRY,
@@ -88,6 +89,7 @@ export {
   deferredRequestId,
   DROPPED_ASK_ANSWER,
   newReplyToken,
+  REPLY_DEADLINE_PASSED,
   REPLY_RETRY,
   replyRetryOption,
   sameReplyToken,

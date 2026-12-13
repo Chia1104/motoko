@@ -203,6 +203,47 @@ describe("deleting a session on sqliteStore", () => {
     expect(deleted).toHaveLength(deletes);
   });
 
+  it("keeps its images to delete while a runtime without the image store closes, and deletes them with one", async () => {
+    const memory = memoryImageStore();
+    const failing = { now: false };
+    const put: string[] = [];
+    const images: ImageStore = {
+      ...memory,
+      async put(key, bytes, mimeType) {
+        put.push(key);
+        await memory.put(key, bytes, mimeType);
+      },
+      async deletePrefix(prefix) {
+        if (failing.now) throw new Error("The image store is down");
+        await memory.deletePrefix(prefix);
+      },
+    };
+    const first = runtimeOn([], images);
+    const instance = first.runtime.get(agent, "pictures");
+    const { id } = await instance.createSession();
+    first.faux.setResponses([fauxAssistantMessage("A dot.")]);
+    const image = { mimeType: "image/png" as const, data: PIXEL };
+    await instance.session(id).submit({ text: "What is this?", images: [image], requestId: "m" });
+    await eventually(() => first.faux.state.callCount === 1);
+    await eventually(() => first.runtime.inspect().instances.every((held) => held.operations === 0));
+    await instance.session(id).delete();
+    failing.now = true;
+    await first.runtime.close();
+    failing.now = false;
+
+    const reports: InstanceReport[] = [];
+    const without = runtimeOn(reports);
+    await without.runtime.get(agent, "pictures").listSessions();
+    await without.runtime.close();
+    expect(reports).toMatchObject([{ source: "runtime", kind: "image_delete_failed" }]);
+    expect(await memory.get(put[0]!)).toBeDefined();
+
+    const again = runtimeOn([], images);
+    await again.runtime.get(agent, "pictures").listSessions();
+    await again.runtime.close();
+    expect(await memory.get(put[0]!)).toBeUndefined();
+  });
+
   it("erases nothing from a file that does not exist", async () => {
     await expect(eraseSqliteConversations(join(directory, "none.sqlite"), [])).resolves.toEqual([]);
     await expect(eraseSqliteConversations(join(directory, "none.sqlite"), [2 as ConversationId])).resolves.toEqual([]);

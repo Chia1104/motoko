@@ -15,6 +15,7 @@ import {
   defineDeferredTool,
   defineDelegate,
   InvalidRequestError,
+  REPLY_DEADLINE_PASSED,
   ReplyNotPendingError,
   runCall,
   scopeKey,
@@ -782,6 +783,36 @@ describe("an ask", () => {
     await session.submit({ text: "Ask Bob", requestId: "1" });
     await eventually(() => replyFailures(reports).some((failure) => failure.gaveUp));
     expect(replyFailures(reports)).toMatchObject([{ attempt: 1, gaveUp: true }]);
+    expect(deliveries).toEqual([]);
+  });
+
+  it("gives up without trying when its next delivery runs later than giveUpMs after its first", async () => {
+    const place = memoryPlace();
+    // An alarm that never fires, so the closed instance resumes its courier only once it is opened again.
+    const host: MotokoHost = { ...durableMemoryHost(place), wake: { kind: "alarm", arm: async () => undefined } };
+    const {
+      faux,
+      deliveries,
+      reports,
+      session,
+      runtime: both,
+    } = await askSetup({
+      place,
+      host,
+      failures: Number.POSITIVE_INFINITY,
+      replyRetry: { firstMs: 300, giveUpMs: 500 },
+    });
+    scripts(faux, { alice: [askCall("Why?")], bob: [fauxAssistantMessage("Because.")] });
+    await session.submit({ text: "Ask Bob", requestId: "1" });
+    await eventually(() => replyFailures(reports).length === 1);
+    await both.get(responder, "bob").close();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await both.get(responder, "bob").open();
+    await eventually(() => replyFailures(reports).some((failure) => failure.gaveUp));
+    expect(replyFailures(reports)).toMatchObject([
+      { attempt: 1, gaveUp: false },
+      { attempt: 1, gaveUp: true, error: expect.objectContaining({ message: REPLY_DEADLINE_PASSED }) },
+    ]);
     expect(deliveries).toEqual([]);
   });
 

@@ -44,6 +44,12 @@ export function replyRetryOption(given: Partial<ReplyRetry> | undefined): ReplyR
   return { ...backoffOption("replyRetry", given, REPLY_RETRY), giveUpMs };
 }
 
+/**
+ * The error a runtime reports, as the last `reply_failed`, for a delivery whose step came later than `giveUpMs` after
+ * its first try, which it gives up without trying.
+ */
+export const REPLY_DEADLINE_PASSED = "The delivery's giveUpMs passed before its next try";
+
 /** The answer to an ask whose input an abort dropped. */
 export const DROPPED_ASK_ANSWER = { text: "The asked agent never answered.", isError: true } as const;
 
