@@ -1,5 +1,6 @@
 // Each test expects what the durable docs' "What it runs" says under "What the model is told": what a request tells the
 // model of the agent's instructions and the session's tools, and the log's system entries it reads them from.
+import { getCurrentTools } from "@earendil-works/pi-ai";
 import type { Message, Tool } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
@@ -15,7 +16,7 @@ import type { SessionStore } from "../src/index.ts";
 import { messagesOf, systemChange } from "../src/log.ts";
 import type { Entry, LoggedEntry } from "../src/log.ts";
 
-import { read, runEnds } from "./helpers.ts";
+import { overflowed, read, runEnds } from "./helpers.ts";
 
 const lookup = defineTool({
   name: "lookup",
@@ -270,5 +271,94 @@ describe("the system entries of a durable session's log", () => {
     const log = [...swapped.sent, { seq: 6, entry: reply("Sure.") }, { seq: 7, entry: user("Again", 7) }];
     expect(contextTokens(log)).toBeGreaterThan(60_000);
     expect(planCompaction(log, 20_000)).toMatchObject({ firstKept: 6 });
+  });
+});
+
+describe("a durable session whose tools keep changing", () => {
+  // Each tool is about 9,000 estimated tokens, so every round's change adds that much to the context.
+  const big = (name: string) =>
+    defineTool({
+      name,
+      description: `The ${name} tool. ${"apples and pears ".repeat(1_900)}`,
+      tier: "read",
+      parameters: z.object({}),
+      execute: async () => ({ text: "ok" }),
+    });
+  const swapper = defineAgent({ kind: "swapper", instructions: "You swap tools.", tools: [big("a"), big("b")] });
+  const SUMMARY = "They swapped tools.";
+  const textOf = (message: Message) =>
+    typeof message.content === "string"
+      ? message.content
+      : message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+
+  /**
+   * Runs `rounds` runs of a session that offers `a` and `b` in turn, answering each request, and the request numbered
+   * `overflowAt` from 1 with the provider's overflow. Resolves what each request offered and how it read the system
+   * entries, and the reasons of the session's compactions.
+   */
+  async function swap(rounds: number, { contextWindow, overflowAt }: { contextWindow: number; overflowAt?: number }) {
+    const faux = fauxProvider({ models: [{ id: "swap", contextWindow }] });
+    const requests: { offered: string; tools: string[]; systems: number; compacted: boolean }[] = [];
+    let offered = "";
+    const step: FauxResponseStep = (context) => {
+      const last = context.messages.at(-1);
+      if (last?.role === "user" && textOf(last).startsWith("<conversation>")) return fauxAssistantMessage(SUMMARY);
+      requests.push({
+        offered,
+        tools: getCurrentTools(context.messages).map(({ name }) => name),
+        systems: context.messages.filter(({ role }) => role === "system").length,
+        compacted: context.messages.some((message) => message.role === "user" && textOf(message).includes(SUMMARY)),
+      });
+      return requests.length === overflowAt ? overflowed : fauxAssistantMessage("Done.");
+    };
+    faux.setResponses(Array.from({ length: rounds * 3 }, () => step));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const store = memorySessionStore();
+    const runtime = createDurableRuntime({
+      agents: [swapper],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: "swap" },
+      ports: {},
+    });
+    try {
+      const instance = runtime.get(swapper, "a");
+      const { id } = await instance.createSession();
+      const session = instance.session(id);
+      for (let round = 0; round < rounds; round++) {
+        offered = round % 2 === 0 ? "a" : "b";
+        await session.configure({ tools: [offered] });
+        const { submissionId } = await session.submit({ text: `Round ${round}`, requestId: `m${round}` });
+        expect(await session.wait(submissionId)).toMatchObject({ status: "answered" });
+      }
+      const log = await store.entries(instance.scope, id, 0);
+      const compactions = log.flatMap(({ entry }) => (entry.type === "compaction" ? [entry.reason] : []));
+      return { requests, compactions };
+    } finally {
+      await runtime.close();
+    }
+  }
+
+  /** Each request offered the tools of its round, and the first after a compaction read one system message. */
+  function expectTold(requests: Awaited<ReturnType<typeof swap>>["requests"]) {
+    for (const request of requests) expect(request.tools).toEqual([request.offered]);
+    const first = requests.find(({ compacted }) => compacted);
+    expect(first).toMatchObject({ systems: 1 });
+  }
+
+  it("compacts once the system entries pass the threshold, and tells the tools again after it", async () => {
+    const { requests, compactions } = await swap(10, { contextWindow: 64_000 });
+    expect(compactions.length).toBeGreaterThan(0);
+    expect(compactions.every((reason) => reason === "threshold")).toBe(true);
+    expectTold(requests);
+  });
+
+  it("compacts after the provider refuses a context grown by system entries, and sends the request again", async () => {
+    const { requests, compactions } = await swap(8, { contextWindow: 1_000_000, overflowAt: 6 });
+    expect(compactions).toEqual(["overflow"]);
+    expect(requests[5]).toMatchObject({ compacted: false });
+    expect(requests[6]).toMatchObject({ offered: requests[5]!.offered, compacted: true, systems: 1 });
+    expectTold(requests);
   });
 });

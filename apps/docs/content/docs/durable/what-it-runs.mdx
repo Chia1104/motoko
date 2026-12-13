@@ -33,11 +33,13 @@ pi-ai's `getToolStateChanges` finds them. A redefined tool is removed and added 
 order send nothing. The model reads the instructions as the system prompt's `runtime:agent` section, as on motoko-pi,
 so a change reads as that section's update.
 
-So each request starts with the one before it, and a change to the session's `tools`, or an agent deployed with new
-instructions, rewrites nothing the model read. Whether the provider's prompt cache keeps that prefix depends on the
-model, as pi-ai sends the changes: a model that takes tool changes mid-conversation keeps it, one that takes only
-added tools sends a removal in its request's tools, and one that takes no system message mid-conversation reads
-every change folded into the leading one.
+So each request's transcript starts with the one before it, and a change to the session's `tools`, or an agent
+deployed with new instructions, rewrites nothing the model read. That is not yet a hit in the provider's prompt cache,
+which depends on how pi-ai sends the changes to the model. A model that takes tool changes mid-conversation keeps the
+prefix. One that takes only added tools sends a removal in its request's tools. One that takes no system message
+mid-conversation reads every change folded into the leading one. The tools a session starts with count too: pi-ai's
+Anthropic adapter, for one, sends a session that started with no tools its first tool in the request's tools, even on
+a model that takes tool changes mid-conversation.
 
 A change goes in the log as a `system` entry, committed with the reply of the request that sent it. A request that
 fails and goes again sends it again. The first `system` entry leads every request, ahead of the input that came before
