@@ -4,11 +4,27 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
 
 import { defineAgent, defineDeferredTool, defineTool } from "@chia1104/motoko-core";
-import type { DeferredContext, DeliverReply, PortsResolver } from "@chia1104/motoko-core";
+import type {
+  AgentDefinition,
+  DeferredContext,
+  DeliverReply,
+  ImageStoreOptions,
+  PortsResolver,
+} from "@chia1104/motoko-core";
 import type { MotokoEvent, ReplyAddress } from "@chia1104/motoko-wire";
 
 import { COMPACTION_POLICY, createDurableRuntime, memorySessionStore } from "../src/index.ts";
-import type { DurableReport, DurableRuntime, DurableRuntimeOptions, SessionDoc, SessionStore } from "../src/index.ts";
+import type {
+  AdvanceResult,
+  DurableReport,
+  DurableRuntime,
+  DurableRuntimeOptions,
+  LiveChannel,
+  LiveNotice,
+  SessionDoc,
+  SessionRef,
+  SessionStore,
+} from "../src/index.ts";
 
 const LONG_MESSAGE_TOKENS = COMPACTION_POLICY.keepRecentTokens + 3_000;
 const CHARS_PER_TOKEN = 3.5;
@@ -306,5 +322,54 @@ export async function withAsked(
     await body({ session, reports, pending });
   } finally {
     await runtime.close();
+  }
+}
+
+/**
+ * A runtime the test drives itself, calling `advance` as two workers might, on a live channel that holds every notice
+ * published on it until `deliver()`, so a work's watch reads the session again only once the test lets it.
+ */
+export function drivenRuntime(
+  agent: AgentDefinition,
+  replies: readonly FauxResponseStep[],
+  { contextWindow = 128_000, images }: { contextWindow?: number; images?: ImageStoreOptions } = {},
+): { runtime: DurableRuntime; deliver: () => void } {
+  const faux = fauxProvider({ models: [{ id: "driven", contextWindow }] });
+  faux.setResponses([...replies]);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const listeners = new Map<string, Set<(notice: LiveNotice) => void>>();
+  const held: (readonly [string, LiveNotice])[] = [];
+  const live: LiveChannel = {
+    publish: (topic, notice) => void held.push([topic, notice]),
+    subscribe: (topic, listener) => {
+      const subscribed = listeners.get(topic) ?? new Set();
+      subscribed.add(listener);
+      listeners.set(topic, subscribed);
+      return () => void subscribed.delete(listener);
+    },
+  };
+  const runtime = createDurableRuntime({
+    agents: [agent],
+    store: memorySessionStore(),
+    live,
+    models,
+    defaultModel: { provider: faux.provider.id, modelId: "driven" },
+    ports: {},
+    waitRecheckMs: 10,
+    start: () => undefined,
+    ...(images !== undefined && { images }),
+  });
+  const deliver = () => {
+    for (const [topic, notice] of held.splice(0)) for (const listener of listeners.get(topic) ?? []) listener(notice);
+  };
+  return { runtime, deliver };
+}
+
+/** Advances the session until it parks, is done or sleeps. */
+export async function advanceAll(runtime: DurableRuntime, ref: SessionRef): Promise<AdvanceResult> {
+  for (;;) {
+    const result = await runtime.advance(ref);
+    if (result.kind !== "continue") return result;
   }
 }

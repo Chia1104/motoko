@@ -1,10 +1,14 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 
+import { defineAgent } from "@chia1104/motoko-core";
+
 import { memorySessionStore } from "../src/index.ts";
 import type { LoggedEntry, SessionStore } from "../src/index.ts";
 
 import {
+  advanceAll,
+  drivenRuntime,
   long,
   noted,
   OVERFLOW,
@@ -152,6 +156,30 @@ describe("the durable runtime's compaction", () => {
       });
       expect(notes.requests).toHaveLength(2);
     });
+  });
+
+  it("stops a summary request once another worker ended the aborted run it holds up", async () => {
+    const summary = hangingUntilAborted();
+    const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
+    const { runtime, deliver } = drivenRuntime(agent, [noted, summary.reply], { contextWindow: 50_000 });
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      const ref = { scope: instance.scope, sessionId: session.id };
+      await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await advanceAll(runtime, ref);
+      const { submissionId } = await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      await runtime.advance(ref);
+      const first = runtime.advance(ref);
+      await summary.requested;
+      await session.abort();
+      await runtime.advance(ref);
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
+      deliver();
+      await first;
+    } finally {
+      await runtime.close();
+    }
   });
 
   it("stops a summary request when the run it holds up is aborted, and ends both", async () => {

@@ -61,7 +61,8 @@ export interface TimeLeft {
 
 /**
  * A piece of a step's work that takes time: a model request, a tool call, a delivery. Its signal aborts when the run it
- * works for is aborted, when its session is deleted, when the runtime closes, and when the run's time is up.
+ * works for is aborted or has ended, when its session is deleted, when the runtime closes, and when the run's time is
+ * up.
  */
 export interface Work {
   readonly signal: AbortSignal;
@@ -70,10 +71,10 @@ export interface Work {
   /** The milliseconds of the run's time limit it took so far, or 0 for a run without one. */
   spent(): number;
   /**
-   * Reads the session now, before the work sends what cannot be taken back, and stops the work unless the session is
-   * there with its run `run` still going and not aborted, whether or not a notice of the change came. Unlike the watch's
-   * own reads, a read that fails rejects, so the step throws and its driver calls it again; and a read that hangs is
-   * left as soon as the work stops otherwise, rejecting with the signal's reason.
+   * Reads the session now, before the work sends what cannot be taken back, and stops the work as the watch would,
+   * whether or not a notice of the change came. Unlike the watch's own reads, a read that fails rejects, so the step
+   * throws and its driver calls it again; and a read that hangs is left as soon as the work stops otherwise, rejecting
+   * with the signal's reason.
    */
   recheck(): Promise<void>;
   /** Stops watching for a reason to stop. */
@@ -231,11 +232,15 @@ export class Engine {
     let watching = true;
     let failures = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    // The work goes on while its session is there and, for work of a run, while that run goes and is not aborted: an
+    // abort's run may end, which clears the abort with it, before the work reads it, on another worker.
+    const going = (stored: StoredSession | undefined) =>
+      stored !== undefined && (run === undefined || (stored.doc.run === run && stored.doc.abort !== run));
     const check = async () => {
       try {
         const stored = await this.store.read(ref.scope, ref.sessionId);
         failures = 0;
-        if (stored === undefined || (run !== undefined && stored.doc.abort === run)) controller.abort();
+        if (!going(stored)) controller.abort();
       } catch {
         if (!watching || controller.signal.aborted || retry !== undefined) return;
         const ms = backoffMs(TIMING.watchRetry, failures++);
@@ -267,9 +272,8 @@ export class Engine {
       timedOut: () => timedOut,
       spent: () => (time === undefined ? 0 : Date.now() - started),
       recheck: async () => {
-        const stored = await untilAborted(this.store.read(ref.scope, ref.sessionId), controller.signal);
-        const going = run === undefined || (stored?.doc.run === run && stored.doc.abort !== run);
-        if (stored === undefined || !going) controller.abort();
+        if (!going(await untilAborted(this.store.read(ref.scope, ref.sessionId), controller.signal)))
+          controller.abort();
       },
       end: () => {
         watching = false;

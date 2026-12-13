@@ -3,13 +3,13 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineDelegate, defineTool } from "@chia1104/motoko-core";
+import { defineAgent, defineDeferredTool, defineDelegate, defineTool } from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, SessionRef, SessionStore } from "../src/index.ts";
 
-import { read, runEnds, withAsker, pollUntil } from "./helpers.ts";
+import { drivenRuntime, read, runEnds, withAsker, pollUntil } from "./helpers.ts";
 
 describe("the durable runtime's tool calls", () => {
   it("ends an unsafe call cut off after it started as aborted, without running it again", async () => {
@@ -366,5 +366,85 @@ describe("the durable runtime's tool calls", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     const entries = await store.entries(instance.scope, id, 0);
     expect(entries.map(({ entry }) => entry.type)).toEqual(["user", "assistant", "claim"]);
+  });
+});
+
+/** Resolves once `signal` aborts. */
+const abortOf = (signal: AbortSignal) =>
+  new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+
+describe("the work of a run another worker ended after its abort", () => {
+  it("stops a tool call going on, though no notice reached it before the run ended", async () => {
+    const state = { started: false, stopped: false };
+    const wait = defineTool({
+      name: "wait",
+      description: "Wait until stopped",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async (_args, { signal }) => {
+        state.started = true;
+        await abortOf(signal);
+        state.stopped = true;
+        return { text: "stopped" };
+      },
+    });
+    const agent = defineAgent({ kind: "waiter", instructions: "You wait.", tools: [wait] });
+    const { runtime, deliver } = drivenRuntime(agent, [
+      fauxAssistantMessage(fauxToolCall("wait", {}, { id: "w-1" }), { stopReason: "toolUse" }),
+    ]);
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "Wait", requestId: "m" });
+      const ref = { scope: instance.scope, sessionId: session.id };
+      await runtime.advance(ref);
+      const first = runtime.advance(ref);
+      await pollUntil(() => state.started);
+      await session.abort();
+      await runtime.advance(ref);
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
+      deliver();
+      await first;
+      expect(state.stopped).toBe(true);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("stops a deferred call's start going on, though no notice reached it before the run ended", async () => {
+    const state = { started: false, stopped: false };
+    const ask = defineDeferredTool({
+      name: "ask",
+      description: "Ask someone; the answer comes later",
+      tier: "read",
+      parameters: z.object({}),
+      async start(_args, { signal }) {
+        state.started = true;
+        await abortOf(signal);
+        state.stopped = true;
+      },
+    });
+    const agent = defineAgent({ kind: "asker", instructions: "You ask others.", tools: [ask] });
+    const { runtime, deliver } = drivenRuntime(agent, [
+      fauxAssistantMessage(fauxToolCall("ask", {}, { id: "q-1" }), { stopReason: "toolUse" }),
+    ]);
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "Ask", requestId: "m" });
+      const ref = { scope: instance.scope, sessionId: session.id };
+      await runtime.advance(ref);
+      await runtime.advance(ref);
+      const first = runtime.advance(ref);
+      await pollUntil(() => state.started);
+      await session.abort();
+      await runtime.advance(ref);
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
+      deliver();
+      await first;
+      expect(state.stopped).toBe(true);
+    } finally {
+      await runtime.close();
+    }
   });
 });

@@ -20,7 +20,7 @@ import type { ImageStore } from "@chia1104/motoko-core";
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, DurableRuntime, LiveChannel, SessionStore } from "../src/index.ts";
 
-import { pollUntil } from "./helpers.ts";
+import { drivenRuntime, pollUntil } from "./helpers.ts";
 
 const PIXEL = {
   mimeType: "image/png",
@@ -388,6 +388,28 @@ describe("a request whose images were read", () => {
       await runtime.advance(ref);
       expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
       expect(read).toEqual([]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("stops reading its images, though a read hangs, once another worker ended the aborted run", async () => {
+    const { store, asked } = hangingStore();
+    const { runtime, deliver } = drivenRuntime(agent, [fauxAssistantMessage("A dot.")], {
+      images: { store, retry: { firstMs: 1 } },
+    });
+    try {
+      const instance = runtime.get(agent, "alice");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
+      const ref = { scope: instance.scope, sessionId: session.id };
+      const first = runtime.advance(ref);
+      await pollUntil(() => asked.get);
+      await session.abort();
+      await runtime.advance(ref);
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
+      deliver();
+      await first;
     } finally {
       await runtime.close();
     }
