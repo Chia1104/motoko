@@ -26,7 +26,6 @@ import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-w
 
 import { createPiRuntime } from "../src/index.ts";
 import type { MotokoHost, PiRuntime, PiRuntimeOptions, InstanceReport } from "../src/index.ts";
-import { setCourierTimingForTests } from "../src/runtime.ts";
 
 import {
   durableMemoryHost,
@@ -508,6 +507,7 @@ interface AskOptions {
   readonly closeIdleAfterMs?: number;
   readonly settings?: PiRuntimeOptions<Ports>["settings"];
   readonly wrapDeliver?: (deliver: DeliverReply) => DeliverReply;
+  readonly replyRetry?: PiRuntimeOptions<Ports>["replyRetry"];
 }
 
 async function askSetup(options: AskOptions = {}) {
@@ -540,9 +540,9 @@ async function askSetup(options: AskOptions = {}) {
     onReport: (report) => reports.push(report),
     ...(options.closeIdleAfterMs !== undefined && { closeIdleAfterMs: options.closeIdleAfterMs }),
     ...(options.settings !== undefined && { settings: options.settings }),
+    replyRetry: options.replyRetry ?? { firstMs: 5, maxMs: 20 },
   });
   runtime = created;
-  setCourierTimingForTests(created, { firstMs: 5, maxMs: 20 });
   const bobs = (await created.get(responder, "bob").createSession()).id;
   ports.onStart = async ({ requestId, replyTo }) => {
     const { question } = ports.started.at(-1)!;
@@ -757,14 +757,10 @@ describe("an ask", () => {
   });
 
   it("gives up a day after its first delivery, and says so", async () => {
-    const {
-      faux,
-      deliveries,
-      reports,
-      session,
-      runtime: both,
-    } = await askSetup({ failures: Number.POSITIVE_INFINITY });
-    setCourierTimingForTests(both, { firstMs: 5, maxMs: 5, giveUpMs: 60 });
+    const { faux, deliveries, reports, session } = await askSetup({
+      failures: Number.POSITIVE_INFINITY,
+      replyRetry: { firstMs: 5, maxMs: 5, giveUpMs: 60 },
+    });
     scripts(faux, { alice: [askCall("Why?")], bob: [fauxAssistantMessage("Because.")] });
     await session.submit({ text: "Ask Bob", requestId: "1" });
     await eventually(() => replyFailures(reports).some((failure) => failure.gaveUp));

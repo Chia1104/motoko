@@ -117,6 +117,25 @@ describe("the durable runtime's asks", () => {
     });
   });
 
+  it("tries a failed delivery again as its replyRetry says, and gives up when its giveUpMs has passed", async () => {
+    const deliveries: number[] = [];
+    const deliverReply: DeliverReply = async () => {
+      deliveries.push(Date.now());
+      throw new Error("Alice's home cannot be reached");
+    };
+    await withAsked(
+      { deliverReply, replyRetry: { firstMs: 20, maxMs: 20, giveUpMs: 100 } },
+      async ({ session, reports, pending }) => {
+        await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
+        await pollUntil(() => reports.some((report) => report.kind === "reply_failed" && report.gaveUp));
+        expect(deliveries.length).toBeGreaterThan(2);
+        expect(deliveries[1]! - deliveries[0]!).toBeGreaterThanOrEqual(20);
+        expect(deliveries[1]! - deliveries[0]!).toBeLessThan(1_000);
+        expect(await pending()).toBeUndefined();
+      },
+    );
+  });
+
   it("gives up delivering an ask's answer a day after its first try, with a last report", async () => {
     let skew = 0;
     const realNow = Date.now.bind(Date);

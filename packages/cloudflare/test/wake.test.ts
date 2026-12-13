@@ -6,7 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { PiInstance, PiRuntime } from "@chia1104/motoko-pi";
 
-import { WakeLoop } from "../src/wake.ts";
+import { WakeLoop, wakeTimingOption } from "../src/wake.ts";
 import type { WakeTarget } from "../src/wake.ts";
 
 import { pause } from "./helpers.ts";
@@ -58,8 +58,7 @@ class Capability implements WakeTarget {
 describe("the wake loop, when the runtime closes while a step resumes the instance", () => {
   it("ends the step's wait at once and leaves the job as it was, so the next step resumes the instance", async () => {
     const capability = new Capability();
-    const loop = new WakeLoop(capability);
-    loop.timing = { waitBudgetMs: 50, heartbeatMs: 1_000 };
+    const loop = new WakeLoop(capability, wakeTimingOption({ waitBudgetMs: 50, heartbeatMs: 1_000 }));
     const stepped = loop.step();
     await loop.arm({ active: true });
     capability.dispose(loop);
@@ -74,5 +73,15 @@ describe("the wake loop, when the runtime closes while a step resumes the instan
     await loop.arm({ active: false });
     capability.finishResume();
     expect(await next).toBeUndefined();
+  });
+});
+
+describe("the wake option", () => {
+  it("takes the default of each field left out, and refuses a budget an alarm cannot hold", () => {
+    expect(wakeTimingOption(undefined)).toEqual({ waitBudgetMs: 600_000, heartbeatMs: 30_000, maxBackoffMs: 600_000 });
+    expect(wakeTimingOption({ heartbeatMs: 900_000 })).toMatchObject({ heartbeatMs: 900_000, maxBackoffMs: 900_000 });
+    expect(() => wakeTimingOption({ waitBudgetMs: 15 * 60_000 })).toThrow(/`wake.waitBudgetMs`/);
+    expect(() => wakeTimingOption({ heartbeatMs: 0 })).toThrow(/`wake.heartbeatMs`/);
+    expect(() => wakeTimingOption({ heartbeatMs: 5_000, maxBackoffMs: 1_000 })).toThrow(/`wake.maxBackoffMs`/);
   });
 });

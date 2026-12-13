@@ -31,6 +31,7 @@ import type {
   MotokoInstance,
   MotokoSession,
   PortsTarget,
+  ReplyRetry,
   SessionInfo,
   SessionOptions,
   Spent,
@@ -46,7 +47,7 @@ import type { InstanceReport, PiReportKind, PiRuntimeOptions } from "../options.
 
 import { ruleOf } from "./approvals.ts";
 import { askCourier } from "./asks.ts";
-import type { Courier, CourierTiming } from "./asks.ts";
+import type { Courier } from "./asks.ts";
 import { agentExtensions } from "./bind.ts";
 import { appExtensions } from "./extensions.ts";
 import type { AppExtensions } from "./extensions.ts";
@@ -98,7 +99,8 @@ export interface PiInstance extends MotokoInstance {
 export interface RuntimeCore {
   readonly options: PiRuntimeOptions<unknown>;
   readonly clock: Clock;
-  courier: CourierTiming;
+  /** How an ask's answer that failed to be delivered is tried again. */
+  readonly replyRetry: ReplyRetry;
   /** The runtime's image store, and the reader every instance's model requests share. */
   readonly images: PiImages | undefined;
   hold(instance: Instance): void;
@@ -115,7 +117,7 @@ export class Instance implements PiInstance, SessionHome {
   readonly images: PiImages | undefined;
   readonly #agents: ReadonlyMap<string, AgentDefinition>;
   readonly #options: PiRuntimeOptions<unknown>;
-  readonly #courierTiming: () => CourierTiming;
+  readonly #replyRetry: ReplyRetry;
   readonly #lifecycle: InstanceLifecycle<Opened>;
   readonly #watches = new SessionWatches<Opened>({
     info: (opened, conversation) => this.#toolInfo(opened, conversation.id),
@@ -132,7 +134,7 @@ export class Instance implements PiInstance, SessionHome {
     this.#agents = agentsOf([agent]);
     this.#options = runtime.options;
     this.images = runtime.images;
-    this.#courierTiming = () => runtime.courier;
+    this.#replyRetry = runtime.replyRetry;
     const { wake } = runtime.options.host;
     this.#lifecycle = new InstanceLifecycle({
       scope: this.scope,
@@ -297,7 +299,7 @@ export class Instance implements PiInstance, SessionHome {
       agent: this.agent,
       contexts: () => app.current.contextsOf(this.agent.kind),
       deliver: this.#options.deliverReply,
-      timing: this.#courierTiming,
+      retry: this.#replyRetry,
       failed: (failure) => this.#report({ source: "runtime", scope: this.scope, kind: "reply_failed", ...failure }),
     });
     registry.install(asks);

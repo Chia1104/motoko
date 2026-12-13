@@ -16,7 +16,7 @@ import type {
 } from "@earendil-works/pi-durable";
 
 import { backoffMs, DROPPED_ASK_ANSWER } from "@chia1104/motoko-core";
-import type { AgentDefinition, DeliverReply } from "@chia1104/motoko-core";
+import type { AgentDefinition, DeliverReply, ReplyRetry } from "@chia1104/motoko-core";
 import type { ReplyAddress } from "@chia1104/motoko-wire";
 
 import { answerOf } from "./answers.ts";
@@ -26,14 +26,6 @@ import type { ResolvedInput } from "./inputs.ts";
 import { SessionsDoc } from "./sessions.ts";
 
 const context = BACKGROUND_CONTEXT;
-
-export interface CourierTiming {
-  readonly firstMs: number;
-  readonly maxMs: number;
-  readonly giveUpMs: number;
-}
-
-export const COURIER_TIMING: CourierTiming = { firstMs: 1_000, maxMs: 5 * 60_000, giveUpMs: 24 * 60 * 60_000 };
 
 /** A delivery that failed, or a reply that can never be sent. */
 export interface ReplyFailure {
@@ -77,7 +69,7 @@ interface CourierOptions {
   /** The context of the asked sessions' app extensions. */
   readonly contexts: () => readonly SelectedContext[];
   readonly deliver: DeliverReply | undefined;
-  readonly timing: () => CourierTiming;
+  readonly retry: ReplyRetry;
   readonly failed: (failure: ReplyFailure) => void;
 }
 
@@ -130,7 +122,7 @@ const finish = (runtime: CourierRuntime, requestId: string, ctx: Context) =>
     return { status: "terminal", outcome: { status: "completed", result: null } };
   }, ctx);
 
-export function askCourier({ agent, contexts, deliver, timing, failed }: CourierOptions): {
+export function askCourier({ agent, contexts, deliver, retry, failed }: CourierOptions): {
   courier: Courier;
   extension: Extension;
 } {
@@ -187,7 +179,7 @@ export function askCourier({ agent, contexts, deliver, timing, failed }: Courier
         } catch (error) {
           // The instance is closing, and this phase runs again once it reopens.
           if (runtime.signal.aborted) throw error;
-          const { firstMs, maxMs, giveUpMs } = timing();
+          const { firstMs, maxMs, giveUpMs } = retry;
           const gaveUp = runtime.now() - since >= giveUpMs;
           const sessionId = String(runtime.conversationId);
           failed({ sessionId, requestId, to: addressOf(replyTo), attempt, gaveUp, error });

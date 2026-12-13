@@ -7,6 +7,7 @@ import type {
   ModelsResolver,
   ModelsSource,
   PortsResolver,
+  ReplyRetry,
   StorageScope,
 } from "@chia1104/motoko-core";
 
@@ -149,6 +150,12 @@ interface PiRuntimeCommonOptions<Ports> {
    * and `session_not_found` to resolving. Reject to have it tried again later. Without it, `submit` refuses `replyTo`.
    */
   readonly deliverReply?: DeliverReply;
+  /**
+   * How an ask's answer that `deliverReply` failed to deliver is tried again: after `firstMs`, then twice as long each
+   * time, up to `maxMs`, until `giveUpMs` after its first try, each failure reported as `reply_failed`. `giveUpMs` may
+   * be `Infinity`. Each field left out takes core's `REPLY_RETRY`'s: from 1 s up to 5 min, for a day.
+   */
+  readonly replyRetry?: Partial<ReplyRetry>;
 }
 
 /**

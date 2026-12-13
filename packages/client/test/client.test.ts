@@ -155,6 +155,19 @@ describe("motokoClient", () => {
     expect(transport.follows[1]!.from()).toBeUndefined();
   });
 
+  it("keeps a follow as long as its lingerMs says after the last follower leaves, and refuses one out of range", () => {
+    vi.useFakeTimers();
+    const transport = new FakeTransport();
+    const client = motokoClient(transport, { lingerMs: 100 });
+    const leave = client.follow("7", () => undefined);
+    leave();
+    vi.advanceTimersByTime(99);
+    expect(transport.follows[0]!.stopped).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(transport.follows[0]!.stopped).toBe(true);
+    expect(() => motokoClient(new FakeTransport(), { lingerMs: -1 })).toThrow(/`lingerMs`/);
+  });
+
   it("counts a follower who leaves twice as leaving once", () => {
     vi.useFakeTimers();
     const transport = new FakeTransport();

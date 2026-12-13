@@ -11,7 +11,9 @@ import {
   InstanceClosedError,
   MAX_TIMEOUT_MS,
   ModelsUnavailableError,
+  msOption,
   PortsUnavailableError,
+  replyRetryOption,
   resolveImages,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
@@ -20,10 +22,13 @@ import type {
   RuntimeImages,
   ModelRef,
   PortsTarget,
+  ReplyRetry,
   StorageScope,
   ToolDefinition,
 } from "@chia1104/motoko-core";
 
+import { compactionOption } from "../compaction.ts";
+import type { CompactionPolicy } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
 import type { LoggedEntry } from "../log.ts";
 import { usageOf } from "../log.ts";
@@ -40,14 +45,9 @@ export const DONE: AdvanceResult = { kind: "done" };
 
 /** The runtime's own waits, in ms. */
 export const TIMING = {
-  /**
-   * A failed delivery of an ask's answer is tried again after `firstMs`, then after twice as long each time, up to
-   * `maxMs`, until `giveUpMs` after its first try.
-   */
-  delivery: { firstMs: 1_000, maxMs: 5 * 60_000, giveUpMs: 24 * 60 * 60_000 },
   /** A step's work whose read of its session failed reads again after `firstMs`, then twice as long, up to `maxMs`. */
   watchRetry: { firstMs: 100, maxMs: 5_000 },
-  /** How long a `wait` goes without reading the session, so a notice the live channel lost delays it at most this. */
+  /** What the `waitRecheckMs` option defaults to. */
   recheckMs: 10_000,
   /** What the `retry` option defaults to. */
   retry: { maxRetries: 3, baseDelayMs: 2000 },
@@ -84,6 +84,12 @@ export class Engine {
   readonly live: LiveChannel;
   /** The image store, its retries and its reader, when the runtime has one. */
   readonly images: RuntimeImages | undefined;
+  /** How an ask's answer that failed to be delivered is tried again. */
+  readonly replyRetry: ReplyRetry;
+  /** When a run compacts its context, and how much of it a summary keeps. */
+  readonly compaction: CompactionPolicy;
+  /** How long a `wait` goes without reading the session when no notice comes. */
+  readonly waitRecheckMs: number;
   /** Aborts once the runtime closes. */
   readonly closing = new AbortController();
   readonly #start: (ref: SessionRef) => void | Promise<void>;
@@ -94,6 +100,9 @@ export class Engine {
     this.store = options.store;
     this.live = options.live ?? memoryLiveChannel();
     this.images = options.images === undefined ? undefined : runtimeImages(options.images);
+    this.replyRetry = replyRetryOption(options.replyRetry);
+    this.compaction = compactionOption(options.compaction);
+    this.waitRecheckMs = msOption("waitRecheckMs", options.waitRecheckMs, TIMING.recheckMs, 1);
     this.#start = start;
   }
 

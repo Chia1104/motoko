@@ -7,11 +7,10 @@ import { defineAgent, defineDeferredTool, defineTool } from "@chia1104/motoko-co
 import type { DeferredContext, DeliverReply, PortsResolver } from "@chia1104/motoko-core";
 import type { MotokoEvent, ReplyAddress } from "@chia1104/motoko-wire";
 
-import { KEEP_RECENT_TOKENS } from "../src/compaction.ts";
-import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
+import { COMPACTION_POLICY, createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, DurableRuntime, DurableRuntimeOptions, SessionDoc, SessionStore } from "../src/index.ts";
 
-const LONG_MESSAGE_TOKENS = KEEP_RECENT_TOKENS + 3_000;
+const LONG_MESSAGE_TOKENS = COMPACTION_POLICY.keepRecentTokens + 3_000;
 const CHARS_PER_TOKEN = 3.5;
 const FILLER = "apples and pears ";
 
@@ -30,10 +29,12 @@ export async function withNotes(
     retry,
     onUsage,
     onReport,
+    compaction,
     store = memorySessionStore(),
   }: {
     contextWindow?: number;
     store?: SessionStore;
+    compaction?: DurableRuntimeOptions<object>["compaction"];
     retry?: DurableRuntimeOptions<object>["retry"];
     onUsage?: DurableRuntimeOptions<object>["onUsage"];
     onReport?: DurableRuntimeOptions<object>["onReport"];
@@ -60,6 +61,7 @@ export async function withNotes(
     ...(retry !== undefined && { retry }),
     ...(onUsage !== undefined && { onUsage }),
     ...(onReport !== undefined && { onReport }),
+    ...(compaction !== undefined && { compaction }),
   });
   try {
     const instance = runtime.get(agent, "a");
@@ -256,10 +258,12 @@ export async function withAsked(
     deliverReply,
     replies = [fauxAssistantMessage("Because.")],
     store = memorySessionStore(),
+    replyRetry,
   }: {
     deliverReply?: DeliverReply;
     replies?: FauxResponseStep[];
     store?: SessionStore;
+    replyRetry?: DurableRuntimeOptions<unknown>["replyRetry"];
   },
   body: (asked: {
     session: Session;
@@ -292,6 +296,7 @@ export async function withAsked(
     defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
     ports: {},
     ...(deliverReply !== undefined && { deliverReply }),
+    ...(replyRetry !== undefined && { replyRetry }),
     onReport: (report) => reports.push(report),
   });
   try {

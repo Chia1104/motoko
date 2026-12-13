@@ -22,13 +22,18 @@ carries on what the lost isolate left: pi-durable sends an interrupted model req
 tool call. It also runs the sleeps now due.
 
 While work runs, the job waits on it past its own run, inside the alarm's work (`trackAlarmWork`, so the alarm's
-memory-limit breaker counts it), and keeps the job a heartbeat, 30 seconds, out: an object evicted mid-run is
-restarted by that alarm and carries the run on, with no call from anyone. A wait lasts at most ten minutes, since an
-alarm may run fifteen; longer work is waited on by a fresh alarm. While the job runs or waits, an arm only updates
-what it reads when it is done, so the job is never moved under itself.
+memory-limit breaker counts it), and keeps the job a heartbeat, `wake.heartbeatMs`, out: an object evicted mid-run is
+restarted by that alarm and carries the run on, with no call from anyone. A wait lasts at most `wake.waitBudgetMs`,
+which must be less than the fifteen minutes an alarm may run; longer work is waited on by a fresh alarm. While the job
+runs or waits, an arm only updates what it reads when it is done, so the job is never moved under itself.
 
 A run that fails through the Lifecycle's retries (the instance cannot open) is tried again a heartbeat out, doubling
-up to ten minutes, its count kept in the object's storage.
+up to `wake.maxBackoffMs`, its count kept in the object's storage.
+
+The capability's `wake` option sets the three, each field left out taking `WAKE_TIMING`'s: a heartbeat of 30 seconds,
+a wait of ten minutes, and failures up to ten minutes apart. A shorter heartbeat restarts an evicted object sooner and
+runs more alarms; a shorter wait ends each alarm sooner, so the object is billed for less of its time asleep on work
+that a later alarm waits on all the same.
 
 The capability never calls `ctx.storage.setAlarm()` and defines no `alarm()`: the Lifecycle owns the object's one
 alarm and sets it from the job queue.

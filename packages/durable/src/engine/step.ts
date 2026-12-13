@@ -5,7 +5,7 @@ import { backoffMs, endsAnswered, instructionsOf, SUMMARY_SYSTEM_PROMPT } from "
 import type { AgentDefinition } from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
-import { contextTokens, planCompaction, RESERVE_TOKENS, summaryOf, summaryPrompt } from "../compaction.ts";
+import { contextTokens, planCompaction, summaryOf, summaryPrompt } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
 import { answeredRound, callsOf, clip, endOf, messagesOf, nextStep } from "../log.ts";
 import type { Entry, LoggedEntry, Step } from "../log.ts";
@@ -27,7 +27,7 @@ import {
   withReplies,
 } from "./doc.ts";
 import type { Ending, RunningCompaction } from "./doc.ts";
-import { CONTINUE, DONE, TIMING } from "./engine.ts";
+import { CONTINUE, DONE } from "./engine.ts";
 import type { Engine } from "./engine.ts";
 import { callTools, cancel } from "./tools.ts";
 
@@ -94,7 +94,7 @@ async function deliver(
   pending: PendingReply,
   answer: { readonly text: string; readonly isError: boolean },
 ): Promise<AdvanceResult> {
-  const { delivery } = TIMING;
+  const delivery = engine.replyRetry;
   const tried = Date.now();
   const work = engine.work(ref, undefined);
   let failure: { readonly error: unknown } | undefined;
@@ -193,10 +193,12 @@ async function ask(
     return end({ reason: "error", code: "no_model", error: `No model ${provider}/${modelId}` });
   }
   const { models, model } = found;
+  const { compaction } = engine;
   if (
+    compaction.enabled &&
     model.contextWindow > 0 &&
-    contextTokens(log) > model.contextWindow - RESERVE_TOKENS &&
-    planCompaction(log) !== undefined
+    contextTokens(log) > model.contextWindow - compaction.reserveTokens &&
+    planCompaction(log, compaction.keepRecentTokens) !== undefined
   ) {
     return startCompaction(engine, ref, doc.head, { reason: "threshold", holds: { run: step.run } });
   }
@@ -241,7 +243,7 @@ async function ask(
     return CONTINUE;
   }
   const overflow = message.stopReason === "error" && isContextOverflow(message);
-  if (overflow && planCompaction(log) !== undefined) {
+  if (overflow && engine.compaction.enabled && planCompaction(log, engine.compaction.keepRecentTokens) !== undefined) {
     return startCompaction(
       engine,
       ref,
@@ -320,7 +322,7 @@ async function compact(
   };
   const fail = (error: string) =>
     settle({ status: "failed", error: clip(error) }, [], holds && (holds.overflow ?? `Compaction failed: ${error}`));
-  const plan = planCompaction(log);
+  const plan = planCompaction(log, engine.compaction.keepRecentTokens);
   if (plan === undefined) return settle(undefined, [], holds?.overflow);
   if (compaction.retry !== undefined && compaction.retry.at > Date.now()) {
     return { kind: "sleep", ms: compaction.retry.at - Date.now() };
@@ -338,7 +340,10 @@ async function compact(
       { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages: [summaryPrompt(plan.messages, compaction.instructions)] },
       {
         signal: work.signal,
-        maxTokens: Math.min(Math.floor(0.8 * RESERVE_TOKENS), model.maxTokens > 0 ? model.maxTokens : Infinity),
+        maxTokens: Math.min(
+          Math.floor(0.8 * engine.compaction.reserveTokens),
+          model.maxTokens > 0 ? model.maxTokens : Infinity,
+        ),
         cacheRetention: "none",
         ...(level !== "off" && { reasoning: level as ThinkingLevel }),
       },

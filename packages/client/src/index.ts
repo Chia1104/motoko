@@ -1,4 +1,4 @@
-export { motokoClient, MotokoError } from "./client.ts";
+export { LINGER_MS, motokoClient, MotokoError } from "./client.ts";
 export type {
   ApprovalDecision,
   ApprovalOutcome,
@@ -6,6 +6,7 @@ export type {
   CreateSessionOptions,
   FollowListener,
   MotokoClient,
+  MotokoClientOptions,
   MotokoSessionsState,
   MotokoSessionState,
   MotokoSessionStatus,
@@ -19,7 +20,7 @@ export type {
   SubmitResult,
   WithdrawResult,
 } from "./client.ts";
-export { httpTransport } from "./http.ts";
+export { HTTP_RECONNECT, httpTransport } from "./http.ts";
 export type { HttpHeaders, HttpTransportOptions } from "./http.ts";
 export { webSocketTransport } from "./web-socket.ts";
 export type { MotokoSocket } from "./web-socket.ts";

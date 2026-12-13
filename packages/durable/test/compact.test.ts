@@ -73,6 +73,44 @@ describe("the durable runtime's compaction", () => {
     );
   });
 
+  it("compacts once the context passes the window less the app's reserveTokens", async () => {
+    await withNotes(
+      [noted, fauxAssistantMessage("SUMMARY: the first note."), noted],
+      { compaction: { reserveTokens: 100_000 } },
+      async (notes) => {
+        const reading = read(notes.session, runEnds(2));
+        await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+        await read(notes.session, runEnds(1)).done;
+        await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+        await reading.done;
+        expect(compactionOf(reading.events)[0]).toEqual({ type: "compaction:start", reason: "threshold" });
+        expect(notes.requests).toHaveLength(3);
+      },
+    );
+  });
+
+  it("compacts neither at its threshold nor on an overflow when compaction is not enabled, but when asked", async () => {
+    await withNotes(
+      [noted, noted, overflowed, fauxAssistantMessage("SUMMARY: the notes.")],
+      { contextWindow: 50_000, compaction: { enabled: false } },
+      async (notes) => {
+        const reading = read(notes.session, runEnds(3));
+        await notes.session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+        await read(notes.session, runEnds(1)).done;
+        await notes.session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+        await read(notes.session, runEnds(2)).done;
+        await notes.session.submit({ text: "And a third.", requestId: "m3" });
+        await reading.done;
+        expect(compactionOf(reading.events)).toEqual([]);
+        expect(reading.events.at(-1)).toMatchObject({ type: "run:end", reason: "error" });
+        const compacted = read(notes.session, (events) => events.at(-1)?.type === "compaction:end");
+        await notes.session.compact();
+        await compacted.done;
+        expect(compactionOf(compacted.events)[0]).toEqual({ type: "compaction:start", reason: "manual" });
+      },
+    );
+  });
+
   it("ends the run when the compaction before its request fails", async () => {
     const refused = fauxAssistantMessage("", { stopReason: "error", errorMessage: "The summary was refused" });
     await withNotes([noted, refused], { contextWindow: 50_000 }, async (notes) => {

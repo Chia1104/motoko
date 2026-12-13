@@ -119,6 +119,12 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       description: "How an ask's answer reaches its asker.",
       typeDescriptionLink: "/docs/core/deferred-tools#asks",
     },
+    replyRetry: {
+      type: "{ firstMs?, maxMs?, giveUpMs? }",
+      description: "How an ask's answer that failed to be delivered is tried again.",
+      default: "REPLY_RETRY: from 1 s up to 5 min, for a day",
+      typeDescriptionLink: "/docs/core/deferred-tools#asks",
+    },
   }}
 />
 

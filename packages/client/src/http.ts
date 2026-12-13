@@ -1,7 +1,7 @@
 import { callErrorSchema, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
 import type { CallMethod, CallParams, Cursor } from "@chia1104/motoko-wire";
 
-import { MotokoError } from "./client.ts";
+import { MotokoError, msOf } from "./client.ts";
 import type { FollowListener, MotokoTransport } from "./client.ts";
 
 export interface HttpTransportOptions {
@@ -25,18 +25,28 @@ export interface HttpTransportOptions {
     readonly call?: (call: SentCall) => string;
     readonly events?: (sessionId: string) => string;
   };
+  /**
+   * How long a follow waits before it reconnects: a random time from half to all of `firstMs`, then of twice as long
+   * each time, up to `maxMs`, in ms. Each field left out takes `HTTP_RECONNECT`'s: from 500 ms up to 30 s. A
+   * `maxMs` left out is at least `firstMs`. Throws a TypeError for a value out of range.
+   */
+  readonly reconnect?: { readonly firstMs?: number; readonly maxMs?: number };
 }
+
+/** What `httpTransport`'s `reconnect` defaults to: from 500 ms, doubling, up to 30 s. */
+export const HTTP_RECONNECT = { firstMs: 500, maxMs: 30_000 } as const;
 
 /** What `fetch` takes as `headers`: a `Headers`, a record or a list of pairs. */
 export type HttpHeaders = NonNullable<RequestInit["headers"]>;
 
 type SentCall = { readonly [M in CallMethod]: { readonly method: M; readonly params: CallParams<M> } }[CallMethod];
 
-const FIRST_RETRY_MS = 500;
-const LAST_RETRY_MS = 30_000;
-
-const reconnectDelay = (retries: number) =>
-  Math.min(LAST_RETRY_MS, FIRST_RETRY_MS * 2 ** retries) * (0.5 + Math.random() / 2);
+function reconnectOf(given: HttpTransportOptions["reconnect"]): (retries: number) => number {
+  const firstMs = msOf("reconnect.firstMs", given?.firstMs ?? HTTP_RECONNECT.firstMs);
+  const maxMs = msOf("reconnect.maxMs", given?.maxMs ?? Math.max(HTTP_RECONNECT.maxMs, firstMs));
+  if (maxMs < firstMs) throw new TypeError("`reconnect.maxMs` must be at least `reconnect.firstMs`");
+  return (retries) => Math.min(maxMs, firstMs * 2 ** retries) * (0.5 + Math.random() / 2);
+}
 
 /**
  * Motoko's call protocol over HTTP, as `@chia1104/motoko-node/http`'s `motokoHandler` serves it. Each call is a `POST
@@ -50,6 +60,7 @@ const reconnectDelay = (retries: number) =>
 export function httpTransport(options: HttpTransportOptions): MotokoTransport {
   const base = options.baseUrl.replace(/\/+$/, "");
   const send = options.fetch ?? ((input: string, init: RequestInit) => fetch(input, init));
+  const reconnectDelay = reconnectOf(options.reconnect);
   const headersOf = async (own: Record<string, string>) => {
     const headers = new Headers(typeof options.headers === "function" ? await options.headers() : options.headers);
     for (const [name, value] of Object.entries(own)) headers.set(name, value);

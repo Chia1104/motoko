@@ -16,7 +16,6 @@ import type { AssistantEntry, EndEntry } from "../log.ts";
 import { topicOf } from "../store.ts";
 import type { LiveNotice } from "../store.ts";
 
-import { TIMING } from "./engine.ts";
 import type { Engine } from "./engine.ts";
 
 const WITHDRAWN: SubmissionOutcome = { status: "unanswered", reason: "withdrawn" };
@@ -138,7 +137,7 @@ export function wait(
 
 /**
  * Reads the log from the entry the submission became, which its stored submission names, on to the end of its run, a
- * commit at a time. It reads the session again on every `changed` notice, and every `TIMING.recheckMs` without one.
+ * commit at a time. It reads the session again on every `changed` notice, and every `waitRecheckMs` without one.
  */
 async function settled(
   engine: Engine,
@@ -190,7 +189,7 @@ async function settled(
           }
         }
       }
-      await notices.wait(TIMING.recheckMs);
+      await notices.wait(engine.waitRecheckMs);
     }
   } finally {
     notices.close();

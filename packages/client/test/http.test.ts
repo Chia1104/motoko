@@ -618,6 +618,27 @@ describe("httpTransport's event stream", () => {
     expect(requests.map(({ headers }) => headers.get("last-event-id"))).toEqual([null, null, "7.1.1"]);
   });
 
+  it("waits before it reconnects as its reconnect option says, and refuses one out of range", async () => {
+    const { requests, fetch } = scripted(new TypeError("fetch failed"), [
+      encoder.encode(`data: ${frame("7.1.1", user)}\n\n`),
+    ]);
+    const client = clientOf(
+      httpTransport({ baseUrl: "http://motoko.test/motoko", fetch, reconnect: { firstMs: 2_000, maxMs: 2_000 } }),
+    );
+    client.follow("7", () => undefined);
+    await eventually(() => requests.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(requests).toHaveLength(1);
+    await eventually(() => client.sessionState("7").cursor === "7.1.1", 3_000);
+    expect(requests).toHaveLength(2);
+    expect(() => httpTransport({ baseUrl: "http://motoko.test", reconnect: { firstMs: -1 } })).toThrow(
+      /`reconnect.firstMs`/,
+    );
+    expect(() => httpTransport({ baseUrl: "http://motoko.test", reconnect: { firstMs: 10, maxMs: 5 } })).toThrow(
+      /`reconnect.maxMs`/,
+    );
+  });
+
   it("tries a follow again when the server cannot serve it now, and keeps its cursor", async () => {
     const { requests, fetch } = scripted(
       [encoder.encode(`data: ${frame("7.1.1", user)}\n\n`)],

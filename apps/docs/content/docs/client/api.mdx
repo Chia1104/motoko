@@ -4,9 +4,10 @@ description: "The client's calls and follows, its two transports, the React hook
 ---
 
 ```ts
-motokoClient(transport: MotokoTransport): MotokoClient  // one per transport, shared by every caller
+motokoClient(transport: MotokoTransport, { lingerMs? }?): MotokoClient  // one per transport, shared by every caller
 webSocketTransport(socket: MotokoSocket): MotokoTransport  // one per socket
-httpTransport({ baseUrl, fetch?, headers?, paths? }): MotokoTransport
+httpTransport({ baseUrl, fetch?, headers?, paths?, reconnect?: { firstMs?, maxMs? } }): MotokoTransport
+LINGER_MS · HTTP_RECONNECT                               // what lingerMs and reconnect default to
 interface MotokoSocket {                                 // AgentClient, useAgent's socket, or a WebSocket
   readyState: number; send(data: string): void;
   addEventListener(type: "open" | "close" | "message", listener: (event: Event) => void): void;
@@ -97,10 +98,10 @@ How `httpTransport` sends calls and follows, and what `headers` and `paths` may 
 ## Follows
 
 Every follower of a session shares one follow. Once the last one leaves, the client keeps the follow and its state for
-five seconds, then stops it. A follower who comes back meanwhile, as a remounted component or React's `StrictMode`
-does, picks the follow up where it is instead of replaying the session from its start. A follow the server ended is
-not kept. A listener that throws is reported as uncaught, as an `EventTarget`'s listener is, and the others still hear
-the state.
+`lingerMs`, five seconds by default (`LINGER_MS`), then stops it; with `lingerMs: 0` it stops it at once. A follower who
+comes back meanwhile, as a remounted component or React's `StrictMode` does, picks the follow up where it is instead of
+replaying the session from its start. A follow the server ended is not kept. A listener that throws is reported as
+uncaught, as an `EventTarget`'s listener is, and the others still hear the state.
 
 ## Errors and retries
 
@@ -137,7 +138,8 @@ to another: a browser has no reply address to give, nor a token to reply with.
 ## One client per transport
 
 `motokoClient` keeps one client per transport, and `webSocketTransport` one transport per socket, so
-`motokoClient(webSocketTransport(agent))` in a component's render is the same client every time.
+`motokoClient(webSocketTransport(agent))` in a component's render is the same client every time. Its options make the
+client, so only the first call's for a transport count, and a later call gets the client as it was made.
 
 <Callout type="warn">
   An `httpTransport` is a new one at each call: make it once, outside render.

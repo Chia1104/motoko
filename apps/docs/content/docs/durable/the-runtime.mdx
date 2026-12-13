@@ -84,12 +84,30 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
       ),
       typeDescriptionLink: "/docs/durable/what-it-runs#asks",
     },
+    replyRetry: {
+      type: "{ firstMs?, maxMs?, giveUpMs? }",
+      description: "How an ask's answer that failed to be delivered is tried again.",
+      default: "REPLY_RETRY: from 1 s up to 5 min, for a day",
+      typeDescriptionLink: "/docs/durable/what-it-runs#asks",
+    },
     onReport: { type: "(report: DurableReport) => void", description: "Failures that fail no call of the app's." },
     onUsage: { type: "(usage: DurableUsage) => void", description: "The usage of each model request, to meter it." },
     maxRunMs: {
       type: "({ scope, agent }) => number | undefined",
       description: "How long a run may work, or undefined for no limit.",
       typeDescriptionLink: "/docs/durable/what-it-runs#time-limit",
+    },
+    compaction: {
+      type: "{ enabled?, reserveTokens?, keepRecentTokens? }",
+      description: "When a run compacts its context, and how much of it a summary keeps.",
+      default: "COMPACTION_POLICY: enabled, 16,384 and 20,000 tokens",
+      typeDescriptionLink: "/docs/durable/what-it-runs#compaction",
+    },
+    waitRecheckMs: {
+      type: "number",
+      description: "How long a wait goes without reading the session when no notice comes.",
+      default: "10000",
+      typeDescriptionLink: "/docs/durable/the-session-store#the-live-channel",
     },
   }}
 />

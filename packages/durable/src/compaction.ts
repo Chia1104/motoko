@@ -2,7 +2,7 @@ import { isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message, UserMessage } from "@earendil-works/pi-ai";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 
-import { SUMMARY_PROMPT } from "@chia1104/motoko-core";
+import { countOption, SUMMARY_PROMPT } from "@chia1104/motoko-core";
 
 import type { Entry, LoggedEntry } from "./log.ts";
 import { contextOf, messagesOf, messagesOfEntry, summaryMessage } from "./log.ts";
@@ -10,8 +10,36 @@ import { contextOf, messagesOf, messagesOfEntry, summaryMessage } from "./log.ts
 // Compaction as pi-durable's harness does it, so a session reads the same on either runtime: the same cut and the same
 // transcript of what it summarizes, under core's prompts, which core's conformance suite holds every runtime to.
 
-export const KEEP_RECENT_TOKENS = 20_000;
-export const RESERVE_TOKENS = 16_384;
+/**
+ * The durable runtime's `compaction` option, pi-durable's compaction policy: `enabled` turns threshold and overflow
+ * compaction on, `reserveTokens` is the room kept free for the answer, so a run compacts once its context passes the
+ * model's window less it, and `keepRecentTokens` about how much of the newest context a summary keeps as it is.
+ * `session.compact()` compacts whatever `enabled` says.
+ */
+export interface CompactionPolicy {
+  readonly enabled: boolean;
+  readonly reserveTokens: number;
+  readonly keepRecentTokens: number;
+}
+
+/** What the durable runtime's `compaction` defaults to, as pi-durable's harness does. */
+export const COMPACTION_POLICY: CompactionPolicy = { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 };
+
+/** The `compaction` option, each field left out given `COMPACTION_POLICY`'s. Throws a TypeError for a bad one. */
+export function compactionOption(given: Partial<CompactionPolicy> | undefined): CompactionPolicy {
+  const enabled = given?.enabled ?? COMPACTION_POLICY.enabled;
+  if (typeof enabled !== "boolean") throw new TypeError("`compaction.enabled` must be a boolean");
+  return {
+    enabled,
+    reserveTokens: countOption("compaction.reserveTokens", given?.reserveTokens, COMPACTION_POLICY.reserveTokens, 0),
+    keepRecentTokens: countOption(
+      "compaction.keepRecentTokens",
+      given?.keepRecentTokens,
+      COMPACTION_POLICY.keepRecentTokens,
+      0,
+    ),
+  };
+}
 
 const TOOL_RESULT_CHARS = 2_000;
 
@@ -45,13 +73,14 @@ const tokensOf = (entry: Entry) =>
 
 export function planCompaction(
   log: readonly LoggedEntry[],
+  keepRecentTokens: number,
 ): { readonly firstKept: number; readonly messages: readonly Message[] } | undefined {
   const { summary, entries } = contextOf(log);
   let total = 0;
   let reached = -1;
   for (let index = entries.length - 1; index >= 0; index--) {
     total += tokensOf(entries[index]!.entry);
-    if (total >= KEEP_RECENT_TOKENS) {
+    if (total >= keepRecentTokens) {
       reached = index;
       break;
     }

@@ -1,8 +1,13 @@
-import { agentsOf, assertRunnable, LeaseHeldError, MAX_TIMEOUT_MS, scopeKey } from "@chia1104/motoko-core";
+import {
+  agentsOf,
+  assertRunnable,
+  LeaseHeldError,
+  MAX_TIMEOUT_MS,
+  replyRetryOption,
+  scopeKey,
+} from "@chia1104/motoko-core";
 import type { AgentDefinition, MotokoRuntime, StorageScope } from "@chia1104/motoko-core";
 
-import { COURIER_TIMING } from "./engine/asks.ts";
-import type { CourierTiming } from "./engine/asks.ts";
 import { piImages } from "./engine/images.ts";
 import { Instance } from "./engine/instance.ts";
 import type { PiInstance, RuntimeCore } from "./engine/instance.ts";
@@ -99,7 +104,7 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
   const core: RuntimeCore = {
     options: options as PiRuntimeOptions<unknown>,
     clock: systemClock,
-    courier: COURIER_TIMING,
+    replyRetry: replyRetryOption(options.replyRetry),
     images: options.images === undefined ? undefined : piImages(options.images),
     hold: (instance) => void held.add(instance),
     letGo: (instance) => void held.delete(instance),
@@ -170,16 +175,7 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
       held.clear();
     },
   };
-  cores.set(runtime, core);
   return runtime;
-}
-
-const cores = new WeakMap<MotokoRuntime, RuntimeCore>();
-
-export function setCourierTimingForTests(runtime: PiRuntime, timing: Partial<CourierTiming>): void {
-  const core = cores.get(runtime);
-  if (core === undefined) throw new TypeError("Not a runtime made by createPiRuntime");
-  core.courier = { ...core.courier, ...timing };
 }
 
 export function heldStreams(instance: PiInstance): ReturnType<Instance["heldStreams"]> {

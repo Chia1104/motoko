@@ -236,7 +236,29 @@ function tell<S>(listeners: ReadonlySet<(state: S) => void>, state: S) {
   }
 }
 
-const LINGER_MS = 5_000;
+/** What `motokoClient`'s `lingerMs` defaults to: 5 seconds. */
+export const LINGER_MS = 5_000;
+
+/** `setTimeout`'s longest delay, in ms. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
+/** What `motokoClient` makes its client with. */
+export interface MotokoClientOptions {
+  /**
+   * How long a follow stays open after its last listener leaves, in ms, so a listener that comes back by then, such as
+   * a component that mounts again, finds its state and its stream still there. 0 drops it at once. Default:
+   * `LINGER_MS`, 5000.
+   */
+  readonly lingerMs?: number;
+}
+
+/** Option `name` of milliseconds. Throws a TypeError unless it is a number from 0 to `MAX_TIMEOUT_MS`. */
+export function msOf(name: string, ms: number): number {
+  if (!(typeof ms === "number" && ms >= 0 && ms <= MAX_TIMEOUT_MS)) {
+    throw new TypeError(`\`${name}\` must be a number of milliseconds from 0 to ${MAX_TIMEOUT_MS}`);
+  }
+  return ms;
+}
 
 interface Follow {
   state: MotokoSessionState;
@@ -259,8 +281,11 @@ class TransportClient implements MotokoClient {
   #listingsSent = 0;
   #shownListing = -1;
 
-  constructor(transport: MotokoTransport) {
+  readonly #lingerMs: number;
+
+  constructor(transport: MotokoTransport, options: MotokoClientOptions) {
     this.#transport = transport;
+    this.#lingerMs = msOf("lingerMs", options.lingerMs ?? LINGER_MS);
   }
 
   follow(sessionId: string, listener: (state: MotokoSessionState) => void): () => void {
@@ -284,7 +309,7 @@ class TransportClient implements MotokoClient {
       if (!followed.listeners.delete(ownEntry) || followed.listeners.size > 0) return;
       if (!this.#isCurrent(sessionId, followed)) return;
       if (followed.state.status === "ended") this.#drop(sessionId, followed);
-      else followed.linger = setTimeout(() => this.#drop(sessionId, followed), LINGER_MS);
+      else followed.linger = setTimeout(() => this.#drop(sessionId, followed), this.#lingerMs);
     };
   }
 
@@ -462,12 +487,14 @@ const clients = new WeakMap<MotokoTransport, TransportClient>();
 
 /**
  * The transport's Motoko client, made at first use and shared by everyone who asks for the same transport:
- * `motokoClient(webSocketTransport(socket))` or `motokoClient(httpTransport({ baseUrl }))`.
+ * `motokoClient(webSocketTransport(socket))` or `motokoClient(httpTransport({ baseUrl }))`. `options` make the client,
+ * so only the first call's count; a later call gets the client as it was made. Throws a TypeError for an option out of
+ * range.
  */
-export function motokoClient(transport: MotokoTransport): MotokoClient {
+export function motokoClient(transport: MotokoTransport, options: MotokoClientOptions = {}): MotokoClient {
   let client = clients.get(transport);
   if (client === undefined) {
-    client = new TransportClient(transport);
+    client = new TransportClient(transport, options);
     clients.set(transport, client);
   }
   return client;

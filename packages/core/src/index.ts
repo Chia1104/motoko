@@ -84,7 +84,16 @@ export type {
   WithdrawResult,
 } from "./session.ts";
 export { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";
-export { deferredRequestId, DROPPED_ASK_ANSWER, newReplyToken, sameReplyToken, unansweredAnswer } from "./replies.ts";
+export {
+  deferredRequestId,
+  DROPPED_ASK_ANSWER,
+  newReplyToken,
+  REPLY_RETRY,
+  replyRetryOption,
+  sameReplyToken,
+  unansweredAnswer,
+} from "./replies.ts";
+export type { ReplyRetry } from "./replies.ts";
 export {
   isGated,
   refusedAsk,

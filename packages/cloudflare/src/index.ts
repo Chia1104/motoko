@@ -5,4 +5,6 @@ export type { MotokoAuthorize, MotokoConnections, MotokoSessionOptions } from ".
 export type { MotokoCall } from "@chia1104/motoko-wire/socket";
 export { r2ImageStore } from "./images.ts";
 export { durableObjectStore } from "./store.ts";
+export { WAKE_TIMING } from "./wake.ts";
+export type { WakeTiming } from "./wake.ts";
 export type { DurableObjectStoreOptions } from "./store.ts";

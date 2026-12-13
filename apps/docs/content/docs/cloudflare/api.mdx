@@ -12,6 +12,7 @@ capability.dispose(): Promise<void>            // the Lifecycle's teardown: clos
 durableObjectStore(storage, scope, { prefix? }): MotokoStore
 r2ImageStore(bucket: R2Bucket): ImageStore     // an image store on an R2 binding
 OBJECT_IMAGE_CACHE_BYTES                       // 16 MiB: what images.cacheBytes defaults to here
+WAKE_TIMING                                    // what wake defaults to: { waitBudgetMs, heartbeatMs, maxBackoffMs }
 type MotokoConnections = { getConnections(): Iterable<Connection> }
   & ({ isConnectionReadonly(connection): boolean } | { isReadonly(connection): boolean })  // Agent's | WebSockets'
 type MotokoCall = { method: "subscribe", params: { sessionId, from? } } | { method: "submit", params: ... } | ...
@@ -65,6 +66,11 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
       type: "DeliverReply",
       description: <><code>createPiRuntime</code>'s: how an ask's answer reaches its asker.</>,
     },
+    replyRetry: {
+      type: "{ firstMs?, maxMs?, giveUpMs? }",
+      description: <><code>createPiRuntime</code>'s: how an ask's answer that failed to be delivered is tried again.</>,
+      default: "from 1 s up to 5 min, for a day",
+    },
     store: {
       type: "MotokoStore",
       description: "The store; the object's alarm stays the wake-up.",
@@ -96,6 +102,12 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
       type: "(connection) => what a session createSession makes runs with",
       description: <>What each session a <code>createSession</code> on the socket makes runs with.</>,
       default: "the agent's defaults",
+    },
+    wake: {
+      type: "{ waitBudgetMs?, heartbeatMs?, maxBackoffMs? }",
+      description: "How the wake job waits on the instance's work, and on failures.",
+      default: "WAKE_TIMING: 10 minutes, 30 s, 10 minutes",
+      typeDescriptionLink: "/docs/cloudflare/the-wake#when-the-job-runs",
     },
   }}
 />
