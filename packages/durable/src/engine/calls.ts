@@ -105,6 +105,7 @@ export function submitted(
     };
     let admitted: SessionDoc;
     let result: SubmitResult;
+    const byRef = images.some((image) => "ref" in image);
     if (replyTo !== undefined) {
       result = { submissionId };
       const reply: PendingReply = { requestId: input.requestId, submissionId, to: replyTo };
@@ -112,6 +113,7 @@ export function submitted(
         ...doc,
         replies: [...(doc.replies ?? []), reply],
         submissions: { ...doc.submissions, [input.requestId]: result },
+        ...(byRef && { storedImages: true }),
       };
     } else {
       const firstMessage = doc.firstMessage ?? titleOf(input.text);
@@ -122,6 +124,7 @@ export function submitted(
         updatedAt: at,
         ...(firstMessage !== undefined && { firstMessage }),
         submissions: { ...doc.submissions, [input.requestId]: result },
+        ...(byRef && { storedImages: true }),
       };
     }
     if (doc.run !== undefined) return { result, change: { doc: { ...admitted, queue: [...doc.queue, queued] } } };

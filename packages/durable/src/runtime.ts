@@ -3,7 +3,6 @@ import {
   assertScope,
   BudgetExceededError,
   deleteImagesOf,
-  imageKeysOf,
   InvalidRequestError,
   nothingSpent,
   overBudget,
@@ -13,7 +12,6 @@ import {
   refusedTitle,
   SessionNotFoundError,
   SessionOwnedError,
-  storeImages,
   submittedImages,
   sumSpent,
 } from "@chia1104/motoko-core";
@@ -86,14 +84,7 @@ async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Prom
   // A retry of a request admitted already returns the first submission, which keeps its images, so it puts none.
   if (admitted || engine.images === undefined || images.length === 0) return engine.mutate(ref, submitted(input));
   // The images go to the store first, so no commit refers to an image the store does not hold.
-  let stored: Awaited<ReturnType<typeof storeImages>>;
-  try {
-    stored = await storeImages(engine.images, ref.scope, ref.sessionId, images);
-  } catch (error) {
-    // Some puts may have landed, and if the session went meanwhile, nothing deletes them but this.
-    await engine.forgetImagesOfGone(ref, await imageKeysOf(ref.scope, ref.sessionId, images));
-    throw error;
-  }
+  const stored = await engine.storeImages(ref, images);
   try {
     return await engine.mutate(ref, submitted(input, false, stored.images));
   } catch (error) {
@@ -104,26 +95,28 @@ async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Prom
 
 /**
  * Deletes the session and, first, the child sessions its delegates' calls made. With an image store, each session's
- * images go before its log, so a `delete` that resolved left none that a commit before it refers to, and once more
- * after it, for an image a commit that landed meanwhile refers to. A failure of that last delete, after which the
- * session is gone and a retry finds nothing, is reported as `image_delete_failed` with the session, whose images the
- * app deletes under `imageOwnerPrefix(scope, sessionId)`.
+ * images are deleted before its log and once more after it, for an image a commit that landed meanwhile refers to. A
+ * failure of that last delete, after which the session is gone and a retry finds nothing, is reported as
+ * `image_delete_failed` with the session, whose images the app deletes under `imageOwnerPrefix(scope, sessionId)`; so
+ * is a session that holds images by reference when the runtime has no image store.
  */
 async function remove(engine: Engine, ref: SessionRef): Promise<void> {
   const sessions = await engine.store.list(ref.scope);
   const { images } = engine;
-  const removeWithChildren = async (sessionId: string) => {
-    for (const { id, doc } of sessions) if (doc.parent?.sessionId === sessionId) await removeWithChildren(id);
+  const removeWithChildren = async (sessionId: string, storedImages: boolean) => {
+    for (const { id, doc } of sessions) {
+      if (doc.parent?.sessionId === sessionId) await removeWithChildren(id, doc.storedImages === true);
+    }
+    const failed = (error: unknown) =>
+      engine.report({ scope: ref.scope, sessionId, kind: "image_delete_failed", error });
     if (images !== undefined) await deleteImagesOf(images, ref.scope, [sessionId]);
     await engine.store.delete(ref.scope, sessionId);
     engine.publish({ scope: ref.scope, sessionId }, { type: "changed" });
-    if (images !== undefined) {
-      await deleteImagesOf(images, ref.scope, [sessionId]).catch((error: unknown) =>
-        engine.report({ scope: ref.scope, sessionId, kind: "image_delete_failed", error }),
-      );
-    }
+    if (images !== undefined) await deleteImagesOf(images, ref.scope, [sessionId]).catch(failed);
+    else if (storedImages) failed(new Error("The runtime has no image store to delete the session's images"));
   };
-  await removeWithChildren(ref.sessionId);
+  const own = sessions.find(({ id }) => id === ref.sessionId);
+  await removeWithChildren(ref.sessionId, own?.doc.storedImages === true);
 }
 
 function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): MotokoSession {

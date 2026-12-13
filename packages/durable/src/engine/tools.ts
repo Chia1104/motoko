@@ -9,7 +9,6 @@ import {
   PortsUnavailableError,
   resultImages,
   SessionNotFoundError,
-  storeImages,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
@@ -68,8 +67,9 @@ export async function callTools(
     images?: ResultEntry["images"],
     keys: readonly string[] = [],
   ) => {
+    const byRef = images?.some((image) => "ref" in image) === true;
     const committed = await engine.commitAt(ref, at, (fresh) => ({
-      doc: spend(fresh, spent),
+      doc: { ...spend(fresh, spent), ...(byRef && { storedImages: true as const }) },
       entries: [resultEntry(call.id, call.name, status, text, details, images)],
     }));
     if (!committed) await engine.forgetImagesOfGone(ref, keys);
@@ -167,11 +167,10 @@ export async function callTools(
     if (time !== undefined && work.timedOut()) return timeUp(engine, ref, agent, at, calls, time.limit);
     return CONTINUE;
   }
-  const { images } = engine;
   let keys: readonly string[] = [];
-  if (images !== undefined && outcome.status === "ok" && produced.length > 0) {
+  if (engine.images !== undefined && outcome.status === "ok" && produced.length > 0) {
     try {
-      const stored = await storeImages(images, ref.scope, ref.sessionId, produced);
+      const stored = await engine.storeImages(ref, produced);
       outcome = { ...outcome, images: stored.images };
       keys = stored.keys;
     } catch (error) {

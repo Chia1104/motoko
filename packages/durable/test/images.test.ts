@@ -2,11 +2,14 @@
 
 import type { Message } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
+import * as z from "zod";
 
 import {
   defineAgent,
+  defineTool,
   IMAGE_REF_DATA,
   IMAGE_UNAVAILABLE,
   imageOwnerPrefix,
@@ -17,6 +20,8 @@ import type { ImageStore } from "@chia1104/motoko-core";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, DurableRuntime, SessionStore } from "../src/index.ts";
+
+import { pollUntil } from "./helpers.ts";
 
 const PIXEL = {
   mimeType: "image/png",
@@ -45,26 +50,41 @@ function recordingStore() {
 }
 
 const agent = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [] });
+const OTHER = { mimeType: "image/png", data: btoa("other") } as const;
+const snap = defineTool({
+  name: "snap",
+  description: "Snap the screen twice",
+  tier: "read",
+  parameters: z.object({}),
+  execute: async () => ({ text: "snapped", images: [PIXEL, OTHER] }),
+});
+const snapper = defineAgent({ kind: "snapper", instructions: "You snap.", tools: [snap] });
 
 interface Started {
   readonly reports?: DurableReport[];
   readonly sessions?: SessionStore;
   /** Where each model request's messages go. */
   readonly read?: Message[][];
+  /** What the model answers, in place of four plain answers. */
+  readonly steps?: FauxResponseStep[];
 }
 
-function start(images: ImageStore | undefined, { reports = [], sessions, read = [] }: Started = {}): DurableRuntime {
+function start(
+  images: ImageStore | undefined,
+  { reports = [], sessions, read = [], steps }: Started = {},
+): DurableRuntime {
   const faux = fauxProvider();
   faux.setResponses(
-    Array.from({ length: 4 }, () => (context: { messages: Message[] }) => {
-      read.push(structuredClone(context.messages));
-      return fauxAssistantMessage("A dot.");
-    }),
+    steps ??
+      Array.from({ length: 4 }, () => (context: { messages: Message[] }) => {
+        read.push(structuredClone(context.messages));
+        return fauxAssistantMessage("A dot.");
+      }),
   );
   const models = createModels();
   models.setProvider(faux.provider);
   return createDurableRuntime({
-    agents: [agent],
+    agents: [agent, snapper],
     store: sessions ?? memorySessionStore(),
     models,
     defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
@@ -168,6 +188,100 @@ describe("a session's images", () => {
       await expect(submitted).rejects.toBeInstanceOf(ImageStoreError);
       expect(objects.size).toBe(0);
     } finally {
+      await runtime.close();
+    }
+  });
+
+  it("of a tool result are deleted when its puts failed partway and its session was deleted meanwhile", async () => {
+    const { store, objects } = recordingStore();
+    let sessionId = "";
+    let deleting: Promise<void> | undefined;
+    let landed = false;
+    const steps = [fauxAssistantMessage(fauxToolCall("snap", {}, { id: "s-1" }), { stopReason: "toolUse" })];
+    // The first put deletes the session; then the put of `OTHER`, 5 bytes, fails, and the pixel's lands.
+    const runtime: DurableRuntime = start(
+      {
+        ...store,
+        async put(key, bytes, mimeType) {
+          deleting ??= runtime.get(snapper, "alice").session(sessionId).delete();
+          await deleting;
+          if (bytes.length === 5) throw new Error("The image store is down");
+          await store.put(key, bytes, mimeType);
+          landed = true;
+        },
+      },
+      { steps },
+    );
+    try {
+      sessionId = (await runtime.get(snapper, "alice").createSession()).id;
+      await runtime.get(snapper, "alice").session(sessionId).submit({ text: "Snap it", requestId: "m" });
+      await pollUntil(() => landed && objects.size === 0);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("are reported for the app to delete when a runtime without the image store deletes their session", async () => {
+    const { store, objects } = recordingStore();
+    const sessions = memorySessionStore();
+    const first = start(store, { sessions });
+    const { id } = await first.get(agent, "alice").createSession();
+    await answered(first, id, "m");
+    await first.close();
+    const reports: DurableReport[] = [];
+    const second = start(undefined, { reports, sessions });
+    try {
+      await second.get(agent, "alice").session(id).delete();
+      expect(reports).toMatchObject([{ kind: "image_delete_failed", sessionId: id }]);
+      expect(await keysUnder(objects, id)).toHaveLength(1);
+    } finally {
+      await second.close();
+    }
+  });
+
+  it("keep a failed submit's error, and are kept and reported, when the store cannot say the session is gone", async () => {
+    const { store, objects } = recordingStore();
+    const memory = memorySessionStore();
+    const failing = { reads: false };
+    const sessions: SessionStore = {
+      ...memory,
+      read: async (scope, id) => {
+        if (failing.reads) throw new Error("The database is down");
+        return memory.read(scope, id);
+      },
+    };
+    let sessionId = "";
+    let deleting: Promise<void> | undefined;
+    const reports: DurableReport[] = [];
+    const runtime: DurableRuntime = start(
+      {
+        ...store,
+        async put(key, bytes, mimeType) {
+          deleting ??= runtime
+            .get(agent, "alice")
+            .session(sessionId)
+            .delete()
+            .then(() => {
+              failing.reads = true;
+            });
+          await deleting;
+          if (bytes.length === 5) throw new Error("The image store is down");
+          await store.put(key, bytes, mimeType);
+        },
+      },
+      { reports, sessions },
+    );
+    try {
+      sessionId = (await runtime.get(agent, "alice").createSession()).id;
+      const session = runtime.get(agent, "alice").session(sessionId);
+      const submitted = session.submit({ text: "What are these?", images: [PIXEL, OTHER], requestId: "m" });
+      await expect(submitted).rejects.toBeInstanceOf(ImageStoreError);
+      expect(reports).toMatchObject([
+        { kind: "image_delete_failed", sessionId, error: { message: "The database is down" } },
+      ]);
+      expect(objects.size).toBe(1);
+    } finally {
+      failing.reads = false;
       await runtime.close();
     }
   });

@@ -24,25 +24,24 @@ export type SessionRecord = {
 };
 
 /**
- * The sessions of an instance, and the conversations of deleted sessions still to erase: `erasing`, until the host has
- * erased them, and `imagesErasing`, those deleted while the runtime had an image store and a host that erases, until
- * the store has deleted their images.
+ * The sessions of an instance; the conversations of deleted sessions still to erase, each kept until the host has
+ * erased it and, in a scope that `storesImages`, the image store has deleted its images; and whether any instance of
+ * the scope opened with an image store, so the scope's images are deleted whatever image store the runtime has then.
  */
 export const SessionsDoc = defineDoc<{
   sessions: Record<string, SessionRecord>;
   erasing: number[];
-  imagesErasing: number[];
+  storesImages?: true;
 }>({
   kind: "runtime.sessions",
   version: 3,
   scope: "session",
-  initial: () => ({ sessions: {}, erasing: [], imagesErasing: [] }),
-  // Version 2 gave a record its `budget`, and version 3 gave the document its `imagesErasing`.
+  initial: () => ({ sessions: {}, erasing: [] }),
+  // Version 2 gave a record its `budget`, and version 3 the document its `storesImages`, which a document of an older
+  // version, whose `erasing` keeps every conversation whose images are still to delete, goes without until an instance
+  // opens with an image store.
   // SAFETY: a document of version 1 or 2 holds `sessions` and `erasing`, and a record of version 1 has no budget.
-  migrate: (value) => ({
-    imagesErasing: [],
-    ...(value as { sessions: Record<string, SessionRecord>; erasing: number[] }),
-  }),
+  migrate: (value) => value as { sessions: Record<string, SessionRecord>; erasing: number[] },
   // A change that removes a session is stored whole, and pi-durable then drops the document's earlier revisions, since a
   // session-scoped document keeps only its current state. So the removed record's title, first message and metadata
   // leave storage in the commit that deletes it.
@@ -54,7 +53,7 @@ export const SessionsDoc = defineDoc<{
 export interface SessionsState {
   readonly sessions: Readonly<Record<string, Readonly<SessionRecord>>>;
   readonly erasing: readonly number[];
-  readonly imagesErasing: readonly number[];
+  readonly storesImages?: true;
 }
 
 export function withChildren(sessions: Readonly<Record<string, SessionRecord>>, sessionId: string): string[] {

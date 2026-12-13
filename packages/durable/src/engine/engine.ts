@@ -7,6 +7,7 @@ import {
   backoffMs,
   forgetImages,
   holdsImageRefs,
+  imageKeysOf,
   runtimeImages,
   InstanceClosedError,
   MAX_TIMEOUT_MS,
@@ -16,9 +17,11 @@ import {
   replyRetryOption,
   resolveImages,
   SessionNotFoundError,
+  storeImages,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
+  Image,
   RuntimeImages,
   ModelRef,
   PortsTarget,
@@ -120,17 +123,34 @@ export class Engine {
   }
 
   /**
+   * Puts `images`, of a submit or a tool result, in the image store under the session's keys, as `storeImages` does. A
+   * failure rejects as it did, once what landed is deleted for a session that went meanwhile, which nothing else would.
+   */
+  async storeImages(ref: SessionRef, images: readonly Image[]): ReturnType<typeof storeImages> {
+    const { images: kept } = this;
+    if (kept === undefined) throw new TypeError("This runtime has no image store");
+    try {
+      return await storeImages(kept, ref.scope, ref.sessionId, images);
+    } catch (error) {
+      await this.forgetImagesOfGone(ref, await imageKeysOf(ref.scope, ref.sessionId, images));
+      throw error;
+    }
+  }
+
+  /**
    * Deletes the objects a call put in the image store for a session that is gone, which nothing refers to any more. A
-   * session that is still there may refer to them from another commit, since one key always names the same bytes. A
-   * failure is reported as `image_delete_failed`.
+   * session that is still there may refer to them from another commit, since one key always names the same bytes, so a
+   * session the store cannot be read for keeps them. Never throws: a failure is reported as `image_delete_failed`.
    */
   async forgetImagesOfGone(ref: SessionRef, keys: readonly string[]): Promise<void> {
     const { images } = this;
     if (images === undefined || keys.length === 0) return;
-    if ((await this.store.read(ref.scope, ref.sessionId)) !== undefined) return;
-    await forgetImages(images.store, keys).catch((error: unknown) =>
-      this.report({ ...ref, kind: "image_delete_failed", error }),
-    );
+    try {
+      if ((await this.store.read(ref.scope, ref.sessionId)) !== undefined) return;
+      await forgetImages(images.store, keys);
+    } catch (error) {
+      this.report({ ...ref, kind: "image_delete_failed", error });
+    }
   }
 
   checkOpen(scope: StorageScope): void {

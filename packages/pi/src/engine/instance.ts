@@ -242,6 +242,7 @@ export class Instance implements PiInstance, SessionHome {
         courier,
       });
       this.#endOnLostLeaseOrFailedHarness(opened);
+      if (this.images !== undefined) await this.#markStoresImages(harness);
       await this.#observeTaskGraph(harness);
       await this.#whileFollowingUnfinishedSessions(opened, () => this.#resumeWhatTheLastWriterLeft(opened));
       return opened;
@@ -254,6 +255,17 @@ export class Instance implements PiInstance, SessionHome {
       await lease.release().catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * Records once, in the sessions document, that an instance of the scope opened with an image store, which may then
+   * hold its sessions' images, so their conversations stay to erase until the store deleted them.
+   */
+  async #markStoresImages(harness: Harness): Promise<void> {
+    if ((await harness.snapshot(SessionsDoc, context))?.storesImages === true) return;
+    await harness.commit(async (tx) => {
+      (await tx.doc(SessionsDoc)).storesImages = true;
+    }, context);
   }
 
   #throwIfLeaseLost(lease: Lease): void {
@@ -446,29 +458,27 @@ export class Instance implements PiInstance, SessionHome {
   }
 
   /**
-   * The conversations of deleted sessions left to erase. The images of one erased already, by an earlier close whose
-   * erase or image delete failed partway, are deleted now, and it stays in `imagesErasing` until they are, so a later
-   * close makes the failure good, also one whose runtime was started without the image store.
+   * The conversations of deleted sessions left to erase. One erased already leaves the list, in a scope that
+   * `storesImages`, only once its images are deleted, so a later close makes good an erase or an image delete that
+   * failed partway, also after a close of a runtime started without the image store.
    */
   async #toErase(harness: Harness): Promise<ConversationId[]> {
     try {
       const doc = await harness.snapshot(SessionsDoc, context);
       const erasing = doc?.erasing ?? [];
-      const imagesErasing = doc?.imagesErasing ?? [];
-      if (erasing.length === 0 && imagesErasing.length === 0) return [];
-      const gone = new Set<number>();
+      if (erasing.length === 0) return [];
+      const gone: number[] = [];
       const left: ConversationId[] = [];
-      for (const id of new Set([...erasing, ...imagesErasing])) {
+      for (const id of erasing) {
         const conversation = await harness.conversation(idFromNumber<ConversationId>(id), context);
-        if (conversation === undefined) gone.add(id);
-        else if (erasing.includes(id)) left.push(conversation.id);
+        if (conversation === undefined) gone.push(id);
+        else left.push(conversation.id);
       }
-      const imagesDeleted = await this.#deleteImagesOf(imagesErasing.filter((id) => gone.has(id)));
-      if (gone.size > 0) {
+      const done = doc?.storesImages === true ? await this.#deleteImagesOf(gone) : new Set(gone);
+      if (done.size > 0) {
         await harness.commit(async (tx) => {
           const fresh = await tx.doc(SessionsDoc);
-          fresh.erasing = fresh.erasing.filter((id) => !gone.has(id));
-          fresh.imagesErasing = fresh.imagesErasing.filter((id) => !imagesDeleted.has(id));
+          fresh.erasing = fresh.erasing.filter((id) => !done.has(id));
         }, context);
       }
       return left;
@@ -600,17 +610,13 @@ export class Instance implements PiInstance, SessionHome {
       let deleted: number[];
       try {
         await this.#armedFor(harness, () => conversation.abort(context, { background: true }));
-        // Only a host that erases ever lets a conversation go, after which its images are deleted.
-        const withImages = this.images !== undefined && this.#options.host.erase !== undefined;
         deleted = await harness.commit(async (tx) => {
           const doc = await tx.doc(SessionsDoc);
           const ids = withChildren(doc.sessions, sessionId).map(Number);
           const erasing = new Set(doc.erasing);
-          const imagesErasing = new Set(doc.imagesErasing);
           for (const id of ids) {
             delete doc.sessions[String(id)];
             if (!erasing.has(id)) doc.erasing.push(id);
-            if (withImages && !imagesErasing.has(id)) doc.imagesErasing.push(id);
           }
           return ids;
         }, context);

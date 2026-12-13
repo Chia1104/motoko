@@ -244,6 +244,44 @@ describe("deleting a session on sqliteStore", () => {
     expect(await memory.get(put[0]!)).toBeUndefined();
   });
 
+  it("deletes its images with the image store when a runtime without it deleted the session", async () => {
+    const memory = memoryImageStore();
+    const put: string[] = [];
+    const images: ImageStore = {
+      ...memory,
+      async put(key, bytes, mimeType) {
+        put.push(key);
+        await memory.put(key, bytes, mimeType);
+      },
+    };
+    const first = runtimeOn([], images);
+    const { id } = await first.runtime.get(agent, "pictures").createSession();
+    first.faux.setResponses([fauxAssistantMessage("A dot.")]);
+    const image = { mimeType: "image/png" as const, data: PIXEL };
+    await first.runtime
+      .get(agent, "pictures")
+      .session(id)
+      .submit({ text: "What?", images: [image], requestId: "m" });
+    await eventually(() => first.faux.state.callCount === 1);
+    await eventually(() => first.runtime.inspect().instances.every((held) => held.operations === 0));
+    await first.runtime.close();
+
+    const reports: InstanceReport[] = [];
+    const without = runtimeOn(reports);
+    const instance = without.runtime.get(agent, "pictures");
+    await instance.session(id).delete();
+    await instance.close();
+    await without.runtime.get(agent, "pictures").listSessions();
+    await without.runtime.close();
+    expect(reports).toMatchObject([{ source: "runtime", kind: "image_delete_failed" }]);
+    expect(await memory.get(put[0]!)).toBeDefined();
+
+    const again = runtimeOn([], images);
+    await again.runtime.get(agent, "pictures").listSessions();
+    await again.runtime.close();
+    expect(await memory.get(put[0]!)).toBeUndefined();
+  });
+
   it("erases nothing from a file that does not exist", async () => {
     await expect(eraseSqliteConversations(join(directory, "none.sqlite"), [])).resolves.toEqual([]);
     await expect(eraseSqliteConversations(join(directory, "none.sqlite"), [2 as ConversationId])).resolves.toEqual([]);

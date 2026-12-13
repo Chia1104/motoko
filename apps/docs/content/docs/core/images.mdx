@@ -84,9 +84,10 @@ two of those, and an image submitted to one session twice is one object, which n
   last failure rejects `submit` with `ImageStoreError` and admits nothing, and the same call may be made again. A put
   that fails waits for the message's other puts to end before it rejects, so none lands after it. A `submit` retried
   after its request was admitted puts nothing, and returns the first submission even while the store is down. A
-  `submit` to a deleted session is refused with `SessionNotFoundError` before any put. On the durable runtime, the
-  objects of a `submit` that failed, or that could not commit, are deleted once its session was deleted meanwhile, and
-  a failure to delete them is reported as `image_delete_failed`.
+  `submit` to a deleted session is refused with `SessionNotFoundError` before any put. On the durable runtime, what a
+  `submit` or a tool result put is deleted when its puts failed partway or its commit found no session, once its
+  session is gone: a failure to delete it, or to read whether the session is gone, keeps it and is reported as
+  `image_delete_failed`, and the `submit` still rejects with its own error.
 - **A tool's.** A tool result's images are put in the store before the result is committed. A put that fails after
   those tries ends the call with an error result the model reads, since the tool ran already. On motoko-pi, a nested
   call's result, which goes to the program that made the call, keeps its images.
@@ -106,17 +107,23 @@ two of those, and an image submitted to one session twice is one object, which n
   request waits and reads the store again, as its `images.readRetry` says, by default from 200 ms apart and doubling
   up to 30 s, until it answers or the run is aborted, and each failure is reported as `image_read_failed`.
 
-- **Deleted.** A deleted session's images go with it. The durable runtime deletes them before the session's log, so a
-  `delete` that resolved left none that a commit before it refers to, and once more after it, for an image a commit
-  that landed meanwhile refers to. A failure before the log is deleted, after the tries `retry` gives, rejects
-  `delete`. A `delete` that rejects may have deleted the session's images already, which its later requests read as
-  `IMAGE_UNAVAILABLE`, so the app makes the call again. A failure after the log is deleted cannot be retried through
-  the session, which is gone, so it is reported as `image_delete_failed` with the session's `scope` and `sessionId`,
-  and the app deletes what is left with `imageStore.deletePrefix(await imageOwnerPrefix(scope, sessionId))`. motoko-pi
-  deletes them once its host erased the session, as the instance closes, and at each later close until the store has
-  deleted them, also after a close of a runtime started without the image store, which reports them as
-  `image_delete_failed` and keeps them ([Deleting a session](/docs/core/deleting-a-session)). A scope's images go with
-  `imageStore.deletePrefix(imageScopePrefix(scope))`, which the app calls beside its store's `deleteScope`.
+- **Deleted.** A deleted session's images go with it, though no runtime deletes a session's log and its objects
+  atomically, since they are in two stores.
+  - The durable runtime deletes them before the session's log and once more after it, for an image a commit that
+    landed meanwhile refers to. A failure before the log is deleted, after the tries `retry` gives, rejects `delete`,
+    which may have deleted some of the images already, read as `IMAGE_UNAVAILABLE` from then on, so the app makes the
+    call again. A failure after it cannot be retried through the session, which is gone, so it is reported as
+    `image_delete_failed` with the session's `scope` and `sessionId`; so is the `delete` of a session that holds images
+    by reference by a runtime without an image store. A commit that lands during a `delete` and a store that fails can
+    leave objects this way, so an app that wants none left handles `image_delete_failed` and deletes them with
+    `imageStore.deletePrefix(await imageOwnerPrefix(scope, sessionId))`.
+  - motoko-pi deletes them once its host erased the session, as the instance closes. Once an instance of the scope has
+    opened with an image store, an erased session stays to delete, and each later close deletes its images until the
+    store has, so a failed delete is made good with no help from the app; a runtime without the image store reports it
+    as `image_delete_failed` and keeps it ([Deleting a session](/docs/core/deleting-a-session)).
+
+  A scope's images go with `imageStore.deletePrefix(imageScopePrefix(scope))`, which the app calls beside its store's
+  `deleteScope`.
 
 <Callout type="warn" title="Keep the objects">
   Let no lifecycle rule expire the store's objects: an image it deletes is gone from every request of its session, and
