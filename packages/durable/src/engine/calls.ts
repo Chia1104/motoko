@@ -61,6 +61,7 @@ export function created(
     createdAt: at,
     updatedAt: at,
     model: sessionModel(agent, options.model, defaultModel),
+    providerSessionId: crypto.randomUUID(),
     ...(options.thinkingLevel !== undefined && { thinkingLevel: options.thinkingLevel }),
     ...(options.maxTurns !== undefined && { maxTurns: options.maxTurns }),
     ...(options.tools !== undefined && { tools: selectedTools(agent, options.tools) }),

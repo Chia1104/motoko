@@ -1,6 +1,6 @@
 ---
 title: "What it runs"
-description: "How the durable runtime runs a session: inputs, tool calls, approvals, retries, what each request tells the model and the time limit, then deferred tools, delegates, asks and compaction, step by step in the session's log."
+description: "How the durable runtime runs a session: inputs, tool calls, approvals, retries, what each request tells the model, the provider session it names and the time limit, then deferred tools, delegates, asks and compaction, step by step in the session's log."
 ---
 
 A session takes inputs with `submit`, whose `whenBusy` queues, steers or rejects them as
@@ -50,6 +50,41 @@ does, so a session whose tools keep changing compacts like any other. The entry 
 its JSON text, so a store that keeps entries in a JSON column type that reorders an object's keys, such as MySQL's
 `JSON` or Postgres' `jsonb`, gives back the tools as they were sent. store-postgres and store-mysql keep entries as
 text.
+
+## The provider session
+
+Every model request of a session gives pi-ai the same `sessionId`: the session's provider session id, a random id its
+document keeps from its creation, as pi-durable's `pi.provider` document does. pi-ai's providers key on it what they
+keep of a conversation, each as its model allows: a prompt cache key, headers that send a session's requests to the
+same replica, Anthropic's message threads, the Codex websocket a session reuses. So a session names one id across tool
+rounds, resends, restarts and workers, and every session, a delegate's child session too, names its own, so what a
+provider keeps by the id is one session's alone. It is not the session's id, which the app's clients address the
+session by and no provider needs. A session made before the runtime kept one takes one in a commit of its own before
+its next model request, and a worker that commits second keeps the first's.
+
+Two workers that take the same step send the same request under the same id, and the log commits one reply. What a
+provider keeps of the other harms nothing: every request is built from what the log committed, and pi-ai continues an
+Anthropic thread only when the request starts with the messages the thread holds, so the next request starts a new
+thread rather than build on a reply the log dropped. A compaction's summary request gives the session's id and asks
+for no caching, as pi-durable's does, so that a provider keeps nothing of the summary in place of the conversation.
+How far that holds is up to pi-ai's adapter for the provider: its Azure OpenAI Responses adapter, for one, still sends
+the id as the summary's prompt cache key.
+
+pi-ai keeps some of it by the id, once for the whole process that sent the requests, until `cleanupSessionResources`
+frees it: Anthropic's thread state, the Codex websockets and their idle timers, the sessions over a provider's limit of
+strict tools. So the runtimes of a process share one record of the provider sessions they sent requests for, by id,
+and free one once no request for it is in flight, of any of them, and either its session is deleted or no runtime that
+sent its requests is still open. A runtime learns of a deletion when it deletes the session, its child sessions with
+it, and when a step finds the session deleted, for the provider session it sent the session's requests under. Its
+`close` lets go of the provider sessions it sent requests for, and one that another runtime of the process also sent
+requests for stays until that one closes too. So no request loses its connection midway. A runtime sends no request
+once it closes, not even one whose `modelsFor` outlasted the close. The record keeps 10,000 provider sessions with no
+request in flight at most, as many as pi-ai keeps Anthropic thread states for, and frees the least recently used past
+that, as a request goes and as one returns, so a long-lived worker whose sessions are deleted elsewhere keeps a bounded
+number of them; one of them still in use connects again at its next request. What a cleanup frees is up to pi-ai's
+providers: pi-ai 1.9.1's Codex adapter, for one, keeps a session's websocket statistics and its fallback to server-sent
+events. A cleanup that throws is reported as `cleanup_failed` to the runtime that sent the provider session's latest
+request, or once that one closes, to another runtime that sent its requests, and changes nothing of any session's.
 
 ## Time limit
 

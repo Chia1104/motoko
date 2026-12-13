@@ -78,6 +78,11 @@ export interface SessionDoc {
   /** The session and the delegate's call that own a child session. */
   readonly parent?: { readonly sessionId: string; readonly toolCallId: string };
   readonly model: ModelRef;
+  /**
+   * The id its model requests give pi-ai as `sessionId`, which a provider keys its prompt cache, connections and
+   * continued replies on. Absent in a session made before the runtime kept one, until its next model request.
+   */
+  readonly providerSessionId?: string;
   readonly thinkingLevel?: ModelThinkingLevel;
   readonly maxTurns?: number;
   /** The tools it may use, when not all of its agent's. */

@@ -56,7 +56,11 @@ async function takeStep(
 ): Promise<{ readonly next: AdvanceResult; readonly delivery?: number | undefined }> {
   engine.checkOpen(ref.scope);
   const stored = await engine.store.read(ref.scope, ref.sessionId);
-  if (stored === undefined) return { next: DONE };
+  if (stored === undefined) {
+    // A session deleted on another worker frees what pi-ai keeps for it here at its next step.
+    engine.deleted(ref);
+    return { next: DONE };
+  }
   const { doc } = stored;
   const agent = engine.agentOf(ref.scope, doc);
   const state = await engine.entries(ref, doc, stateStart(doc));
@@ -217,6 +221,8 @@ async function ask(
   }
   if (doc.retry !== undefined && doc.retry.at > Date.now()) return { kind: "sleep", ms: doc.retry.at - Date.now() };
   const found = await engine.modelFor(ref, doc);
+  // A runtime that closed while `modelsFor` ran sends nothing and commits nothing more.
+  engine.checkOpen(ref.scope);
   if ("unavailable" in found) return end({ reason: "error", code: "model_error", error: clip(found.unavailable) });
   if ("missing" in found) {
     const { provider, modelId } = found.missing;
@@ -232,8 +238,11 @@ async function ask(
   ) {
     return startCompaction(engine, ref, doc.head, { reason: "threshold", holds: { run: step.run } });
   }
+  const { providerSessionId } = doc;
+  if (providerSessionId === undefined) return keepProviderSession(engine, ref);
   const level = engine.thinkingLevel(doc);
   const work = engine.work(ref, step.run, time);
+  const returned = engine.sending(ref, providerSessionId);
   let message: AssistantMessage | undefined;
   try {
     // The images are read within the work, so an abort, a delete, the runtime's close or the time limit stops a read
@@ -249,7 +258,11 @@ async function ask(
     const stream = models.streamSimple(
       model,
       { messages: request },
-      { signal: work.signal, ...(level !== "off" && { reasoning: level as ThinkingLevel }) },
+      {
+        signal: work.signal,
+        sessionId: providerSessionId,
+        ...(level !== "off" && { reasoning: level as ThinkingLevel }),
+      },
     );
     const messageId = `stream-${doc.head + 1}`;
     const live = (event: MotokoEvent) => engine.publish(ref, { type: "live", head: doc.head, event });
@@ -264,6 +277,8 @@ async function ask(
   } catch (error) {
     if (!work.signal.aborted) throw error;
   } finally {
+    // `returned` never throws, so it goes before the app's `unsubscribe`, which `work.end` calls and may throw.
+    returned();
     work.end();
   }
   if (message === undefined) {
@@ -320,6 +335,17 @@ async function ask(
   return CONTINUE;
 }
 
+/**
+ * Gives a session made before the runtime kept a provider session id its id, in a commit of its own, so every worker
+ * reads the same one from the session before its first request. A worker that commits second keeps the first's.
+ */
+async function keepProviderSession(engine: Engine, ref: SessionRef): Promise<AdvanceResult> {
+  await engine.commitWith(ref, (fresh) =>
+    fresh.providerSessionId === undefined ? { doc: { ...fresh, providerSessionId: crypto.randomUUID() } } : undefined,
+  );
+  return CONTINUE;
+}
+
 async function startCompaction(
   engine: Engine,
   ref: SessionRef,
@@ -368,11 +394,15 @@ async function compact(
     return { kind: "sleep", ms: compaction.retry.at - Date.now() };
   }
   const found = await engine.modelFor(ref, doc);
+  engine.checkOpen(ref.scope);
   if ("unavailable" in found) return fail(found.unavailable);
   if ("missing" in found) return fail(`Model ${found.missing.provider}/${found.missing.modelId} is not available`);
   const { models, model } = found;
+  const { providerSessionId } = doc;
+  if (providerSessionId === undefined) return keepProviderSession(engine, ref);
   const level = engine.thinkingLevel(doc);
   const work = engine.work(ref, doc.run);
+  const returned = engine.sending(ref, providerSessionId);
   let message: AssistantMessage;
   try {
     message = await models.completeSimple(
@@ -385,11 +415,16 @@ async function compact(
           Math.max(1, Math.floor(0.8 * engine.compaction.reserveTokens)),
           model.maxTokens > 0 ? model.maxTokens : Infinity,
         ),
+        // The session's id with caching off, as pi-durable's summary request, so that a provider that honours it keeps
+        // nothing of the summary in place of the session's conversation.
+        sessionId: providerSessionId,
         cacheRetention: "none",
         ...(level !== "off" && { reasoning: level as ThinkingLevel }),
       },
     );
   } finally {
+    // `returned` never throws, so it goes before the app's `unsubscribe`, which `work.end` calls and may throw.
+    returned();
     work.end();
   }
   engine.meter(ref, "compaction", message);
