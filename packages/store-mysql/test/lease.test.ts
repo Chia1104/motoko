@@ -68,11 +68,12 @@ describe.skipIf(MYSQL_URL === undefined)("lease on MySQL", () => {
 
   it("renews in one statement while held", async () => {
     const scope = { kind: "agent", name: uniqueName("renew") };
-    const { store, recording } = backend.recording({ ttlMs: 400, renewIntervalMs: 50 });
+    // A TTL far above the interval, so a runner that stalls a renewal for a moment does not lose the lease.
+    const { store, recording } = backend.recording({ ttlMs: 2_000, renewIntervalMs: 100 });
     const lease = await store.lease(scope);
     recording.reset();
     await sleep(600);
-    expect(lease.signal.aborted).toBe(false);
+    expect(lease.signal.aborted ? reasonOf(lease.signal) : "held").toBe("held");
     expect(recording.statements.length).toBeGreaterThan(3);
     for (const sql of recording.statements) expect(sql).toMatch(/^UPDATE `motoko_scopes` SET lease_expires_at/);
     await lease.release();

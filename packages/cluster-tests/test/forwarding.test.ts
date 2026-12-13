@@ -22,7 +22,9 @@ const databases = [
 
 const readersOf = (runtime: PiRuntime) => runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
 const types = (items: readonly StreamItem[]) => items.map((item) => item.event.type);
-const committed = (items: readonly StreamItem[]) =>
+// A cursor's `log` names one reader's place in the server's in-memory log, so two readers that joined at different
+// times can hold different ones for the same event; what they committed is the same.
+const committed = (items: readonly { readonly cursor: string; readonly event: StreamItem["event"] }[]) =>
   items.map(({ cursor, event }) => {
     const { log: _log, ...position } = decodeCursor(cursor)!;
     return { position, event };
@@ -162,7 +164,7 @@ for (const { name, open, skip } of databases) {
       await instance.session(session.id).submit({ text: "Hi", requestId: "s1" });
 
       const relayed = await readUntil(throughA.frames, isRunEnd);
-      expect(relayed).toEqual(await readUntil(direct.frames, isRunEnd));
+      expect(committed(relayed)).toEqual(committed(await readUntil(direct.frames, isRunEnd)));
       expect(relayed.length).toBeGreaterThan(2);
       for (const { id, cursor } of relayed) expect(id).toBe(cursor);
       expect(b.received.filter((request) => request.headers.has(FORWARDED_BY))).toHaveLength(1);
