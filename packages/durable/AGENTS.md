@@ -25,10 +25,10 @@ their resources, and frees them with `cleanupSessionResources`.
 ## Tests
 
 `test/session-conformance.test.ts` runs core's `registerRuntimeConformance`, `test/recovery-conformance.test.ts` its
-`registerRecoveryConformance`, with a driver that keeps the sessions it drives across a crash, and
+`registerRecoveryConformance` on the runtimes `crashableDurable` (`/testing`) makes, and
 `test/snapshot-conformance.test.ts` its `registerSnapshotConformance` from this runtime into itself; motoko-pi's tests
 hold the pairs of the two runtimes. `test/driver-conformance.test.ts` runs this package's `registerDriverConformance`
 (`/testing`) on `memoryDriver` and the example queue driver, and `test/store-conformance.test.ts` runs
 `registerSessionStoreConformance` on `memorySessionStore`. store-postgres and store-mysql run the store suite and core's
-suite on their session stores, so after changing either suite or the runtime, run their tests too, with both databases.
+suites on their session stores, so after changing either suite or the runtime, run their tests too, with both databases.
 After changing the runtime, run core's suites against motoko-pi too, since a case added for one runtime holds both.

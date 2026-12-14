@@ -100,6 +100,8 @@ own name, so cases never share data, even on a shared database.
 
 A runtime's own lifecycle, such as how it closes or opens, stays in its own tests: `@chia1104/motoko-pi` runs the
 suite on an in-memory host that keeps each scope's storage, and `@chia1104/motoko-durable` on its in-memory store.
+store-postgres and store-mysql run it on both runtimes over their databases: motoko-pi on their shared-database store,
+and motoko-durable on their session store.
 
 ### Testing recovery
 
@@ -135,11 +137,18 @@ a run, another opens on the same storage and recovers, and the work goes on as t
 
 How a runtime recovers depends on where it runs, so the provider says how to crash it and how to recover. A crash is
 not a `close()`: the crashed runtime writes nothing more and lets go of nothing, the requests it has in flight never
-return, and its leases expire at once, so the next runtime may take over. `@chia1104/motoko-pi` runs the suite on a
-host whose storage refuses every call once it crashes and whose leases expire then, and recovers with
-[`recover()`](/docs/pi/recovering-after-a-restart). `@chia1104/motoko-durable` runs it on a store that refuses the
-crashed runtime's calls, and recovers as the app's [driver](/docs/durable/advance-and-the-driver) does, starting again
-every session it was given to drive.
+return, and its leases expire at once, so the next runtime may take over. Each runtime's `/testing` makes such
+runtimes:
+
+- `crashablePi(open, expire)` of `@chia1104/motoko-pi`, on a host whose storages refuse every call once it crashes
+  and whose leases expire then, which recovers with [`recover()`](/docs/pi/recovering-after-a-restart)
+  ([Across a crash](/docs/pi/the-host-contract#across-a-crash));
+- `crashableDurable(store)` of `@chia1104/motoko-durable`, on a connection to the store that the crash cuts, which
+  recovers as the app's [driver](/docs/durable/advance-and-the-driver) does, starting again every session it was given
+  to drive ([Across a crash](/docs/durable/the-session-store#across-a-crash)).
+
+Each runtime runs the suite on its in-memory storage, and store-postgres and store-mysql on both runtimes over their
+databases, where a crashed process's lease runs out in the database itself.
 
 ### Testing a snapshot
 
@@ -188,8 +197,8 @@ delegate's call that made it, in its parent's history and in that call's result.
 
 A snapshot goes from any runtime to any other, so the pairs that matter are every runtime into itself and into every
 other. `@chia1104/motoko-pi` runs the suite from itself into itself, into `@chia1104/motoko-durable` and back, and
-`@chia1104/motoko-durable` from itself into itself, on its in-memory store and on the session stores of store-postgres
-and store-mysql.
+`@chia1104/motoko-durable` from itself into itself. store-postgres and store-mysql run each runtime into itself over
+their databases.
 
 ## Checks every runtime shares
 

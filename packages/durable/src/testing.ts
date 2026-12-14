@@ -3,12 +3,13 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
 
-import { defineAgent, defineTool } from "@chia1104/motoko-core";
+import { defineAgent, defineTool, scopeKey } from "@chia1104/motoko-core";
 import type { MotokoInstance } from "@chia1104/motoko-core";
-import type { ConformanceRunner } from "@chia1104/motoko-core/testing";
+import type { ConformanceRunner, RecoveringRuntime, RuntimeConformanceSetup } from "@chia1104/motoko-core/testing";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoSessionView, MotokoEvent } from "@chia1104/motoko-wire";
 
+import { memoryDriver } from "./driver.ts";
 import type { Advance, SessionRef } from "./driver.ts";
 import type { LoggedEntry } from "./log.ts";
 import { createDurableRuntime } from "./runtime.ts";
@@ -668,4 +669,54 @@ export function registerSessionStoreConformance(
   runner.describe(name, () => {
     for (const [title, run] of Object.entries(sessionStoreCases)) runner.it(title, () => provider(run));
   });
+}
+
+const crashed = () => Promise.reject(new Error("The process crashed"));
+
+/**
+ * Makes durable runtimes on `store` for core's `registerRecoveryConformance`, each as one process of an app. A process
+ * reaches `store` through a connection that `crash` cuts, so nothing it still runs reaches the data, and drives its
+ * sessions on a `memoryDriver`. `recover` starts again every session a process of the app was given to drive, as the
+ * app's durable engine, which outlives a process, does.
+ */
+export function crashableDurable(store: SessionStore): (setup: RuntimeConformanceSetup) => RecoveringRuntime {
+  // The sessions the app's durable engine was given to drive, which it keeps across a crash, as a job queue does.
+  const driven = new Map<string, SessionRef>();
+  return (setup) => {
+    let alive = true;
+    const connection: SessionStore = {
+      create: (scope, session) => (alive ? store.create(scope, session) : crashed()),
+      import: (scope, sessions) => (alive ? store.import(scope, sessions) : crashed()),
+      list: (scope) => (alive ? store.list(scope) : crashed()),
+      read: (scope, id) => (alive ? store.read(scope, id) : crashed()),
+      entries: (scope, id, after) => (alive ? store.entries(scope, id, after) : crashed()),
+      commit: (scope, id, change) => (alive ? store.commit(scope, id, change) : crashed()),
+      delete: (scope, id) => (alive ? store.delete(scope, id) : crashed()),
+    };
+    const driver = memoryDriver((ref) => runtime.advance(ref));
+    const runtime = createDurableRuntime({
+      ...setup,
+      store: connection,
+      ports: {},
+      start(ref) {
+        driven.set(JSON.stringify([scopeKey(ref.scope), ref.sessionId]), ref);
+        driver.start(ref);
+      },
+    });
+    return {
+      runtime: {
+        get: (agent, name) => runtime.get(agent, name),
+        async close() {
+          await runtime.close();
+          await driver.close();
+        },
+      },
+      async crash() {
+        alive = false;
+      },
+      async recover() {
+        for (const ref of driven.values()) driver.start(ref);
+      },
+    };
+  };
 }

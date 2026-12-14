@@ -2,11 +2,15 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { describe, expect, it } from "vite-plus/test";
 
-import { registerRuntimeConformance, registerSnapshotConformance } from "@chia1104/motoko-core/testing";
+import {
+  registerRecoveryConformance,
+  registerRuntimeConformance,
+  registerSnapshotConformance,
+} from "@chia1104/motoko-core/testing";
 import type { RuntimeConformanceProvider } from "@chia1104/motoko-core/testing";
 import { createDurableRuntime } from "@chia1104/motoko-durable";
 import type { SessionStore } from "@chia1104/motoko-durable";
-import { registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
+import { crashableDurable, registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
 
 import {
   createPostgresSessionStore,
@@ -106,6 +110,19 @@ for (const backend of backends) {
     `a snapshot of the durable runtime on ${backend.name}`,
     durableOn,
     durableOn,
+  );
+
+  registerRecoveryConformance(
+    { describe, it },
+    `the durable runtime on ${backend.name} across a crash`,
+    async (use) => {
+      const opened = await backend.open();
+      try {
+        await use(crashableDurable(opened.store));
+      } finally {
+        await opened.close();
+      }
+    },
   );
 
   describe(`the session store's request IDs on ${backend.name}`, () => {

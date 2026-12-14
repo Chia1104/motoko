@@ -17,8 +17,10 @@ its sessions, which reach the instance only through `SessionHome`.
 
 ## Tests
 
-`/testing` (the host conformance suite) and `/store/testing` (the shared-database store suite) run inside node,
-cloudflare, store-postgres and store-mysql. After changing either, run those packages' tests too.
+`/testing` (the host conformance suite, and `crashablePi` for core's recovery suite) and `/store/testing` (the
+shared-database store suite) run inside node, cloudflare, store-postgres and store-mysql, and store-postgres and
+store-mysql run core's runtime, snapshot and recovery suites on this runtime over their stores. After changing either
+entry or the runtime, run those packages' tests too.
 
 `test/snapshot-conformance.test.ts` runs core's `registerSnapshotConformance` from this runtime into itself, into
 motoko-durable and back, so motoko-durable is a dev dependency: after changing either runtime's export or import, run

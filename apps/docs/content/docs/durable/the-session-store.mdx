@@ -23,6 +23,7 @@ memorySessionStore(): SessionStore
 memoryLiveChannel(): LiveChannel
 topicOf(scope, sessionId): string
 registerSessionStoreConformance(runner, name, (use) => ...)  // from @chia1104/motoko-durable/testing
+crashableDurable(store): (setup) => RecoveringRuntime        // from @chia1104/motoko-durable/testing
 ```
 
 A session is one JSON document and one append-only log of entries, numbered from 1.
@@ -86,6 +87,16 @@ The suite checks what the runtime relies on:
 
 Each case makes its own scopes, so the store may hold other sessions. `memorySessionStore` passes
 it in the package's tests.
+
+### Across a crash
+
+<include meta='title="examples/recovery-conformance.ts"'>../../../../../packages/durable/examples/recovery-conformance.ts</include>
+
+A store runs core's [recovery suite](/docs/core/the-session-contract#testing-recovery) on the runtime over it with
+`crashableDurable(store)`, which makes each of the suite's runtimes a process of one app. A process reaches the store
+through a connection that its crash cuts, so nothing it still runs reaches the data, and drives its sessions on a
+`memoryDriver`. Recovery starts again every session a process of the app was given to drive, as the app's durable
+engine, which outlives a process, does. store-postgres and store-mysql run it on their session stores.
 
 ## The live channel
 

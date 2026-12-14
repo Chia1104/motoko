@@ -62,5 +62,6 @@ migrated rejects with it too.
 | `commit`                  | 1           |
 | `delete`                  | 1           |
 
-The package's tests run the [store conformance suite](/docs/durable/the-session-store#testing-a-store) and the session
-contract's conformance suite on this store.
+The package's tests run the [store conformance suite](/docs/durable/the-session-store#testing-a-store) on this
+store, and core's suites of [the session contract](/docs/core/the-session-contract#testing-a-runtime), of
+recovery across a crash and of snapshots on the durable runtime over it.
