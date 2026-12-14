@@ -84,6 +84,22 @@ export interface Work {
 
 export type Model = NonNullable<ReturnType<Models["getModel"]>>;
 
+/**
+ * `receive` as a listener until `stop` silences it, which says whether it still listened. Closures made in one scope
+ * keep all of that scope alive, so it is made in a scope of its own: a listener the live channel keeps after a failed
+ * unsubscribe holds only `receive`, and nothing once stopped, never the engine.
+ */
+function stoppable(receive: ((notice: LiveNotice) => void) | undefined) {
+  return {
+    listener: (notice: LiveNotice) => receive?.(notice),
+    stop: () => {
+      const listening = receive !== undefined;
+      receive = undefined;
+      return listening;
+    },
+  };
+}
+
 /** What every step, call and reader of the runtime works with: the app's options, the store and the live channel. */
 export class Engine {
   readonly options: DurableRuntimeOptions<unknown>;
@@ -251,7 +267,7 @@ export class Engine {
         }, ms);
       }
     };
-    const unsubscribe = this.live.subscribe(topicOf(ref.scope, ref.sessionId), (notice) => {
+    const unsubscribe = this.subscribe(ref, (notice) => {
       if (notice.type === "changed") void check();
     });
     const closed = () => controller.abort();
@@ -356,10 +372,28 @@ export class Engine {
     return true;
   }
 
+  /**
+   * Gives `listener` the session's notices from the live channel, until the function it returns is called. That
+   * function stops the listener before it unsubscribes, so the listener hears nothing more even when the channel fails
+   * to let it go, and calling it again does nothing.
+   */
+  subscribe(ref: SessionRef, listener: (notice: LiveNotice) => void): () => void {
+    const watch = stoppable(listener);
+    const unsubscribe = this.live.subscribe(topicOf(ref.scope, ref.sessionId), watch.listener);
+    return () => {
+      if (watch.stop()) this.#onLive(ref, unsubscribe);
+    };
+  }
+
   publish(ref: SessionRef, notice: LiveNotice): void {
+    this.#onLive(ref, () => this.live.publish(topicOf(ref.scope, ref.sessionId), notice));
+  }
+
+  /** Calls the live channel through `call`, reporting a throw or a rejection as `live_failed` instead of failing. */
+  #onLive(ref: SessionRef, call: () => void | Promise<void>): void {
     const failed = (error: unknown) => this.report({ ...ref, kind: "live_failed", error });
     try {
-      void Promise.resolve(this.live.publish(topicOf(ref.scope, ref.sessionId), notice)).catch(failed);
+      void Promise.resolve(call()).catch(failed);
     } catch (error) {
       failed(error);
     }

@@ -594,7 +594,7 @@ describe("what the durable runtime frees of a session's provider session", () =>
       subscribe: (topic, listener) => {
         const unsubscribe = channel.subscribe(topic, listener);
         return () => {
-          unsubscribe();
+          void unsubscribe();
           if (fail) {
             fail = false;
             throw new Error("The channel would not let go");
@@ -603,14 +603,23 @@ describe("what the durable runtime frees of a session's provider session", () =>
       },
     };
     const store = memorySessionStore();
-    const runtime = runtimeOf(store, provider([hello, hello]), { start: () => undefined, live });
+    const replies = provider([hello]);
+    const reports: DurableReport[] = [];
+    const runtime = runtimeOf(store, replies, {
+      start: () => undefined,
+      live,
+      onReport: (report) => reports.push(report),
+    });
     try {
       const instance = runtime.get(reader, "a");
       const { id } = await instance.createSession();
       const ref = { scope: instance.scope, sessionId: id };
       await instance.session(id).submit({ text: "Hi", requestId: "m1" });
-      await expect(runtime.advance(ref)).rejects.toThrow("The channel would not let go");
       await advanceAll(runtime, ref);
+      expect(replies.calls()).toBe(1);
+      expect(reports).toEqual([
+        expect.objectContaining({ kind: "live_failed", error: new Error("The channel would not let go") }),
+      ]);
       const provided = await idOf(store, ref);
       await instance.session(id).delete();
       expect(freed).toEqual([provided]);
