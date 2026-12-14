@@ -93,7 +93,10 @@ The unsubscribe that `subscribe` returns may be asynchronous, as a Redis or Post
 listening before it unsubscribes, so a step's work or a reader that has ended hears no more notices even when the
 unsubscribe fails. A `publish` or an unsubscribe that throws or rejects fails no step or reader: the runtime reports it
 to `onReport` as `live_failed` ([Reports](/docs/durable/the-runtime#reports)), and the step commits what it did. A
-`subscribe` that throws fails the step, which its driver calls again, or the `wait` or `events` that called it.
+`subscribe` that throws fails the step, which its driver calls again, or the `wait` or `events` that called it, and a
+listener the channel kept as it threw hears nothing. A step fails that way before it claims an unsafe tool's call, so
+the call runs when the step is called again
+([Calling it again is safe](/docs/durable/advance-and-the-driver#calling-it-again-is-safe)).
 
 ## Cursors
 

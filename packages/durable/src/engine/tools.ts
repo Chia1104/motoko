@@ -114,49 +114,73 @@ export async function callTools(
     );
   }
   let at = doc.head;
-  if (tool.replay === "unsafe") {
-    if (next.claimed) return finish(at, "aborted", CALL_ENDED.interrupted);
-    const claimed = await engine.commitAt(ref, at, (fresh) => ({
-      doc: fresh,
-      entries: [{ type: "claim", toolCallId: call.id }],
-    }));
-    if (!claimed) return CONTINUE;
-    at += 1;
-  }
-  const work = engine.work(ref, run, time);
+  const unsafe = tool.replay === "unsafe";
+  if (unsafe && next.claimed) return finish(at, "aborted", CALL_ENDED.interrupted);
+  // The work watches the session before an unsafe call is claimed, so a live channel that fails to subscribe throws
+  // the step before the claim, and the call runs when the step is called again.
+  const work = engine.work(ref, run);
   let outcome: Pick<ResultEntry, "status" | "text" | "details" | "images"> | undefined;
   let produced: readonly Image[] = [];
   try {
-    const ports = await engine.portsOf(ref, call, work.signal);
-    work.signal.throwIfAborted();
-    if (ports instanceof PortsUnavailableError) {
-      outcome = { status: "error", text: ports.message };
-    } else {
-      let output = "";
-      const update = (event: Omit<MotokoEventOf<"tool:update">, "type" | "toolCallId">) =>
-        engine.publish(ref, { type: "live", head: at, event: { type: "tool:update", toolCallId: call.id, ...event } });
-      const result = await tool.execute(parsed.data, {
-        ports,
-        signal: work.signal,
-        scope: ref.scope,
-        sessionId: ref.sessionId,
-        toolCallId: call.id,
-        output(text) {
-          output += text;
-          void update({ output });
-        },
-        update: async (details) => update({ details }),
-      });
-      produced = resultImages(tool.name, result.images);
-      outcome = {
-        status: "ok",
-        text: result.text,
-        images: produced,
-        ...(result.details !== undefined && { details: result.details }),
-      };
+    if (unsafe) {
+      // The claim reads the session as it commits, so an abort that came before it, which adds no entry and whose
+      // notice may not have reached the watch, leaves the call unclaimed, and so does the runtime's close.
+      const claimed = await engine.commitAt(ref, at, (fresh) =>
+        work.signal.aborted || fresh.abort !== undefined
+          ? undefined
+          : { doc: fresh, entries: [{ type: "claim", toolCallId: call.id }] },
+      );
+      if (!claimed) return CONTINUE;
+      at += 1;
+      // An abort or a delete that came while the claim was written may not have reached the watch, which read the
+      // session before the claim: the session is read again, so such a call does not run. Nor does one whose log moved
+      // on, as another worker that ended the call moves it, since the call's result commits at `at` only. A read that
+      // fails throws the step, and the call ends as cut off after it started.
+      try {
+        await work.recheck(at);
+      } catch (error) {
+        if (!work.signal.aborted) throw error;
+      }
+      if (work.signal.aborted) return CONTINUE;
     }
-  } catch (error) {
-    if (!work.signal.aborted) outcome = { status: "error", text: messageOf(error) };
+    // The run's time limit counts the call from here, so a claim slow to commit spends none of it, nor its read.
+    work.limit(time);
+    try {
+      const ports = await engine.portsOf(ref, call, work.signal);
+      work.signal.throwIfAborted();
+      if (ports instanceof PortsUnavailableError) {
+        outcome = { status: "error", text: ports.message };
+      } else {
+        let output = "";
+        const update = (event: Omit<MotokoEventOf<"tool:update">, "type" | "toolCallId">) =>
+          engine.publish(ref, {
+            type: "live",
+            head: at,
+            event: { type: "tool:update", toolCallId: call.id, ...event },
+          });
+        const result = await tool.execute(parsed.data, {
+          ports,
+          signal: work.signal,
+          scope: ref.scope,
+          sessionId: ref.sessionId,
+          toolCallId: call.id,
+          output(text) {
+            output += text;
+            void update({ output });
+          },
+          update: async (details) => update({ details }),
+        });
+        produced = resultImages(tool.name, result.images);
+        outcome = {
+          status: "ok",
+          text: result.text,
+          images: produced,
+          ...(result.details !== undefined && { details: result.details }),
+        };
+      }
+    } catch (error) {
+      if (!work.signal.aborted) outcome = { status: "error", text: messageOf(error) };
+    }
   } finally {
     work.end();
     engine.checkOpen(ref.scope);

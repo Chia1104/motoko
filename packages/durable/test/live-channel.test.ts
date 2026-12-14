@@ -1,6 +1,7 @@
 // Each test expects what the durable docs' "The session store and the live channel" says under "The live channel": an
 // unsubscribe that throws or rejects fails no step or reader, the runtime reports it as `live_failed`, and a step's work
-// or a reader that has ended hears no more notices, even from a channel that never let it go.
+// or a reader that has ended hears no more notices, even from a channel that never let it go. A subscribe that throws
+// fails the step before it claims an unsafe call, and a listener the channel kept as it threw hears nothing.
 import { getEventListeners } from "node:events";
 
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -305,21 +306,24 @@ describe.each(FAILURES)("a reader on a live channel whose unsubscribe $how $when
   });
 });
 
+/** An engine on `live`, to watch a session without a runtime around it. */
+const engineOn = (live: LiveChannel, reports: DurableReport[], store: SessionStore = memorySessionStore()) =>
+  new Engine(
+    {
+      agents: [notes],
+      store,
+      live,
+      models: createModels(),
+      defaultModel: { provider: "faux", modelId: "live" },
+      ports: {},
+      onReport: (report) => reports.push(report),
+    } as DurableRuntimeOptions<unknown>,
+    () => undefined,
+  );
+const watched = { scope: { kind: "notes", name: "a" }, sessionId: "s-1" };
+
 describe.each(FAILURES)("the engine's watch on a live channel whose unsubscribe $how $when it lets go", (failure) => {
-  const engineOn = (live: LiveChannel, reports: DurableReport[]) =>
-    new Engine(
-      {
-        agents: [notes],
-        store: memorySessionStore(),
-        live,
-        models: createModels(),
-        defaultModel: { provider: "faux", modelId: "live" },
-        ports: {},
-        onReport: (report) => reports.push(report),
-      } as DurableRuntimeOptions<unknown>,
-      () => undefined,
-    );
-  const ref = { scope: { kind: "notes", name: "a" }, sessionId: "s-1" };
+  const ref = watched;
 
   it("leaves no listener on the runtime's closing signal once a work ends", async () => {
     const { live } = failing(failure);
@@ -345,5 +349,118 @@ describe.each(FAILURES)("the engine's watch on a live channel whose unsubscribe 
     expect(heard).toEqual(["changed"]);
     expect(unsubscribes()).toBe(1);
     expect(reports).toEqual(reportedEach(1));
+  });
+});
+
+describe("a live channel whose subscribe throws", () => {
+  const REFUSED = new Error("The channel would not listen");
+
+  it("fails the step before it claims an unsafe call, so the call runs once when the step is called again", async () => {
+    const ran: string[] = [];
+    const send = defineTool({
+      name: "send",
+      description: "Send a mail",
+      tier: "read",
+      parameters: z.object({ to: z.string() }),
+      execute: async ({ to }) => {
+        ran.push(to);
+        return { text: `sent to ${to}` };
+      },
+    });
+    const agent = defineAgent({ kind: "mailer", instructions: "You send mail.", tools: [send] });
+    const channel = memoryLiveChannel();
+    // The channel refuses the subscribe after the model's reply, which the tool's step makes.
+    let refusing = false;
+    const live: LiveChannel = {
+      publish: (topic, notice) => channel.publish(topic, notice),
+      subscribe: (topic, listener) => {
+        if (!refusing) return channel.subscribe(topic, listener);
+        refusing = false;
+        throw REFUSED;
+      },
+    };
+    const store = memorySessionStore();
+    const { runtime } = runtimeOn(
+      live,
+      agent,
+      [
+        () => {
+          refusing = true;
+          return fauxAssistantMessage(fauxToolCall("send", { to: "bob" }, { id: "send-1" }), { stopReason: "toolUse" });
+        },
+        fauxAssistantMessage("Sent."),
+      ],
+      { store },
+    );
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      const ref = { scope: instance.scope, sessionId: session.id };
+      const entries = async () => (await store.entries(ref.scope, ref.sessionId, 0)).map(({ entry }) => entry);
+      await session.submit({ text: "Mail Bob", requestId: "m1" });
+      await expect(advanceAll(runtime, ref)).rejects.toBe(REFUSED);
+      expect(ran).toEqual([]);
+      expect((await entries()).filter((entry) => entry.type === "claim")).toEqual([]);
+      await advanceAll(runtime, ref);
+      expect(ran).toEqual(["bob"]);
+      const log = await entries();
+      expect(log.flatMap((entry) => (entry.type === "result" ? [[entry.toolCallId, entry.status]] : []))).toEqual([
+        ["send-1", "ok"],
+      ]);
+      expect(log.at(-1)).toMatchObject({ type: "end", reason: "done" });
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("stops a listener the channel kept as it threw, so it reads the store for no notice", async () => {
+    const channel = memoryLiveChannel();
+    const live: LiveChannel = {
+      publish: (topic, notice) => channel.publish(topic, notice),
+      subscribe: (topic, listener) => {
+        void channel.subscribe(topic, listener);
+        throw REFUSED;
+      },
+    };
+    const store = memorySessionStore();
+    let reads = 0;
+    const counted: SessionStore = {
+      ...store,
+      read: async (scope, id) => {
+        reads += 1;
+        return store.read(scope, id);
+      },
+    };
+    const engine = engineOn(live, [], counted);
+    const heard: string[] = [];
+    expect(() => engine.subscribe(watched, (notice) => heard.push(notice.type))).toThrow(REFUSED);
+    expect(() => engine.work(watched, undefined)).toThrow(REFUSED);
+    expect(getEventListeners(engine.closing.signal, "abort")).toEqual([]);
+    await channel.publish(topicOf(watched.scope, watched.sessionId), { type: "changed" });
+    await settled();
+    expect(heard).toEqual([]);
+    expect(reads).toBe(0);
+  });
+
+  it("starts no read for a notice the channel gave as it subscribed and threw", async () => {
+    const live: LiveChannel = {
+      publish: () => undefined,
+      subscribe: (_topic, listener) => {
+        listener({ type: "changed" });
+        throw REFUSED;
+      },
+    };
+    let reads = 0;
+    const failing: SessionStore = {
+      ...memorySessionStore(),
+      read: async () => {
+        reads += 1;
+        throw new Error("The store failed to read");
+      },
+    };
+    const engine = engineOn(live, [], failing);
+    expect(() => engine.work(watched, undefined)).toThrow(REFUSED);
+    await settled();
+    expect(reads).toBe(0);
   });
 });

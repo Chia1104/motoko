@@ -3,13 +3,19 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineDeferredTool, defineDelegate, defineTool } from "@chia1104/motoko-core";
+import {
+  defineAgent,
+  defineDeferredTool,
+  defineDelegate,
+  defineTool,
+  InstanceClosedError,
+} from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
-import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
-import type { DurableReport, SessionRef, SessionStore } from "../src/index.ts";
+import { createDurableRuntime, memoryLiveChannel, memorySessionStore } from "../src/index.ts";
+import type { DurableReport, LiveChannel, SessionRef, SessionStore } from "../src/index.ts";
 
-import { drivenRuntime, read, runEnds, withAsker, pollUntil } from "./helpers.ts";
+import { advanceAll, drivenRuntime, read, runEnds, withAsker, pollUntil } from "./helpers.ts";
 
 describe("the durable runtime's tool calls", () => {
   it("ends an unsafe call cut off after it started as aborted, without running it again", async () => {
@@ -443,6 +449,301 @@ describe("the work of a run another worker ended after its abort", () => {
       deliver();
       await first;
       expect(state.stopped).toBe(true);
+    } finally {
+      await runtime.close();
+    }
+  });
+});
+
+// Each test expects what the durable docs' "Advance and the driver" says under "Calling it again is safe": an unsafe
+// call commits a claim, then reads its session once more, right before it runs, a claim with no result after it ends
+// the call as `aborted`, a step that stops before the claim claims nothing, and a call whose run was aborted, whose
+// session was deleted, or that another worker ended before that read does not run.
+describe("an unsafe call's claim", () => {
+  const WRITE_FAILED = new Error("The store failed to write");
+
+  /** `store`, whose first commit of a claim goes through `hook`, which may make that commit with `commit`. */
+  const claiming = (store: SessionStore, hook: (commit: () => Promise<boolean>) => Promise<boolean>): SessionStore => {
+    let hooked = false;
+    return {
+      ...store,
+      commit: async (scope, id, change) => {
+        if (hooked || !change.entries.some(({ entry }) => entry.type === "claim"))
+          return store.commit(scope, id, change);
+        hooked = true;
+        return hook(() => store.commit(scope, id, change));
+      },
+    };
+  };
+
+  /** A live channel that counts its open subscriptions, and drops every notice while `dropping` holds. */
+  const counted = () => {
+    const channel = memoryLiveChannel();
+    let open = 0;
+    const state = { dropping: false };
+    const live: LiveChannel = {
+      publish: (topic, notice) => (state.dropping ? undefined : channel.publish(topic, notice)),
+      subscribe: (topic, listener) => {
+        open += 1;
+        const unsubscribe = channel.subscribe(topic, listener);
+        return () => {
+          open -= 1;
+          return unsubscribe();
+        };
+      },
+    };
+    return { live, state, open: () => open };
+  };
+
+  /** A runtime whose steps the test takes itself, with an agent whose model calls its unsafe `send` once. */
+  const mailer = (store: SessionStore, live: LiveChannel, maxRunMs?: number) => {
+    const ran: string[] = [];
+    const agent = defineAgent({
+      kind: "mailer",
+      instructions: "You send mail.",
+      tools: [
+        defineTool({
+          name: "send",
+          description: "Send a mail",
+          tier: "read",
+          parameters: z.object({ to: z.string() }),
+          async execute({ to }) {
+            ran.push(to);
+            return { text: `sent to ${to}` };
+          },
+        }),
+      ],
+    });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("send", { to: "ada" }, { id: "send-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Sent."),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      live,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: () => undefined,
+      ...(maxRunMs !== undefined && { maxRunMs: () => maxRunMs }),
+    });
+    const begin = async () => {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      await session.submit({ text: "Mail ada", requestId: "m1" });
+      return { session, ref: { scope: instance.scope, sessionId: session.id } };
+    };
+    return { runtime, ran, begin };
+  };
+
+  const logOf = async (store: SessionStore, ref: SessionRef) =>
+    (await store.entries(ref.scope, ref.sessionId, 0)).map(({ entry }) => entry);
+  const resultsOf = async (store: SessionStore, ref: SessionRef) =>
+    (await logOf(store, ref)).flatMap((entry) => (entry.type === "result" ? [[entry.toolCallId, entry.status]] : []));
+  const claimsOf = async (store: SessionStore, ref: SessionRef) =>
+    (await logOf(store, ref)).filter((entry) => entry.type === "claim");
+
+  it.each([
+    { notice: "arrives", dropping: false },
+    { notice: "is lost", dropping: true },
+  ])(
+    "claims nothing and runs nothing for an abort that came before the claim, whose notice $notice",
+    async ({ dropping }) => {
+      const store = memorySessionStore();
+      const { live, state } = counted();
+      let abort: (() => Promise<void>) | undefined;
+      const { runtime, ran, begin } = mailer(
+        claiming(store, async (commit) => {
+          state.dropping = dropping;
+          await abort?.();
+          state.dropping = false;
+          return commit();
+        }),
+        live,
+      );
+      try {
+        const { session, ref } = await begin();
+        abort = () => session.abort();
+        await advanceAll(runtime, ref);
+        expect(ran).toEqual([]);
+        expect(await claimsOf(store, ref)).toEqual([]);
+        expect(await resultsOf(store, ref)).toEqual([["send-1", "aborted"]]);
+        expect((await logOf(store, ref)).at(-1)).toMatchObject({ type: "end", reason: "aborted" });
+      } finally {
+        await runtime.close();
+      }
+    },
+  );
+
+  it.each([
+    { stop: "abort", what: "an abort" },
+    { stop: "delete", what: "a delete" },
+  ] as const)(
+    "runs nothing for $what that came while the claim was written, on a channel that lost its notices",
+    async ({ stop }) => {
+      const store = memorySessionStore();
+      const { live, state } = counted();
+      let stopping: (() => Promise<void>) | undefined;
+      const { runtime, ran, begin } = mailer(
+        claiming(store, async (commit) => {
+          const committed = await commit();
+          // The channel loses every notice from here on, the claim's own too, which would have the watch read again.
+          state.dropping = true;
+          await stopping?.();
+          return committed;
+        }),
+        live,
+      );
+      try {
+        const { session, ref } = await begin();
+        stopping = stop === "abort" ? () => session.abort() : () => session.delete();
+        await advanceAll(runtime, ref);
+        expect(ran).toEqual([]);
+        if (stop === "abort") {
+          expect(await claimsOf(store, ref)).toHaveLength(1);
+          expect(await resultsOf(store, ref)).toEqual([["send-1", "aborted"]]);
+          expect((await logOf(store, ref)).at(-1)).toMatchObject({ type: "end", reason: "aborted" });
+        } else {
+          expect(await store.read(ref.scope, ref.sessionId)).toBeUndefined();
+        }
+      } finally {
+        await runtime.close();
+      }
+    },
+  );
+
+  it("runs nothing for a call another worker ended while the claim was written", async () => {
+    const store = memorySessionStore();
+    const { live } = counted();
+    let other: (() => Promise<unknown>) | undefined;
+    const { runtime, ran, begin } = mailer(
+      claiming(store, async (commit) => {
+        const committed = await commit();
+        // Another worker steps the session at once: it finds the claim with no result, and ends the call.
+        await other?.();
+        return committed;
+      }),
+      live,
+    );
+    try {
+      const { ref } = await begin();
+      other = () => runtime.advance(ref);
+      await advanceAll(runtime, ref);
+      expect(ran).toEqual([]);
+      expect(await resultsOf(store, ref)).toEqual([["send-1", "aborted"]]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("ends its step with continue and leaves no subscription when another worker claimed the call first", async () => {
+    const store = memorySessionStore();
+    const { live, open } = counted();
+    const { runtime, ran, begin } = mailer(
+      claiming(store, async (commit) => {
+        await commit();
+        return commit();
+      }),
+      live,
+    );
+    try {
+      const { ref } = await begin();
+      await advanceAll(runtime, ref);
+      // The other worker never ran the call, so the next step ends it as cut off after it started.
+      expect(ran).toEqual([]);
+      expect(await claimsOf(store, ref)).toHaveLength(1);
+      expect(await resultsOf(store, ref)).toEqual([["send-1", "aborted"]]);
+      expect(open()).toBe(0);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("throws its step for a claim that failed before it was written, and runs the call once when the step is called again", async () => {
+    const store = memorySessionStore();
+    const { live, open } = counted();
+    const { runtime, ran, begin } = mailer(
+      claiming(store, async () => {
+        throw WRITE_FAILED;
+      }),
+      live,
+    );
+    try {
+      const { ref } = await begin();
+      await expect(advanceAll(runtime, ref)).rejects.toBe(WRITE_FAILED);
+      expect(ran).toEqual([]);
+      expect(await claimsOf(store, ref)).toEqual([]);
+      expect(await resultsOf(store, ref)).toEqual([]);
+      expect(open()).toBe(0);
+      await advanceAll(runtime, ref);
+      expect(ran).toEqual(["ada"]);
+      expect(await resultsOf(store, ref)).toEqual([["send-1", "ok"]]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("ends a call whose claim was written before its commit failed as aborted, without running it", async () => {
+    const store = memorySessionStore();
+    const { live } = counted();
+    const { runtime, ran, begin } = mailer(
+      claiming(store, async (commit) => {
+        await commit();
+        throw WRITE_FAILED;
+      }),
+      live,
+    );
+    try {
+      const { ref } = await begin();
+      await expect(advanceAll(runtime, ref)).rejects.toBe(WRITE_FAILED);
+      await advanceAll(runtime, ref);
+      expect(ran).toEqual([]);
+      expect(await resultsOf(store, ref)).toEqual([["send-1", "aborted"]]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("claims nothing once the runtime closed while the claim read the session", async () => {
+    const store = memorySessionStore();
+    const { live, open } = counted();
+    // The claim's first commit loses to a commit that came first, so the claim reads the session again, after the
+    // close.
+    const { runtime, ran, begin } = mailer(
+      claiming(store, async () => {
+        void runtime.close();
+        return false;
+      }),
+      live,
+    );
+    const { ref } = await begin();
+    await expect(advanceAll(runtime, ref)).rejects.toBeInstanceOf(InstanceClosedError);
+    expect(ran).toEqual([]);
+    expect(await claimsOf(store, ref)).toEqual([]);
+    expect(open()).toBe(0);
+  });
+
+  it("spends none of the run's time limit on a claim slow to commit", async () => {
+    const store = memorySessionStore();
+    const { live } = counted();
+    const { runtime, ran, begin } = mailer(
+      claiming(store, async (commit) => {
+        await new Promise((resolve) => setTimeout(resolve, 180));
+        return commit();
+      }),
+      live,
+      100,
+    );
+    try {
+      const { ref } = await begin();
+      await advanceAll(runtime, ref);
+      expect(ran).toEqual(["ada"]);
+      expect(await resultsOf(store, ref)).toEqual([["send-1", "ok"]]);
+      expect((await logOf(store, ref)).at(-1)).toMatchObject({ type: "end", reason: "done" });
     } finally {
       await runtime.close();
     }

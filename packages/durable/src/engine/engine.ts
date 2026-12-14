@@ -62,22 +62,27 @@ export interface TimeLeft {
 
 /**
  * A piece of a step's work that takes time: a model request, a tool call, a delivery. Its signal aborts when the run it
- * works for is aborted or has ended, when its session is deleted, when the runtime closes, and when the run's time is
- * up.
+ * works for is aborted or has ended, when its session is deleted, when the runtime closes, and, once `limit` counts it,
+ * when the run's time is up.
  */
 export interface Work {
   readonly signal: AbortSignal;
+  /**
+   * Counts the run's time limit from now, of which `time` is what is left: the work stops once that has passed. Without
+   * `time`, for a run without a limit, it counts nothing.
+   */
+  limit(time: TimeLeft | undefined): void;
   /** Whether the run's time limit is what stopped it. */
   timedOut(): boolean;
-  /** The milliseconds of the run's time limit it took so far, or 0 for a run without one. */
+  /** The milliseconds of the run's time limit it took since `limit`, or 0 for a run without one. */
   spent(): number;
   /**
    * Reads the session now, before the work sends what cannot be taken back, and stops the work as the watch would,
-   * whether or not a notice of the change came. Unlike the watch's own reads, a read that fails rejects, so the step
-   * throws and its driver calls it again; and a read that hangs is left as soon as the work stops otherwise, rejecting
-   * with the signal's reason.
+   * whether or not a notice of the change came, and, with `head`, when the session's log is no longer at it. Unlike the
+   * watch's own reads, a read that fails rejects, so the step throws and its driver calls it again; and a read that
+   * hangs is left as soon as the work stops otherwise, rejecting with the signal's reason.
    */
-  recheck(): Promise<void>;
+  recheck(head?: number): Promise<void>;
   /** Stops watching for a reason to stop. */
   end(): void;
 }
@@ -239,14 +244,10 @@ export class Engine {
     }
   }
 
-  /**
-   * Starts a piece of work for the session's run `run`, or for the session whatever it runs. With `time`, the work
-   * stops once what is left of the run's time limit has passed.
-   */
-  work(ref: SessionRef, run: number | undefined, time?: TimeLeft): Work {
+  /** Starts a piece of work for the session's run `run`, or for the session whatever it runs. */
+  work(ref: SessionRef, run: number | undefined): Work {
     const controller = new AbortController();
-    const started = Date.now();
-    let watching = true;
+    let watching = false;
     let failures = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
     // The work goes on while its session is there and, for work of a run, while that run goes and is not aborted: an
@@ -268,29 +269,36 @@ export class Engine {
       }
     };
     const unsubscribe = this.subscribe(ref, (notice) => {
-      if (notice.type === "changed") void check();
+      if (watching && notice.type === "changed") void check();
     });
+    // The work watches once it subscribed: the read below covers a notice the channel gave as it subscribed, and a
+    // subscribe that threw after giving one leaves nothing reading the session.
+    watching = true;
     const closed = () => controller.abort();
     this.closing.signal.addEventListener("abort", closed, { once: true });
     // A step the runtime's close reached before it watched stops all the same.
     if (this.closing.signal.aborted) closed();
     void check();
+    let started: number | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
-    // A time limit with more left than a timer's longest delay is checked at the run's next step instead.
-    const timer =
-      time === undefined || time.left > MAX_TIMEOUT_MS
-        ? undefined
-        : setTimeout(() => {
-            timedOut = true;
-            controller.abort();
-          }, time.left);
     return {
       signal: controller.signal,
-      timedOut: () => timedOut,
-      spent: () => (time === undefined ? 0 : Date.now() - started),
-      recheck: async () => {
-        if (!going(await untilAborted(this.store.read(ref.scope, ref.sessionId), controller.signal)))
+      limit: (time) => {
+        if (time === undefined) return;
+        started = Date.now();
+        // A time limit with more left than a timer's longest delay is checked at the run's next step instead.
+        if (time.left > MAX_TIMEOUT_MS) return;
+        timer = setTimeout(() => {
+          timedOut = true;
           controller.abort();
+        }, time.left);
+      },
+      timedOut: () => timedOut,
+      spent: () => (started === undefined ? 0 : Date.now() - started),
+      recheck: async (head) => {
+        const stored = await untilAborted(this.store.read(ref.scope, ref.sessionId), controller.signal);
+        if (!going(stored) || (head !== undefined && stored?.doc.head !== head)) controller.abort();
       },
       end: () => {
         watching = false;
@@ -375,11 +383,18 @@ export class Engine {
   /**
    * Gives `listener` the session's notices from the live channel, until the function it returns is called. That
    * function stops the listener before it unsubscribes, so the listener hears nothing more even when the channel fails
-   * to let it go, and calling it again does nothing.
+   * to let it go, and calling it again does nothing. A `subscribe` of the channel that throws throws here too, with the
+   * listener stopped, so a listener the channel kept as it threw hears nothing.
    */
   subscribe(ref: SessionRef, listener: (notice: LiveNotice) => void): () => void {
     const watch = stoppable(listener);
-    const unsubscribe = this.live.subscribe(topicOf(ref.scope, ref.sessionId), watch.listener);
+    let unsubscribe: () => void | Promise<void>;
+    try {
+      unsubscribe = this.live.subscribe(topicOf(ref.scope, ref.sessionId), watch.listener);
+    } catch (error) {
+      watch.stop();
+      throw error;
+    }
     return () => {
       if (watch.stop()) this.#onLive(ref, unsubscribe);
     };
