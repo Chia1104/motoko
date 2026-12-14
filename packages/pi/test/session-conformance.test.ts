@@ -4,18 +4,10 @@ import { registerRuntimeConformance } from "@chia1104/motoko-core/testing";
 
 import { createPiRuntime } from "../src/index.ts";
 
-import { durableMemoryHost, memoryHost } from "./helpers.ts";
+import { durableMemoryHost, memoryPlace } from "./helpers.ts";
 
-for (const [name, host] of [
-  ["memoryHost", memoryHost],
-  ["durableMemoryHost", () => durableMemoryHost()],
-] as const) {
-  registerRuntimeConformance({ describe, it }, `the pi runtime on ${name}`, async (setup, use) => {
-    const runtime = createPiRuntime({ ...setup, host: host(), ports: {} });
-    try {
-      await use(runtime);
-    } finally {
-      await runtime.close();
-    }
-  });
-}
+// The host keeps each scope's storage in `place`, so a runtime opened again finds what the one before it committed.
+registerRuntimeConformance({ describe, it }, "the pi runtime on durableMemoryHost", async (use) => {
+  const place = memoryPlace();
+  await use((setup) => createPiRuntime({ ...setup, host: durableMemoryHost(place), ports: {} }));
+});

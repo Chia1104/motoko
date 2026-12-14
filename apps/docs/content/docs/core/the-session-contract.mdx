@@ -37,16 +37,20 @@ runtime that implements them.
 ```ts
 import { registerRuntimeConformance } from "@chia1104/motoko-core/testing";
 
-registerRuntimeConformance({ describe, it }, name, async (setup, use) => {
-  // setup: { agents, models, defaultModel, deliverReply, images? }, for the runtime under test
-  const runtime = makeRuntime(setup);
+registerRuntimeConformance({ describe, it }, name, async (use) => {
+  const storage = await openStorage();
   try {
-    await use(runtime);
+    // setup: { agents, models, defaultModel, deliverReply, images? }, for the runtime under test
+    await use((setup) => makeRuntime(setup, storage));
   } finally {
-    await runtime.close();
+    await storage.drop();
   }
 });
 ```
+
+The provider makes one new storage for a case and hands the suite a function that makes a runtime on it. The suite
+closes every runtime it makes. A case of what a runtime keeps closes it and makes another on the same storage, which
+must find what the first committed, as an app does after a restart or a deploy.
 
 `registerRuntimeConformance` registers the cases every runtime must pass, through the contract alone:
 
@@ -74,18 +78,23 @@ registerRuntimeConformance({ describe, it }, name, async (setup, use) => {
   and `withdraw` refuse;
 - the inputs a failed run leaves waiting for a `continue`;
 - `configure`, `rename` and `delete`;
+- across a restart: the sessions, their settings, titles, usage and streams, a settled `wait`, and `createSession` and
+  `submit` retried with a `requestId` they took before it, which return what they did and run nothing again;
+- an agent deployed with other tools: a list of `tools` leaves out a tool the agent gains, `{ remove }` and a session
+  that selected none offer it, by `createSession` and by `configure`, and a name the agent no longer has selects
+  nothing;
 - what a session, its child sessions and an instance spent, as their replies report it, and a budget that refuses
   input once spent, but the retry of an input admitted, until `configure` raises it, and stops a run that starts
   after, before its request, with the queue behind it;
 - `SessionNotFoundError` for a session the instance does not hold.
 
-Each case makes a fresh runtime from the suite's agents and pi-ai model access, whose replies it scripts on pi-ai's
-faux provider, so it runs offline. A new session that names no model runs on `defaultModel`, the suite's tools take no
+Each case makes a runtime on a new storage from the suite's agents and pi-ai model access, whose replies it scripts on
+pi-ai's faux provider, so it runs offline. A new session that names no model runs on `defaultModel`, the suite's tools take no
 ports, and `deliverReply` hands an ask's answer to `reply` in the same runtime. Each case works on an instance of its
 own name, so cases never share data, even on a shared database.
 
 A runtime's own lifecycle, such as how it closes or recovers, stays in its own tests: `@chia1104/motoko-pi` runs the
-suite on its in-memory hosts, and `@chia1104/motoko-durable` on its in-memory store.
+suite on an in-memory host that keeps each scope's storage, and `@chia1104/motoko-durable` on its in-memory store.
 
 ## Checks every runtime shares
 
@@ -94,7 +103,10 @@ suite on its in-memory hosts, and `@chia1104/motoko-durable` on its in-memory st
 A runtime refuses the same settings as every other one, with the checks core exports. Each throws a `TypeError`, or
 returns the reason, that the runtime passes on as it is:
 
-- `selectedTools(agent, selection)` resolves a `tools` selection to the agent's tool names in its order.
+- `storedTools(agent, selection)` checks a `tools` selection against the agent's tools and copies it in the form it
+  was given, which a runtime stores.
+- `enabledTools(agent, stored)` resolves a stored selection against the agent's tools as they are now, to their names
+  in the agent's order.
 - `storedRule(kind, tiers, rule)` checks a `requiresApproval` rule against the tiers the agent's tools have.
 - `refusedTitle(title)` says why `rename` refuses a title.
 - `sessionModel(agent, named, fallback)` is a session's model: the one named, else the agent's, else the runtime's

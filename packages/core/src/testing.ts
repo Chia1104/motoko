@@ -8,10 +8,11 @@ import { ReplyNotPendingError, SessionNotFoundError } from "./errors.ts";
 import type { ImageStoreOptions } from "./images.ts";
 import type { MotokoRuntime, DeliverReply, OutgoingReply } from "./session.ts";
 import { answersCases } from "./testing/answers.ts";
-import { show, caseAgent, extractorAgent, testImageStore } from "./testing/harness.ts";
+import { fail, show, caseAgent, extractorAgent, testImageStore } from "./testing/harness.ts";
 import type { Asking, RuntimeCase } from "./testing/harness.ts";
 import { imagesCases } from "./testing/images.ts";
 import { inputsCases } from "./testing/inputs.ts";
+import { persistenceCases } from "./testing/persistence.ts";
 import { repliesCases } from "./testing/replies.ts";
 import { sessionsCases } from "./testing/sessions.ts";
 import { toolsCases } from "./testing/tools.ts";
@@ -43,11 +44,15 @@ export interface RuntimeConformanceSetup {
   readonly images?: ImageStoreOptions;
 }
 
-/** Calls `use` once with a runtime made from `setup`, then closes it and cleans up whatever it holds. */
-export type RuntimeConformanceProvider = (
-  setup: RuntimeConformanceSetup,
-  use: (runtime: MotokoRuntime) => Promise<void>,
-) => Promise<void>;
+/**
+ * Makes a runtime from `setup` on the storage the provider keeps for one case. The suite closes each runtime it opens,
+ * and opens the next only once the one before it closed, so a runtime opened again is the app started again on the
+ * same storage, after a restart or with new definitions.
+ */
+export type OpenRuntime = (setup: RuntimeConformanceSetup) => MotokoRuntime;
+
+/** Calls `use` once with a way to make runtimes on one new storage, then cleans up whatever that storage holds. */
+export type RuntimeConformanceProvider = (use: (open: OpenRuntime) => Promise<void>) => Promise<void>;
 
 const refusedForGood = (error: unknown) =>
   error instanceof ReplyNotPendingError || error instanceof SessionNotFoundError;
@@ -60,14 +65,16 @@ const cases: Record<string, RuntimeCase> = {
   ...answersCases,
   ...usageCases,
   ...imagesCases,
+  ...persistenceCases,
 };
 
 /**
  * Registers the cases of the session contract under `name`. The contract is `MotokoRuntime`, `MotokoInstance` and
- * `MotokoSession` in `session.ts`. Each case makes a fresh runtime with `withRuntime` and works on an instance whose
- * name no other case uses, so cases never share data, even on a shared database. The model is pi-ai's faux provider,
- * so the cases run offline. They test only what every runtime must do; a runtime's own lifecycle stays in its own
- * tests.
+ * `MotokoSession` in `session.ts`. Each case opens a runtime on a new storage of `withRuntime`'s, and works on an
+ * instance whose name no other case uses, so cases never share data, even on a shared database. A case of what a
+ * runtime keeps closes it and opens another on the same storage, as an app does after a restart or a deploy. The model
+ * is pi-ai's faux provider, so the cases run offline. They test only what every runtime must do; a runtime's own
+ * lifecycle stays in its own tests.
  */
 export function registerRuntimeConformance(
   runner: ConformanceRunner,
@@ -115,27 +122,41 @@ export function registerRuntimeConformance(
           // Retries a millisecond apart, so a case of a failing store takes no longer than one of a working store.
           ...(title in imagesCases && { images: { store: images, retry: { firstMs: 1, maxMs: 1 } } }),
         };
-        await withRuntime(setup, async (runtime) => {
-          current = runtime;
-          const instance = runtime.get(agent, crypto.randomUUID());
-          await run({
-            runtime,
-            instance,
-            agent,
-            extractor,
-            ran,
-            script,
-            lastMessages,
-            defaultModel,
-            release,
-            asked: asking.asked,
-            cancelled: asking.cancelled,
-            whenAsked: (onStart) => {
-              asking.onStart = onStart;
-            },
-            delivered,
-            images,
-          });
+        await withRuntime(async (open) => {
+          const name = crypto.randomUUID();
+          const start = (agents: readonly AgentDefinition[]) => {
+            current = open({ ...setup, agents });
+            const own = agents.find(({ kind }) => kind === agent.kind) ?? fail(`No agent of kind ${agent.kind}`);
+            return { runtime: current, instance: current.get(own, name) };
+          };
+          try {
+            const { runtime, instance } = start(setup.agents);
+            await run({
+              runtime,
+              instance,
+              agent,
+              extractor,
+              ran,
+              script,
+              lastMessages,
+              defaultModel,
+              release,
+              asked: asking.asked,
+              cancelled: asking.cancelled,
+              whenAsked: (onStart) => {
+                asking.onStart = onStart;
+              },
+              delivered,
+              images,
+              deployed: (change) => caseAgent(ran, released, asking, change),
+              async reopen(agents = setup.agents) {
+                await current?.close();
+                return start(agents);
+              },
+            });
+          } finally {
+            await current?.close();
+          }
         });
       });
     }

@@ -3,12 +3,12 @@ import {
   InvalidRequestError,
   ReplyNotPendingError,
   sameReplyToken,
-  selectedTools,
   SessionBusyError,
   sessionModel,
   SessionOwnedError,
   storedBudget,
   storedRule,
+  storedTools,
   submittedImages,
 } from "@chia1104/motoko-core";
 import type {
@@ -64,7 +64,7 @@ export function created(
     providerSessionId: crypto.randomUUID(),
     ...(options.thinkingLevel !== undefined && { thinkingLevel: options.thinkingLevel }),
     ...(options.maxTurns !== undefined && { maxTurns: options.maxTurns }),
-    ...(options.tools !== undefined && { tools: selectedTools(agent, options.tools) }),
+    ...(options.tools !== undefined && { tools: storedTools(agent, options.tools) }),
     ...(options.requiresApproval !== undefined && {
       requiresApproval: storedRule(agent.kind, tiers, options.requiresApproval),
     }),
@@ -286,7 +286,7 @@ export function configured(
 ): Build<void> {
   const tiers = tiersOf(agent);
   if (change.maxTurns !== undefined && change.maxTurns !== null) checkMaxTurns(change.maxTurns);
-  const tools = change.tools === undefined || change.tools === null ? change.tools : selectedTools(agent, change.tools);
+  const tools = change.tools === undefined || change.tools === null ? change.tools : storedTools(agent, change.tools);
   const rule =
     change.requiresApproval === undefined || change.requiresApproval === null
       ? change.requiresApproval
