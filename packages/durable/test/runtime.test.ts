@@ -129,6 +129,48 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("runs a session that set no thinking level at the runtime's level as deployed, and keeps one a session set", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    const faux = fauxProvider();
+    const levels: unknown[] = [];
+    faux.setResponses(
+      [0, 1].map(() => (_context, options) => {
+        levels.push(options?.reasoning);
+        return fauxAssistantMessage("Hello there.");
+      }),
+    );
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const store = memorySessionStore();
+    const start = (thinkingLevel: "low" | "high") =>
+      createDurableRuntime({
+        agents: [agent],
+        store,
+        models,
+        defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+        ports: {},
+        thinkingLevel,
+      });
+    const first = start("low");
+    const unset = await first.get(agent, "a").createSession();
+    const set = await first.get(agent, "a").createSession({ thinkingLevel: "medium" });
+    await first.close();
+
+    const deployed = start("high");
+    try {
+      const instance = deployed.get(agent, "a");
+      expect((await instance.session(unset.id).settings()).thinkingLevel).toBe("high");
+      expect((await instance.session(set.id).settings()).thinkingLevel).toBe("medium");
+      for (const { id } of [unset, set]) {
+        const session = instance.session(id);
+        await session.wait((await session.submit({ text: "Hi", requestId: "m1" })).submissionId);
+      }
+      expect(levels).toEqual(["high", "medium"]);
+    } finally {
+      await deployed.close();
+    }
+  });
+
   it("reports each model request's usage, a failed request's and a compaction's summary's too", async () => {
     const usages: DurableUsage[] = [];
     const unavailable = fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" });

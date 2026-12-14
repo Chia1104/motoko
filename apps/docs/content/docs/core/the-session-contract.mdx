@@ -88,6 +88,11 @@ must find what the first committed, as an app does after a restart or a deploy.
 - an agent deployed with other tools: a list of `tools` leaves out a tool the agent gains, `{ remove }` and a session
   that selected none offer it, by `createSession` and by `configure`, and a name the agent no longer has selects
   nothing and fails no retry of the `createSession` that listed it;
+- an agent deployed with another approval policy, which gates the calls of a session with no rule or with
+  `{ add, remove }`, while a session's list keeps its tiers;
+- an agent deployed with other instructions, which an existing session's next model request tells the model, while
+  the session keeps its settings, budget and metadata, and a `createSession` or `submit` retried with a `requestId`
+  it took before the deploy returns what it did;
 - what a session, its child sessions and an instance spent, as their replies report it, and a budget that refuses
   input once spent, but the retry of an input admitted, until `configure` raises it, and stops a run that starts
   after, before its request, with the queue behind it;
