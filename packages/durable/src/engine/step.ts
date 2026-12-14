@@ -277,7 +277,6 @@ async function ask(
   } catch (error) {
     if (!work.signal.aborted) throw error;
   } finally {
-    // `returned` never throws, so it goes before the app's `unsubscribe`, which `work.end` calls and may throw.
     returned();
     work.end();
   }
@@ -423,7 +422,6 @@ async function compact(
       },
     );
   } finally {
-    // `returned` never throws, so it goes before the app's `unsubscribe`, which `work.end` calls and may throw.
     returned();
     work.end();
   }

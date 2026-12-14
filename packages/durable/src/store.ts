@@ -177,8 +177,11 @@ export type LiveNotice =
  */
 export interface LiveChannel {
   publish(topic: string, notice: LiveNotice): void | Promise<void>;
-  /** Returns the function that unsubscribes. */
-  subscribe(topic: string, listener: (notice: LiveNotice) => void): () => void;
+  /**
+   * Returns the function that unsubscribes, which may finish asynchronously. The runtime reports a `publish` or an
+   * unsubscribe that throws or rejects as `live_failed`, and fails no step or reader for it.
+   */
+  subscribe(topic: string, listener: (notice: LiveNotice) => void): () => void | Promise<void>;
 }
 
 /** The topic of a session's notices. */

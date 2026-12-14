@@ -13,7 +13,6 @@ import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 import type { SessionRef } from "../driver.ts";
 import { eventsOf, startsRun } from "../log.ts";
 import type { AssistantEntry, EndEntry } from "../log.ts";
-import { topicOf } from "../store.ts";
 import type { LiveNotice } from "../store.ts";
 
 import type { Engine } from "./engine.ts";
@@ -36,7 +35,7 @@ class Notices {
   /** `live` takes the events that stream before their step commits. A reader without it is not woken for them. */
   constructor(engine: Engine, ref: SessionRef, stop: AbortSignal, live?: (notice: LiveEvent) => void) {
     this.#stop = stop;
-    this.#unsubscribe = engine.live.subscribe(topicOf(ref.scope, ref.sessionId), (notice) => {
+    this.#unsubscribe = engine.subscribe(ref, (notice) => {
       if (notice.type === "changed") this.#changed = true;
       else if (live === undefined) return;
       else live(notice);
