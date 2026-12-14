@@ -22,8 +22,10 @@ import type { LiveChannel, SessionStore } from "./store.ts";
  * call again. `image_missing` names an image the image store no longer holds, which the model read as text instead,
  * and `image_read_failed` one the store failed to give after its retries, which the model read as text too.
  * `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
- * `usage_failed` is a throw of `onUsage`, which leaves that request unmetered. `reply_failed` names an ask whose answer
- * `deliverReply` failed to deliver: the delivery from 1, where it went without its token, and whether it was the last.
+ * `usage_failed` is a throw of `onUsage`, which leaves that request unmetered. `cleanup_failed` is a throw of pi-ai's
+ * `cleanupSessionResources`, which freed what this process kept for the session's provider session. `reply_failed`
+ * names an ask whose answer `deliverReply` failed to deliver: the delivery from 1, where it went without its token, and
+ * whether it was the last.
  */
 export type DurableReport =
   | {
@@ -35,7 +37,8 @@ export type DurableReport =
         | "models_failed"
         | "ports_failed"
         | "cancel_failed"
-        | "usage_failed";
+        | "usage_failed"
+        | "cleanup_failed";
       readonly error: unknown;
       readonly toolCallId?: string;
     }

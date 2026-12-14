@@ -90,7 +90,9 @@ a tool call, and a gated call that parks until it is approved. It runs the sessi
 3. with each commit throwing once after it lands;
 4. with each start run twice at once.
 
-Each run must fold to the clean run's view. A last case aborts a session whose retry sleeps for an hour, and the run
+Each run must fold to the clean run's view, but for times and the replies' usage: a step that runs again sends its
+request again, under the session's [provider session id](/docs/durable/what-it-runs#the-provider-session), and the
+provider reads more of the resent request from its cache. A last case aborts a session whose retry sleeps for an hour, and the run
 must end within the suite's timeout. `memoryDriver` and the queue driver above pass it in the package's tests.
 
 A driver that drops a start arriving while its loop finishes breaks promise 1 and may still pass, because that window is

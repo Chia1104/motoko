@@ -269,6 +269,7 @@ async function delegate(
         agent: agent.kind,
         parent: { sessionId: ref.sessionId, toolCallId: call.id },
         model: agent.model ?? doc.model,
+        providerSessionId: crypto.randomUUID(),
         head: 0,
         active: false,
         queue: [],

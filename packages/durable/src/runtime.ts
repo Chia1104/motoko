@@ -91,8 +91,8 @@ async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Prom
 }
 
 /**
- * Deletes the session and, first, the child sessions its delegates' calls made. Their images stay in the image store,
- * for the app to keep or delete.
+ * Deletes the session and, first, the child sessions its delegates' calls made, and frees what pi-ai keeps here for
+ * each of them. Their images stay in the image store, for the app to keep or delete.
  */
 async function remove(engine: Engine, ref: SessionRef): Promise<void> {
   const sessions = await engine.store.list(ref.scope);
@@ -100,6 +100,8 @@ async function remove(engine: Engine, ref: SessionRef): Promise<void> {
     for (const { id, doc } of sessions) if (doc.parent?.sessionId === sessionId) await removeWithChildren(id);
     await engine.store.delete(ref.scope, sessionId);
     engine.publish({ scope: ref.scope, sessionId }, { type: "changed" });
+    const provider = sessions.find(({ id }) => id === sessionId)?.doc.providerSessionId;
+    engine.deleted({ scope: ref.scope, sessionId }, provider);
   };
   await removeWithChildren(ref.sessionId);
 }
@@ -220,6 +222,9 @@ export function createDurableRuntime<Ports>(options: DurableRuntimeOptions<Ports
       };
     },
     async close(): Promise<void> {
+      // Each provider session no other runtime holds is freed at once, or once its request in flight returns, which the
+      // close then stops.
+      engine.releaseAll();
       engine.closing.abort();
       await driver?.close();
     },

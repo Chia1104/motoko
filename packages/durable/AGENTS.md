@@ -7,6 +7,8 @@ The runtime on the app's own durable engine: `createDurableRuntime`, which imple
 makes to a session's document, which `test/doc.test.ts` tests without a store. `engine.ts` is what does the I/O: the
 compare-and-set commit, the live channel, the app's options and the runtime's own waits (`TIMING`). `step.ts` takes a
 session's next step with it, `tools.ts` the step of a tool round, and `readers.ts` serves `wait` and `events`.
+`provider-sessions.ts` is the record of provider sessions that every runtime of the process shares, as pi-ai shares
+their resources, and frees them with `cleanupSessionResources`.
 
 ## Invariants
 

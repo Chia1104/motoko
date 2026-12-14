@@ -38,6 +38,7 @@ import type { LiveChannel, LiveNotice, SessionDoc, SessionStore, StoredSession }
 
 import { applied } from "./doc.ts";
 import type { Build, Change } from "./doc.ts";
+import { providerSessions } from "./provider-sessions.ts";
 
 export const CONTINUE: AdvanceResult = { kind: "continue" };
 export const PARK: AdvanceResult = { kind: "park" };
@@ -283,6 +284,27 @@ export class Engine {
         this.closing.signal.removeEventListener("abort", closed);
       },
     };
+  }
+
+  /**
+   * Counts a model request that gives pi-ai the session's provider session id `id` as in flight, until the function it
+   * returns is called once the request returns (`ProviderSessions`).
+   */
+  sending(ref: SessionRef, id: string): () => void {
+    return providerSessions.sending(this, ref, id);
+  }
+
+  /**
+   * Frees what pi-ai keeps for a deleted session, by its provider session id `id`, once no request for it is in flight.
+   * Without `id`, it frees the one the runtime sent the session's requests under, if any.
+   */
+  deleted(ref: SessionRef, id?: string): void {
+    providerSessions.deleted(this, ref, id);
+  }
+
+  /** Lets go of every provider session the runtime holds, as it closes, freeing those no other runtime holds. */
+  releaseAll(): void {
+    providerSessions.closed(this);
   }
 
   /** Commits what `build` makes of the session, if the session is still at `head`. Resolves whether it committed. */

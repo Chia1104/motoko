@@ -84,7 +84,9 @@ function canonical(value: unknown, skip: readonly string[] = []): string {
   });
 }
 
-const viewKey = (view: unknown) => canonical(view, ["at"]);
+// A step sent again resends its request, which the provider reads more of from its cache, so a faulted run's replies
+// report other usage than a clean run's.
+const viewKey = (view: unknown) => canonical(view, ["at", "usage"]);
 
 function failOnceThenAnswerByLastMessage(): FauxResponseFactory {
   let failed = false;
