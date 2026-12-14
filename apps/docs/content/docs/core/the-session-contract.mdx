@@ -157,8 +157,9 @@ exports it, imports the snapshot into a runtime of the second, and checks that t
 - the model's next request, which reads as the first runtime would have sent it, after a compaction too;
 - its images, read back by their bytes;
 - an import that runs nothing, and that makes nothing more when it runs again;
-- `SessionUnsettledError` for an export while a session has work left, and `InvalidRequestError` for a value that is
-  not a snapshot and for an instance that holds a session of its own.
+- `SessionUnsettledError` for an export while a session has work left, and `InvalidRequestError`, with nothing made,
+  for a value that is not a snapshot, a history with a run that has not ended, a session of an agent that is not the
+  instance's, and an instance that holds a session of its own.
 
 A snapshot goes from any runtime to any other, so the pairs that matter are every runtime into itself and into every
 other. `@chia1104/motoko-pi` runs the suite from itself into itself, into `@chia1104/motoko-durable` and back, and

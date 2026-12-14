@@ -284,7 +284,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await assertRejects(() => instance.export(), SessionUnsettledError, "an export while a call waits for approval");
   },
 
-  async "refuses a value that is not a snapshot, and an instance with a session the snapshot did not make"({
+  async "refuses a value that is not a snapshot, a run that has not ended, an agent not the instance's, and an instance with a session the snapshot did not make"({
     instance,
     target,
     agent,
@@ -294,16 +294,39 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const { id } = await instance.createSession();
     await instance.session(id).wait((await instance.session(id).submit({ text: "Hi", requestId: "m1" })).submissionId);
     const snapshot = await instance.export();
+    const root = snapshot.sessions[0]!;
+    const other = "conformance-extractor";
     for (const [what, value] of [
       ["a value of another format", { ...snapshot, format: "other" }],
       ["a later version", { ...snapshot, version: 2 }],
       [
         "a session after its child",
-        { ...snapshot, sessions: [{ ...snapshot.sessions[0]!, parent: { sessionId: "x", toolCallId: "c" } }] },
+        { ...snapshot, sessions: [{ ...root, parent: { sessionId: "x", toolCallId: "c" }, agent: agent.kind }] },
+      ],
+      // A runtime would take the run up again with the next input, and run what it holds.
+      [
+        "a history whose run has not ended",
+        { ...snapshot, sessions: [{ ...root, history: root.history.filter((entry) => entry.type !== "end") }] },
+      ],
+      [
+        "a root session of the instance's sub-agent",
+        { ...snapshot, sessions: [{ ...root, agent: "conformance-researcher" }] },
+      ],
+      [
+        "a child session of an agent not the instance's",
+        {
+          ...snapshot,
+          sessions: [root, { ...root, id: "child", parent: { sessionId: root.id, toolCallId: "c" }, agent: other }],
+        },
       ],
     ] as const) {
       await assertRejects(() => target.import(value as never), InvalidRequestError, `an import of ${what}`);
     }
+    assertEqual(
+      await target.get(agent, instance.scope.name).listSessions(),
+      [],
+      "the sessions of the imports it refused",
+    );
     await target.get(agent, instance.scope.name).createSession();
     await assertRejects(
       () => target.import(snapshot),

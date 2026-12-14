@@ -371,8 +371,10 @@ export interface MotokoRuntime {
    * session, and resolves the id each session has now. Nothing runs as it imports: no model request, no tool and no
    * delivery. Each session lands whole or not at all, so an import that fails midway, run again with the same snapshot,
    * makes the rest and resolves as if it had made them all. Rejects with `InvalidRequestError` for a value that is not
-   * a snapshot, for a scope of an agent the runtime does not have, or for a scope that holds a session the snapshot did
-   * not make. A session keeps its settings as it stored them, so a selection may name a tool the agent no longer has.
+   * a snapshot, for a history with a run that has not ended, for a session of an agent that is not the instance's, for a
+   * scope of an agent the runtime does not have, or for a scope that holds a session the snapshot did not make. A session
+   * keeps its settings as it stored them, so a selection may name a tool the agent no longer has. It trusts what the
+   * snapshot says, settings and history alike, so a snapshot from elsewhere needs the app's own checks.
    */
   import(snapshot: InstanceSnapshot): Promise<ImportResult>;
   /** Lets go of what the runtime holds. Calls on its instances reject afterwards. */

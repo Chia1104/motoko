@@ -3,6 +3,7 @@ import {
   InvalidRequestError,
   nothingSpent,
   parseSnapshot,
+  snapshotAgents,
   resultText,
   withChild,
   sessionModel,
@@ -260,7 +261,9 @@ export async function importInstance(
   const snapshot = parseSnapshot(value);
   const scope = { kind: snapshot.scope.kind, name: snapshot.scope.name };
   assertScope(scope);
-  if (!roots.has(scope.kind)) throw new InvalidRequestError(`The runtime serves no agent of kind \`${scope.kind}\``);
+  const root = roots.get(scope.kind);
+  if (root === undefined) throw new InvalidRequestError(`The runtime serves no agent of kind \`${scope.kind}\``);
+  const agents = snapshotAgents(snapshot, root);
   engine.checkOpen(scope);
   const made = new Map<string, StoredSession>();
   const own = new Set(snapshot.sessions.map(({ id }) => id));
@@ -275,11 +278,8 @@ export async function importInstance(
   }
   const ids = new Map(snapshot.sessions.map(({ id }) => [id, made.get(id)?.id ?? crypto.randomUUID()]));
   for (const session of snapshot.sessions) {
-    const kind = session.agent ?? scope.kind;
-    const agent = engine.agents.get(kind);
-    if (agent === undefined) throw new InvalidRequestError(`The runtime serves no agent of kind \`${kind}\``);
     const id = ids.get(session.id)!;
-    const { doc, entries } = await importedSession(engine, scope, agent, session, id, ids);
+    const { doc, entries } = await importedSession(engine, scope, agents.get(session.id)!, session, id, ids);
     // It is made empty, then its log lands in one commit, so a session an import made but did not fill is one whose
     // head is behind its history's, which the import run again fills.
     const stored =

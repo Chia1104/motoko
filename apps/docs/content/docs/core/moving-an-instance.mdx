@@ -61,8 +61,20 @@ Export and import move data: the app moves where the instance is served.
   sessions it lacks and fills the ones it had begun, and resolves as if it made them all.
 - A session keeps its settings as it stored them, checked against the agent as it is now, as after a deploy: a
   `tools` list that names a tool the agent no longer has selects the rest.
-- It rejects with `InvalidRequestError` for a value that is not a snapshot of this format and version, for an agent the
-  runtime does not have, and for an instance that holds a session the snapshot did not make.
+- It rejects with `InvalidRequestError`, and makes nothing, for:
+  - a value that is not a snapshot of this format and version;
+  - a history with a run that has not ended, which the runtime would take up again with the next input;
+  - a root session that names an agent, since it runs the instance's own, and a child session of an agent that is not
+    the instance's or one of its sub-agents;
+  - a runtime that does not have the instance's agent;
+  - an instance that holds a session the snapshot did not make.
+
+<Callout type="warn" title="A snapshot is as trusted as where it came from">
+An import takes a snapshot's sessions as it says they were: what they run with, approval rules and budgets included,
+what they spent, and a history that the model reads as its own. Import a snapshot only from where you would take those
+from, such as a runtime of your own. When a user hands you one, such as an export of their desktop app, `configure` its
+sessions after the import with the settings your server holds them to.
+</Callout>
 
 ## What stays behind
 

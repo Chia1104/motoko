@@ -19,7 +19,8 @@ import type {
   ToolEndStatus,
 } from "@chia1104/motoko-wire";
 
-import type { ModelRef } from "./agent.ts";
+import { agentsOf } from "./agent.ts";
+import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { summaryText } from "./compaction.ts";
 import { InvalidRequestError } from "./errors.ts";
 import { imageContentOf } from "./images.ts";
@@ -287,7 +288,12 @@ const instanceSnapshot = z.strictObject({
 /**
  * The snapshot `value` is, checked as an import takes it. Throws `InvalidRequestError` for anything else: a value that
  * is not a snapshot of this format and version, a session that names a parent that comes after it or not at all, a
- * compaction that keeps an entry past the end of its history, or a delegate's child the snapshot lacks.
+ * root session that names an agent or a child session that names none, a history with a run that has not ended, a
+ * compaction that keeps an entry past the end of its history, or a delegate whose child the snapshot lacks or names
+ * another call, session or agent.
+ *
+ * A history must end settled because a runtime reads its next step from it: a run that has not ended would go on with
+ * the next input, and run whatever calls and decisions it holds.
  */
 export function parseSnapshot(value: unknown): InstanceSnapshot {
   const parsed = instanceSnapshot.safeParse(value);
@@ -300,21 +306,63 @@ export function parseSnapshot(value: unknown): InstanceSnapshot {
     if (session.parent !== undefined && !seen.has(session.parent.sessionId)) {
       throw new InvalidRequestError(`Session ${session.id} comes before the session that owns it`);
     }
+    if ((session.parent === undefined) !== (session.agent === undefined)) {
+      throw new InvalidRequestError(
+        session.parent === undefined
+          ? `Root session ${session.id} names an agent, but runs the instance's own`
+          : `Child session ${session.id} names no agent`,
+      );
+    }
     seen.add(session.id);
     session.history.forEach((entry, index) => {
       if (entry.type === "compaction" && entry.firstKept > index) {
         throw new InvalidRequestError(`A compaction of session ${session.id} keeps an entry after itself`);
       }
     });
+    const ended = session.history.findLastIndex((entry) => entry.type === "end");
+    if (session.history.slice(ended + 1).some((entry) => entry.type !== "compaction")) {
+      throw new InvalidRequestError(`Session ${session.id} has a run that has not ended`);
+    }
   }
+  const byId = new Map(snapshot.sessions.map((session) => [session.id, session]));
   for (const session of snapshot.sessions) {
     for (const entry of session.history) {
-      if (entry.type === "delegate" && !seen.has(entry.sessionId)) {
+      if (entry.type !== "delegate") continue;
+      const child = byId.get(entry.sessionId);
+      if (child === undefined) {
         throw new InvalidRequestError(`Session ${session.id} names child session ${entry.sessionId}, which it lacks`);
+      }
+      if (
+        child.parent?.sessionId !== session.id ||
+        child.parent.toolCallId !== entry.toolCallId ||
+        child.agent !== entry.agent
+      ) {
+        throw new InvalidRequestError(`Child session ${child.id} is not the one its delegate's call made`);
       }
     }
   }
   return snapshot;
+}
+
+/**
+ * The agent each session of `snapshot` runs, by its id, in an instance of `agent`: a root session runs `agent`, and a
+ * child session the sub-agent it names. Throws `InvalidRequestError` for a child session of an agent that is not
+ * `agent`'s or its sub-agents', so an import runs no agent but the instance's own.
+ */
+export function snapshotAgents(snapshot: InstanceSnapshot, agent: AgentDefinition): Map<string, AgentDefinition> {
+  const own = agentsOf([agent]);
+  return new Map(
+    snapshot.sessions.map((session) => {
+      if (session.agent === undefined) return [session.id, agent];
+      const sub = own.get(session.agent);
+      if (sub === undefined) {
+        throw new InvalidRequestError(
+          `Session ${session.id} runs \`${session.agent}\`, which is not an agent of \`${agent.kind}\``,
+        );
+      }
+      return [session.id, sub];
+    }),
+  );
 }
 
 const callsOf = (message: AssistantMessage): ToolCall[] =>

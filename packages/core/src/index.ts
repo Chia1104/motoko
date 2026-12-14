@@ -127,7 +127,15 @@ export type {
 } from "./tool.ts";
 export { omitOfferedNulls } from "./json-schema.ts";
 export type { ToolJsonSchema } from "./json-schema.ts";
-export { historyEvents, historyMessage, historyMessages, parseSnapshot, resultText, withChild } from "./snapshot.ts";
+export {
+  historyEvents,
+  historyMessage,
+  historyMessages,
+  parseSnapshot,
+  snapshotAgents,
+  resultText,
+  withChild,
+} from "./snapshot.ts";
 export type {
   HistoryEntry,
   ImportResult,

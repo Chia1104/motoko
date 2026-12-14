@@ -5,6 +5,7 @@ import type { Conversation, ConversationId, Cursor, EntryId, EntryRecord } from 
 import {
   InvalidRequestError,
   parseSnapshot,
+  snapshotAgents,
   SessionUnsettledError,
   storedImageOf,
   storeImages,
@@ -347,9 +348,7 @@ export async function exportSessions(home: SnapshotHome, opened: Opened): Promis
  * The agent a session of the snapshot runs, and its settings as it stored them: a selection may name a tool the agent
  * no longer has, which selects nothing.
  */
-function settingsOf(home: SnapshotHome, session: SessionSnapshot) {
-  const agent = session.agent === undefined ? home.agent : home.agents.get(session.agent);
-  if (agent === undefined) throw new InvalidRequestError(`The runtime serves no agent of kind \`${session.agent}\``);
+function settingsOf(agent: AgentDefinition, session: SessionSnapshot) {
   const { tools, requiresApproval: rule, budget } = session.settings;
   return { agent, tools, rule, budget };
 }
@@ -414,7 +413,10 @@ export async function importSessions(
     ids.set(record.importedFrom, id);
   }
   // Every session's agent is found before anything is written.
-  const checked = new Map(snapshot.sessions.map((session) => [session.id, settingsOf(home, session)]));
+  const agents = snapshotAgents(snapshot, home.agent);
+  const checked = new Map(
+    snapshot.sessions.map((session) => [session.id, settingsOf(agents.get(session.id)!, session)]),
+  );
   const missing = snapshot.sessions.filter(({ id }) => !ids.has(id));
   if (missing.length > 0) {
     await harness.commit(async (tx) => {
