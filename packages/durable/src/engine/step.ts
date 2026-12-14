@@ -241,7 +241,8 @@ async function ask(
   const { providerSessionId } = doc;
   if (providerSessionId === undefined) return keepProviderSession(engine, ref);
   const level = engine.thinkingLevel(doc);
-  const work = engine.work(ref, step.run, time);
+  const work = engine.work(ref, step.run);
+  work.limit(time);
   const returned = engine.sending(ref, providerSessionId);
   let message: AssistantMessage | undefined;
   try {

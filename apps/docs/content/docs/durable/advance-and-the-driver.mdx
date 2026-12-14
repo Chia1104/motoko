@@ -31,10 +31,13 @@ fails its compare-and-set, and the call returns `continue`. So the engine has to
 once, not exactly once.
 
 A model request that a crash cut off is sent again, and so is a tool call of a `replay: "safe"`
-tool. A tool's `replay` defaults to `unsafe`. Such a call commits a claim before it runs, and a claim
-with no result after it ends the call as `aborted`. The model then reads that the call may or may not
-have taken effect. Two workers that step one session at once can end an unsafe call that way after it
-ran.
+tool. A tool's `replay` defaults to `unsafe`. Such a call commits a claim, then reads its session once
+more, right before it runs, and a claim with no result after it ends the call as `aborted`. The model
+then reads that the call may or may not have taken effect. Two workers that step one session at once
+can end an unsafe call that way after it ran. A step that throws before the claim, as on a live
+channel's `subscribe` that throws, claims nothing, so the call runs when the step is called again; and a
+call whose run was aborted, whose session was deleted, or that another worker ended before that read
+does not run, even when no notice of it reached the step.
 
 ## What the driver promises
 
