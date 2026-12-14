@@ -13,6 +13,7 @@ import type { Asking, RuntimeCase } from "./testing/harness.ts";
 import { imagesCases } from "./testing/images.ts";
 import { inputsCases } from "./testing/inputs.ts";
 import { persistenceCases } from "./testing/persistence.ts";
+import { recoveryCases } from "./testing/recovery.ts";
 import { repliesCases } from "./testing/replies.ts";
 import { sessionsCases } from "./testing/sessions.ts";
 import { toolsCases } from "./testing/tools.ts";
@@ -83,82 +84,149 @@ export function registerRuntimeConformance(
 ): void {
   runner.describe(name, () => {
     for (const [title, run] of Object.entries(cases)) {
-      runner.it(title, async () => {
-        const faux = fauxProvider();
-        const models = createModels();
-        models.setProvider(faux.provider);
-        const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
-        const lastMessages: string[] = [];
-        const ran: string[] = [];
-        const { promise: released, resolve: release } = Promise.withResolvers<void>();
-        const asking: Asking = { asked: [], cancelled: [] };
-        const agent = caseAgent(ran, released, asking);
-        const extractor = extractorAgent(ran);
-        const script = (steps: readonly FauxResponseStep[]) =>
-          faux.setResponses(
-            steps.map((step): FauxResponseStep => async (context, options, state, model) => {
-              lastMessages.push(show(context.messages.at(-1)));
-              return typeof step === "function" ? step(context, options, state, model) : step;
-            }),
-          );
-        let current: MotokoRuntime | undefined;
-        const delivered: OutgoingReply[] = [];
-        const deliverReply: DeliverReply = async (reply) => {
-          delivered.push(reply);
-          const { to, text, isError } = reply;
-          try {
-            const session = current!.get(to.scope.kind, to.scope.name).session(to.sessionId);
-            await session.reply({ toolCallId: to.toolCallId, token: to.token, text, isError });
-          } catch (error) {
-            if (!refusedForGood(error)) throw error;
-          }
-        };
-        const images = testImageStore();
-        const setup: RuntimeConformanceSetup = {
-          agents: [agent, extractor],
-          models,
-          defaultModel,
-          deliverReply,
-          // Retries a millisecond apart, so a case of a failing store takes no longer than one of a working store.
-          ...(title in imagesCases && { images: { store: images, retry: { firstMs: 1, maxMs: 1 } } }),
-        };
-        await withRuntime(async (open) => {
-          const name = crypto.randomUUID();
-          const start = (agents: readonly AgentDefinition[]) => {
-            current = open({ ...setup, agents });
-            const own = agents.find(({ kind }) => kind === agent.kind) ?? fail(`No agent of kind ${agent.kind}`);
-            return { runtime: current, instance: current.get(own, name) };
-          };
-          try {
-            const { runtime, instance } = start(setup.agents);
-            await run({
-              runtime,
-              instance,
-              agent,
-              extractor,
-              ran,
-              script,
-              lastMessages,
-              defaultModel,
-              release,
-              asked: asking.asked,
-              cancelled: asking.cancelled,
-              whenAsked: (onStart) => {
-                asking.onStart = onStart;
-              },
-              delivered,
-              images,
-              deployed: (change) => caseAgent(ran, released, asking, change),
-              async reopen(agents = setup.agents) {
-                await current?.close();
-                return start(agents);
-              },
-            });
-          } finally {
-            await current?.close();
-          }
-        });
+      runner.it(title, () =>
+        runCase(title in imagesCases, (use) => withRuntime((open) => use((setup) => ({ runtime: open(setup) }))), run),
+      );
+    }
+  });
+}
+
+/**
+ * A runtime the recovery suite crashes. `crash` stops it as a process that died stops: it writes nothing more and lets
+ * go of nothing, the requests it has in flight never return, and its leases expire, so another runtime may take over its
+ * storage at once. `recover` makes a runtime opened after a crash carry on what the crashed one left, as the app does as
+ * it starts: motoko-pi's `recover()`, or the app's driver starting the sessions it drives.
+ */
+export interface RecoveringRuntime {
+  readonly runtime: MotokoRuntime;
+  crash(): Promise<void>;
+  recover(): Promise<void>;
+}
+
+/**
+ * Calls `use` once with a way to make runtimes that crash on one new storage, then cleans up whatever that storage
+ * holds. The suite closes every runtime it makes, a crashed one too.
+ */
+export type RecoveryConformanceProvider = (
+  use: (open: (setup: RuntimeConformanceSetup) => RecoveringRuntime) => Promise<void>,
+) => Promise<void>;
+
+/**
+ * Registers the cases of work a crash cuts off under `name`: a runtime crashes in the middle of a run, another opens on
+ * the same storage and recovers, and the work goes on as the contract says. How a runtime recovers depends on where it
+ * runs, so it is a suite of its own, whose provider says how to crash a runtime and how to recover.
+ */
+export function registerRecoveryConformance(
+  runner: ConformanceRunner,
+  name: string,
+  withRuntime: RecoveryConformanceProvider,
+): void {
+  runner.describe(name, () => {
+    for (const [title, run] of Object.entries(recoveryCases)) {
+      runner.it(title, () => runCase(false, withRuntime, run));
+    }
+  });
+}
+
+type Opened = Partial<RecoveringRuntime> & Pick<RecoveringRuntime, "runtime">;
+
+/** Runs one case: the suite's agents and scripted models, and a runtime on a new storage of the provider's. */
+async function runCase(
+  withImages: boolean,
+  withRuntime: (use: (open: (setup: RuntimeConformanceSetup) => Opened) => Promise<void>) => Promise<void>,
+  run: RuntimeCase,
+): Promise<void> {
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
+  const lastMessages: string[] = [];
+  const ran: string[] = [];
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  const asking: Asking = { asked: [], cancelled: [] };
+  const agent = caseAgent(ran, released, asking);
+  const extractor = extractorAgent(ran);
+  const script = (steps: readonly FauxResponseStep[]) =>
+    faux.setResponses(
+      steps.map((step): FauxResponseStep => async (context, options, state, model) => {
+        lastMessages.push(show(context.messages.at(-1)));
+        return typeof step === "function" ? step(context, options, state, model) : step;
+      }),
+    );
+  let current: Opened | undefined;
+  const opened: Opened[] = [];
+  const delivered: OutgoingReply[] = [];
+  // Deliveries that a crash cuts off: they wait until it, then fail, as a crashed process's requests do.
+  let held: PromiseWithResolvers<never> | undefined;
+  const deliverReply: DeliverReply = async (reply) => {
+    delivered.push(reply);
+    if (held !== undefined) await held.promise;
+    const { to, text, isError } = reply;
+    try {
+      const session = current!.runtime.get(to.scope.kind, to.scope.name).session(to.sessionId);
+      await session.reply({ toolCallId: to.toolCallId, token: to.token, text, isError });
+    } catch (error) {
+      if (!refusedForGood(error)) throw error;
+    }
+  };
+  const images = testImageStore();
+  const setup: RuntimeConformanceSetup = {
+    agents: [agent, extractor],
+    models,
+    defaultModel,
+    deliverReply,
+    // Retries a millisecond apart, so a case of a failing store takes no longer than one of a working store.
+    ...(withImages && { images: { store: images, retry: { firstMs: 1, maxMs: 1 } } }),
+  };
+  await withRuntime(async (open) => {
+    const name = crypto.randomUUID();
+    const start = (agents: readonly AgentDefinition[]) => {
+      current = open({ ...setup, agents });
+      opened.push(current);
+      const own = agents.find(({ kind }) => kind === agent.kind) ?? fail(`No agent of kind ${agent.kind}`);
+      return { runtime: current.runtime, instance: current.runtime.get(own, name) };
+    };
+    try {
+      const { runtime, instance } = start(setup.agents);
+      await run({
+        runtime,
+        instance,
+        agent,
+        extractor,
+        ran,
+        script,
+        lastMessages,
+        defaultModel,
+        release,
+        asked: asking.asked,
+        cancelled: asking.cancelled,
+        whenAsked: (onStart) => {
+          asking.onStart = onStart;
+        },
+        delivered,
+        images,
+        deployed: (change) => caseAgent(ran, released, asking, change),
+        async reopen(agents = setup.agents) {
+          await current?.runtime.close();
+          return start(agents);
+        },
+        holdDeliveries() {
+          held ??= Promise.withResolvers<never>();
+          held.promise.catch(() => undefined);
+        },
+        async crash() {
+          const crashed = current;
+          if (crashed?.crash === undefined || crashed.recover === undefined) fail("This suite crashes no runtime");
+          await crashed.crash();
+          held?.reject(new Error("The process that sent this delivery crashed"));
+          held = undefined;
+          const next = start(setup.agents);
+          await current?.recover?.();
+          return next;
+        },
       });
+    } finally {
+      for (const { runtime } of opened.reverse()) await runtime.close();
     }
   });
 }

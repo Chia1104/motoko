@@ -165,6 +165,13 @@ interface Case {
    * after a restart or a deploy. It resolves the new runtime and the case's instance in it.
    */
   reopen(agents?: readonly AgentDefinition[]): Promise<{ runtime: MotokoRuntime; instance: MotokoInstance }>;
+  /** Holds every delivery of an ask's answer from now until the next crash, which fails them. */
+  holdDeliveries(): void;
+  /**
+   * In the recovery suite: crashes the runtime, opens another on the same storage and has it recover. It resolves the
+   * new runtime and the case's instance in it.
+   */
+  crash(): Promise<{ runtime: MotokoRuntime; instance: MotokoInstance }>;
 }
 
 /** What a deployment changes of the case's agent. */

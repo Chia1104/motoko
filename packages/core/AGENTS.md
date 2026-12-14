@@ -14,7 +14,8 @@ Motoko's contract: `defineAgent`, `defineTool` and the other definitions, the se
 
 ## Tests
 
-`/testing` holds the session contract's conformance suite, `registerRuntimeConformance`, which `packages/pi` and
-`packages/durable` run against their runtimes. `src/testing.ts` registers the cases, which `src/testing/` holds by
-topic beside the harness they share. They are the only modules of core that load pi-ai at runtime, for the faux
-provider. After changing them or the contract, run pi's and durable's tests too.
+`/testing` holds the session contract's conformance suite, `registerRuntimeConformance`, and the suite of work a crash
+cuts off, `registerRecoveryConformance`, which `packages/pi` and `packages/durable` run against their runtimes.
+`src/testing.ts` registers the cases, which `src/testing/` holds by topic beside the harness they share. They are the
+only modules of core that load pi-ai at runtime, for the faux provider. After changing them or the contract, run pi's
+and durable's tests too.
