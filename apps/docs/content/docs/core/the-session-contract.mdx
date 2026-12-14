@@ -1,14 +1,16 @@
 ---
 title: "The session contract"
-description: "The runtime, instance and session calls every Motoko runtime implements, the conformance suites that check them and what it recovers after a crash, and the checks they share."
+description: "The runtime, instance and session calls every Motoko runtime implements, the conformance suites that check them, what it recovers after a crash and what a snapshot carries between runtimes, and the checks they share."
 ---
 
 ```ts
 runtime.get(agent, name): MotokoInstance         // the instance `name` of `agent`
 runtime.close()                                 // lets go of what it holds; calls on its instances reject afterwards
+runtime.import(snapshot)                        // { scope, sessionIds }: makes a snapshot's sessions; safe to run again
 instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata?, requestId? })
 instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }], oldest first
 instance.usage()                                // { total, models }: what its sessions spent
+instance.export()                               // its sessions as a snapshot, once every one has settled
 session.submit({ text, images?, requestId, whenBusy?, replyTo?, metadata? })  // idempotent on requestId; replyTo makes an ask
 session.continue({ requestId })                 // carries on a run that ended without an answer; idempotent
 session.withdraw(submissionId)                  // { outcome: "withdrawn" | "already_placed" | "settled" }
@@ -135,6 +137,33 @@ host whose storage refuses every call once it crashes and whose leases expire th
 [`recover()`](/docs/pi/recovering-after-a-restart). `@chia1104/motoko-durable` runs it on a store that refuses the
 crashed runtime's calls, and recovers as the app's [driver](/docs/durable/advance-and-the-driver) does, starting again
 every session it was given to drive.
+
+### Testing a snapshot
+
+```ts
+import { registerSnapshotConformance } from "@chia1104/motoko-core/testing";
+
+registerSnapshotConformance({ describe, it }, name, exporting, importing);
+```
+
+`registerSnapshotConformance` registers the cases of [moving an instance](/docs/core/moving-an-instance). It takes two
+providers of the same shape as `registerRuntimeConformance`'s: each case fills an instance in a runtime of the first,
+exports it, imports the snapshot into a runtime of the second, and checks that the second serves it as the first did:
+
+- its sessions, their settings, titles, usage and streams, which fold into the same view, with a delegate's child
+  session under its new id;
+- its submissions, settled, so a `createSession` or `submit` retried with a `requestId` the first runtime took returns
+  what it returned there and starts nothing;
+- the model's next request, which reads as the first runtime would have sent it, after a compaction too;
+- its images, read back by their bytes;
+- an import that runs nothing, and that makes nothing more when it runs again;
+- `SessionUnsettledError` for an export while a session has work left, and `InvalidRequestError` for a value that is
+  not a snapshot and for an instance that holds a session of its own.
+
+A snapshot goes from any runtime to any other, so the pairs that matter are every runtime into itself and into every
+other. `@chia1104/motoko-pi` runs the suite from itself into itself, into `@chia1104/motoko-durable` and back, and
+`@chia1104/motoko-durable` from itself into itself, on its in-memory store and on the session stores of store-postgres
+and store-mysql.
 
 ## Checks every runtime shares
 

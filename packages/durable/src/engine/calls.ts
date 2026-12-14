@@ -60,6 +60,7 @@ export function created(
   return {
     createdAt: at,
     updatedAt: at,
+    ...(options.requestId !== undefined && { requestId: options.requestId }),
     model: sessionModel(agent, options.model, defaultModel),
     providerSessionId: crypto.randomUUID(),
     ...(options.thinkingLevel !== undefined && { thinkingLevel: options.thinkingLevel }),

@@ -390,6 +390,26 @@ export class SessionWatch {
     }
   }
 
+  /** The events a reader from the session's start reads up to its newest commit, without following it on. */
+  async transcript(): Promise<MotokoEvent[]> {
+    const release = this.hold();
+    try {
+      await this.ready;
+      const events: MotokoEvent[] = [];
+      const replay = this.#catchUp(undefined);
+      for (;;) {
+        const next = await replay.next();
+        if (next.done === true) {
+          if (next.value !== undefined) this.#readers.delete(next.value);
+          return events;
+        }
+        events.push(next.value.event);
+      }
+    } finally {
+      release();
+    }
+  }
+
   async *#catchUp(from: Position | undefined): AsyncGenerator<StreamItem, Reader | undefined, undefined> {
     const { info } = this.#options;
     let transcriber = new Transcriber(this.#history, info);
@@ -477,6 +497,11 @@ export class SessionWatches<Source extends WatchSource> {
     this.#watches.set(conversation.id, watch);
     watch.ready.catch(() => undefined);
     return watch;
+  }
+
+  /** The events a reader from the session's start reads up to its newest commit. */
+  transcript(source: Source, conversation: Conversation): Promise<MotokoEvent[]> {
+    return this.of(source, conversation).transcript();
   }
 
   /** Runs `work` with the session's events followed, so what it commits reaches the session's readers. */

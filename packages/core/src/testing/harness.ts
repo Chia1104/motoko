@@ -125,6 +125,15 @@ export const inputsOf = (items: readonly StreamItem[]) =>
 export const eventOf = <T extends MotokoEvent["type"]>(items: readonly StreamItem[], type: T) =>
   items.map((item) => item.event).find((event): event is Extract<MotokoEvent, { type: T }> => event.type === type);
 
+const KEEP_RECENT_TOKENS = 20_000;
+const LONG_MESSAGE_TOKENS = KEEP_RECENT_TOKENS + 3_000;
+const CHARS_PER_TOKEN = 3.5;
+const FILLER = "apples and pears ";
+
+/** A message longer than a compaction keeps, which `marker` starts. */
+export const long = (marker: string) =>
+  `${marker} ${FILLER.repeat(Math.ceil((LONG_MESSAGE_TOKENS * CHARS_PER_TOKEN) / FILLER.length))}`;
+
 /** A 1×1 PNG. */
 export const PIXEL = {
   mimeType: "image/png",

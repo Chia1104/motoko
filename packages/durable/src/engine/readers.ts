@@ -161,6 +161,7 @@ async function settled(
         if (submitted === undefined) {
           throw new InvalidRequestError(`Submission ${submissionId} is not one of session ${ref.sessionId}'s`);
         }
+        if (submitted.outcome !== undefined) return submitted.outcome;
         if (from === undefined) {
           if (submitted.dropped === true) return WITHDRAWN;
           if (submitted.placed !== undefined) from = submitted.placed;

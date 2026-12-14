@@ -6,6 +6,7 @@ import type { Cursor, Image, ReplyAddress, RunEndReason, Spent, StreamItem } fro
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
+import type { ImportResult, InstanceSnapshot } from "./snapshot.ts";
 
 /**
  * What `modelsFor` resolves for a scope: the pi-ai model access of that one instance, or a function returning the
@@ -350,12 +351,30 @@ export interface MotokoInstance {
   /** What the instance's sessions spent on model requests, their child sessions' included, as `usage` counts it. */
   usage(): Promise<Spent>;
   session(id: string): MotokoSession;
+  /**
+   * The instance's sessions as a snapshot that any runtime's `import` takes: each session's settings, its history as
+   * the model read it and its stream showed it, the submissions it admitted and how they settled, and what it spent.
+   * Its images go in by their bytes. Rejects with `SessionUnsettledError`, and exports nothing, while a session has work
+   * left: a run going on, an input waiting, an ask's answer not delivered, or a compaction under way. It reads each
+   * session once, so the app stops writing to the instance before it exports, and keeps it stopped until the instance
+   * it imports serves in its place.
+   */
+  export(): Promise<InstanceSnapshot>;
 }
 
 /** What serves the instances of a set of agents. Each runtime package makes one. */
 export interface MotokoRuntime {
   /** The instance `name` of `agent`. */
   get(agent: AgentDefinition | string, name: string): MotokoInstance;
+  /**
+   * Makes the sessions of `snapshot`, as `export` gave them, in the instance of its scope, which must hold no other
+   * session, and resolves the id each session has now. Nothing runs as it imports: no model request, no tool and no
+   * delivery. Each session lands whole or not at all, so an import that fails midway, run again with the same snapshot,
+   * makes the rest and resolves as if it had made them all. Rejects with `InvalidRequestError` for a value that is not
+   * a snapshot, for a scope of an agent the runtime does not have, or for a scope that holds a session the snapshot did
+   * not make. A session keeps its settings as it stored them, so a selection may name a tool the agent no longer has.
+   */
+  import(snapshot: InstanceSnapshot): Promise<ImportResult>;
   /** Lets go of what the runtime holds. Calls on its instances reject afterwards. */
   close(): Promise<void>;
 }

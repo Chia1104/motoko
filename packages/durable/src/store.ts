@@ -6,6 +6,7 @@ import type {
   StorageScope,
   StoredApprovalRule,
   StoredToolSelection,
+  SubmissionOutcome,
 } from "@chia1104/motoko-core";
 import { scopeKey } from "@chia1104/motoko-core";
 import type { MotokoEvent, CompactionReason, ReplyAddress, Spent, StoredImage } from "@chia1104/motoko-wire";
@@ -53,6 +54,8 @@ export interface StoredSubmission {
   readonly placed?: number;
   /** Set for an input withdrawn, or dropped with an aborted run, before a run took it. */
   readonly dropped?: true;
+  /** How it settled, for a submission an `import` made, which settled in the runtime it came from. */
+  readonly outcome?: SubmissionOutcome;
 }
 
 /** An input waiting for a run. */
@@ -74,6 +77,10 @@ export interface QueuedInput {
 export interface SessionDoc {
   readonly createdAt: number;
   readonly updatedAt: number;
+  /** The `requestId` that created it, which `export` carries. */
+  readonly requestId?: string;
+  /** For a session an `import` made: its id in the snapshot, by which the import finds it when it runs again. */
+  readonly importedFrom?: string;
   /** The name `rename` gave it. */
   readonly title?: string;
   /** The start of its first message, its title until it is renamed. */

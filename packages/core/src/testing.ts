@@ -1,3 +1,4 @@
+import type { Message } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
@@ -16,6 +17,7 @@ import { persistenceCases } from "./testing/persistence.ts";
 import { recoveryCases } from "./testing/recovery.ts";
 import { repliesCases } from "./testing/replies.ts";
 import { sessionsCases } from "./testing/sessions.ts";
+import { snapshotCases } from "./testing/snapshots.ts";
 import { toolsCases } from "./testing/tools.ts";
 import { usageCases } from "./testing/usage.ts";
 
@@ -128,6 +130,82 @@ export function registerRecoveryConformance(
   });
 }
 
+/**
+ * Registers the cases of an instance's snapshot under `name`: an instance's sessions, made on a runtime of `from`'s,
+ * exported, and imported into a runtime of `to`'s, which shows and runs them as the first did. Run it with a provider
+ * of each runtime as `from` and as `to`, so a snapshot of either goes to either.
+ */
+export function registerSnapshotConformance(
+  runner: ConformanceRunner,
+  name: string,
+  from: RuntimeConformanceProvider,
+  to: RuntimeConformanceProvider,
+): void {
+  runner.describe(name, () => {
+    for (const [title, run] of Object.entries(snapshotCases)) {
+      runner.it(title, async () => {
+        const { models, defaultModel, script, requests } = scripted();
+        const ran: string[] = [];
+        const agent = caseAgent(ran, Promise.withResolvers<void>().promise, { asked: [], cancelled: [] });
+        const images = testImageStore();
+        const setup: RuntimeConformanceSetup = {
+          agents: [agent, extractorAgent(ran)],
+          models,
+          defaultModel,
+          deliverReply: async () => fail("No case asks"),
+          images: { store: images, retry: { firstMs: 1, maxMs: 1 } },
+        };
+        await from((openSource) =>
+          to(async (openTarget) => {
+            const source = openSource(setup);
+            const target = openTarget(setup);
+            try {
+              const instance = source.get(agent, crypto.randomUUID());
+              await run({ instance, source, target, agent, ran, script, requests, images });
+            } finally {
+              await source.close();
+              await target.close();
+            }
+          }),
+        );
+      });
+    }
+  });
+}
+
+/**
+ * pi-ai model access whose replies a case scripts: the text of the newest message of each request, and each request's
+ * messages but its system prompt and tools, as a provider sends them, without their times.
+ */
+function scripted() {
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
+  const lastMessages: string[] = [];
+  const requests: Message[][] = [];
+  const script = (steps: readonly FauxResponseStep[]) =>
+    faux.setResponses(
+      steps.map((step): FauxResponseStep => async (context, options, state, model) => {
+        lastMessages.push(show(context.messages.at(-1)));
+        requests.push(
+          context.messages.flatMap((message): Message[] => {
+            if (message.role === "system") return [];
+            // What a provider sends of a tool's result: a runtime's own fields of it, such as how long it ran, it
+            // does not.
+            if (message.role === "toolResult") {
+              const { toolCallId, toolName, content, isError } = message;
+              return [{ role: message.role, toolCallId, toolName, content, isError, timestamp: 0 }];
+            }
+            return [{ ...message, timestamp: 0 }];
+          }),
+        );
+        return typeof step === "function" ? step(context, options, state, model) : step;
+      }),
+    );
+  return { models, defaultModel, script, lastMessages, requests };
+}
+
 type Opened = Partial<RecoveringRuntime> & Pick<RecoveringRuntime, "runtime">;
 
 /** Runs one case: the suite's agents and scripted models, and a runtime on a new storage of the provider's. */
@@ -136,23 +214,12 @@ async function runCase(
   withRuntime: (use: (open: (setup: RuntimeConformanceSetup) => Opened) => Promise<void>) => Promise<void>,
   run: RuntimeCase,
 ): Promise<void> {
-  const faux = fauxProvider();
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
-  const lastMessages: string[] = [];
+  const { models, defaultModel, script, lastMessages } = scripted();
   const ran: string[] = [];
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
   const asking: Asking = { asked: [], cancelled: [] };
   const agent = caseAgent(ran, released, asking);
   const extractor = extractorAgent(ran);
-  const script = (steps: readonly FauxResponseStep[]) =>
-    faux.setResponses(
-      steps.map((step): FauxResponseStep => async (context, options, state, model) => {
-        lastMessages.push(show(context.messages.at(-1)));
-        return typeof step === "function" ? step(context, options, state, model) : step;
-      }),
-    );
   let current: Opened | undefined;
   const opened: Opened[] = [];
   const delivered: OutgoingReply[] = [];

@@ -16,6 +16,7 @@
     "usage-and-budgets",
     "compacting-a-session",
     "deleting-a-session",
+    "moving-an-instance",
     "---Agents working together---",
     "delegates",
     "deferred-tools"

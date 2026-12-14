@@ -2,7 +2,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { describe, expect, it } from "vite-plus/test";
 
-import { registerRuntimeConformance } from "@chia1104/motoko-core/testing";
+import { registerRuntimeConformance, registerSnapshotConformance } from "@chia1104/motoko-core/testing";
+import type { RuntimeConformanceProvider } from "@chia1104/motoko-core/testing";
 import { createDurableRuntime } from "@chia1104/motoko-durable";
 import type { SessionStore } from "@chia1104/motoko-durable";
 import { registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
@@ -81,6 +82,21 @@ for (const backend of backends) {
       await opened.close();
     }
   });
+
+  const durableOn: RuntimeConformanceProvider = async (use) => {
+    const opened = await backend.open();
+    try {
+      await use((setup) => createDurableRuntime({ ...setup, store: opened.store, ports: {} }));
+    } finally {
+      await opened.close();
+    }
+  };
+  registerSnapshotConformance(
+    { describe, it },
+    `a snapshot of the durable runtime on ${backend.name}`,
+    durableOn,
+    durableOn,
+  );
 
   describe(`the session store's request IDs on ${backend.name}`, () => {
     it("creates a session for a long requestId that does not compress, and returns it for that requestId", async () => {

@@ -1,8 +1,11 @@
 import {
   agentsOf,
   assertRunnable,
+  assertScope,
+  InvalidRequestError,
   LeaseHeldError,
   MAX_TIMEOUT_MS,
+  parseSnapshot,
   replyRetryOption,
   runtimeImages,
   scopeKey,
@@ -110,22 +113,31 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
     letGo: (instance) => void held.delete(instance),
   };
 
+  const instanceOf = (agent: AgentDefinition | string, name: string): Instance => {
+    if (closed) throw new TypeError("The runtime is closed");
+    const kind = typeof agent === "string" ? agent : agent.kind;
+    const definition = agents.get(kind);
+    if (!definition || (typeof agent !== "string" && agent !== definition)) {
+      throw new TypeError(`Agent \`${kind}\` is not one of this runtime's agents`);
+    }
+    const key = scopeKey({ kind, name });
+    let instance = instances.get(key)?.deref();
+    if (!instance || instance.closed) {
+      instance = new Instance(definition, name, core);
+      instances.set(key, new WeakRef(instance));
+      collected.register(instance, key);
+    }
+    return instance;
+  };
+
   const runtime: PiRuntime = {
-    get(agent, name) {
-      if (closed) throw new TypeError("The runtime is closed");
-      const kind = typeof agent === "string" ? agent : agent.kind;
-      const definition = agents.get(kind);
-      if (!definition || (typeof agent !== "string" && agent !== definition)) {
-        throw new TypeError(`Agent \`${kind}\` is not one of this runtime's agents`);
-      }
-      const key = scopeKey({ kind, name });
-      let instance = instances.get(key)?.deref();
-      if (!instance || instance.closed) {
-        instance = new Instance(definition, name, core);
-        instances.set(key, new WeakRef(instance));
-        collected.register(instance, key);
-      }
-      return instance;
+    get: instanceOf,
+    async import(snapshot) {
+      const { scope } = parseSnapshot(snapshot);
+      if (!agents.has(scope.kind))
+        throw new InvalidRequestError(`The runtime serves no agent of kind \`${scope.kind}\``);
+      assertScope(scope);
+      return instanceOf(scope.kind, scope.name).importSnapshot(snapshot);
     },
     async recover(recoverOptions) {
       const { host } = options;

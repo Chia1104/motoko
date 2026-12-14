@@ -1,0 +1,72 @@
+---
+title: "Moving an instance"
+description: "export gives an instance's sessions as a snapshot, and import makes them in any runtime: to move an instance from one runtime or store to another, such as from a desktop app to a server."
+---
+
+`instance.export()` gives an instance's sessions as a snapshot, and `runtime.import(snapshot)` makes them in the
+instance of the snapshot's scope, in any runtime: motoko-pi on any store, or motoko-durable. So an instance moves from
+one runtime or store to another, such as from an Electron app on SQLite to a server on Postgres, and its conversations
+go with it.
+
+```ts
+const snapshot = await desktop.get(assistant, "alice").export();
+const { sessionIds } = await server.import(snapshot);
+// sessionIds: { [id in the snapshot]: id it has now }
+```
+
+A snapshot is JSON. It holds, for each session, oldest first and each child session after the session that owns it:
+
+- what `listSessions` shows of it, its title and its first message apart, so `rename(null)` still puts back the first
+  message's title;
+- what it runs with, as it stores it: a setting it never set stays unset, so it keeps following the runtime's default,
+  and a `tools` selection keeps its form ([What a session runs with](/docs/core/what-a-session-runs-with));
+- its history: what the model read and what its stream showed, as one list of entries: inputs and `continue`s, the
+  model's replies as pi-ai returned them, decisions on gated calls, delegates' child sessions, the results of calls,
+  compactions and the ends of runs. It leaves out how its runtime worked, such as a call's claim or a deferred call's
+  reply token;
+- the submissions it admitted, each with how it settled;
+- what its own model requests spent, without its child sessions'.
+
+Its images go in by their bytes, and the runtime that imports them keeps them in its own
+[image store](/docs/core/images#an-image-store), under the sessions it makes.
+
+## Moving
+
+Export and import move data: the app moves where the instance is served.
+
+<Steps>
+
+1. Stop sending the instance anything, and let every session settle: no run going on, no input waiting, no call
+   waiting for a decision or a reply, no ask's answer to deliver, no compaction under way. `export` rejects with
+   `SessionUnsettledError`, naming the session and what it waits for, while one has work left, and exports nothing.
+   `abort` ends a run, and the work it did stays.
+2. `export`, then `import` into the new runtime. The instance there must hold no session of its own.
+3. Check the new instance, then send its calls there.
+4. Keep the old instance until the move is done. Nothing deletes it.
+
+</Steps>
+
+## What the import does
+
+- Each session gets an id of the runtime's own, which `sessionIds` maps from its id in the snapshot. A delegate's call
+  names its child by its new id. A stream's cursor is the old runtime's, so a client reads a moved session from its
+  start.
+- Nothing runs as it imports: no model request, no tool and no delivery. The model's next request reads the history as
+  the old runtime would have sent it, its newest compaction's summary and what that kept, and the runtime tells the
+  model its agent's instructions and tools again, as after a compaction.
+- A `createSession` or `submit` retried with a `requestId` the old runtime took returns what it returned there, and
+  `wait` gives how it settled, so a request whose reply was lost in the move starts nothing. A submission may have a
+  new id, as a session does.
+- Each session lands whole or not at all. An import that fails midway, run again with the same snapshot, makes the
+  sessions it lacks and fills the ones it had begun, and resolves as if it made them all.
+- A session keeps its settings as it stored them, checked against the agent as it is now, as after a deploy: a
+  `tools` list that names a tool the agent no longer has selects the rest.
+- It rejects with `InvalidRequestError` for a value that is not a snapshot of this format and version, for an agent the
+  runtime does not have, and for an instance that holds a session the snapshot did not make.
+
+## What stays behind
+
+A snapshot does not carry what a runtime makes for itself or the app gives it: provider sessions, leases and a
+driver's work, ports and credentials, the documents and tasks of motoko-pi's
+[app extensions](/docs/pi/app-extensions), and deleted sessions. Work a session has not finished does not move either:
+it settles before the move, or ends with `abort`.

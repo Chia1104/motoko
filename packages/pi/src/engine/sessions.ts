@@ -32,6 +32,10 @@ export type SessionRecord = {
   requestId?: string;
   agent?: string;
   parent?: { sessionId: string; toolCallId: string };
+  /** For a session an `import` made: its id in the snapshot, by which the import finds it when it runs again. */
+  importedFrom?: string;
+  /** Set while the import that made the session has yet to write its history. */
+  importing?: true;
 };
 
 // oxlint-disable-next-line typescript/consistent-type-definitions
@@ -47,7 +51,8 @@ export const SessionsDoc = defineDoc<Sessions>({
   version: 3,
   scope: "session",
   initial: () => ({ sessions: {}, erasing: [] }),
-  // Version 2 gave a record its `budget`, and version 3 its `tools` and the document its `agentTools`.
+  // Version 2 gave a record its `budget`, and version 3 its `tools`, `importedFrom` and `importing`, and the document its
+  // `agentTools`.
   // SAFETY: a document of an earlier version has none of them, so it is a document of version 3 as it is.
   migrate: (value) => value as Sessions,
   // A change that removes a session is stored whole, and pi-durable then drops the document's earlier revisions, since a

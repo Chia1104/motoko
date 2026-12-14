@@ -73,6 +73,21 @@ export class SessionBusyError extends MotokoRuntimeError {
 }
 
 /** A call's input the runtime refuses as it is, as a transport refuses one that does not parse. */
+/**
+ * An `export` of an instance with a session that has work left, which a snapshot cannot carry: a run going on, an input
+ * waiting, an ask's answer not delivered, or a compaction under way. `waiting` says which. Nothing is exported.
+ */
+export class SessionUnsettledError extends MotokoRuntimeError {
+  override readonly name = "SessionUnsettledError";
+  readonly sessionId: string;
+  readonly waiting: string;
+  constructor(sessionId: string, waiting: string) {
+    super(`Session ${sessionId} has work left: ${waiting}`);
+    this.sessionId = sessionId;
+    this.waiting = waiting;
+  }
+}
+
 export class InvalidRequestError extends MotokoRuntimeError {
   override readonly name = "InvalidRequestError";
 }

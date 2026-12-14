@@ -26,6 +26,8 @@ import {
 import type {
   AgentDefinition,
   EventsOptions,
+  ImportResult,
+  InstanceSnapshot,
   ModelRef,
   MotokoInstance,
   MotokoSession,
@@ -61,6 +63,8 @@ import { Session } from "./session.ts";
 import type { Serving, SessionHome } from "./session.ts";
 import { infoOf, isJsonObject, SessionsDoc, withChildren } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
+import { exportSessions, importSessions } from "./snapshot.ts";
+import type { SnapshotHome } from "./snapshot.ts";
 import type { ToolInfo } from "./transcriber.ts";
 import { budgetGate, sessionsSpent } from "./usage.ts";
 import { SessionWatches } from "./watch.ts";
@@ -656,6 +660,25 @@ export class Instance implements PiInstance, SessionHome {
     return this.#lifecycle.run(async (opened) =>
       sessionsSpent(opened.harness, Object.keys((await opened.readSessions())?.sessions ?? {})),
     );
+  }
+
+  #snapshotHome(): SnapshotHome {
+    return {
+      scope: this.scope,
+      agent: this.agent,
+      agents: this.#agents,
+      images: this.images,
+      transcript: (opened, conversation) => this.#watches.transcript(opened, conversation),
+    };
+  }
+
+  export(): Promise<InstanceSnapshot> {
+    return this.#lifecycle.run((opened) => exportSessions(this.#snapshotHome(), opened));
+  }
+
+  /** Makes the sessions of `snapshot`, a snapshot of this instance's scope, in the instance. */
+  importSnapshot(snapshot: InstanceSnapshot): Promise<ImportResult> {
+    return this.#lifecycle.run((opened) => importSessions(this.#snapshotHome(), opened, snapshot));
   }
 
   session(id: string): MotokoSession {
