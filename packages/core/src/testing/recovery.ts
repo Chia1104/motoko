@@ -11,6 +11,7 @@ import {
   inputsOf,
   isRunEnd,
   readUntil,
+  replayedEvents,
   runEndsOf,
   show,
 } from "./harness.ts";
@@ -28,6 +29,7 @@ export const recoveryCases: Record<string, RuntimeCase> = {
         return fauxAssistantMessage("Too late.");
       },
       fauxAssistantMessage("Hello again."),
+      fauxAssistantMessage("Still here."),
     ]);
     const { id } = await instance.createSession();
     const { submissionId } = await instance.session(id).submit({ text: "Hi", requestId: "m1" });
@@ -37,12 +39,25 @@ export const recoveryCases: Record<string, RuntimeCase> = {
     crashed.resolve();
     const session = recovered.session(id);
     assertEqual(await session.wait(submissionId), { status: "answered", text: "Hello again." }, "the answer");
-    const items = await readUntil(session, isRunEnd);
-    assertEqual(runEndsOf(items), [{ type: "run:end", reason: "done" }], "the run's ends");
+    // The next input bounds the first run's events, so an end the run took twice shows before it.
+    const next = await session.submit({ text: "Still there?", requestId: "m2" });
+    const items = await readUntil(session, (event) => event.type === "user" && event.text === "Still there?");
+    const first = items.slice(0, -1);
     assertEqual(
-      inputsOf(items).map(({ text }) => text),
+      inputsOf(first).map(({ text }) => text),
       ["Hi"],
       "the inputs of the run",
+    );
+    assertEqual(
+      replayedEvents(first).flatMap((event) => (event.type === "assistant:end" ? [event.text] : [])),
+      ["Hello again."],
+      "the run's answers",
+    );
+    assertEqual(runEndsOf(first), [{ type: "run:end", reason: "done" }], "the run's ends");
+    assertEqual(
+      await session.wait(next.submissionId),
+      { status: "answered", text: "Still here." },
+      "the answer to the next input",
     );
   },
 
