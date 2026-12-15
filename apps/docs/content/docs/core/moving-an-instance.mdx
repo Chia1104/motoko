@@ -54,22 +54,24 @@ Export and import move data: the app moves where the instance is served.
 - Nothing runs as it imports: no model request, no tool and no delivery. The model's next request reads the history as
   the old runtime would have sent it, its newest compaction's summary and what that kept, and the runtime tells the
   model its agent's instructions and tools again, as after a compaction.
-- A `createSession` or `submit` retried with a `requestId` the old runtime took returns what it returned there, and
-  `wait` gives how it settled, so a request whose reply was lost in the move starts nothing. A submission may have a
-  new id, as a session does.
-- Each session lands whole or not at all, and is out of sight until it lands: `listSessions` leaves it out, its calls
-  reject with `SessionNotFoundError`, and `export` rejects with `SessionUnsettledError`. An import that fails midway,
-  run again with the same snapshot, makes the sessions it lacks and fills the ones it had begun, with the ids it gave
-  them, and resolves as if it made them all. Imports of one snapshot that race make each session once.
+- A `createSession` or `submit` retried with a `requestId` the old runtime took returns what it returned there, the
+  title it had then included, and `wait` gives how it settled, so a request whose reply was lost in the move starts
+  nothing. A submission may have a new id, as a session does.
+- The sessions land together or not at all. An import that fails, such as one whose images the image store cannot
+  keep, leaves the instance as it was, ready for the same snapshot or another; images it put stay in the image store,
+  for the app to keep or delete as any other.
 - Every session it makes keeps the snapshot's digest: a hash of its scope and sessions, so two exports of an instance
-  that did not change between them are the same snapshot. An import of another snapshot into an instance an import
-  made, such as a later export of the old instance, is refused before it writes anything. To move a later snapshot,
-  import it into an instance that holds nothing.
+  that did not change between them are the same snapshot. An import of a snapshot whose sessions landed already, run
+  again or racing the import that landed them, makes nothing and resolves the ids they have. Of imports of two
+  snapshots that race into an empty instance, one lands and the other is refused, and an import of another snapshot
+  into an instance an import made, such as a later export of the old instance, is refused before it writes anything.
+  To move a later snapshot, import it into an instance that holds nothing.
 - A session keeps its settings as it stored them, checked against the agent as it is now, as after a deploy: a
   `tools` list that names a tool the agent no longer has selects the rest, and `{ remove }` keeps a tool it names out,
   even one the agent lacks now and gains later.
 - It rejects with `InvalidRequestError`, and makes nothing, for:
-  - a value that is not a snapshot of this format and version;
+  - a value that is not a snapshot of this format and version, or one with two sessions created with one `requestId`,
+    or a session that admitted one `requestId` twice;
   - a history with a run that has not ended, which the runtime would take up again with the next input;
   - a root session that names an agent, since it runs the instance's own, and a child session of an agent that is not
     the instance's or one of its sub-agents;

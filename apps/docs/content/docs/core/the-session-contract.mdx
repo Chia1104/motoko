@@ -79,7 +79,8 @@ must find what the first committed, as an app does after a restart or a deploy.
 - an ask whose answer reaches the call that asked, once even when it is submitted twice, and the asks that `submit`
   and `withdraw` refuse;
 - the inputs a failed run leaves waiting for a `continue`;
-- `configure`, `rename` and `delete`;
+- `configure`, `rename`, after which a retried `submit` still returns the title the session had as it admitted the
+  input, and `delete`;
 - across a restart: the sessions, their settings, titles, usage and streams, a settled `wait`, and `createSession` and
   `submit` retried with a `requestId` they took before it, which return what they did and run nothing again;
 - an agent deployed with other tools: a list of `tools` leaves out a tool the agent gains, `{ remove }` and a session
@@ -153,18 +154,22 @@ exports it, imports the snapshot into a runtime of the second, and checks that t
 - its sessions, their settings, titles, usage and streams, which fold into the same view, with a delegate's child
   session under its new id;
 - its submissions, settled, so a `createSession` or `submit` retried with a `requestId` the first runtime took returns
-  what it returned there and starts nothing, a `requestId` of `__proto__` too;
+  what it returned there and starts nothing, a `requestId` of `__proto__` too, and a `submit` the title the session
+  had then, though it was renamed since;
+- its metadata, a nested key of `__proto__` included;
 - the model's next request, which reads as the first runtime would have sent it, after a compaction too, and with each
   call's own result when two replies call with one id;
 - its images, read back by their bytes;
 - a `{ remove }` selection that keeps a tool out of a session once the agent it moved to, which lacked the tool, has it
   again: the model is not offered it, and a call of it runs nothing;
 - an import that runs nothing, and that makes nothing more when it runs again, or when imports of one snapshot race;
-- an import that failed midway, whose sessions stay out of sight, and out of an export, until it runs again with the
-  ids it gave, so a history names its child by the id the child has;
+- imports of two snapshots that race, of which one lands and the other leaves nothing;
+- an import that failed, which leaves nothing, so another snapshot imports in its place, with a history that names its
+  child by the id the child has;
 - `SessionUnsettledError` for an export while a session has work left, and `InvalidRequestError`, with nothing made,
-  for a value that is not a snapshot, a history with a run that has not ended, a session of an agent that is not the
-  instance's, an instance that holds a session of its own, and a later snapshot of an instance an earlier one made.
+  for a value that is not a snapshot, two sessions with one `requestId`, a session that admitted one twice, a history
+  with a run that has not ended, a session of an agent that is not the instance's, an instance that holds a session of
+  its own, and a later snapshot of an instance an earlier one made.
 
 A snapshot goes from any runtime to any other, so the pairs that matter are every runtime into itself and into every
 other. `@chia1104/motoko-pi` runs the suite from itself into itself, into `@chia1104/motoko-durable` and back, and

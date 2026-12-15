@@ -65,13 +65,10 @@ export class Opened {
     return this.sessions;
   }
 
-  /**
-   * The conversation of a session the instance lists. Throws `SessionNotFoundError` for any other id, and for a session
-   * whose import has yet to write its history.
-   */
+  /** The conversation of a session the instance lists. Throws `SessionNotFoundError` for any other id. */
   async conversation(sessionId: string): Promise<Conversation> {
-    const record = (await this.readSessions())?.sessions[sessionId];
-    const id = record === undefined || record.importing === true ? undefined : idFromString<ConversationId>(sessionId);
+    const sessions = await this.readSessions();
+    const id = sessions?.sessions[sessionId] === undefined ? undefined : idFromString<ConversationId>(sessionId);
     const conversation = id === undefined ? undefined : await this.harness.conversation(id, context);
     if (!conversation) throw new SessionNotFoundError(sessionId);
     return conversation;

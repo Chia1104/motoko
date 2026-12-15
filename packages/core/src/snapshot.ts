@@ -161,10 +161,22 @@ export interface ImportResult {
   readonly sessionIds: Readonly<Record<string, string>>;
 }
 
-const json: z.ZodType<JsonValue> = z.lazy(() =>
-  z.union([z.null(), z.boolean(), z.number(), z.string(), z.array(json), z.record(z.string(), json)]),
+/** Whether `value` is JSON as `JSON.parse` gives it: finite numbers, and plain arrays and objects of JSON. */
+function isJson(value: unknown): value is JsonValue {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every(isJson);
+  if (typeof value !== "object") return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return (prototype === Object.prototype || prototype === null) && Object.values(value).every(isJson);
+}
+
+// Checked and kept as it is, not parsed into a copy, which would drop an own key `__proto__` as it set it.
+const json = z.custom<JsonValue>(isJson, "Not JSON");
+const jsonObject = z.custom<JsonObject>(
+  (value) => typeof value === "object" && value !== null && !Array.isArray(value) && isJson(value),
+  "Not a JSON object",
 );
-const jsonObject = z.record(z.string(), json);
 const modelRef = z.strictObject({ provider: z.string(), modelId: z.string() });
 
 // A reply is pi-ai's, which the runtime hands back to pi-ai as it was, so only what Motoko reads of it is checked.
@@ -288,9 +300,10 @@ const instanceSnapshot = z.strictObject({
 /**
  * The snapshot `value` is, checked as an import takes it. Throws `InvalidRequestError` for anything else: a value that
  * is not a snapshot of this format and version, a session that names a parent that comes after it or not at all, a
- * root session that names an agent or a child session that names none, a history with a run that has not ended, a
- * compaction that keeps an entry past the end of its history, or a delegate whose child the snapshot lacks or names
- * another call, session or agent.
+ * root session that names an agent or a child session that names none, two sessions created with one `requestId`, a
+ * session that admitted one `requestId` twice, a history with a run that has not ended, a compaction that keeps an
+ * entry past the end of its history, or a delegate whose child the snapshot lacks or names another call, session or
+ * agent. Its JSON values, such as metadata and a result's details, are the ones `value` holds.
  *
  * A history must end settled because a runtime reads its next step from it: a run that has not ended would go on with
  * the next input, and run whatever calls and decisions it holds.
@@ -301,6 +314,7 @@ export function parseSnapshot(value: unknown): InstanceSnapshot {
   // SAFETY: the schema checks every field Motoko reads; a reply's other fields are pi-ai's, passed back as they were.
   const snapshot = parsed.data as unknown as InstanceSnapshot;
   const seen = new Set<string>();
+  const requests = new Set<string>();
   for (const session of snapshot.sessions) {
     if (seen.has(session.id)) throw new InvalidRequestError(`The snapshot holds session ${session.id} twice`);
     if (session.parent !== undefined && !seen.has(session.parent.sessionId)) {
@@ -314,6 +328,19 @@ export function parseSnapshot(value: unknown): InstanceSnapshot {
       );
     }
     seen.add(session.id);
+    if (session.requestId !== undefined) {
+      if (requests.has(session.requestId)) {
+        throw new InvalidRequestError(`Two sessions of the snapshot were created with requestId ${session.requestId}`);
+      }
+      requests.add(session.requestId);
+    }
+    const submitted = new Set<string>();
+    for (const { requestId } of session.submissions) {
+      if (submitted.has(requestId)) {
+        throw new InvalidRequestError(`Session ${session.id} admitted requestId ${requestId} twice`);
+      }
+      submitted.add(requestId);
+    }
     session.history.forEach((entry, index) => {
       if (entry.type === "compaction" && entry.firstKept > index) {
         throw new InvalidRequestError(`A compaction of session ${session.id} keeps an entry after itself`);

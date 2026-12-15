@@ -140,25 +140,39 @@ function scanFor(
 }
 
 /**
- * How a submission of a session settled, read from its log as `log` holds it up to its head, or `undefined` while its
- * run goes on. An input the log does not hold was withdrawn.
+ * How each of a session's submissions settled, by its `requestId`, read from its log as `log` holds it up to its head,
+ * in one pass: `undefined` for one whose run goes on. An input the log does not hold was withdrawn.
  */
-export function outcomeIn(
+export function outcomesIn(
   agent: AgentDefinition,
-  submitted: StoredSubmission,
+  submissions: Readonly<Record<string, StoredSubmission>>,
   log: readonly LoggedEntry[],
-): SubmissionOutcome | undefined {
-  if (submitted.outcome !== undefined) return submitted.outcome;
-  if (submitted.dropped === true) return WITHDRAWN;
-  const from = submitted.placed ?? 1;
-  const scan: Scan = { found: false };
-  const outcome = scanFor(
-    agent,
-    submitted.submissionId,
-    scan,
-    log.filter(({ seq }) => seq >= from),
+): Map<string, SubmissionOutcome | undefined> {
+  // Each input the log holds, by its submission: how its run ended, once it has. A run's end settles every input it
+  // took, each with the newest reply that came after it.
+  const settled = new Map<string, SubmissionOutcome | undefined>();
+  let open: { readonly submissionId: string; readonly at: number }[] = [];
+  let reply: { readonly entry: AssistantEntry; readonly at: number } | undefined;
+  for (const [at, { entry }] of log.entries()) {
+    if (entry.type === "user" || entry.type === "continue") {
+      settled.set(entry.submissionId, undefined);
+      open.push({ submissionId: entry.submissionId, at });
+    } else if (entry.type === "assistant") {
+      reply = { entry, at };
+    } else if (entry.type === "end") {
+      for (const input of open) {
+        const answer = reply !== undefined && reply.at > input.at ? reply.entry : undefined;
+        settled.set(input.submissionId, outcomeOf(agent, entry, answer));
+      }
+      open = [];
+    }
+  }
+  return new Map(
+    Object.entries(submissions).map(([requestId, { submissionId, outcome, dropped }]) => [
+      requestId,
+      outcome ?? (dropped === true || !settled.has(submissionId) ? WITHDRAWN : settled.get(submissionId)),
+    ]),
   );
-  return outcome ?? (scan.found ? undefined : WITHDRAWN);
 }
 
 /**

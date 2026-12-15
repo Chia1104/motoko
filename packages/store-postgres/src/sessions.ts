@@ -4,7 +4,7 @@ import type { SQL } from "drizzle-orm";
 import type { StorageScope } from "@chia1104/motoko-core";
 import type { LoggedEntry, SessionDoc, SessionStore, StoredSession } from "@chia1104/motoko-durable";
 
-import { rowsOf } from "./database.ts";
+import { errorCode, rowsOf, UNIQUE_VIOLATION } from "./database.ts";
 import type { Database } from "./database.ts";
 import { journalCheck, missingJournalAsVersionError } from "./migrations.ts";
 import { durableEntries, durableSessions } from "./schema.ts";
@@ -83,21 +83,56 @@ export function createSessionStore(db: Database): SessionStore {
             SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, ${key(id)}::text, ${request}::text,
                 ${request === null ? null : hashOf(request)}, 1, ${text}::text
               WHERE ${current}
-            ON CONFLICT DO NOTHING
+            ON CONFLICT (${name(t.scopeKey)}, ${name(t.requestHash)}) DO NOTHING
             RETURNING ${name(t.version)}
         )
         SELECT journal.applied, created.version FROM journal LEFT JOIN created ON true`,
       );
-      if (version !== null) return storedOf({ id: key(id), version: 1, doc: text, requestId: request });
-      // Another create took the requestId or the id. ON CONFLICT waited for it to commit, so these statements see its
-      // row.
-      if (request !== null) {
-        const [known] = await read(and(inScope(scope), eq(t.requestHash, hashOf(request)), eq(t.requestId, request)));
-        if (known !== undefined) return storedOf(known);
+      if (version !== null || request === null) {
+        return storedOf({ id: key(id), version: 1, doc: text, requestId: request });
       }
-      const [same] = await read(theSession(scope, id));
-      if (same === undefined) throw new Error(`The session ${key(id)} is gone`);
-      return storedOf(same);
+      // Another create took the requestId. ON CONFLICT waited for it to commit, so this statement sees its row.
+      const [known] = await read(and(inScope(scope), eq(t.requestHash, hashOf(request)), eq(t.requestId, request)));
+      if (known === undefined) throw new Error(`The session created with requestId ${request} is gone`);
+      return storedOf(known);
+    },
+    async import(scope, sessions) {
+      const e = durableEntries;
+      const logged = sessions.flatMap(({ id, entries }) =>
+        entries.map(({ seq, entry }) => ({ id: key(id), seq, entry: JSON.stringify(entry) })),
+      );
+      try {
+        // A unique index another session holds fails the whole statement, so it writes nothing. Its rows go in
+        // in the order of the sessions, which their positions keep.
+        await checkedWrite(
+          db,
+          (current) => sql`, created AS (
+            INSERT INTO ${t} (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.scopeKey)}, ${name(t.id)},
+                ${name(t.requestId)}, ${name(t.requestHash)}, ${name(t.version)}, ${name(t.doc)})
+              SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, made.id, made.request,
+                  encode(sha256(convert_to(made.request, 'UTF8')), 'hex'), 1, made.doc
+                FROM unnest(${sql.param(sessions.map(({ id }) => key(id)))}::text[],
+                  ${sql.param(sessions.map(({ requestId }) => (requestId === undefined ? null : key(requestId))))}::text[],
+                  ${sql.param(sessions.map(({ doc }) => JSON.stringify(doc)))}::text[])
+                  WITH ORDINALITY AS made (id, request, doc, place)
+                WHERE ${current}
+                ORDER BY made.place
+              RETURNING ${name(t.position)}, ${name(t.id)}
+          ), appended AS (
+            INSERT INTO ${e} (${name(e.session)}, ${name(e.seq)}, ${name(e.entry)})
+              SELECT created.position, logged.seq, logged.entry FROM created
+                JOIN unnest(${sql.param(logged.map(({ id }) => id))}::text[],
+                  ${sql.param(logged.map(({ seq }) => seq))}::bigint[],
+                  ${sql.param(logged.map(({ entry }) => entry))}::text[]) AS logged (id, seq, entry)
+                ON logged.id = created.id
+          )
+          SELECT journal.applied FROM journal`,
+        );
+      } catch (error) {
+        if (errorCode(error) === UNIQUE_VIOLATION) return false;
+        throw error;
+      }
+      return true;
     },
     async list(scope) {
       return (await read(inScope(scope))).map(storedOf);

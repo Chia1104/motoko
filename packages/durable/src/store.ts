@@ -78,12 +78,10 @@ export interface SessionDoc {
   readonly createdAt: number;
   readonly updatedAt: number;
   /**
-   * For a session an `import` made: its id in the snapshot, and the snapshot's digest, by which the import finds it when
-   * it runs again and refuses another snapshot.
+   * For a session an `import` made: its id in the snapshot, and the snapshot's digest, by which an import of that
+   * snapshot finds it and an import of another is refused.
    */
   readonly imported?: { readonly from: string; readonly snapshot: string };
-  /** Set while the import that made the session has yet to write its log. The runtime's calls see no such session. */
-  readonly importing?: true;
   /** The name `rename` gave it. */
   readonly title?: string;
   /** The start of its first message, its title until it is renamed. */
@@ -147,6 +145,14 @@ export interface StoredSession {
   readonly requestId?: string;
 }
 
+/** A session an `import` makes: its document, and its log from seq 1. */
+export interface ImportedSession {
+  readonly id: string;
+  readonly doc: SessionDoc;
+  readonly requestId?: string;
+  readonly entries: readonly LoggedEntry[];
+}
+
 export interface SessionCommit {
   /** The version the commit read. The commit applies only while the session is still at it. */
   readonly version: number;
@@ -164,13 +170,18 @@ export interface SessionCommit {
 export interface SessionStore {
   /**
    * Creates a session at version 1 with an empty log. With `requestId`, a session of the scope already created with it
-   * is returned instead, as it is now, and else a session of the scope that has `id` already. Every read returns the
-   * `requestId` a session was created with.
+   * is returned instead, as it is now. Every read returns the `requestId` a session was created with.
    */
   create(
     scope: StorageScope,
     session: { readonly id: string; readonly doc: SessionDoc; readonly requestId?: string },
   ): Promise<StoredSession>;
+  /**
+   * Makes `sessions`, each at version 1 with its document and log, in one atomic write, in their order, after the
+   * scope's other sessions. No two of them share an id or a `requestId`. Resolves false, writing nothing, when the scope
+   * has a session with the id or the `requestId` of one of them, a session a write racing this one makes included.
+   */
+  import(scope: StorageScope, sessions: readonly ImportedSession[]): Promise<boolean>;
   /** The scope's sessions, oldest first. */
   list(scope: StorageScope): Promise<StoredSession[]>;
   read(scope: StorageScope, id: string): Promise<StoredSession | undefined>;
@@ -240,8 +251,6 @@ export function memorySessionStore(): SessionStore {
       if (requestId !== undefined) {
         for (const [known, session] of sessions) if (session.requestId === requestId) return stored(known, session);
       }
-      const known = sessions.get(id);
-      if (known !== undefined) return stored(id, known);
       const session: MemorySession = {
         version: 1,
         doc: copy(doc),
@@ -250,6 +259,22 @@ export function memorySessionStore(): SessionStore {
       };
       sessions.set(id, session);
       return stored(id, session);
+    },
+    async import(scope, imported) {
+      const sessions = sessionsOf(scope);
+      const requests = new Set([...sessions.values()].map(({ requestId }) => requestId));
+      const taken = ({ id, requestId }: ImportedSession) =>
+        sessions.has(id) || (requestId !== undefined && requests.has(requestId));
+      if (imported.some(taken)) return false;
+      for (const { id, doc, requestId, entries } of imported) {
+        sessions.set(id, {
+          version: 1,
+          doc: copy(doc),
+          entries: copy([...entries]),
+          ...(requestId !== undefined && { requestId }),
+        });
+      }
+      return true;
     },
     async list(scope) {
       return [...sessionsOf(scope)].map(([id, session]) => stored(id, session));

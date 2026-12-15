@@ -93,7 +93,13 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
           }),
         ),
         delete: await counted(() => store.delete(scope, "s-1")),
-      }).toEqual({ create: 1, createAgain: 1, read: 1, list: 1, entries: 1, commit: 1, delete: 1 });
+        import: await counted(() =>
+          store.import(scope, [
+            { id: "i-1", doc, entries: [{ seq: 1, entry: { type: "continue", at: 1, submissionId: "x" } }] },
+            { id: "i-2", doc, requestId: "r-2", entries: [] },
+          ]),
+        ),
+      }).toEqual({ create: 1, createAgain: 1, read: 1, list: 1, entries: 1, commit: 1, delete: 1, import: 1 });
       recording.reset();
       await store.commit(scope, "s-2", { version: 1, doc, entries: [] });
       expect(statementsOf(recording.statements[0])).toEqual([
@@ -115,7 +121,13 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
       await expect(opened.store.create(scope, { id: "s-1", doc, requestId: "é".repeat(800) })).rejects.toThrow(
         /too long/,
       );
+      // An import checks every session before it writes any.
+      const fits = { id: "s-1", doc, requestId: "r-1", entries: [] };
+      await expect(
+        opened.store.import(scope, [fits, { id: "s-2", doc, requestId: "x".repeat(759), entries: [] }]),
+      ).rejects.toThrow(/too long/);
       expect(await opened.store.list(scope)).toEqual([]);
+      expect(await opened.store.import(scope, [fits])).toBe(true);
     } finally {
       await opened.close();
     }
@@ -129,6 +141,7 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
       const scope = { kind: "agent", name: "bare" };
       const calls: (() => Promise<unknown>)[] = [
         () => store.create(scope, { id: "s-1", doc }),
+        () => store.import(scope, [{ id: "s-1", doc, entries: [] }]),
         () => store.list(scope),
         () => store.read(scope, "s-1"),
         () => store.entries(scope, "s-1", 0),

@@ -35,7 +35,7 @@ import { extensionName } from "./bind.ts";
 import { HistoryRecord, ImportedDoc, recordOf } from "./history.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
-import { SessionsDoc } from "./sessions.ts";
+import { SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { sessionsSpent } from "./usage.ts";
 
@@ -251,14 +251,13 @@ async function submissionsOf(
   opened: Opened,
   conversation: Conversation,
   agent: AgentDefinition,
-  record: SessionRecord,
 ): Promise<SnapshotSubmission[]> {
   const { harness, storage } = opened;
   const out: SnapshotSubmission[] = [];
   const carried = await harness.snapshot(ImportedDoc, conversation.id, context);
   // SAFETY: a JSON copy, as a document is pi-durable's proxy.
   out.push(...(JSON.parse(JSON.stringify(carried?.submissions ?? [])) as SnapshotSubmission[]));
-  const title = record.title ?? record.firstMessage;
+  const titles = (await harness.snapshot(TitlesDoc, conversation.id, context))?.titles ?? {};
   let cursor: Cursor | undefined;
   do {
     const { items, next } = await storage.scanSubmissions({ conversationId: conversation.id }, PAGE, cursor, context);
@@ -267,11 +266,12 @@ async function submissionsOf(
       const settled = await (await harness.submission(item.id, context))?.wait(context);
       if (settled === undefined || settled.type === "write") continue;
       const outcome = await outcomeOf(harness, conversation, agent, settled);
+      // A `submit` returns the title the session had as it admitted the input, which a continue and an ask do not.
+      const title = titles[String(item.id)];
       out.push({
         requestId: item.requestId,
         submissionId: String(item.id),
-        // A `submit` returns the title the session has, which a continue and an ask do not.
-        ...(item.type === "input" && item.notify === undefined && title !== undefined && { title }),
+        ...(title !== undefined && { title }),
         outcome,
       });
     }
@@ -321,7 +321,7 @@ async function sessionOf(
       }),
     ),
     history: await historyOf(home, events, await entriesOf(conversation)),
-    submissions: await submissionsOf(opened, conversation, agent, record),
+    submissions: await submissionsOf(opened, conversation, agent),
     ownUsage: await sessionsSpent(harness, [id]),
   };
 }
@@ -332,9 +332,6 @@ export async function exportSessions(home: SnapshotHome, opened: Opened): Promis
   const ids = Object.keys(sessions).sort((a, b) => Number(a) - Number(b));
   const { tasks, submissions } = await opened.harness.inspect(context);
   for (const id of ids) {
-    if (sessions[id]!.importing === true) {
-      throw new SessionUnsettledError(id, "the import that made it has not finished");
-    }
     const submission = submissions.find(({ conversationId }) => String(conversationId) === id);
     if (submission !== undefined) {
       throw new SessionUnsettledError(
@@ -390,12 +387,37 @@ async function keptEntry(
 }
 
 /**
- * Makes the sessions of a snapshot in the instance. One commit checks what the instance holds and makes every session
- * it lacks, with its settings, marked `importing`, so none is in sight before its history lands, every session has its
- * id before any history names a child, and an import racing this one finds them and shares their ids. Then one commit
- * per marked session writes its history, once its images are in the image store, and clears the mark. Every session
- * it made carries the snapshot's digest, so an import run again fills the sessions still marked, and another snapshot
- * is refused before anything is written.
+ * The ids of the sessions `sessions` holds, by their ids in the snapshot of `digest`, when it holds that snapshot's
+ * sessions alone. Throws `InvalidRequestError` for a session the snapshot did not make.
+ */
+function heldOf(
+  home: SnapshotHome,
+  snapshot: InstanceSnapshot,
+  digest: string,
+  sessions: Readonly<Record<string, SessionRecord>>,
+): Map<string, string> {
+  const own = new Set(snapshot.sessions.map(({ id }) => id));
+  const instance = `${home.scope.kind}/${home.scope.name}`;
+  const held = new Map<string, string>();
+  for (const [id, record] of Object.entries(sessions)) {
+    if (record.imported === undefined || !own.has(record.imported.from)) {
+      throw new InvalidRequestError(`Instance ${instance} holds session ${id}, which the snapshot did not make`);
+    }
+    if (record.imported.snapshot !== digest) {
+      throw new InvalidRequestError(`Instance ${instance} holds the sessions of another snapshot`);
+    }
+    held.set(record.imported.from, id);
+  }
+  return held;
+}
+
+/**
+ * Makes the sessions of a snapshot in the instance, which holds no session, so that they land together or not at all.
+ * One commit makes a conversation for each, with its settings, and marks each to be erased, so a conversation an import
+ * that fails or is refused leaves goes once the instance lets go. Once their images are in the image store, a second
+ * commit writes every session's record and history and takes the marks off. An instance that holds the snapshot's
+ * sessions already, as an import run again or one that raced this one made them, resolves their ids, and one that
+ * holds another session is refused before anything is written.
  */
 export async function importSessions(
   home: SnapshotHome,
@@ -410,26 +432,19 @@ export async function importSessions(
   // Every session's agent is found before anything is written.
   const agents = snapshotAgents(snapshot, home.agent);
   const digest = await snapshotDigest(snapshot);
-  const own = new Set(snapshot.sessions.map(({ id }) => id));
-  const instance = `${home.scope.kind}/${home.scope.name}`;
-  const ids = await harness.commit(async (tx) => {
+  const resultOf = (ids: ReadonlyMap<string, string>): ImportResult => ({
+    scope: { kind: home.scope.kind, name: home.scope.name },
+    sessionIds: Object.fromEntries(ids),
+  });
+  const made = await harness.commit(async (tx) => {
     const doc = await tx.doc(SessionsDoc);
-    const made = new Map<string, string>();
-    for (const [id, record] of Object.entries(doc.sessions)) {
-      if (record.imported === undefined || !own.has(record.imported.from)) {
-        throw new InvalidRequestError(`Instance ${instance} holds session ${id}, which the snapshot did not make`);
-      }
-      if (record.imported.snapshot !== digest) {
-        throw new InvalidRequestError(`Instance ${instance} holds the sessions of another snapshot`);
-      }
-      made.set(record.imported.from, id);
-    }
+    const held = heldOf(home, snapshot, digest, doc.sessions);
+    if (held.size > 0) return { held };
+    const ids = new Map<string, string>();
     for (const session of snapshot.sessions) {
-      if (made.has(session.id)) continue;
       const agent = agents.get(session.id)!;
       // Settings as the session stored them: a selection may name a tool the agent no longer has, which selects nothing.
       const { settings } = session;
-      const { tools, requiresApproval: rule, budget } = settings;
       const { id } = await tx.createConversation({ ownership: { kind: "ownerless" } });
       const extension =
         session.agent === undefined ? undefined : opened.registry.snapshot().extension(extensionName(agent));
@@ -441,41 +456,32 @@ export async function importSessions(
           extensions: opened.app.current.selectionOf(agent.kind, extension),
           tools: null,
         }),
-        ...(tools !== undefined && opened.toolsChange(agent, tools)),
+        ...(settings.tools !== undefined && opened.toolsChange(agent, settings.tools)),
       });
-      const parent = session.parent === undefined ? undefined : made.get(session.parent.sessionId);
-      doc.sessions[String(id)] = {
-        createdAt: session.createdAt,
-        updatedAt: session.updatedAt,
-        ...(session.title !== undefined && { title: session.title }),
-        ...(session.firstMessage !== undefined && { firstMessage: session.firstMessage }),
-        ...(session.metadata !== undefined && { metadata: session.metadata }),
-        ...(rule !== undefined && { requiresApproval: rule }),
-        ...(tools !== undefined && { tools }),
-        ...(budget !== undefined && { budget }),
-        ...(session.requestId !== undefined && { requestId: session.requestId }),
-        ...(session.agent !== undefined && { agent: session.agent }),
-        ...(parent !== undefined && { parent: { sessionId: parent, toolCallId: session.parent!.toolCallId } }),
-        imported: { from: session.id, snapshot: digest },
-        importing: true,
-      };
-      if (tools !== undefined) doc.agentTools = opened.toolNames();
-      made.set(session.id, String(id));
+      doc.erasing.push(id);
+      ids.set(session.id, String(id));
     }
-    return made;
+    return { ids };
   }, context);
+  if (made.held !== undefined) return resultOf(made.held);
+  const { ids } = made;
+  const histories = new Map<string, HistoryEntry<StoredImage>[]>();
   for (const session of snapshot.sessions) {
     const id = ids.get(session.id)!;
-    if ((await opened.readSessions())?.sessions[id]?.importing !== true) continue;
-    const conversationId = idFromString<ConversationId>(id)!;
     const history: HistoryEntry<StoredImage>[] = [];
     for (const entry of session.history) history.push(await keptEntry(home, id, entry, ids));
-    await harness.commit(async (tx) => {
-      const record = (await tx.doc(SessionsDoc)).sessions[id];
-      // An import racing this one wrote it first.
-      if (record?.importing !== true) return;
+    histories.set(session.id, history);
+  }
+  const landed = await harness.commit(async (tx) => {
+    const doc = await tx.doc(SessionsDoc);
+    // An import of this snapshot that raced this one wrote first.
+    const held = heldOf(home, snapshot, digest, doc.sessions);
+    if (held.size > 0) return held;
+    for (const session of snapshot.sessions) {
+      const id = ids.get(session.id)!;
+      const conversationId = idFromString<ConversationId>(id)!;
       const written: EntryId[] = [];
-      for (const entry of history) {
+      for (const entry of histories.get(session.id)!) {
         if (entry.type === "compaction") {
           const head = written[entry.firstKept];
           const summary = {
@@ -507,9 +513,28 @@ export async function importSessions(
           outcome,
         });
       }
-      delete record.importing;
-    }, context);
-  }
+      const { tools, requiresApproval: rule, budget } = session.settings;
+      const parent = session.parent === undefined ? undefined : ids.get(session.parent.sessionId);
+      doc.sessions[id] = {
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+        ...(session.title !== undefined && { title: session.title }),
+        ...(session.firstMessage !== undefined && { firstMessage: session.firstMessage }),
+        ...(session.metadata !== undefined && { metadata: session.metadata }),
+        ...(rule !== undefined && { requiresApproval: rule }),
+        ...(tools !== undefined && { tools }),
+        ...(budget !== undefined && { budget }),
+        ...(session.requestId !== undefined && { requestId: session.requestId }),
+        ...(session.agent !== undefined && { agent: session.agent }),
+        ...(parent !== undefined && { parent: { sessionId: parent, toolCallId: session.parent!.toolCallId } }),
+        imported: { from: session.id, snapshot: digest },
+      };
+      if (tools !== undefined) doc.agentTools = opened.toolNames();
+    }
+    const kept = new Set([...ids.values()].map(Number));
+    doc.erasing = doc.erasing.filter((id) => !kept.has(id));
+    return ids;
+  }, context);
   await opened.readSessions();
-  return { scope: { kind: home.scope.kind, name: home.scope.name }, sessionIds: Object.fromEntries(ids) };
+  return resultOf(landed);
 }

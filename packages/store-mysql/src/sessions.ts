@@ -9,7 +9,7 @@ import type { SQL } from "drizzle-orm";
 import type { StorageScope } from "@chia1104/motoko-core";
 import type { LoggedEntry, SessionDoc, SessionStore, StoredSession } from "@chia1104/motoko-durable";
 
-import { packet } from "./database.ts";
+import { ER_DUP_ENTRY, errorNumber, packet } from "./database.ts";
 import type { PoolDatabase } from "./database.ts";
 import { assertFits, scopeKeyOf } from "./expressions.ts";
 import { journalCheck, missingOrOlderSchemaAsVersionError } from "./migrations.ts";
@@ -67,14 +67,44 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
               ${request} AS request_id, 1 AS version, ${JSON.stringify(doc)} AS doc) AS a
             WHERE ${journalCheck.current}
           ON DUPLICATE KEY UPDATE position = ${t}.position`,
-        // The session the requestId created, if any, and else the one that has the id.
         sql`SELECT ${journalCheck.applied} AS applied, s.id, s.version, s.doc, s.request_id FROM (SELECT 1) AS one
           LEFT JOIN ${t} AS s ON s.scope_key = ${scopeKeyOf(scope.kind, scope.name)}
-            AND ${request === null ? sql`s.id = ${sessionId}` : sql`(s.request_id = ${request} OR s.id = ${sessionId})`}
-          ORDER BY ${request === null ? sql`1` : sql`s.request_id <=> ${request}`} DESC LIMIT 1`,
+            AND ${request === null ? sql`s.id = ${sessionId}` : sql`s.request_id = ${request}`}`,
       ]);
       if (row.id === null || row.doc === null) throw new Error(`The session ${sessionId} was not created`);
       return storedOf({ id: row.id, version: row.version, doc: row.doc, requestId: row.request_id });
+    },
+    async import(scope, sessions) {
+      if (sessions.length === 0) return true;
+      const made = sessions.map(({ id, doc, requestId }, place) => {
+        const sessionId = key(id);
+        const request = requestId === undefined ? null : key(requestId);
+        assertFits(sessionId, INDEXED_LENGTHS.durableSessionId, "A durable session's ID");
+        if (request !== null) assertFits(request, INDEXED_LENGTHS.requestId, "A durable session's request ID");
+        return sql`SELECT ${place} AS place, ${sessionId} AS id, ${request} AS request_id, ${JSON.stringify(doc)} AS doc`;
+      });
+      const logged = sessions.flatMap(({ id, entries }) =>
+        entries.map(({ seq, entry }) => sql`SELECT ${key(id)} AS id, ${seq} AS seq, ${JSON.stringify(entry)} AS entry`),
+      );
+      // A unique key another session holds fails the transaction, which writes nothing. The rows go in in the order of
+      // the sessions, which their positions keep.
+      const insert = sql`INSERT INTO ${t} (scope_kind, scope_name, id, request_id, version, doc)
+        SELECT ${scope.kind}, ${scope.name}, made.id, made.request_id, 1, made.doc
+          FROM (${sql.join(made, sql` UNION ALL `)}) AS made
+          WHERE ${journalCheck.current}
+          ORDER BY made.place`;
+      const append = sql`INSERT INTO ${e} (session, seq, entry)
+        SELECT s.position, logged.seq, logged.entry FROM ${t} AS s
+          JOIN (${sql.join(logged, sql` UNION ALL `)}) AS logged ON s.id = logged.id
+          WHERE s.scope_key = ${scopeKeyOf(scope.kind, scope.name)}`;
+      const outcome = sql`SELECT ${journalCheck.applied} AS applied`;
+      try {
+        await checkedPacket(db, logged.length === 0 ? [insert, outcome] : [insert, append, outcome]);
+      } catch (error) {
+        if (errorNumber(error) === ER_DUP_ENTRY) return false;
+        throw error;
+      }
+      return true;
     },
     async list(scope) {
       return (await read(inScope(scope))).map(storedOf);

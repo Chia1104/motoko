@@ -14,6 +14,7 @@ export type {
 export { memoryLiveChannel, memorySessionStore, topicOf } from "./store.ts";
 export type {
   CompactionState,
+  ImportedSession,
   LiveChannel,
   LiveNotice,
   PendingReply,

@@ -66,7 +66,7 @@ import type { ResolvedInput, UnresolvedInput } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { applyReply } from "./replies.ts";
-import { infoOf, isJsonObject, SessionsDoc, touch } from "./sessions.ts";
+import { infoOf, isJsonObject, SessionsDoc, TitlesDoc, touch } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
 import { familySpent, refuseOverBudget } from "./usage.ts";
@@ -280,9 +280,14 @@ export class Session implements MotokoSession {
               ...(input.whenBusy === "reject" && { whenBusy: "reject" as const }),
               ...(resolved.entry !== undefined && { entry: resolved.entry }),
             });
-            const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
-            if (known === undefined) touch(record, text);
-            return { admitted, title: record?.title ?? record?.firstMessage };
+            const { titles } = await tx.doc(TitlesDoc, conversation.id);
+            if (known === undefined) {
+              const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
+              touch(record, text);
+              const title = record?.title ?? record?.firstMessage;
+              if (title !== undefined) titles[String(admitted)] = title;
+            }
+            return { admitted, title: titles[String(admitted)] };
           }, context);
           return { submissionId: String(id.admitted), ...(id.title !== undefined && { title: id.title }) };
         } catch (error) {

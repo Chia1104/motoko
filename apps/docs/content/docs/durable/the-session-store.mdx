@@ -5,7 +5,8 @@ description: "The SessionStore a durable runtime keeps each session's document a
 
 ```ts
 interface SessionStore {
-  create(scope, { id, doc, requestId? }): Promise<StoredSession>  // version 1; a known requestId or id returns its session
+  create(scope, { id, doc, requestId? }): Promise<StoredSession>  // version 1; a known requestId returns its session
+  import(scope, [{ id, doc, requestId?, entries }]): Promise<boolean> // all at once; false when one is taken
   list(scope): Promise<StoredSession[]>                           // oldest first
   read(scope, id): Promise<StoredSession | undefined>
   entries(scope, id, after): Promise<LoggedEntry[]>               // the log after seq `after`, in order
@@ -31,8 +32,7 @@ A session is one JSON document and one append-only log of entries, numbered from
   head, the open run, the first entry the model reads after the newest compaction, the asks whose answers wait and the
   entry each one's input became, an abort, a retry's wait, and `active`, which says whether a driver steps it.
   A child session's document also names its sub-agent and the delegate's call that owns it. A session an
-  [import](/docs/core/moving-an-instance) made names its id in the snapshot and the snapshot's digest, and is marked
-  until its log lands, which keeps it out of the runtime's calls, steps and readers.
+  [import](/docs/core/moving-an-instance) made names its id in the snapshot and the snapshot's digest.
 - The entries record what happened: inputs, a `continue`, what the model is told of the agent's instructions and
   tools ([What the model is told](/docs/durable/what-it-runs#what-the-model-is-told)), replies, approval questions
   and decisions, claims, a delegate's child, results, and the end of each run.
@@ -46,8 +46,12 @@ the first entry the newest compaction kept, or from the log's start before the f
 grows with the session's context, not with its whole log, and `entries` reads a range that starts at `after`.
 
 The store saves the document and the entries as JSON and returns them unchanged. It never reads into
-them. Every write is a `commit`, which replaces the document and appends the entries in one atomic
-write while the session is still at `version`. So the store needs no lock and no lease.
+them. Every write to a session is a `commit`, which replaces the document and appends the entries in
+one atomic write while the session is still at `version`. So the store needs no lock and no lease.
+An [import](/docs/core/moving-an-instance) makes its sessions with one `import`, which writes them
+with their logs in one atomic write, or nothing when the scope has a session with one of their IDs
+or `requestId`s. The runtime gives the first session of every import into a scope one ID, made from
+the scope, so of imports that race into an instance the store lets one write.
 `memorySessionStore` keeps its sessions in memory, for tests and for a process that keeps nothing
 across a restart. [store-postgres's](/docs/store-postgres/durable-sessions) and
 [store-mysql's](/docs/store-mysql/durable-sessions) `/durable` entries keep them in Postgres and
@@ -63,8 +67,9 @@ The suite checks what the runtime relies on:
   creates that race with one `requestId`, all return one session. Two `requestId`s that differ in
   any code unit, a lone surrogate or a NUL included, are two requests. `create`, `list` and `read`
   return the `requestId` a session was created with.
-- A `create` with an ID the scope already holds returns that session as it is now, unless its
-  `requestId` names another. Of creates that race with one ID, all return one session.
+- An `import` makes its sessions, each at version 1 with its document and log, after the scope's
+  other sessions. It writes nothing when the scope has a session with one of their IDs or
+  `requestId`s, and of imports that race with one ID, exactly one writes.
 - A `commit` lands only while the session is at the version it read, and a new version never
   repeats an earlier one. Of commits that race at one version, exactly one lands. A refused commit
   writes neither its document nor its entries.

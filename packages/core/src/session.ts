@@ -355,8 +355,7 @@ export interface MotokoInstance {
    * The instance's sessions as a snapshot that any runtime's `import` takes: each session's settings, its history as
    * the model read it and its stream showed it, the submissions it admitted and how they settled, and what it spent.
    * Its images go in by their bytes. Rejects with `SessionUnsettledError`, and exports nothing, while a session has work
-   * left: a run going on, an input waiting, an ask's answer not delivered, a compaction under way, or an import that has
-   * not finished. It reads each
+   * left: a run going on, an input waiting, an ask's answer not delivered, or a compaction under way. It reads each
    * session once, so the app stops writing to the instance before it exports, and keeps it stopped until the instance
    * it imports serves in its place.
    */
@@ -370,13 +369,13 @@ export interface MotokoRuntime {
   /**
    * Makes the sessions of `snapshot`, as `export` gave them, in the instance of its scope, which must hold no other
    * session, and resolves the id each session has now. Nothing runs as it imports: no model request, no tool and no
-   * delivery. Each session lands whole or not at all, and is out of sight until it lands: `listSessions` leaves it out,
-   * its calls reject with `SessionNotFoundError`, and `export` rejects with `SessionUnsettledError`. So an import that
-   * fails midway is run again with the same snapshot, which makes the rest, keeps the ids it gave, and resolves as if it
-   * had made them all; imports of one snapshot that race make each session once. Rejects with `InvalidRequestError` for
-   * a value that is not a snapshot, for a history with a run that has not ended, for a session of an agent that is not
-   * the instance's, for a scope of an agent the runtime does not have, or for a scope that holds a session the snapshot
-   * did not make, another snapshot's included. A session keeps its settings as it stored them, so a selection may name a
+   * delivery. The sessions land together or not at all, so an import that fails leaves the instance as it was, for the
+   * same snapshot or another to import. An import of a snapshot whose sessions landed already, run again or racing the
+   * one that landed them, makes nothing and resolves the ids of the sessions the instance holds; of imports of two
+   * snapshots that race, one lands and the other is refused. Rejects with `InvalidRequestError` for a value that is not
+   * a snapshot, for a history with a run that has not ended, for a session of an agent that is not the instance's, for
+   * a scope of an agent the runtime does not have, or for a scope that holds a session the snapshot did not make,
+   * another snapshot's included. A session keeps its settings as it stored them, so a selection may name a
    * tool the agent no longer has, which stays unselected if the agent gains it again. It trusts what the snapshot says,
    * settings and history alike, so a snapshot from elsewhere needs the app's own checks.
    */

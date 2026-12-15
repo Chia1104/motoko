@@ -143,7 +143,7 @@ export const sessionsCases: Record<string, RuntimeCase> = {
     script([fauxAssistantMessage("Noted.")]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
-    await session.submit({ text: "Buy apples", requestId: "m1" });
+    const submitted = await session.submit({ text: "Buy apples", requestId: "m1" });
     await readUntil(session, isRunEnd);
     assertEqual((await session.rename("Groceries")).title, "Groceries", "the renamed session");
     assertEqual(
@@ -151,6 +151,8 @@ export const sessionsCases: Record<string, RuntimeCase> = {
       ["Groceries"],
       "the listed title",
     );
+    // A submit returns the title the session had as it admitted the input.
+    assertEqual(await session.submit({ text: "Buy apples", requestId: "m1" }), submitted, "a retry after the rename");
     assertEqual((await session.rename(null)).title, "Buy apples", "the title after null");
   },
 

@@ -651,21 +651,14 @@ export class Instance implements PiInstance, SessionHome {
     return this.#lifecycle.run(async (opened) => {
       const sessions = (await opened.readSessions())?.sessions ?? {};
       return Object.entries(sessions)
-        .flatMap(([id, record]) =>
-          record.parent === undefined && record.importing !== true ? [infoOf(id, record)] : [],
-        )
+        .flatMap(([id, record]) => (record.parent === undefined ? [infoOf(id, record)] : []))
         .sort((a, b) => Number(a.id) - Number(b.id));
     });
   }
 
   usage(): Promise<Spent> {
     return this.#lifecycle.run(async (opened) =>
-      sessionsSpent(
-        opened.harness,
-        Object.entries((await opened.readSessions())?.sessions ?? {}).flatMap(([id, record]) =>
-          record.importing === true ? [] : [id],
-        ),
-      ),
+      sessionsSpent(opened.harness, Object.keys((await opened.readSessions())?.sessions ?? {})),
     );
   }
 

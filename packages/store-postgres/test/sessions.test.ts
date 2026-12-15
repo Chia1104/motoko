@@ -146,7 +146,17 @@ for (const backend of backends) {
             }),
           ),
           delete: await counted(() => store.delete(scope, "s-1")),
-        }).toEqual({ create: 1, createAgain: 2, read: 1, list: 1, entries: 1, commit: 1, delete: 1 });
+          import: await counted(() =>
+            store.import(scope, [
+              {
+                id: "i-1",
+                doc: session.doc,
+                entries: [{ seq: 1, entry: { type: "continue", at: 1, submissionId: "x" } }],
+              },
+              { id: "i-2", doc: session.doc, requestId: "r-2", entries: [] },
+            ]),
+          ),
+        }).toEqual({ create: 1, createAgain: 2, read: 1, list: 1, entries: 1, commit: 1, delete: 1, import: 1 });
       } finally {
         await opened.close();
       }
@@ -163,6 +173,7 @@ describe("the session store on an unmigrated database", () => {
       const doc = { createdAt: 1, updatedAt: 1, model: { provider: "p", modelId: "m" }, head: 0, active: false };
       const calls: (() => Promise<unknown>)[] = [
         () => store.create(scope, { id: "s-1", doc: { ...doc, queue: [], submissions: {} } }),
+        () => store.import(scope, [{ id: "s-1", doc: { ...doc, queue: [], submissions: {} }, entries: [] }]),
         () => store.list(scope),
         () => store.read(scope, "s-1"),
         () => store.entries(scope, "s-1", 0),

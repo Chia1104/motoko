@@ -9,6 +9,7 @@ import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 import type { AgentDefinition } from "../agent.ts";
 import { InvalidRequestError, SessionUnsettledError } from "../errors.ts";
 import { ImageStoreError } from "../images.ts";
+import type { JsonObject } from "../json.ts";
 import type { MotokoInstance, MotokoRuntime, MotokoSession } from "../session.ts";
 import { parseSnapshot } from "../snapshot.ts";
 
@@ -106,7 +107,8 @@ async function fill(instance: MotokoInstance, script: SnapshotCase["script"]): P
     tools: { remove: ["wait"] },
     requiresApproval: ["write"],
     budget: { maxTokens: 1_000_000 },
-    metadata: { project: "p" },
+    // A key an object takes as its prototype, which a runtime keeps as any other, nested as well.
+    metadata: JSON.parse('{"project":"p","nested":{"__proto__":"x","keep":1}}') as JsonObject,
   });
   const session = instance.session(notes.id);
   const first = await session.submit({ text: "What is a?", requestId: "m1", metadata: { from: "test" } });
@@ -181,6 +183,8 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     // A key an object takes as its prototype, which a runtime must keep as any other.
     const odd = await session.submit({ text: "Hi again", requestId: "__proto__" });
     const oddOutcome = await session.wait(odd.submissionId);
+    // A submit returns the title the session had as it admitted the input, which a rename since does not change.
+    await session.rename("Greetings");
     const { sessionIds } = await target.import(await instance.export());
     const imported = target.get(agent, instance.scope.name);
     const id = sessionIds[created.id] ?? fail("the import made no session");
@@ -397,7 +401,42 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     assertEqual(await target.import(first), made[0], "what the first snapshot imported again resolves");
   },
 
-  async "keeps the sessions of an import that failed out of sight, and refuses to export them, until it runs again"({
+  async "lets one of two snapshots that race into an instance land, and leaves nothing of the other"({
+    instance,
+    target,
+    agent,
+    script,
+  }) {
+    script([fauxAssistantMessage("Hello there."), fauxAssistantMessage("Still here.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.wait((await session.submit({ text: "Hi", requestId: "m1" })).submissionId);
+    const first = await instance.export();
+    await session.wait((await session.submit({ text: "Still there?", requestId: "m2" })).submissionId);
+    const later = await instance.export();
+    const [one, other] = await Promise.allSettled([target.import(first), target.import(later)]);
+    const landed = [one, other].flatMap((result, index) =>
+      result.status === "fulfilled" ? [{ snapshot: index === 0 ? first : later, made: result.value }] : [],
+    );
+    assertEqual(landed.length, 1, "the imports of two snapshots that landed");
+    const refused = [one, other].find((result) => result.status === "rejected");
+    if (!(refused?.reason instanceof InvalidRequestError)) fail(`the other import: ${String(refused?.reason)}`);
+    const { snapshot, made } = landed[0]!;
+    const imported = target.get(agent, instance.scope.name);
+    assertEqual(
+      (await imported.listSessions()).map((info) => info.id),
+      [made.sessionIds[id]],
+      "the sessions after the imports",
+    );
+    assertEqual(
+      (await imported.export()).sessions.map((each) => each.history.length),
+      snapshot.sessions.map((each) => each.history.length),
+      "the history of the snapshot that landed",
+    );
+    assertEqual(await target.import(snapshot), made, "what the snapshot that landed imported again resolves");
+  },
+
+  async "leaves nothing of an import that failed, so another snapshot imports in its place"({
     instance,
     target,
     agent,
@@ -409,7 +448,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
       fauxAssistantMessage("b is for bananas."),
       fauxAssistantMessage("Research says bananas."),
     ]);
-    const { id } = await instance.createSession();
+    const { id } = await instance.createSession({ requestId: "s1" });
     const session = instance.session(id);
     const { submissionId } = await session.submit({ text: "Research b", images: [PIXEL], requestId: "m1" });
     await session.wait(submissionId);
@@ -421,15 +460,17 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     images.failPuts = 0;
     const imported = target.get(agent, instance.scope.name);
     assertEqual(await imported.listSessions(), [], "the sessions of the import that failed");
-    await assertRejects(() => imported.export(), SessionUnsettledError, "an export of the import that failed");
+    assertEqual((await imported.export()).sessions, [], "an export of the import that failed");
 
-    const { sessionIds } = await target.import(snapshot);
+    await session.rename("Research");
+    const { sessionIds } = await target.import(await instance.export());
     assertEqual(
       (await imported.listSessions()).map((info) => info.id),
       [sessionIds[id]],
-      "the sessions once the import ran again",
+      "the sessions once another snapshot imported",
     );
-    // A history names its child by the id the import gave it, whichever run of the import made the child.
+    assertEqual((await imported.createSession({ requestId: "s1" })).id, sessionIds[id], "a retried create");
+    // A history names its child by the id the import gave it.
     parseSnapshot(await imported.export());
     for (const each of [id, child]) {
       assertEqual(
@@ -461,6 +502,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const snapshot = await instance.export();
     const root = snapshot.sessions[0]!;
     const other = "conformance-extractor";
+    const twin = { ...root, id: "twin", requestId: "s1" };
     for (const [what, value] of [
       ["a value of another format", { ...snapshot, format: "other" }],
       ["a later version", { ...snapshot, version: 2 }],
@@ -483,6 +525,11 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
           ...snapshot,
           sessions: [root, { ...root, id: "child", parent: { sessionId: root.id, toolCallId: "c" }, agent: other }],
         },
+      ],
+      ["two sessions created with one requestId", { ...snapshot, sessions: [{ ...root, requestId: "s1" }, twin] }],
+      [
+        "a session that admitted one requestId twice",
+        { ...snapshot, sessions: [{ ...root, submissions: [...root.submissions, ...root.submissions] }] },
       ],
     ] as const) {
       await assertRejects(() => target.import(value as never), InvalidRequestError, `an import of ${what}`);
