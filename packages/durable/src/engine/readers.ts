@@ -12,8 +12,8 @@ import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import type { SessionRef } from "../driver.ts";
 import { eventsOf, startsRun } from "../log.ts";
-import type { AssistantEntry, EndEntry } from "../log.ts";
-import type { LiveNotice } from "../store.ts";
+import type { AssistantEntry, EndEntry, LoggedEntry } from "../log.ts";
+import type { LiveNotice, StoredSubmission } from "../store.ts";
 
 import type { Engine } from "./engine.ts";
 
@@ -114,6 +114,53 @@ function outcomeOf(agent: AgentDefinition, end: EndEntry, reply: AssistantEntry 
   };
 }
 
+/** What a read of a submission's outcome has found so far: whether its input, and the newest reply after it. */
+interface Scan {
+  found: boolean;
+  reply?: AssistantEntry;
+}
+
+/** Reads `entries` on from `scan` to the end of the run of the submission's input, and gives its outcome once there. */
+function scanFor(
+  agent: AgentDefinition,
+  submissionId: string,
+  scan: Scan,
+  entries: readonly LoggedEntry[],
+): SubmissionOutcome | undefined {
+  for (const { entry } of entries) {
+    if (!scan.found) {
+      scan.found = (entry.type === "user" || entry.type === "continue") && entry.submissionId === submissionId;
+    } else if (entry.type === "assistant") {
+      scan.reply = entry;
+    } else if (entry.type === "end") {
+      return outcomeOf(agent, entry, scan.reply);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * How a submission of a session settled, read from its log as `log` holds it up to its head, or `undefined` while its
+ * run goes on. An input the log does not hold was withdrawn.
+ */
+export function outcomeIn(
+  agent: AgentDefinition,
+  submitted: StoredSubmission,
+  log: readonly LoggedEntry[],
+): SubmissionOutcome | undefined {
+  if (submitted.outcome !== undefined) return submitted.outcome;
+  if (submitted.dropped === true) return WITHDRAWN;
+  const from = submitted.placed ?? 1;
+  const scan: Scan = { found: false };
+  const outcome = scanFor(
+    agent,
+    submitted.submissionId,
+    scan,
+    log.filter(({ seq }) => seq >= from),
+  );
+  return outcome ?? (scan.found ? undefined : WITHDRAWN);
+}
+
 /**
  * How a submission settled, once it has. It settles as soon as the caller's signal aborts, with its reason, or the
  * runtime closes, with `InstanceClosedError`, even while a read is going on, and stops the reading then.
@@ -145,8 +192,7 @@ async function settled(
   stop: AbortSignal,
 ): Promise<SubmissionOutcome> {
   let from: number | undefined;
-  let found = false;
-  let reply: AssistantEntry | undefined;
+  const scan: Scan = { found: false };
   // A wait that settled stops listening at once, even while a read it started is still going on.
   const notices = new Notices(engine, ref, stop);
   try {
@@ -171,17 +217,10 @@ async function settled(
         if (from !== undefined) {
           const entries = await engine.entries(ref, doc, from);
           stop.throwIfAborted();
-          for (const { entry } of entries) {
-            if (!found) {
-              found = (entry.type === "user" || entry.type === "continue") && entry.submissionId === submissionId;
-            } else if (entry.type === "assistant") {
-              reply = entry;
-            } else if (entry.type === "end") {
-              return outcomeOf(engine.agentOf(ref.scope, doc), entry, reply);
-            }
-          }
+          const outcome = scanFor(engine.agentOf(ref.scope, doc), submissionId, scan, entries);
+          if (outcome !== undefined) return outcome;
           from = doc.head + 1;
-          if (!found) {
+          if (!scan.found) {
             // A session deleted while its entries were read reads as an empty log.
             const still = await engine.store.read(ref.scope, ref.sessionId);
             if (still === undefined) throw new SessionNotFoundError(ref.sessionId);

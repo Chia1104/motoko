@@ -338,6 +338,35 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     );
   },
 
+  async "returns the session an id names, as it is now, to a create with that id, racing ones too"(store) {
+    const scope = freshScope("id");
+    const first = await store.create(scope, { id: "s-1", doc: docWith() });
+    const changed = docWith({ title: "Renamed", head: 1 });
+    if (!(await store.commit(scope, "s-1", { version: first.version, doc: changed, entries: [userEntry(1, "hi")] }))) {
+      throw new Error("The first commit was refused");
+    }
+    const now = await store.read(scope, "s-1");
+    expectJson(await store.create(scope, { id: "s-1", doc: docWith({ title: "Other" }) }), now, "a create of its id");
+    expectJson(
+      await store.create(scope, { id: "s-1", doc: docWith({ title: "Other" }), requestId: "r-1" }),
+      now,
+      "a create of its id with a new requestId",
+    );
+    const keyed = await store.create(scope, { id: "s-2", doc: docWith(), requestId: "r-2" });
+    expectJson(
+      (await store.create(scope, { id: "s-1", doc: docWith(), requestId: "r-2" })).id,
+      keyed.id,
+      "a create of its id with the requestId of another",
+    );
+    await Promise.all(["a", "b", "c"].map((title) => store.create(scope, { id: "s-3", doc: docWith({ title }) })));
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["s-1", "s-2", "s-3"],
+      "the sessions after the creates",
+    );
+    expectJson(await store.entries(scope, "s-1", 0), [userEntry(1, "hi")], "the log of the session created first");
+  },
+
   async "tells requestIds apart by every code unit"(store) {
     const scope = freshScope("request-units");
     const ids = ["\ud800", "\ufffd", "a\u0000b", "a"];
@@ -556,7 +585,7 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
 
 /**
  * Registers the guarantees of a `SessionStore` under `name`: a create is idempotent by its requestId within a scope,
- * also when two race, and every read returns the requestId; a commit lands only at the version it read, and of commits racing at one version exactly one
+ * and else by its id, also when two race, and every read returns the requestId; a commit lands only at the version it read, and of commits racing at one version exactly one
  * lands; scopes are kept apart; a delete takes the log with it; and documents and entries come back as the JSON they
  * were, whatever their strings hold.
  */

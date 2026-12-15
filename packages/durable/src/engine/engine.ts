@@ -106,12 +106,33 @@ function stoppable(receive: ((notice: LiveNotice) => void) | undefined) {
   };
 }
 
+/**
+ * The store as the runtime's calls, steps and readers see it: without the sessions an import has yet to fill, which
+ * stay out of sight until their log lands.
+ */
+function withoutImporting(store: SessionStore): SessionStore {
+  return {
+    create: (scope, session) => store.create(scope, session),
+    entries: (scope, id, after) => store.entries(scope, id, after),
+    commit: (scope, id, change) => store.commit(scope, id, change),
+    delete: (scope, id) => store.delete(scope, id),
+    list: async (scope) => (await store.list(scope)).filter(({ doc }) => doc.importing !== true),
+    read: async (scope, id) => {
+      const stored = await store.read(scope, id);
+      return stored?.doc.importing === true ? undefined : stored;
+    },
+  };
+}
+
 /** What every step, call and reader of the runtime works with: the app's options, the store and the live channel. */
 export class Engine {
   readonly options: DurableRuntimeOptions<unknown>;
   /** Every agent the runtime runs, sub-agents included, by kind. */
   readonly agents: ReadonlyMap<string, AgentDefinition>;
+  /** The app's store, without the sessions an import has yet to fill. */
   readonly store: SessionStore;
+  /** The app's store as it is, which only `export` and `import` read. */
+  readonly allSessions: SessionStore;
   readonly live: LiveChannel;
   /** The image store, its retries and its reader, when the runtime has one. */
   readonly images: RuntimeImages | undefined;
@@ -128,7 +149,8 @@ export class Engine {
   constructor(options: DurableRuntimeOptions<unknown>, start: (ref: SessionRef) => void | Promise<void>) {
     this.options = options;
     this.agents = agentsOf(options.agents);
-    this.store = options.store;
+    this.store = withoutImporting(options.store);
+    this.allSessions = options.store;
     this.live = options.live ?? memoryLiveChannel();
     this.images = options.images === undefined ? undefined : runtimeImages(options.images);
     this.replyRetry = replyRetryOption(options.replyRetry);

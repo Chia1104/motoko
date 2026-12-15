@@ -77,10 +77,13 @@ export interface QueuedInput {
 export interface SessionDoc {
   readonly createdAt: number;
   readonly updatedAt: number;
-  /** The `requestId` that created it, which `export` carries. */
-  readonly requestId?: string;
-  /** For a session an `import` made: its id in the snapshot, by which the import finds it when it runs again. */
-  readonly importedFrom?: string;
+  /**
+   * For a session an `import` made: its id in the snapshot, and the snapshot's digest, by which the import finds it when
+   * it runs again and refuses another snapshot.
+   */
+  readonly imported?: { readonly from: string; readonly snapshot: string };
+  /** Set while the import that made the session has yet to write its log. The runtime's calls see no such session. */
+  readonly importing?: true;
   /** The name `rename` gave it. */
   readonly title?: string;
   /** The start of its first message, its title until it is renamed. */
@@ -161,7 +164,8 @@ export interface SessionCommit {
 export interface SessionStore {
   /**
    * Creates a session at version 1 with an empty log. With `requestId`, a session of the scope already created with it
-   * is returned instead, as it is now. Every read returns the `requestId` a session was created with.
+   * is returned instead, as it is now, and else a session of the scope that has `id` already. Every read returns the
+   * `requestId` a session was created with.
    */
   create(
     scope: StorageScope,
@@ -236,6 +240,8 @@ export function memorySessionStore(): SessionStore {
       if (requestId !== undefined) {
         for (const [known, session] of sessions) if (session.requestId === requestId) return stored(known, session);
       }
+      const known = sessions.get(id);
+      if (known !== undefined) return stored(id, known);
       const session: MemorySession = {
         version: 1,
         doc: copy(doc),

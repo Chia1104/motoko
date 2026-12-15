@@ -639,7 +639,7 @@ export class Instance implements PiInstance, SessionHome {
           ...(metadata !== undefined && { metadata }),
         };
         doc.sessions[String(id)] = record;
-        if (Array.isArray(tools)) doc.agentTools = opened.toolNames();
+        if (tools !== undefined) doc.agentTools = opened.toolNames();
         return infoOf(String(id), record);
       }, context);
       await opened.readSessions();
@@ -651,14 +651,21 @@ export class Instance implements PiInstance, SessionHome {
     return this.#lifecycle.run(async (opened) => {
       const sessions = (await opened.readSessions())?.sessions ?? {};
       return Object.entries(sessions)
-        .flatMap(([id, record]) => (record.parent === undefined ? [infoOf(id, record)] : []))
+        .flatMap(([id, record]) =>
+          record.parent === undefined && record.importing !== true ? [infoOf(id, record)] : [],
+        )
         .sort((a, b) => Number(a.id) - Number(b.id));
     });
   }
 
   usage(): Promise<Spent> {
     return this.#lifecycle.run(async (opened) =>
-      sessionsSpent(opened.harness, Object.keys((await opened.readSessions())?.sessions ?? {})),
+      sessionsSpent(
+        opened.harness,
+        Object.entries((await opened.readSessions())?.sessions ?? {}).flatMap(([id, record]) =>
+          record.importing === true ? [] : [id],
+        ),
+      ),
     );
   }
 

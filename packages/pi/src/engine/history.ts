@@ -46,18 +46,18 @@ export function historyOfRecord(record: EntryRecord & { readonly data: JsonObjec
 
 /**
  * What an import carried of a session but its history: what it spent in the runtime it came from, which its usage
- * counts on from, and the submissions it admitted there, by their `requestId`. A carried submission has an id of this
- * runtime's, which is no pi-durable submission's.
+ * counts on from, and the submissions it admitted there. A carried submission has an id of this runtime's, which is no
+ * pi-durable submission's. They are a list, not a record by `requestId`, which a `requestId` of `__proto__` would break.
  */
 export const ImportedDoc = defineDoc<{
   spent: Spent;
-  submissions: Record<string, { submissionId: string; title?: string; outcome: SubmissionOutcome }>;
+  submissions: { requestId: string; submissionId: string; title?: string; outcome: SubmissionOutcome }[];
 }>({
   kind: "runtime.imported",
   version: 1,
   scope: "conversation",
   history: "latest",
   fork: "initial",
-  initial: () => ({ spent: nothingSpent(), submissions: {} }),
+  initial: () => ({ spent: nothingSpent(), submissions: [] }),
   checkpointWhen: () => false,
 });

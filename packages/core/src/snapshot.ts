@@ -23,7 +23,7 @@ import { agentsOf } from "./agent.ts";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { summaryText } from "./compaction.ts";
 import { InvalidRequestError } from "./errors.ts";
-import { imageContentOf } from "./images.ts";
+import { imageContentOf, sha256 } from "./images.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
 import type { SessionBudget, SubmissionOutcome } from "./session.ts";
@@ -342,6 +342,27 @@ export function parseSnapshot(value: unknown): InstanceSnapshot {
     }
   }
   return snapshot;
+}
+
+/** `value` as JSON with every object's keys in code unit order, so equal values encode to equal text. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const keys = Object.keys(value)
+      .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
+      .sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * What identifies a snapshot to an import: the SHA-256, in hex, of its scope and sessions as canonical JSON. Two exports
+ * of an instance that did not change between them have one digest, whenever they were made. An import keeps it with
+ * every session it makes, so it tells the same snapshot run again from another.
+ */
+export function snapshotDigest(snapshot: InstanceSnapshot): Promise<string> {
+  return sha256(canonicalJson({ scope: snapshot.scope, sessions: snapshot.sessions }));
 }
 
 /**

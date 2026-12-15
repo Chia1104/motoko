@@ -199,9 +199,9 @@ async function keptImages(
   return storeImages(home.images, home.scope, String(conversationId), images);
 }
 
-/** The submissions an import carried to the session, by their `requestId`. */
+/** The submissions an import carried to the session. */
 async function carriedOf(harness: Harness, conversationId: ConversationId) {
-  return (await harness.snapshot(ImportedDoc, conversationId, context))?.submissions ?? {};
+  return (await harness.snapshot(ImportedDoc, conversationId, context))?.submissions ?? [];
 }
 
 /** What a `submit` or `continue` an import carried returned, for a retry of it. */
@@ -210,15 +210,15 @@ async function carriedResult(
   conversationId: ConversationId,
   requestId: string,
 ): Promise<SubmitResult | undefined> {
-  const carried = await carriedOf(harness, conversationId);
-  if (!Object.hasOwn(carried, requestId)) return undefined;
-  const { submissionId, title } = carried[requestId]!;
+  const carried = (await carriedOf(harness, conversationId)).find((submission) => submission.requestId === requestId);
+  if (carried === undefined) return undefined;
+  const { submissionId, title } = carried;
   return { submissionId, ...(title !== undefined && { title }) };
 }
 
 /** How a submission an import carried settled, by its id, or `undefined` for one it did not carry. */
 async function carriedOutcome(harness: Harness, conversationId: ConversationId, submissionId: string) {
-  const carried = Object.values(await carriedOf(harness, conversationId));
+  const carried = await carriedOf(harness, conversationId);
   return carried.find((submission) => submission.submissionId === submissionId)?.outcome;
 }
 
@@ -446,7 +446,7 @@ export class Session implements MotokoSession {
         else if (rule !== undefined) record.requiresApproval = rule;
         if (tools === null) delete record.tools;
         else if (tools !== undefined) record.tools = tools;
-        if (Array.isArray(tools)) doc.agentTools = opened.toolNames();
+        if (record.tools !== undefined) doc.agentTools = opened.toolNames();
         if (metadata === null) delete record.metadata;
         else if (metadata !== undefined) record.metadata = metadata;
         if (budget === null) delete record.budget;

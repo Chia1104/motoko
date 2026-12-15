@@ -133,6 +133,7 @@ export {
   historyMessages,
   parseSnapshot,
   snapshotAgents,
+  snapshotDigest,
   resultText,
   withChild,
 } from "./snapshot.ts";

@@ -1,3 +1,4 @@
+import { getCurrentTools } from "@earendil-works/pi-ai";
 import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
@@ -7,10 +8,24 @@ import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "../agent.ts";
 import { InvalidRequestError, SessionUnsettledError } from "../errors.ts";
+import { ImageStoreError } from "../images.ts";
 import type { MotokoInstance, MotokoRuntime, MotokoSession } from "../session.ts";
+import { parseSnapshot } from "../snapshot.ts";
 
-import { assertEqual, assertRejects, callTool, childOf, fail, long, PIXEL, readUntil, runEnds } from "./harness.ts";
-import type { TestImageStore } from "./harness.ts";
+import {
+  assertEqual,
+  assertRejects,
+  callTool,
+  childOf,
+  eventOf,
+  fail,
+  isRunEnd,
+  long,
+  PIXEL,
+  readUntil,
+  runEnds,
+} from "./harness.ts";
+import type { AgentChange, TestImageStore } from "./harness.ts";
 
 /** A case of the snapshot suite: an instance in the runtime it is exported from, and the runtime it is imported into. */
 export interface SnapshotCase {
@@ -25,6 +40,11 @@ export interface SnapshotCase {
   readonly requests: readonly (readonly Message[])[];
   /** The image store both runtimes keep images in. */
   readonly images: TestImageStore;
+  /**
+   * Closes the target and opens it again on the same storage, with the case's agent as a deployment with `change`
+   * defines it, or as the suite does without one. It resolves the new target.
+   */
+  redeploy(change?: AgentChange): Promise<MotokoRuntime>;
 }
 
 export type SnapshotRuntimeCase = (test: SnapshotCase) => Promise<void>;
@@ -149,11 +169,18 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     agent,
     script,
   }) {
-    script([fauxAssistantMessage("Hello there."), fauxAssistantMessage("Still here.")]);
+    script([
+      fauxAssistantMessage("Hello there."),
+      fauxAssistantMessage("Hello again."),
+      fauxAssistantMessage("Still here."),
+    ]);
     const created = await instance.createSession({ requestId: "s1" });
     const session = instance.session(created.id);
     const submitted = await session.submit({ text: "Hi", requestId: "m1" });
     const outcome = await session.wait(submitted.submissionId);
+    // A key an object takes as its prototype, which a runtime must keep as any other.
+    const odd = await session.submit({ text: "Hi again", requestId: "__proto__" });
+    const oddOutcome = await session.wait(odd.submissionId);
     const { sessionIds } = await target.import(await instance.export());
     const imported = target.get(agent, instance.scope.name);
     const id = sessionIds[created.id] ?? fail("the import made no session");
@@ -165,6 +192,13 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     assertEqual({ ...retried, submissionId: "" }, { ...submitted, submissionId: "" }, "the submission a retry returns");
     assertEqual(await again.submit({ text: "Hi", requestId: "m1" }), retried, "the submission a second retry returns");
     assertEqual(await again.wait(retried.submissionId), outcome, "the outcome of the carried submission");
+    const oddRetried = await again.submit({ text: "Hi again", requestId: "__proto__" });
+    assertEqual(
+      { ...oddRetried, submissionId: "" },
+      { ...odd, submissionId: "" },
+      "the submission a retry of __proto__ returns",
+    );
+    assertEqual(await again.wait(oddRetried.submissionId), oddOutcome, "the outcome of the submission of __proto__");
     const next = await again.submit({ text: "Still there?", requestId: "m2" });
     assertEqual(await again.wait(next.submissionId), { status: "answered", text: "Still here." }, "the next answer");
   },
@@ -273,6 +307,137 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
       "the sessions after two imports",
     );
     assertEqual([ran.length, requests.length], [calls, sent], "the tool calls and model requests the imports made");
+  },
+
+  async "pairs each call with its own result when two replies call with one id"({
+    instance,
+    target,
+    agent,
+    script,
+    requests,
+  }) {
+    script([
+      callTool("lookup", { key: "a" }, "call-1"),
+      fauxAssistantMessage("Apples."),
+      callTool("lookup", { key: "b" }, "call-1"),
+      fauxAssistantMessage("Bananas."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.wait((await session.submit({ text: "What is a?", requestId: "m1" })).submissionId);
+    await session.wait((await session.submit({ text: "What is b?", requestId: "m2" })).submissionId);
+    const { sessionIds } = await target.import(await instance.export());
+    const imported = target.get(agent, instance.scope.name).session(sessionIds[id]!);
+    script([fauxAssistantMessage("Both."), fauxAssistantMessage("Both.")]);
+    for (const each of [session, imported]) {
+      await each.wait((await each.submit({ text: "And both?", requestId: "m3" })).submissionId);
+    }
+    assertEqual(requests.at(-1), requests.at(-2), "what the next request read");
+  },
+
+  async "keeps a tool a session removed out of it once the agent it moved to, which lacked the tool, has it again"({
+    instance,
+    agent,
+    script,
+    ran,
+    redeploy,
+  }) {
+    const { id } = await instance.createSession({ tools: { remove: ["report"] } });
+    const snapshot = await instance.export();
+    const { sessionIds } = await (await redeploy({ remove: ["report"] })).import(snapshot);
+    const restored = (await redeploy()).get(agent.kind, instance.scope.name).session(sessionIds[id]!);
+    assertEqual((await restored.settings()).tools?.includes("report"), false, "whether the session lists report");
+
+    const offered: boolean[] = [];
+    script([
+      (...args) => {
+        offered.push(getCurrentTools(args[0].messages).some((tool) => tool.name === "report"));
+        const step = callTool("report", {}, "call-1");
+        return typeof step === "function" ? step(...args) : step;
+      },
+      fauxAssistantMessage("Could not."),
+    ]);
+    await restored.submit({ text: "Report", requestId: "m1" });
+    const items = await readUntil(restored, isRunEnd);
+    assertEqual(offered, [false], "whether the model was offered report");
+    assertEqual(eventOf(items, "tool:end")?.status, "error", "the end of the call of report");
+    assertEqual(ran, [], "what the tools ran");
+  },
+
+  async "binds an instance to the snapshot it imported: imports that race make its sessions once, and another snapshot is refused"({
+    instance,
+    target,
+    agent,
+    script,
+  }) {
+    script([fauxAssistantMessage("Hello there."), fauxAssistantMessage("Still here.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.wait((await session.submit({ text: "Hi", requestId: "m1" })).submissionId);
+    const first = await instance.export();
+    const results = await Promise.allSettled([target.import(first), target.import(first), target.import(first)]);
+    const made = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    if (made.length === 0) fail("every import that raced failed");
+    for (const result of made) assertEqual(result, made[0], "what an import that raced resolves");
+    const imported = target.get(agent, instance.scope.name);
+    assertEqual(
+      (await imported.listSessions()).map((info) => info.id),
+      [made[0]!.sessionIds[id]],
+      "the sessions after imports that raced",
+    );
+
+    await session.wait((await session.submit({ text: "Still there?", requestId: "m2" })).submissionId);
+    const later = await instance.export();
+    await assertRejects(() => target.import(later), InvalidRequestError, "an import of a later snapshot");
+    assertEqual(
+      (await imported.export()).sessions.map((each) => each.history.filter(({ type }) => type === "user").length),
+      [1],
+      "the inputs of the session after the later snapshot was refused",
+    );
+    assertEqual(await target.import(first), made[0], "what the first snapshot imported again resolves");
+  },
+
+  async "keeps the sessions of an import that failed out of sight, and refuses to export them, until it runs again"({
+    instance,
+    target,
+    agent,
+    script,
+    images,
+  }) {
+    script([
+      callTool("research", { task: "Look into b" }, "call-1"),
+      fauxAssistantMessage("b is for bananas."),
+      fauxAssistantMessage("Research says bananas."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const { submissionId } = await session.submit({ text: "Research b", images: [PIXEL], requestId: "m1" });
+    await session.wait(submissionId);
+    const child = childOf(await streamOf(session, 1), "call-1");
+    const snapshot = await instance.export();
+
+    images.failPuts = 99;
+    await assertRejects(() => target.import(snapshot), ImageStoreError, "an import whose image the store cannot keep");
+    images.failPuts = 0;
+    const imported = target.get(agent, instance.scope.name);
+    assertEqual(await imported.listSessions(), [], "the sessions of the import that failed");
+    await assertRejects(() => imported.export(), SessionUnsettledError, "an export of the import that failed");
+
+    const { sessionIds } = await target.import(snapshot);
+    assertEqual(
+      (await imported.listSessions()).map((info) => info.id),
+      [sessionIds[id]],
+      "the sessions once the import ran again",
+    );
+    // A history names its child by the id the import gave it, whichever run of the import made the child.
+    parseSnapshot(await imported.export());
+    for (const each of [id, child]) {
+      assertEqual(
+        viewOf(await streamOf(imported.session(sessionIds[each]!), 1)),
+        viewOf(await streamOf(instance.session(each), 1), sessionIds),
+        `the view of session ${each}`,
+      );
+    }
   },
 
   async "refuses to export a session with work left, and exports nothing"({ instance, script }) {

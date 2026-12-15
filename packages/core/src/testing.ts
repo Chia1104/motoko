@@ -10,7 +10,7 @@ import type { ImageStoreOptions } from "./images.ts";
 import type { MotokoRuntime, DeliverReply, OutgoingReply } from "./session.ts";
 import { answersCases } from "./testing/answers.ts";
 import { fail, show, caseAgent, extractorAgent, testImageStore } from "./testing/harness.ts";
-import type { Asking, RuntimeCase } from "./testing/harness.ts";
+import type { AgentChange, Asking, RuntimeCase } from "./testing/harness.ts";
 import { imagesCases } from "./testing/images.ts";
 import { inputsCases } from "./testing/inputs.ts";
 import { persistenceCases } from "./testing/persistence.ts";
@@ -146,7 +146,8 @@ export function registerSnapshotConformance(
       runner.it(title, async () => {
         const { models, defaultModel, script, requests } = scripted();
         const ran: string[] = [];
-        const agent = caseAgent(ran, Promise.withResolvers<void>().promise, { asked: [], cancelled: [] });
+        const asking: Asking = { asked: [], cancelled: [] };
+        const agent = caseAgent(ran, Promise.withResolvers<void>().promise, asking);
         const images = testImageStore();
         const setup: RuntimeConformanceSetup = {
           agents: [agent, extractorAgent(ran)],
@@ -158,10 +159,16 @@ export function registerSnapshotConformance(
         await from((openSource) =>
           to(async (openTarget) => {
             const source = openSource(setup);
-            const target = openTarget(setup);
+            let target = openTarget(setup);
             try {
               const instance = source.get(agent, crypto.randomUUID());
-              await run({ instance, source, target, agent, ran, script, requests, images });
+              const redeploy = async (change?: AgentChange) => {
+                await target.close();
+                const deployed = caseAgent(ran, Promise.withResolvers<void>().promise, asking, change);
+                target = openTarget({ ...setup, agents: [deployed, extractorAgent(ran)] });
+                return target;
+              };
+              await run({ instance, source, target, agent, ran, script, requests, images, redeploy });
             } finally {
               await source.close();
               await target.close();

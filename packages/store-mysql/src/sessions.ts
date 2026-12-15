@@ -67,9 +67,11 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
               ${request} AS request_id, 1 AS version, ${JSON.stringify(doc)} AS doc) AS a
             WHERE ${journalCheck.current}
           ON DUPLICATE KEY UPDATE position = ${t}.position`,
+        // The session the requestId created, if any, and else the one that has the id.
         sql`SELECT ${journalCheck.applied} AS applied, s.id, s.version, s.doc, s.request_id FROM (SELECT 1) AS one
           LEFT JOIN ${t} AS s ON s.scope_key = ${scopeKeyOf(scope.kind, scope.name)}
-            AND ${request === null ? sql`s.id = ${sessionId}` : sql`s.request_id = ${request}`}`,
+            AND ${request === null ? sql`s.id = ${sessionId}` : sql`(s.request_id = ${request} OR s.id = ${sessionId})`}
+          ORDER BY ${request === null ? sql`1` : sql`s.request_id <=> ${request}`} DESC LIMIT 1`,
       ]);
       if (row.id === null || row.doc === null) throw new Error(`The session ${sessionId} was not created`);
       return storedOf({ id: row.id, version: row.version, doc: row.doc, requestId: row.request_id });

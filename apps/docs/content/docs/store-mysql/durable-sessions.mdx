@@ -40,9 +40,9 @@ Every write is one transaction in one round trip that also checks the migrations
 `SchemaVersionError` when the tables are missing, older, or migrated by a newer release. A read of a database never
 migrated rejects with it too.
 
-- `create` inserts the row, unless the scope already has a session created with its `requestId`, and reads back the
-  session the `requestId` names. Of creates that race with one `requestId`, the later ones wait for the first to
-  commit, then read its session.
+- `create` inserts the row, unless the scope already has a session created with its `requestId` or with its ID, and
+  reads back the session the `requestId` names, or else the one the ID names. Of creates that race with one
+  `requestId` or one ID, the later ones wait for the first to commit, then read its session.
 - `commit` updates the row at the version it read and stamps a nonce of its own on it. MySQL reads the row's latest
   version under its lock, so of commits that race at one version, one updates it. The entries go in only where the row
   holds the commit's nonce, and the commit lands exactly then.

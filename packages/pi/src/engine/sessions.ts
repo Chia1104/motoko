@@ -23,8 +23,8 @@ export type SessionRecord = {
   metadata?: JsonObject;
   requiresApproval?: StoredApprovalRule;
   /**
-   * The `tools` selection as `createSession` or `configure` gave it. pi-durable keeps it as the agent's tools to remove,
-   * which a list must be worked out again from once the agent's tools change (`Opened.matchTools`). A record written
+   * The `tools` selection as `createSession`, `configure` or an import gave it. pi-durable keeps it as the agent's tools
+   * to remove, which are worked out again from it once the agent's tools change (`Opened.matchTools`). A record written
    * before the runtime kept it has none, and keeps pi-durable's filter as it is.
    */
   tools?: StoredToolSelection;
@@ -32,9 +32,12 @@ export type SessionRecord = {
   requestId?: string;
   agent?: string;
   parent?: { sessionId: string; toolCallId: string };
-  /** For a session an `import` made: its id in the snapshot, by which the import finds it when it runs again. */
-  importedFrom?: string;
-  /** Set while the import that made the session has yet to write its history. */
+  /**
+   * For a session an `import` made: its id in the snapshot, and the snapshot's digest, by which the import finds it when
+   * it runs again and refuses another snapshot.
+   */
+  imported?: { from: string; snapshot: string };
+  /** Set while the import that made the session has yet to write its history. No call of the runtime's sees it. */
   importing?: true;
 };
 
@@ -42,7 +45,7 @@ export type SessionRecord = {
 type Sessions = {
   sessions: Record<string, SessionRecord>;
   erasing: number[];
-  /** The names of the agent's tools when the sessions' lists of tools were last applied to pi-durable's filters. */
+  /** The names of the agent's tools when the sessions' selections of tools were last applied to pi-durable's filters. */
   agentTools?: string[];
 };
 
@@ -51,7 +54,7 @@ export const SessionsDoc = defineDoc<Sessions>({
   version: 3,
   scope: "session",
   initial: () => ({ sessions: {}, erasing: [] }),
-  // Version 2 gave a record its `budget`, and version 3 its `tools`, `importedFrom` and `importing`, and the document its
+  // Version 2 gave a record its `budget`, and version 3 its `tools`, `imported` and `importing`, and the document its
   // `agentTools`.
   // SAFETY: a document of an earlier version has none of them, so it is a document of version 3 as it is.
   migrate: (value) => value as Sessions,

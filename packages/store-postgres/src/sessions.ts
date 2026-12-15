@@ -83,18 +83,21 @@ export function createSessionStore(db: Database): SessionStore {
             SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, ${key(id)}::text, ${request}::text,
                 ${request === null ? null : hashOf(request)}, 1, ${text}::text
               WHERE ${current}
-            ON CONFLICT (${name(t.scopeKey)}, ${name(t.requestHash)}) DO NOTHING
+            ON CONFLICT DO NOTHING
             RETURNING ${name(t.version)}
         )
         SELECT journal.applied, created.version FROM journal LEFT JOIN created ON true`,
       );
-      if (version !== null || request === null) {
-        return storedOf({ id: key(id), version: 1, doc: text, requestId: request });
+      if (version !== null) return storedOf({ id: key(id), version: 1, doc: text, requestId: request });
+      // Another create took the requestId or the id. ON CONFLICT waited for it to commit, so these statements see its
+      // row.
+      if (request !== null) {
+        const [known] = await read(and(inScope(scope), eq(t.requestHash, hashOf(request)), eq(t.requestId, request)));
+        if (known !== undefined) return storedOf(known);
       }
-      // Another create took the requestId. ON CONFLICT waited for it to commit, so this statement sees its row.
-      const [known] = await read(and(inScope(scope), eq(t.requestHash, hashOf(request)), eq(t.requestId, request)));
-      if (known === undefined) throw new Error(`The session created with requestId ${request} is gone`);
-      return storedOf(known);
+      const [same] = await read(theSession(scope, id));
+      if (same === undefined) throw new Error(`The session ${key(id)} is gone`);
+      return storedOf(same);
     },
     async list(scope) {
       return (await read(inScope(scope))).map(storedOf);
