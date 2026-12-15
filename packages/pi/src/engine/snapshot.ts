@@ -387,8 +387,9 @@ async function keptEntry(
 }
 
 /**
- * The ids of the sessions `sessions` holds, by their ids in the snapshot of `digest`, when it holds that snapshot's
- * sessions alone. Throws `InvalidRequestError` for a session the snapshot did not make.
+ * The ids of the sessions `sessions` holds, by their ids in the snapshot of `digest`, when it holds every session of
+ * that snapshot and no other, or none when it holds nothing. Throws `InvalidRequestError` for a session the snapshot did
+ * not make, and for some of its sessions without the rest, which a delete took.
  */
 function heldOf(
   home: SnapshotHome,
@@ -407,6 +408,9 @@ function heldOf(
       throw new InvalidRequestError(`Instance ${instance} holds the sessions of another snapshot`);
     }
     held.set(record.imported.from, id);
+  }
+  if (held.size > 0 && held.size < own.size) {
+    throw new InvalidRequestError(`Instance ${instance} holds only some of the snapshot's sessions`);
   }
   return held;
 }

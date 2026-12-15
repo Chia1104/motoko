@@ -6,7 +6,6 @@ import {
   snapshotAgents,
   snapshotDigest,
   resultText,
-  scopeKey,
   withChild,
   sessionModel,
   SessionUnsettledError,
@@ -269,36 +268,9 @@ async function importedLog(
 }
 
 /**
- * The id an import gives a session: a UUID made from `seed`, so every import of one snapshot gives each of its sessions
- * the same id, and a history names each child by it.
- */
-async function importedId(seed: string): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed));
-  const bytes = new Uint8Array(hash, 0, 16);
-  // RFC 9562's version 8, for a UUID made of the app's own bits, and its variant.
-  bytes[6] = (bytes[6]! & 0x0f) | 0x80;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-/**
- * The ids an import gives the sessions of the snapshot of `digest`, by their ids in it. Each is made from the digest and
- * its id in the snapshot, but the first session's, which is made from the scope alone: every import into the scope gives
- * its first session that id, so of imports that race into an instance, the store lets only one write.
- */
-async function importedIds(scope: StorageScope, snapshot: InstanceSnapshot, digest: string) {
-  const ids = new Map<string, string>();
-  for (const [index, { id }] of snapshot.sessions.entries()) {
-    // A digest is hex, so neither seed can be the other.
-    ids.set(id, await importedId(index === 0 ? `\u0000${scopeKey(scope)}` : `${digest}\u0000${id}`));
-  }
-  return ids;
-}
-
-/**
- * The ids of the sessions `stored` holds, by their ids in the snapshot of `digest`, when it holds that snapshot's
- * sessions alone. Throws `InvalidRequestError` for a session the snapshot did not make.
+ * The ids of the sessions `stored` holds, by their ids in the snapshot of `digest`, when it holds every session of that
+ * snapshot and no other, or none when it holds nothing. Throws `InvalidRequestError` for a session the snapshot did not
+ * make, and for some of its sessions without the rest, which a delete took.
  */
 function heldOf(
   scope: StorageScope,
@@ -306,27 +278,30 @@ function heldOf(
   digest: string,
   stored: readonly StoredSession[],
 ): Map<string, string> {
+  const instance = `${scope.kind}/${scope.name}`;
   const own = new Set(snapshot.sessions.map(({ id }) => id));
   const held = new Map<string, string>();
   for (const { id, doc } of stored) {
     if (doc.imported === undefined || !own.has(doc.imported.from)) {
-      throw new InvalidRequestError(
-        `Instance ${scope.kind}/${scope.name} holds session ${id}, which the snapshot did not make`,
-      );
+      throw new InvalidRequestError(`Instance ${instance} holds session ${id}, which the snapshot did not make`);
     }
     if (doc.imported.snapshot !== digest) {
-      throw new InvalidRequestError(`Instance ${scope.kind}/${scope.name} holds the sessions of another snapshot`);
+      throw new InvalidRequestError(`Instance ${instance} holds the sessions of another snapshot`);
     }
     held.set(doc.imported.from, id);
+  }
+  if (held.size > 0 && held.size < own.size) {
+    throw new InvalidRequestError(`Instance ${instance} holds only some of the snapshot's sessions`);
   }
   return held;
 }
 
 /**
  * Makes the sessions of a snapshot in the instance of its scope, which holds no session, with one `import` of the store,
- * so they land together or not at all. Their images go in the image store first. An instance that holds the
- * snapshot's sessions already, as an import run again or one that raced this one made them, resolves their ids, and
- * one that holds another session is refused before anything is written.
+ * so they land together or not at all. Each gets a new id, so none is one a deleted session had, and their images go in
+ * the image store first, under those ids. An instance that holds the snapshot's sessions already, as an import run
+ * again or one that raced this one made them, resolves their ids, and one that holds another session is refused, before
+ * anything is written or once a create or another snapshot's import overtook this one.
  */
 export async function importInstance(
   engine: Engine,
@@ -343,8 +318,8 @@ export async function importInstance(
   const digest = await snapshotDigest(snapshot);
   const resultOf = (ids: ReadonlyMap<string, string>): ImportResult => ({ scope, sessionIds: Object.fromEntries(ids) });
   const held = heldOf(scope, snapshot, digest, await engine.store.list(scope));
-  if (held.size > 0) return resultOf(held);
-  const ids = await importedIds(scope, snapshot, digest);
+  if (held.size > 0 || snapshot.sessions.length === 0) return resultOf(held);
+  const ids = new Map(snapshot.sessions.map(({ id }) => [id, crypto.randomUUID()]));
   const sessions: ImportedSession[] = [];
   for (const session of snapshot.sessions) {
     const id = ids.get(session.id)!;
@@ -356,7 +331,8 @@ export async function importInstance(
     });
   }
   // A refused import is one that met a session written since the instance was read: an import of this snapshot or
-  // another, or a create, that raced this one.
+  // another, or a create, that overtook this one. One that finds the instance empty again, as a delete left it, tries
+  // again.
   while (!(await engine.store.import(scope, sessions))) {
     const raced = heldOf(scope, snapshot, digest, await engine.store.list(scope));
     if (raced.size > 0) return resultOf(raced);

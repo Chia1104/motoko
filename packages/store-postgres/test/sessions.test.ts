@@ -8,7 +8,13 @@ import { createDurableRuntime } from "@chia1104/motoko-durable";
 import type { SessionStore } from "@chia1104/motoko-durable";
 import { registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
 
-import { createPostgresSessionStore, migrate, SchemaVersionError } from "../src/durable.ts";
+import {
+  createPostgresSessionStore,
+  migrate,
+  MIGRATIONS_SCHEMA,
+  MIGRATIONS_TABLE,
+  SchemaVersionError,
+} from "../src/durable.ts";
 import { migrate as migratePGlite } from "../src/pglite.ts";
 import { createSessionStore } from "../src/sessions.ts";
 
@@ -17,6 +23,8 @@ import { DATABASE_URL, newPool, Recording, temporaryDatabase } from "./helpers.t
 interface SessionBackend {
   readonly store: SessionStore;
   recording(): { store: SessionStore; recording: Recording<object> };
+  /** Runs a statement of the test's own on the database. */
+  query(text: string, params: unknown[]): Promise<unknown>;
   close(): Promise<void>;
 }
 
@@ -32,6 +40,7 @@ const backends: readonly { name: string; open: () => Promise<SessionBackend> }[]
           const recording = new Recording(pglite);
           return { store: createSessionStore(drizzle({ client: recording.client })), recording };
         },
+        query: (text, params) => pglite.query(text, params),
         close: () => pglite.close(),
       };
     },
@@ -51,6 +60,7 @@ const backends: readonly { name: string; open: () => Promise<SessionBackend> }[]
                 const recording = new Recording(pool);
                 return { store: createPostgresSessionStore(recording.client), recording };
               },
+              query: (text: string, params: unknown[]) => pool.query(text, params),
               async close() {
                 try {
                   await pool.end();
@@ -113,6 +123,42 @@ for (const backend of backends) {
         expect((await opened.store.create(scope, { ...session, id: "s-3", requestId: `${requestId}.` })).id).toBe(
           "s-3",
         );
+      } finally {
+        await opened.close();
+      }
+    });
+  });
+
+  describe(`the session store's journal check on ${backend.name}`, () => {
+    it("writes nothing of an import once a newer release migrated the database", async () => {
+      const opened = await backend.open();
+      try {
+        const scope = { kind: "agent", name: "newer" };
+        const empty = { kind: "agent", name: "newer-empty" };
+        const doc = {
+          createdAt: 1,
+          updatedAt: 1,
+          model: { provider: "p", modelId: "m" },
+          head: 0,
+          active: false,
+          queue: [],
+          submissions: {},
+        };
+        await opened.store.create(scope, { id: "s-1", doc });
+        const entries = [{ seq: 1, entry: { type: "continue" as const, at: 1, submissionId: "u-1" } }];
+        const journal = `${MIGRATIONS_SCHEMA}.${MIGRATIONS_TABLE}`;
+        const future = "29991231000000_from_the_future";
+        await opened.query(`INSERT INTO ${journal} (hash, created_at, name) VALUES ('x', 0, $1)`, [future]);
+        // An import of a session the scope holds appends nothing to that session's log either.
+        await expect(opened.store.import(scope, [{ id: "s-1", doc, entries }])).rejects.toBeInstanceOf(
+          SchemaVersionError,
+        );
+        await expect(opened.store.import(empty, [{ id: "s-2", doc, entries }])).rejects.toBeInstanceOf(
+          SchemaVersionError,
+        );
+        await opened.query(`DELETE FROM ${journal} WHERE name = $1`, [future]);
+        expect(await opened.store.entries(scope, "s-1", 0)).toEqual([]);
+        expect(await opened.store.list(empty)).toEqual([]);
       } finally {
         await opened.close();
       }

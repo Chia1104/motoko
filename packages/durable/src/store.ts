@@ -177,9 +177,9 @@ export interface SessionStore {
     session: { readonly id: string; readonly doc: SessionDoc; readonly requestId?: string },
   ): Promise<StoredSession>;
   /**
-   * Makes `sessions`, each at version 1 with its document and log, in one atomic write, in their order, after the
-   * scope's other sessions. No two of them share an id or a `requestId`. Resolves false, writing nothing, when the scope
-   * has a session with the id or the `requestId` of one of them, a session a write racing this one makes included.
+   * Makes `sessions`, one or more, each at version 1 with its document and log, in one atomic write, in their order,
+   * while the scope holds no session. No two of them share an id or a `requestId`. Resolves false, writing nothing, when
+   * the scope holds a session: of imports that race into a scope that holds none, exactly one writes.
    */
   import(scope: StorageScope, sessions: readonly ImportedSession[]): Promise<boolean>;
   /** The scope's sessions, oldest first. */
@@ -262,18 +262,13 @@ export function memorySessionStore(): SessionStore {
     },
     async import(scope, imported) {
       const sessions = sessionsOf(scope);
-      const requests = new Set([...sessions.values()].map(({ requestId }) => requestId));
-      const taken = ({ id, requestId }: ImportedSession) =>
-        sessions.has(id) || (requestId !== undefined && requests.has(requestId));
-      if (imported.some(taken)) return false;
-      for (const { id, doc, requestId, entries } of imported) {
-        sessions.set(id, {
-          version: 1,
-          doc: copy(doc),
-          entries: copy([...entries]),
-          ...(requestId !== undefined && { requestId }),
-        });
-      }
+      if (sessions.size > 0) return false;
+      // Every session is copied before any is set, so one that cannot be copied leaves the scope as it was.
+      const made = imported.map(({ id, doc, requestId, entries }): [string, MemorySession] => [
+        id,
+        { version: 1, doc: copy(doc), entries: copy([...entries]), ...(requestId !== undefined && { requestId }) },
+      ]);
+      for (const [id, session] of made) sessions.set(id, session);
       return true;
     },
     async list(scope) {

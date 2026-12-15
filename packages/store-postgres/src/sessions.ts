@@ -102,20 +102,23 @@ export function createSessionStore(db: Database): SessionStore {
         entries.map(({ seq, entry }) => ({ id: key(id), seq, entry: JSON.stringify(entry) })),
       );
       try {
-        // A unique index another session holds fails the whole statement, so it writes nothing. Its rows go in
-        // in the order of the sessions, which their positions keep.
-        await checkedWrite(
+        // The rows go in only while the scope holds no session, in the order of the sessions, which their positions
+        // keep. The first holds the scope's import claim, which a unique index holds once per scope, so an import
+        // that raced this one into the empty scope fails the statement, as an ID or a requestId another session
+        // holds does, and writes nothing.
+        const { created } = await checkedWrite<{ created: unknown }>(
           db,
           (current) => sql`, created AS (
             INSERT INTO ${t} (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.scopeKey)}, ${name(t.id)},
-                ${name(t.requestId)}, ${name(t.requestHash)}, ${name(t.version)}, ${name(t.doc)})
+                ${name(t.requestId)}, ${name(t.requestHash)}, ${name(t.version)}, ${name(t.doc)}, ${name(t.importClaim)})
               SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, made.id, made.request,
-                  encode(sha256(convert_to(made.request, 'UTF8')), 'hex'), 1, made.doc
+                  encode(sha256(convert_to(made.request, 'UTF8')), 'hex'), 1, made.doc,
+                  CASE WHEN made.place = 1 THEN true END
                 FROM unnest(${sql.param(sessions.map(({ id }) => key(id)))}::text[],
                   ${sql.param(sessions.map(({ requestId }) => (requestId === undefined ? null : key(requestId))))}::text[],
                   ${sql.param(sessions.map(({ doc }) => JSON.stringify(doc)))}::text[])
                   WITH ORDINALITY AS made (id, request, doc, place)
-                WHERE ${current}
+                WHERE ${current} AND NOT EXISTS (SELECT 1 FROM ${t} WHERE ${inScope(scope)})
                 ORDER BY made.place
               RETURNING ${name(t.position)}, ${name(t.id)}
           ), appended AS (
@@ -126,13 +129,13 @@ export function createSessionStore(db: Database): SessionStore {
                   ${sql.param(logged.map(({ entry }) => entry))}::text[]) AS logged (id, seq, entry)
                 ON logged.id = created.id
           )
-          SELECT journal.applied FROM journal`,
+          SELECT journal.applied, (SELECT count(*) FROM created) AS created FROM journal`,
         );
+        return Number(created) > 0;
       } catch (error) {
         if (errorCode(error) === UNIQUE_VIOLATION) return false;
         throw error;
       }
-      return true;
     },
     async list(scope) {
       return (await read(inScope(scope))).map(storedOf);

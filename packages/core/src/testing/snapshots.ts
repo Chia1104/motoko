@@ -7,7 +7,7 @@ import { delegateDetailsSchema, foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "../agent.ts";
-import { InvalidRequestError, SessionUnsettledError } from "../errors.ts";
+import { InvalidRequestError, SessionNotFoundError, SessionUnsettledError } from "../errors.ts";
 import { ImageStoreError } from "../images.ts";
 import type { JsonObject } from "../json.ts";
 import type { MotokoInstance, MotokoRuntime, MotokoSession } from "../session.ts";
@@ -479,6 +479,75 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
         `the view of session ${each}`,
       );
     }
+  },
+
+  async "refuses an import that a session created in the instance overtook, and writes nothing of it"({
+    instance,
+    target,
+    agent,
+    script,
+    images,
+  }) {
+    script([fauxAssistantMessage("Hello there.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.wait((await session.submit({ text: "Hi", images: [PIXEL], requestId: "m1" })).submissionId);
+    const snapshot = await instance.export();
+    const imported = target.get(agent, instance.scope.name);
+    // The import puts the image once it found the instance empty, and writes its sessions after.
+    let created: string | undefined;
+    images.beforePut = async () => {
+      created = (await imported.createSession()).id;
+    };
+    await assertRejects(() => target.import(snapshot), InvalidRequestError, "an import a created session overtook");
+    if (created === undefined) fail("the import put no image");
+    assertEqual(
+      (await imported.listSessions()).map((info) => info.id),
+      [created],
+      "the sessions after the import was refused",
+    );
+  },
+
+  async "gives the sessions of an import ids that no deleted session had"({ instance, target, agent, script }) {
+    script([fauxAssistantMessage("Hello there.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.wait((await session.submit({ text: "Hi", requestId: "m1" })).submissionId);
+    const snapshot = await instance.export();
+    const imported = target.get(agent, instance.scope.name);
+    const deleted = (await target.import(snapshot)).sessionIds[id]!;
+    await imported.session(deleted).delete();
+    const { sessionIds } = await target.import(snapshot);
+    if (sessionIds[id] === deleted) fail(`an import gave its session the id of the deleted session ${deleted}`);
+    await assertRejects(
+      () => imported.session(deleted).rename("Stale"),
+      SessionNotFoundError,
+      "a rename of the deleted session",
+    );
+    assertEqual(
+      (await imported.listSessions()).map((info) => info.id),
+      [sessionIds[id]],
+      "the sessions after the import that followed the delete",
+    );
+  },
+
+  async "refuses to import a snapshot into an instance that holds part of its sessions"({ instance, target, agent }) {
+    const one = await instance.createSession();
+    const other = await instance.createSession();
+    const snapshot = await instance.export();
+    const imported = target.get(agent, instance.scope.name);
+    const { sessionIds } = await target.import(snapshot);
+    await imported.session(sessionIds[one.id]!).delete();
+    await assertRejects(
+      () => target.import(snapshot),
+      InvalidRequestError,
+      "an import into an instance that holds part of its sessions",
+    );
+    assertEqual(
+      (await imported.listSessions()).map((info) => info.id),
+      [sessionIds[other.id]],
+      "the sessions after the import was refused",
+    );
   },
 
   async "refuses to export a session with work left, and exports nothing"({ instance, script }) {

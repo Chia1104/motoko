@@ -6,7 +6,7 @@ description: "The SessionStore a durable runtime keeps each session's document a
 ```ts
 interface SessionStore {
   create(scope, { id, doc, requestId? }): Promise<StoredSession>  // version 1; a known requestId returns its session
-  import(scope, [{ id, doc, requestId?, entries }]): Promise<boolean> // all at once; false when one is taken
+  import(scope, [{ id, doc, requestId?, entries }]): Promise<boolean> // all at once; false when the scope holds one
   list(scope): Promise<StoredSession[]>                           // oldest first
   read(scope, id): Promise<StoredSession | undefined>
   entries(scope, id, after): Promise<LoggedEntry[]>               // the log after seq `after`, in order
@@ -49,9 +49,9 @@ The store saves the document and the entries as JSON and returns them unchanged.
 them. Every write to a session is a `commit`, which replaces the document and appends the entries in
 one atomic write while the session is still at `version`. So the store needs no lock and no lease.
 An [import](/docs/core/moving-an-instance) makes its sessions with one `import`, which writes them
-with their logs in one atomic write, or nothing when the scope has a session with one of their IDs
-or `requestId`s. The runtime gives the first session of every import into a scope one ID, made from
-the scope, so of imports that race into an instance the store lets one write.
+with their logs in one atomic write while the scope holds no session, or nothing when it holds one.
+Of imports that race into an empty scope, the store lets one write. The runtime gives each session
+it imports a new ID, so a call that still names a deleted session never reaches one an import made.
 `memorySessionStore` keeps its sessions in memory, for tests and for a process that keeps nothing
 across a restart. [store-postgres's](/docs/store-postgres/durable-sessions) and
 [store-mysql's](/docs/store-mysql/durable-sessions) `/durable` entries keep them in Postgres and
@@ -67,9 +67,10 @@ The suite checks what the runtime relies on:
   creates that race with one `requestId`, all return one session. Two `requestId`s that differ in
   any code unit, a lone surrogate or a NUL included, are two requests. `create`, `list` and `read`
   return the `requestId` a session was created with.
-- An `import` makes its sessions, each at version 1 with its document and log, after the scope's
-  other sessions. It writes nothing when the scope has a session with one of their IDs or
-  `requestId`s, and of imports that race with one ID, exactly one writes.
+- An `import` makes its sessions, each at version 1 with its document and log, in a scope that
+  holds no session, and once that session is deleted, again. It writes nothing when the scope holds
+  a session, not even an entry for one with an ID it names, and of imports that race into an empty
+  scope, exactly one writes.
 - A `commit` lands only while the session is at the version it read, and a new version never
   repeats an earlier one. Of commits that race at one version, exactly one lands. A refused commit
   writes neither its document nor its entries.

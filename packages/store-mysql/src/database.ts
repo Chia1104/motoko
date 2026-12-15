@@ -116,10 +116,10 @@ export function errorNumber(error: unknown): number | undefined {
 export const ER_BAD_FIELD_ERROR = 1054;
 export const ER_DUP_ENTRY = 1062;
 export const ER_NO_SUCH_TABLE = 1146;
+export const ER_LOCK_DEADLOCK = 1213;
 
 const ER_CON_COUNT_ERROR = 1040;
 const ER_SERVER_SHUTDOWN = 1053;
-const ER_LOCK_DEADLOCK = 1213;
 const ER_QUERY_INTERRUPTED = 1317;
 const CR_SERVER_GONE_ERROR = 2006;
 const CR_SERVER_LOST = 2013;

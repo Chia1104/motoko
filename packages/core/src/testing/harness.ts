@@ -190,14 +190,16 @@ export interface AgentChange {
 }
 
 /**
- * An image store a case watches and breaks: what it holds, how many of the next puts and gets fail, and whether a put
- * keeps nothing, as a store whose objects expired at once.
+ * An image store a case watches and breaks: what it holds, how many of the next puts and gets fail, whether a put
+ * keeps nothing, as a store whose objects expired at once, and what runs as the next put starts, which it waits for.
  */
 export interface TestImageStore extends ImageStore {
   readonly objects: Map<string, Uint8Array>;
   failPuts: number;
   failGets: number;
   losePuts: boolean;
+  /** Runs once, as the next put starts, which waits for it: a case's way to act while a call waits on the store. */
+  beforePut?: (() => Promise<void>) | undefined;
 }
 
 export function testImageStore(): TestImageStore {
@@ -208,6 +210,9 @@ export function testImageStore(): TestImageStore {
     failGets: 0,
     losePuts: false,
     async put(key, bytes) {
+      const before = store.beforePut;
+      store.beforePut = undefined;
+      await before?.();
       if (store.failPuts > 0) {
         store.failPuts -= 1;
         throw new Error("The image store is down");

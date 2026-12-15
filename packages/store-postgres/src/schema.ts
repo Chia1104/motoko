@@ -225,7 +225,8 @@ export const documentRevisions = runtimeSchema.table(
  * the name's UTF-8, which the unique indexes hold, since a long scope does not fit in an index entry. `id` and
  * `request_id` hold the JSON encoding of the session's ID and of the `requestId` that created it. `request_hash` is
  * the SHA-256 of `request_id` in hex, which the unique index holds for the same reason. `version` changes with every
- * commit, and `doc` is the session's document as JSON.
+ * commit, and `doc` is the session's document as JSON. `import_claim` is true on the first session an import made and
+ * null on every other, so of imports that race into an empty scope, the unique index lets one write.
  */
 export const durableSessions = runtimeSchema.table(
   "durable_sessions",
@@ -239,10 +240,12 @@ export const durableSessions = runtimeSchema.table(
     requestHash: textC("request_hash"),
     version: int8("version").notNull(),
     doc: text("doc").notNull(),
+    importClaim: boolean("import_claim"),
   },
   (t) => [
     unique("durable_sessions_id").on(t.scopeKey, t.id),
     unique("durable_sessions_request").on(t.scopeKey, t.requestHash),
+    unique("durable_sessions_import").on(t.scopeKey, t.importClaim),
   ],
 );
 

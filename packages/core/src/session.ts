@@ -374,8 +374,9 @@ export interface MotokoRuntime {
    * one that landed them, makes nothing and resolves the ids of the sessions the instance holds; of imports of two
    * snapshots that race, one lands and the other is refused. Rejects with `InvalidRequestError` for a value that is not
    * a snapshot, for a history with a run that has not ended, for a session of an agent that is not the instance's, for
-   * a scope of an agent the runtime does not have, or for a scope that holds a session the snapshot did not make,
-   * another snapshot's included. A session keeps its settings as it stored them, so a selection may name a
+   * a scope of an agent the runtime does not have, for a scope that holds a session the snapshot did not make,
+   * another snapshot's or one created while the import ran included, or for one that holds only some of the snapshot's
+   * sessions. Each session gets a new id, never one a deleted session had. A session keeps its settings as it stored them, so a selection may name a
    * tool the agent no longer has, which stays unselected if the agent gains it again. It trusts what the snapshot says,
    * settings and history alike, so a snapshot from elsewhere needs the app's own checks.
    */

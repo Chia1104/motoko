@@ -166,10 +166,12 @@ exports it, imports the snapshot into a runtime of the second, and checks that t
 - imports of two snapshots that race, of which one lands and the other leaves nothing;
 - an import that failed, which leaves nothing, so another snapshot imports in its place, with a history that names its
   child by the id the child has;
+- an import after its sessions were deleted, which gives them ids no deleted session had;
 - `SessionUnsettledError` for an export while a session has work left, and `InvalidRequestError`, with nothing made,
   for a value that is not a snapshot, two sessions with one `requestId`, a session that admitted one twice, a history
   with a run that has not ended, a session of an agent that is not the instance's, an instance that holds a session of
-  its own, and a later snapshot of an instance an earlier one made.
+  its own, one created while the import put its images included, an instance that holds only some of the snapshot's
+  sessions, and a later snapshot of an instance an earlier one made.
 
 A snapshot goes from any runtime to any other, so the pairs that matter are every runtime into itself and into every
 other. `@chia1104/motoko-pi` runs the suite from itself into itself, into `@chia1104/motoko-durable` and back, and

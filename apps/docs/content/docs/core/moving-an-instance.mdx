@@ -48,8 +48,8 @@ Export and import move data: the app moves where the instance is served.
 
 ## What the import does
 
-- Each session gets an id of the runtime's own, which `sessionIds` maps from its id in the snapshot. A delegate's call
-  names its child by its new id. A stream's cursor is the old runtime's, so a client reads a moved session from its
+- Each session gets a new id of the runtime's own, never one a deleted session had, which `sessionIds` maps from its id
+  in the snapshot. A delegate's call names its child by its new id. A stream's cursor is the old runtime's, so a client reads a moved session from its
   start.
 - Nothing runs as it imports: no model request, no tool and no delivery. The model's next request reads the history as
   the old runtime would have sent it, its newest compaction's summary and what that kept, and the runtime tells the
@@ -76,7 +76,9 @@ Export and import move data: the app moves where the instance is served.
   - a root session that names an agent, since it runs the instance's own, and a child session of an agent that is not
     the instance's or one of its sub-agents;
   - a runtime that does not have the instance's agent;
-  - an instance that holds a session the snapshot did not make, another snapshot's included.
+  - an instance that holds a session the snapshot did not make, another snapshot's included, or one created while
+    the import ran;
+  - an instance that holds only some of the snapshot's sessions, as after deleting the rest.
 
 <Callout type="warn" title="A snapshot is as trusted as where it came from">
 An import takes a snapshot's sessions as it says they were: what they run with, approval rules and budgets included,

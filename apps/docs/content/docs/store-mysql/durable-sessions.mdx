@@ -25,7 +25,8 @@ The entry also exports the root entry's `migrate`, `checkSchema`, `SchemaVersion
 ## Tables
 
 - `motoko_durable_sessions` holds a row per session: its scope's kind and name and their `scope_key`, its ID,
-  the `requestId` that created it, its version, its document as JSON, and the nonce of its last commit. The ID and the
+  the `requestId` that created it, its version, its document as JSON, the nonce of its last commit or import, and, on
+  the first session an import made, the scope's import claim, which a unique key holds once per scope. The ID and the
   `requestId` are held as their JSON encoding, at most 760 characters each (`INDEXED_LENGTHS.durableSessionId` and
   `INDEXED_LENGTHS.requestId`). A `create` or an `import` with a longer one rejects before it writes. The runtime's session IDs are
   UUIDs.
@@ -43,9 +44,10 @@ migrated rejects with it too.
 - `create` inserts the row, unless the scope already has a session created with its `requestId`, and reads back the
   session the `requestId` names. Of creates that race with one `requestId`, the later ones wait for the first to
   commit, then read its session.
-- `import` inserts every session's row, then every entry of their logs. A session of the scope with one of their IDs or `requestId`s fails the
-  transaction on its unique key, which writes nothing. Of imports that race with one ID, the later ones wait for the
-  first to commit, then fail.
+- `import` inserts every session's row, stamped with a nonce of its own, only while the scope holds no session, then
+  every entry of their logs where a row holds that nonce. Its first row takes the scope's import claim, so of imports
+  that race into an empty scope, the later ones fail on the claim's unique key, or InnoDB rolls them back as deadlocked
+  on the gap they meet in, and write nothing.
 - `commit` updates the row at the version it read and stamps a nonce of its own on it. MySQL reads the row's latest
   version under its lock, so of commits that race at one version, one updates it. The entries go in only where the row
   holds the commit's nonce, and the commit lands exactly then.

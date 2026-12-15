@@ -1,0 +1,83 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "65fc7cea-d03d-4a00-a937-c0da1cf09c6e",
+  "prevIds": [
+    "cf063d05-4b73-478f-9b09-da762a924071"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "motoko",
+        "durable_sessions",
+        "import_claim"
+      ],
+      "writes": [
+        "s|col|motoko.durable_sessions.import_claim",
+        "n|col|motoko.durable_sessions.import_claim",
+        "e|col|motoko.durable_sessions.import_claim"
+      ],
+      "reads": [
+        "n|tbl|motoko.durable_sessions",
+        "n|sch|motoko"
+      ]
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "motoko",
+        "durable_sessions"
+      ],
+      "writes": [
+        "s|uq|motoko.durable_sessions.durable_sessions_import",
+        "n|uq|motoko.durable_sessions.durable_sessions_import",
+        "e|uq|motoko.durable_sessions.durable_sessions_import",
+        "n|con|motoko.durable_sessions.durable_sessions_import",
+        "n|rel|motoko.durable_sessions_import"
+      ],
+      "reads": [
+        "n|tbl|motoko.durable_sessions",
+        "n|sch|motoko",
+        "n|col|motoko.durable_sessions.scope_key",
+        "n|col|motoko.durable_sessions.import_claim"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "motoko",
+        "table": "durable_sessions",
+        "name": "import_claim",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "motoko",
+        "table": "durable_sessions",
+        "name": "durable_sessions_import",
+        "nameExplicit": true,
+        "columns": [
+          "scope_key",
+          "import_claim"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    }
+  ]
+}
