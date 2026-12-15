@@ -5,7 +5,7 @@ import type { Storage } from "@earendil-works/pi-durable";
 import { commitWrites, createExpectAssertions } from "@earendil-works/pi-durable/testing";
 import type { StorageConformanceRunner } from "@earendil-works/pi-durable/testing";
 
-import { defineAgent, LeaseHeldError } from "@chia1104/motoko-core";
+import { defineAgent, LeaseHeldError, scopeKey } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 import type { RecoveringRuntime, RuntimeConformanceSetup } from "@chia1104/motoko-core/testing";
 
@@ -269,17 +269,21 @@ const crashed = () => new Error("The process crashed");
  * Makes pi runtimes for core's `registerRecoveryConformance`, each as one process of an app, on a host `open` makes for
  * it. `crash` kills the process: each storage it opened closes and refuses every call from then on, so nothing it still
  * runs reaches the data, and `expire` ends each lease it held, as a lease whose time runs out ends, so that another
- * process may take the scope at once. `recover` is `runtime.recover()`, which must open every scope the host lists as
- * unfinished, and leave none held or failed.
+ * process may take the scope at once. `recover` is `runtime.recover()`, which must open every scope whose lease the
+ * process held when it crashed, each of which a case crashes in the middle of its work, find none of an agent it does
+ * not have, and leave none held or failed. So a host whose `unfinished` leaves out a scope fails, even where a later
+ * call would open the scope and carry its work on.
  */
 export function crashablePi(
   open: () => MotokoHost,
   expire: (scope: StorageScope, lease: Lease) => Promise<void>,
 ): (setup: RuntimeConformanceSetup) => RecoveringRuntime {
+  // The scopes whose leases the last process to crash held, which the next to recover must open.
+  let cutOff: StorageScope[] = [];
   return (setup) => {
     const base = open();
     let alive = true;
-    const leases: { scope: StorageScope; lease: Lease; lost: AbortController }[] = [];
+    const leases: { scope: StorageScope; lease: Lease; lost: AbortController; released: boolean }[] = [];
     // The store's own lease for each lease the process holds, which a store that fences its commits needs.
     const own = new WeakMap<Lease, Lease>();
     const connections = new Set<Storage>();
@@ -289,11 +293,14 @@ export function crashablePi(
         if (!alive) throw crashed();
         const lease = await base.lease(scope);
         const lost = new AbortController();
-        leases.push({ scope, lease, lost });
+        const kept = { scope, lease, lost, released: false };
+        leases.push(kept);
         const held: Lease = {
           signal: AbortSignal.any([lease.signal, lost.signal]),
           release: async (wake) => {
-            if (alive) await lease.release(wake);
+            if (!alive) return;
+            kept.released = true;
+            await lease.release(wake);
           },
         };
         own.set(held, lease);
@@ -328,6 +335,8 @@ export function crashablePi(
       runtime,
       async crash() {
         alive = false;
+        const cut = new Map(leases.filter(({ released }) => !released).map(({ scope }) => [scopeKey(scope), scope]));
+        cutOff = [...cut.values()];
         // A dead process's connections close with it, and its leases run out.
         for (const storage of connections) await storage.close(context);
         connections.clear();
@@ -337,8 +346,13 @@ export function crashablePi(
         }
       },
       async recover() {
-        const { held, failed } = await runtime.recover();
-        if (held.length > 0 || failed.length > 0) throw new Error(`recover() left ${JSON.stringify({ held, failed })}`);
+        const { opened, held, unknown, failed } = await runtime.recover();
+        const found = new Set(opened.map(scopeKey));
+        const missed = cutOff.filter((scope) => !found.has(scopeKey(scope)));
+        cutOff = [];
+        if (missed.length > 0 || held.length > 0 || unknown.length > 0 || failed.length > 0) {
+          throw new Error(`recover() left ${JSON.stringify({ missed, held, unknown, failed })}`);
+        }
       },
     };
   };
