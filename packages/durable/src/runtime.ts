@@ -47,6 +47,7 @@ import { Engine } from "./engine/engine.ts";
 import { events, wait } from "./engine/readers.ts";
 import { advance } from "./engine/step.ts";
 import type { DurableRuntimeOptions } from "./options.ts";
+import type { SessionDoc } from "./store.ts";
 
 /** The session API on a `SessionStore`, and the step a driver takes. */
 export interface DurableRuntime extends MotokoRuntime {
@@ -189,10 +190,24 @@ export function createDurableRuntime<Ports>(options: DurableRuntimeOptions<Ports
     sessionOptions: SessionOptions = {},
   ): Promise<SessionInfo> => {
     engine.checkOpen(scope);
+    const { requestId } = sessionOptions;
+    let doc: SessionDoc;
+    try {
+      doc = created(agent, sessionOptions, options.defaultModel);
+    } catch (error) {
+      // A retry of a known request gets its session whatever the other options say, even ones a deploy has made
+      // invalid since.
+      const known =
+        requestId === undefined
+          ? undefined
+          : (await engine.store.list(scope)).find((stored) => stored.requestId === requestId);
+      if (known === undefined) throw error;
+      return infoOf(known);
+    }
     const stored = await engine.store.create(scope, {
       id: crypto.randomUUID(),
-      doc: created(agent, sessionOptions, options.defaultModel),
-      ...(sessionOptions.requestId !== undefined && { requestId: sessionOptions.requestId }),
+      doc,
+      ...(requestId !== undefined && { requestId }),
     });
     return infoOf(stored);
   };

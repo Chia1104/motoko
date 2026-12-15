@@ -82,7 +82,7 @@ must find what the first committed, as an app does after a restart or a deploy.
   `submit` retried with a `requestId` they took before it, which return what they did and run nothing again;
 - an agent deployed with other tools: a list of `tools` leaves out a tool the agent gains, `{ remove }` and a session
   that selected none offer it, by `createSession` and by `configure`, and a name the agent no longer has selects
-  nothing;
+  nothing and fails no retry of the `createSession` that listed it;
 - what a session, its child sessions and an instance spent, as their replies report it, and a budget that refuses
   input once spent, but the retry of an input admitted, until `configure` raises it, and stops a run that starts
   after, before its request, with the queue behind it;

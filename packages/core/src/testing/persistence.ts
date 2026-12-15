@@ -7,7 +7,17 @@ import { foldEvents } from "@chia1104/motoko-wire";
 
 import { defineTool } from "../tool.ts";
 
-import { assertEqual, callTool, eventOf, inputsOf, isRunEnd, readUntil, runEnds, typesOf } from "./harness.ts";
+import {
+  assertEqual,
+  assertRejects,
+  callTool,
+  eventOf,
+  inputsOf,
+  isRunEnd,
+  readUntil,
+  runEnds,
+  typesOf,
+} from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
 const viewOf = (items: Awaited<ReturnType<typeof readUntil>>) => foldEvents(items.map((item) => item.event));
@@ -152,15 +162,23 @@ export const persistenceCases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["search removing"], "what the tools ran");
   },
 
-  async "leaves a tool its agent no longer has out of a session's list"({
+  async "leaves a tool its agent no longer has out of a session's list, and returns the session to its retry"({
     instance,
     script,
     deployed,
     extractor,
     reopen,
   }) {
-    const { id } = await instance.createSession({ tools: ["lookup", "report"] });
+    const options = { requestId: "s1", tools: ["lookup", "report"] };
+    const { id } = await instance.createSession(options);
     const { instance: reopened } = await reopen([deployed({ remove: ["report"] }), extractor]);
+    assertEqual((await reopened.createSession(options)).id, id, "the session a retry returns");
+    assertEqual(await reopened.listSessions().then((sessions) => sessions.length), 1, "the sessions after a retry");
+    await assertRejects(
+      () => reopened.createSession({ ...options, requestId: "s2" }),
+      TypeError,
+      "a new session that lists a tool its agent no longer has",
+    );
     const session = reopened.session(id);
     assertEqual((await session.settings()).tools, ["lookup"], "the session's tools");
     script([fauxAssistantMessage("Hello there.")]);

@@ -592,18 +592,21 @@ export class Instance implements PiInstance, SessionHome {
     let tools: StoredToolSelection | undefined;
     let budget: SessionRecord["budget"];
     const metadata = options?.metadata;
+    const requestId = options?.requestId;
+    // A retry of a known request gets its session whatever the other options say, even ones a deploy has made invalid
+    // since, so a refusal waits for the lookup.
+    let refused: { readonly error: unknown } | undefined;
     try {
       model = this.modelOf(options?.model);
       if (options?.tools !== undefined) tools = storedTools(this.agent, options.tools);
       if (options?.budget !== undefined) budget = storedBudget(options.budget);
       if (metadata !== undefined && !isJsonObject(metadata)) throw new TypeError("`metadata` is not a JSON object");
     } catch (error) {
-      return Promise.reject(error);
+      if (requestId === undefined) return Promise.reject(error);
+      refused = { error };
     }
-    const requestId = options?.requestId;
     return this.#lifecycle.run(async (opened) => {
       const requiresApproval = options?.requiresApproval;
-      const rule = requiresApproval === undefined ? undefined : opened.storedRule(this.agent, requiresApproval);
       const session = await opened.harness.commit(async (tx): Promise<SessionInfo> => {
         const doc = await tx.doc(SessionsDoc);
         if (requestId !== undefined) {
@@ -611,6 +614,8 @@ export class Instance implements PiInstance, SessionHome {
             if (record.requestId === requestId) return infoOf(id, record);
           }
         }
+        if (refused !== undefined) throw refused.error;
+        const rule = requiresApproval === undefined ? undefined : opened.storedRule(this.agent, requiresApproval);
         const createdAt = Date.now();
         const { id } = await tx.createConversation({ ownership: { kind: "ownerless" } });
         // pi-durable refuses a `maxTurns` that is not an integer of 1 or more with a `RangeError` and fails the commit.

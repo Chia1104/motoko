@@ -30,13 +30,19 @@ const inScope = (scope: StorageScope) =>
 
 const theSession = (scope: StorageScope, id: string) => and(inScope(scope), eq(durableSessions.id, key(id)));
 
-const storedOf = (row: { id: string; version: number; doc: string }): StoredSession => ({
+const storedOf = (row: { id: string; version: number; doc: string; requestId: string | null }): StoredSession => ({
   id: JSON.parse(row.id) as string,
   version: row.version,
   doc: JSON.parse(row.doc) as SessionDoc,
+  ...(row.requestId !== null && { requestId: JSON.parse(row.requestId) as string }),
 });
 
-const columns = { id: durableSessions.id, version: durableSessions.version, doc: durableSessions.doc };
+const columns = {
+  id: durableSessions.id,
+  version: durableSessions.version,
+  doc: durableSessions.doc,
+  requestId: durableSessions.requestId,
+};
 
 async function checkedWrite<Row extends Record<string, unknown>>(
   db: Database,
@@ -82,7 +88,9 @@ export function createSessionStore(db: Database): SessionStore {
         )
         SELECT journal.applied, created.version FROM journal LEFT JOIN created ON true`,
       );
-      if (version !== null || request === null) return { id, version: 1, doc: JSON.parse(text) as SessionDoc };
+      if (version !== null || request === null) {
+        return storedOf({ id: key(id), version: 1, doc: text, requestId: request });
+      }
       // Another create took the requestId. ON CONFLICT waited for it to commit, so this statement sees its row.
       const [known] = await read(and(inScope(scope), eq(t.requestHash, hashOf(request)), eq(t.requestId, request)));
       if (known === undefined) throw new Error(`The session created with requestId ${request} is gone`);

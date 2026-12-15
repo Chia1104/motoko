@@ -133,6 +133,8 @@ export interface StoredSession {
   readonly id: string;
   readonly version: number;
   readonly doc: SessionDoc;
+  /** The `requestId` the session was created with, if any. */
+  readonly requestId?: string;
 }
 
 export interface SessionCommit {
@@ -152,7 +154,7 @@ export interface SessionCommit {
 export interface SessionStore {
   /**
    * Creates a session at version 1 with an empty log. With `requestId`, a session of the scope already created with it
-   * is returned instead, as it is now.
+   * is returned instead, as it is now. Every read returns the `requestId` a session was created with.
    */
   create(
     scope: StorageScope,
@@ -219,6 +221,7 @@ export function memorySessionStore(): SessionStore {
     id,
     version: session.version,
     doc: copy(session.doc),
+    ...(session.requestId !== undefined && { requestId: session.requestId }),
   });
   return {
     async create(scope, { id, doc, requestId }) {

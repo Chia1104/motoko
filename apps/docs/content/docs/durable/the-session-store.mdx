@@ -12,7 +12,7 @@ interface SessionStore {
   commit(scope, id, { version, doc, entries }): Promise<boolean>  // atomic; false when the version moved on
   delete(scope, id): Promise<void>
 }
-interface StoredSession { id: string; version: number; doc: SessionDoc }
+interface StoredSession { id: string; version: number; doc: SessionDoc; requestId?: string }
 interface LiveChannel {
   publish(topic, notice: LiveNotice): void | Promise<void>
   subscribe(topic, listener): () => void | Promise<void>         // returns the unsubscribe
@@ -59,7 +59,8 @@ The suite checks what the runtime relies on:
 
 - A `create` with a `requestId` the scope already knows returns that session as it is now. Of
   creates that race with one `requestId`, all return one session. Two `requestId`s that differ in
-  any code unit, a lone surrogate or a NUL included, are two requests.
+  any code unit, a lone surrogate or a NUL included, are two requests. `create`, `list` and `read`
+  return the `requestId` a session was created with.
 - A `commit` lands only while the session is at the version it read, and a new version never
   repeats an earlier one. Of commits that race at one version, exactly one lands. A refused commit
   writes neither its document nor its entries.
