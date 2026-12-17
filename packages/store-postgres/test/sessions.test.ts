@@ -165,6 +165,39 @@ for (const backend of backends) {
     });
   });
 
+  describe(`the session store on ${backend.name}, on a database an older release migrated`, () => {
+    it("refuses an import with a SchemaVersionError, and writes nothing of it", async () => {
+      const opened = await backend.open();
+      try {
+        const scope = { kind: "agent", name: "older" };
+        const doc = {
+          createdAt: 1,
+          updatedAt: 1,
+          model: { provider: "p", modelId: "m" },
+          head: 0,
+          active: false,
+          queue: [],
+          submissions: {},
+        };
+        // The database as the release before the import claim left it.
+        const journal = `${MIGRATIONS_SCHEMA}.${MIGRATIONS_TABLE}`;
+        await opened.query(`ALTER TABLE motoko.durable_sessions DROP COLUMN import_claim`, []);
+        await opened.query(`DELETE FROM ${journal} WHERE name = $1`, ["20261215141824_durable_import_claim"]);
+        await expect(opened.store.import(scope, [{ id: "s-1", doc, entries: [] }])).rejects.toMatchObject({
+          name: "SchemaVersionError",
+          state: "older",
+        });
+        await opened.query(`ALTER TABLE motoko.durable_sessions ADD COLUMN import_claim boolean`, []);
+        await opened.query(`INSERT INTO ${journal} (hash, created_at, name) VALUES ('x', 0, $1)`, [
+          "20261215141824_durable_import_claim",
+        ]);
+        expect(await opened.store.list(scope)).toEqual([]);
+      } finally {
+        await opened.close();
+      }
+    });
+  });
+
   describe(`the session store's round trips on ${backend.name}`, () => {
     it("costs one statement for each read and write, and two for a create whose requestId was used", async () => {
       const opened = await backend.open();

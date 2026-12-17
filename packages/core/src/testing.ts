@@ -154,7 +154,8 @@ export function registerSnapshotConformance(
           models,
           defaultModel,
           deliverReply: async () => fail("No case asks"),
-          images: { store: images, retry: { firstMs: 1, maxMs: 1 } },
+          // No image is kept in memory, so a runtime reads an image its store lost as lost.
+          images: { store: images, retry: { firstMs: 1, maxMs: 1 }, cacheBytes: 0 },
         };
         await from((openSource) =>
           to(async (openTarget) => {
@@ -168,7 +169,8 @@ export function registerSnapshotConformance(
                 target = openTarget({ ...setup, agents: [deployed, extractorAgent(ran)] });
                 return target;
               };
-              await run({ instance, source, target, agent, ran, script, requests, images, redeploy });
+              const imported = target.get(agent, crypto.randomUUID());
+              await run({ instance, source, target, imported, agent, ran, script, requests, images, redeploy });
             } finally {
               await source.close();
               await target.close();

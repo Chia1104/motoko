@@ -1,11 +1,8 @@
 import {
   agentsOf,
   assertRunnable,
-  assertScope,
-  InvalidRequestError,
   LeaseHeldError,
   MAX_TIMEOUT_MS,
-  parseSnapshot,
   replyRetryOption,
   runtimeImages,
   scopeKey,
@@ -132,13 +129,6 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
 
   const runtime: PiRuntime = {
     get: instanceOf,
-    async import(snapshot) {
-      const { scope } = parseSnapshot(snapshot);
-      if (!agents.has(scope.kind))
-        throw new InvalidRequestError(`The runtime serves no agent of kind \`${scope.kind}\``);
-      assertScope(scope);
-      return instanceOf(scope.kind, scope.name).importSnapshot(snapshot);
-    },
     async recover(recoverOptions) {
       const { host } = options;
       if (host.unfinished === undefined) throw new TypeError("The host cannot list scopes with unfinished work");

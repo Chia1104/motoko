@@ -3,7 +3,7 @@ import * as z from "zod";
 
 import {
   compactionReasonSchema,
-  delegateDetailsSchema,
+  IMAGE_TYPES,
   imageSchema,
   runEndReasonSchema,
   spentSchema,
@@ -23,18 +23,33 @@ import { agentsOf } from "./agent.ts";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { summaryText } from "./compaction.ts";
 import { InvalidRequestError } from "./errors.ts";
-import { imageContentOf, sha256 } from "./images.ts";
+import { imageContentOf, sha256, storeImages } from "./images.ts";
+import type { RuntimeImages } from "./images.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
 import type { SessionBudget, SubmissionOutcome } from "./session.ts";
+import { refusedTitle } from "./settings.ts";
 import type { StoredApprovalRule, StoredToolSelection } from "./settings.ts";
 
 /**
+ * An image the runtime a snapshot came from no longer held, as its app deleted it: its type, and the SHA-256 of its
+ * bytes in hex. The runtime that imports it keeps a reference that names those bytes, so the model reads that an image
+ * was there, as it did before the move.
+ */
+export interface MissingImage {
+  readonly mimeType: Image["mimeType"];
+  readonly missing: string;
+}
+
+/** An image as a snapshot carries it: by its bytes, or as one the runtime it came from no longer held. */
+export type SnapshotImage = Image | MissingImage;
+
+/**
  * One step of a session's history, as a snapshot carries it from one runtime to another: what the model read and what
- * its stream showed, without how the runtime that ran it worked. `I` is how it holds an image: its bytes in a snapshot,
+ * its stream showed, without how the runtime that ran it worked. `I` is how it holds an image: as a snapshot carries it,
  * or as a runtime keeps it, by reference with an image store.
  */
-export type HistoryEntry<I extends StoredImage = Image> =
+export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
   | {
       readonly type: "user";
       readonly text: string;
@@ -94,7 +109,7 @@ export type HistoryEntry<I extends StoredImage = Image> =
     };
 
 /** A part of what the model read for a call: text, or an image. */
-export type ResultPart<I extends StoredImage = Image> =
+export type ResultPart<I extends StoredImage | MissingImage = SnapshotImage> =
   | { readonly type: "text"; readonly text: string }
   | ({ readonly type: "image" } & I);
 
@@ -111,10 +126,12 @@ export interface SnapshotSettings {
   readonly budget?: SessionBudget;
 }
 
-/** A `submit` or `continue` a session admitted: what it returned, and how its input settled. */
+/**
+ * A `submit` or `continue` a session admitted, by the `requestId` the app gave it: the title it returned, and how its
+ * input settled. Its submission id was its runtime's, and the runtime that imports it gives it one of its own.
+ */
 export interface SnapshotSubmission {
   readonly requestId: string;
-  readonly submissionId: string;
   readonly title?: string;
   readonly outcome: SubmissionOutcome;
 }
@@ -133,7 +150,7 @@ export interface SessionSnapshot {
   /** The start of its first message, its title until it is renamed. */
   readonly firstMessage?: string;
   readonly metadata?: JsonObject;
-  /** The `requestId` that created it. */
+  /** The `requestId` that created it. A child session has none: its delegate's call made it. */
   readonly requestId?: string;
   readonly settings: SnapshotSettings;
   readonly history: readonly HistoryEntry[];
@@ -143,21 +160,21 @@ export interface SessionSnapshot {
 }
 
 /**
- * An instance's sessions as `export` gives them and a runtime's `import` takes them, in any runtime: its scope, and its
- * sessions oldest first, each child after the session that owns it. It is JSON.
+ * An instance's sessions as `export` gives them and an instance's `import` takes them, in any runtime: the scope it
+ * was exported from, and its sessions oldest first, each child after the session that owns it. It is JSON.
  */
 export interface InstanceSnapshot {
   readonly format: "motoko.instance";
   readonly version: 1;
+  /** The instance it was exported from. One that imports it is of the same agent, and may have another name. */
   readonly scope: StorageScope;
   /** Milliseconds since the epoch. */
   readonly exportedAt: number;
   readonly sessions: readonly SessionSnapshot[];
 }
 
-/** What `import` made: the scope, and the id each session has now, by its id in the snapshot. */
+/** What `import` made: the id each session has now, by its id in the snapshot. */
 export interface ImportResult {
-  readonly scope: StorageScope;
   readonly sessionIds: Readonly<Record<string, string>>;
 }
 
@@ -171,7 +188,7 @@ function isJson(value: unknown): value is JsonValue {
   return (prototype === Object.prototype || prototype === null) && Object.values(value).every(isJson);
 }
 
-// Checked and kept as it is, not parsed into a copy, which would drop an own key `__proto__` as it set it.
+// Checked and kept as it is, not rebuilt key by key, which would drop an own key `__proto__` as it set it.
 const json = z.custom<JsonValue>(isJson, "Not JSON");
 const jsonObject = z.custom<JsonObject>(
   (value) => typeof value === "object" && value !== null && !Array.isArray(value) && isJson(value),
@@ -179,19 +196,40 @@ const jsonObject = z.custom<JsonObject>(
 );
 const modelRef = z.strictObject({ provider: z.string(), modelId: z.string() });
 
-// A reply is pi-ai's, which the runtime hands back to pi-ai as it was, so only what Motoko reads of it is checked.
+// A reply is pi-ai's, which the runtime hands back to pi-ai as it was, so what Motoko reads of it is checked: its
+// text, thinking and calls, how it stopped, and what it used. Its other fields pass as they are.
 const assistantMessage = z.looseObject({
   role: z.literal("assistant"),
-  content: z.array(z.looseObject({ type: z.string() })),
+  content: z.array(
+    z.discriminatedUnion("type", [
+      z.looseObject({ type: z.literal("text"), text: z.string() }),
+      z.looseObject({ type: z.literal("thinking"), thinking: z.string() }),
+      z.looseObject({ type: z.literal("toolCall"), id: z.string(), name: z.string(), arguments: jsonObject }),
+    ]),
+  ),
+  usage: z.looseObject({
+    input: z.number(),
+    output: z.number(),
+    cacheRead: z.number(),
+    cacheWrite: z.number(),
+    cost: z.looseObject({ total: z.number() }).optional(),
+  }),
   stopReason: z.string(),
+  errorMessage: z.string().optional(),
   timestamp: z.number(),
 });
+
+const missingImage = z.strictObject({ mimeType: z.enum(IMAGE_TYPES), missing: z.string().regex(/^[0-9a-f]{64}$/) });
+const carriedImage = z.union([imageSchema.strict(), missingImage]);
+
+// A title as `rename` takes one, which the start of a first message is too.
+const title = z.string().refine((value) => refusedTitle(value) === undefined, "Not a title");
 
 const historyEntry = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("user"),
     text: z.string(),
-    images: z.array(imageSchema).optional(),
+    images: z.array(carriedImage).optional(),
     at: z.number(),
     joined: z.enum(["start", "round"]).optional(),
     metadata: jsonObject.optional(),
@@ -218,9 +256,10 @@ const historyEntry = z.discriminatedUnion("type", [
     toolName: z.string(),
     status: toolEndStatusSchema,
     content: z.array(
-      z.discriminatedUnion("type", [
+      z.union([
         z.strictObject({ type: z.literal("text"), text: z.string() }),
         imageSchema.extend({ type: z.literal("image") }).strict(),
+        missingImage.extend({ type: z.literal("image") }).strict(),
       ]),
     ),
     details: json.optional(),
@@ -258,8 +297,8 @@ const sessionSnapshot = z.strictObject({
   agent: z.string().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
-  title: z.string().optional(),
-  firstMessage: z.string().optional(),
+  title: title.optional(),
+  firstMessage: title.optional(),
   metadata: jsonObject.optional(),
   requestId: z.string().optional(),
   settings: z.strictObject({
@@ -281,8 +320,7 @@ const sessionSnapshot = z.strictObject({
   submissions: z.array(
     z.strictObject({
       requestId: z.string(),
-      submissionId: z.string(),
-      title: z.string().optional(),
+      title: title.optional(),
       outcome,
     }),
   ),
@@ -300,16 +338,25 @@ const instanceSnapshot = z.strictObject({
 /**
  * The snapshot `value` is, checked as an import takes it. Throws `InvalidRequestError` for anything else: a value that
  * is not a snapshot of this format and version, a session that names a parent that comes after it or not at all, a
- * root session that names an agent or a child session that names none, two sessions created with one `requestId`, a
- * session that admitted one `requestId` twice, a history with a run that has not ended, a compaction that keeps an
- * entry past the end of its history, or a delegate whose child the snapshot lacks or names another call, session or
- * agent. Its JSON values, such as metadata and a result's details, are the ones `value` holds.
+ * root session that names an agent or a child session that names none or a `requestId`, two sessions created with one
+ * `requestId`, a session that admitted one `requestId` twice, a title `rename` would refuse, a reply without what a
+ * runtime reads of it, a history with a run that has not ended, a compaction that keeps an entry past the end of its
+ * history, or a delegate whose child the snapshot lacks or names another call, session or agent.
+ *
+ * It is a copy of `value` as JSON, every key of its metadata and of a call's details kept, so nothing that changes
+ * `value` afterwards changes what an import digests and writes.
  *
  * A history must end settled because a runtime reads its next step from it: a run that has not ended would go on with
  * the next input, and run whatever calls and decisions it holds.
  */
 export function parseSnapshot(value: unknown): InstanceSnapshot {
-  const parsed = instanceSnapshot.safeParse(value);
+  let copy: unknown;
+  try {
+    copy = JSON.parse(JSON.stringify(value));
+  } catch {
+    throw new InvalidRequestError("Not an instance snapshot: it is not JSON");
+  }
+  const parsed = instanceSnapshot.safeParse(copy);
   if (!parsed.success) throw new InvalidRequestError(`Not an instance snapshot: ${z.prettifyError(parsed.error)}`);
   // SAFETY: the schema checks every field Motoko reads; a reply's other fields are pi-ai's, passed back as they were.
   const snapshot = parsed.data as unknown as InstanceSnapshot;
@@ -328,6 +375,10 @@ export function parseSnapshot(value: unknown): InstanceSnapshot {
       );
     }
     seen.add(session.id);
+    // A `createSession` retried with it would get the child, which no `listSessions` shows.
+    if (session.parent !== undefined && session.requestId !== undefined) {
+      throw new InvalidRequestError(`Child session ${session.id} names a requestId, but its delegate's call made it`);
+    }
     if (session.requestId !== undefined) {
       if (requests.has(session.requestId)) {
         throw new InvalidRequestError(`Two sessions of the snapshot were created with requestId ${session.requestId}`);
@@ -388,7 +439,7 @@ function canonicalJson(value: unknown): string {
  * of an instance that did not change between them have one digest, whenever they were made. An import keeps it with
  * every session it makes, so it tells the same snapshot run again from another.
  */
-export function snapshotDigest(snapshot: InstanceSnapshot): Promise<string> {
+function snapshotDigest(snapshot: InstanceSnapshot): Promise<string> {
   return sha256(canonicalJson({ scope: snapshot.scope, sessions: snapshot.sessions }));
 }
 
@@ -397,7 +448,7 @@ export function snapshotDigest(snapshot: InstanceSnapshot): Promise<string> {
  * child session the sub-agent it names. Throws `InvalidRequestError` for a child session of an agent that is not
  * `agent`'s or its sub-agents', so an import runs no agent but the instance's own.
  */
-export function snapshotAgents(snapshot: InstanceSnapshot, agent: AgentDefinition): Map<string, AgentDefinition> {
+function snapshotAgents(snapshot: InstanceSnapshot, agent: AgentDefinition): Map<string, AgentDefinition> {
   const own = agentsOf([agent]);
   return new Map(
     snapshot.sessions.map((session) => {
@@ -410,6 +461,100 @@ export function snapshotAgents(snapshot: InstanceSnapshot, agent: AgentDefinitio
       }
       return [session.id, sub];
     }),
+  );
+}
+
+/** A snapshot an import checked, with what the import goes by. */
+export interface PreparedSnapshot {
+  readonly snapshot: InstanceSnapshot;
+  /** What identifies the snapshot to the instance that imports it (`heldSessions`). */
+  readonly digest: string;
+  /** The agent each session runs in the instance, by the session's id in the snapshot. */
+  readonly agents: ReadonlyMap<string, AgentDefinition>;
+}
+
+/**
+ * The snapshot `value` is, checked for an import into an instance of `agent`, before the import reads or writes
+ * anything. Throws `InvalidRequestError` for what `parseSnapshot` refuses, for a snapshot of an instance of another
+ * kind of agent, and for a child session of an agent that is not `agent`'s or its sub-agents'. The instance it came
+ * from may have another name.
+ */
+export async function prepareSnapshot(value: unknown, agent: AgentDefinition): Promise<PreparedSnapshot> {
+  const snapshot = parseSnapshot(value);
+  if (snapshot.scope.kind !== agent.kind) {
+    throw new InvalidRequestError(
+      `The snapshot is of an instance of \`${snapshot.scope.kind}\`, not of \`${agent.kind}\``,
+    );
+  }
+  return { snapshot, digest: await snapshotDigest(snapshot), agents: snapshotAgents(snapshot, agent) };
+}
+
+/**
+ * The ids of the sessions the instance of `scope` holds, by their ids in `snapshot`, when it holds every session of
+ * that snapshot and no other: an import of it landed already. None when the instance holds no session. `sessions` are
+ * the instance's, each with what the import that made it kept of it: its id in the snapshot, and the snapshot's
+ * digest. Throws `InvalidRequestError` for an instance that holds a session the snapshot did not make, another
+ * snapshot's included, and for one that holds some of the snapshot's sessions without the rest, which a delete took.
+ */
+export function heldSessions(
+  scope: StorageScope,
+  { snapshot, digest }: PreparedSnapshot,
+  sessions: Iterable<{
+    readonly id: string;
+    readonly imported?: { readonly from: string; readonly snapshot: string } | undefined;
+  }>,
+): Map<string, string> {
+  const instance = `${scope.kind}/${scope.name}`;
+  const own = new Set(snapshot.sessions.map(({ id }) => id));
+  const held = new Map<string, string>();
+  for (const { id, imported } of sessions) {
+    if (imported === undefined || !own.has(imported.from)) {
+      throw new InvalidRequestError(`Instance ${instance} holds session ${id}, which the snapshot did not make`);
+    }
+    if (imported.snapshot !== digest) {
+      throw new InvalidRequestError(`Instance ${instance} holds the sessions of another snapshot`);
+    }
+    held.set(imported.from, id);
+  }
+  if (held.size > 0 && held.size < own.size) {
+    throw new InvalidRequestError(`Instance ${instance} holds only some of the snapshot's sessions`);
+  }
+  return held;
+}
+
+/**
+ * An image a runtime keeps as a snapshot carries it: by its bytes, or as missing when the image store no longer holds
+ * the object its reference names. A read that fails rejects with `ImageStoreError`, so an export gives no image up for
+ * a store that is down.
+ */
+export async function snapshotImage(
+  images: RuntimeImages | undefined,
+  scope: StorageScope,
+  image: StoredImage,
+): Promise<SnapshotImage> {
+  if ("data" in image) return image;
+  const data = await images?.reader.read(scope, image.ref);
+  if (data !== undefined) return { mimeType: image.mimeType, data };
+  return { mimeType: image.mimeType, missing: image.ref.slice(image.ref.indexOf("/") + 1) };
+}
+
+/**
+ * A snapshot's images as a runtime keeps them for the session `owner`, in order: their bytes in the image store, or in
+ * the session itself for a runtime without one, and a missing image as a reference that names its bytes, which no
+ * object holds, so the model reads that an image was there.
+ */
+export async function keptImages(
+  images: RuntimeImages | undefined,
+  scope: StorageScope,
+  owner: string,
+  carried: readonly SnapshotImage[],
+): Promise<StoredImage[]> {
+  const held = carried.filter((image): image is Image => "data" in image);
+  const stored = images === undefined || held.length === 0 ? held : await storeImages(images, scope, owner, held);
+  const ownerKey = carried.length > held.length ? await sha256(owner) : "";
+  let next = 0;
+  return carried.map((image): StoredImage =>
+    "data" in image ? stored[next++]! : { mimeType: image.mimeType, ref: `${ownerKey}/${image.missing}` },
   );
 }
 
@@ -478,21 +623,36 @@ export function historyMessages(history: readonly HistoryEntry<StoredImage>[]): 
 const clip = (text: string, max = 500) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 /**
- * A result with the child session its details name, as a delegate's call names it, by the id `ids` maps it to. A
- * runtime that imports a history gives its sessions ids of its own.
+ * A history with the child sessions it names by the ids `ids` maps them to, as a runtime that imports it gives its
+ * sessions ids of its own. A history names a child in its delegate's entry and in the details of that delegate's
+ * result, the next result of the delegate's call. The details of any other call are its tool's, and stay as they are
+ * whatever they hold.
  */
-export function withChild<E extends Extract<HistoryEntry<StoredImage>, { type: "result" }>>(
-  entry: E,
+export function withChildren<I extends StoredImage | MissingImage>(
+  history: readonly HistoryEntry<I>[],
   ids: ReadonlyMap<string, string>,
-): E {
-  const parsed = delegateDetailsSchema.safeParse(entry.details);
-  if (!parsed.success) return entry;
-  const sessionId = ids.get(parsed.data.sessionId);
-  return sessionId === undefined ? entry : { ...entry, details: { ...parsed.data, sessionId } };
+): HistoryEntry<I>[] {
+  // The child each delegate's call made, by the call's id, until the call's result.
+  const delegated = new Map<string, string>();
+  return history.map((entry) => {
+    if (entry.type === "delegate") {
+      delegated.set(entry.toolCallId, entry.sessionId);
+      return { ...entry, sessionId: ids.get(entry.sessionId) ?? entry.sessionId };
+    }
+    if (entry.type !== "result") return entry;
+    const child = delegated.get(entry.toolCallId);
+    if (child === undefined) return entry;
+    delegated.delete(entry.toolCallId);
+    const { details } = entry;
+    if (typeof details !== "object" || details === null || Array.isArray(details) || details.sessionId !== child) {
+      return entry;
+    }
+    return { ...entry, details: { ...details, sessionId: ids.get(child) ?? child } };
+  });
 }
 
 /** The text of a call's result, its text parts on lines of their own. */
-export const resultText = (content: readonly ResultPart<StoredImage>[]) =>
+export const resultText = (content: readonly ResultPart<StoredImage | MissingImage>[]) =>
   content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 
 /**

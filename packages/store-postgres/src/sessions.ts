@@ -6,7 +6,7 @@ import type { LoggedEntry, SessionDoc, SessionStore, StoredSession } from "@chia
 
 import { errorCode, rowsOf, UNIQUE_VIOLATION } from "./database.ts";
 import type { Database } from "./database.ts";
-import { journalCheck, missingJournalAsVersionError } from "./migrations.ts";
+import { journalCheck, missingOrOlderSchemaAsVersionError } from "./migrations.ts";
 import { durableEntries, durableSessions } from "./schema.ts";
 
 const name = (column: { name: string }): SQL => sql`${sql.identifier(column.name)}`;
@@ -48,7 +48,7 @@ async function checkedWrite<Row extends Record<string, unknown>>(
   db: Database,
   write: (current: SQL) => SQL,
 ): Promise<Row> {
-  const rows = await missingJournalAsVersionError(db, () =>
+  const rows = await missingOrOlderSchemaAsVersionError(db, () =>
     rowsOf<Row & { applied: string[] }>(
       db,
       sql`WITH journal AS (SELECT ${journalCheck.applied} AS applied) ${write(
@@ -70,7 +70,7 @@ const hashOf = (request: string) => sql`encode(sha256(convert_to(${request}::tex
 export function createSessionStore(db: Database): SessionStore {
   const t = durableSessions;
   const read = (where: SQL | undefined) =>
-    missingJournalAsVersionError(db, () => db.select(columns).from(t).where(where).orderBy(asc(t.position)));
+    missingOrOlderSchemaAsVersionError(db, () => db.select(columns).from(t).where(where).orderBy(asc(t.position)));
   return {
     async create(scope, { id, doc, requestId }) {
       const request = requestId === undefined ? null : key(requestId);
@@ -145,7 +145,7 @@ export function createSessionStore(db: Database): SessionStore {
       return row === undefined ? undefined : storedOf(row);
     },
     async entries(scope, id, after) {
-      const rows = await missingJournalAsVersionError(db, () =>
+      const rows = await missingOrOlderSchemaAsVersionError(db, () =>
         db
           .select({ seq: durableEntries.seq, entry: durableEntries.entry })
           .from(durableEntries)

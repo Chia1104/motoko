@@ -676,8 +676,7 @@ export class Instance implements PiInstance, SessionHome {
     return this.#lifecycle.run((opened) => exportSessions(this.#snapshotHome(), opened));
   }
 
-  /** Makes the sessions of `snapshot`, a snapshot of this instance's scope, in the instance. */
-  importSnapshot(snapshot: InstanceSnapshot): Promise<ImportResult> {
+  import(snapshot: InstanceSnapshot): Promise<ImportResult> {
     return this.#lifecycle.run((opened) => importSessions(this.#snapshotHome(), opened, snapshot));
   }
 

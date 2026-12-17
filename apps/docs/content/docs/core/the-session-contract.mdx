@@ -6,11 +6,11 @@ description: "The runtime, instance and session calls every Motoko runtime imple
 ```ts
 runtime.get(agent, name): MotokoInstance         // the instance `name` of `agent`
 runtime.close()                                 // lets go of what it holds; calls on its instances reject afterwards
-runtime.import(snapshot)                        // { scope, sessionIds }: makes a snapshot's sessions; safe to run again
 instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata?, requestId? })
 instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }], oldest first
 instance.usage()                                // { total, models }: what its sessions spent
 instance.export()                               // its sessions as a snapshot, once every one has settled
+instance.import(snapshot)                       // { sessionIds }: makes a snapshot's sessions in an instance that holds none; safe to run again
 session.submit({ text, images?, requestId, whenBusy?, replyTo?, metadata? })  // idempotent on requestId; replyTo makes an ask
 session.continue({ requestId })                 // carries on a run that ended without an answer; idempotent
 session.withdraw(submissionId)                  // { outcome: "withdrawn" | "already_placed" | "settled" }
@@ -149,7 +149,8 @@ registerSnapshotConformance({ describe, it }, name, exporting, importing);
 
 `registerSnapshotConformance` registers the cases of [moving an instance](/docs/core/moving-an-instance). It takes two
 providers of the same shape as `registerRuntimeConformance`'s: each case fills an instance in a runtime of the first,
-exports it, imports the snapshot into a runtime of the second, and checks that the second serves it as the first did:
+exports it, imports the snapshot into an instance of another name in a runtime of the second, and checks that the
+second serves it as the first did:
 
 - its sessions, their settings, titles, usage and streams, which fold into the same view, with a delegate's child
   session under its new id;
@@ -159,19 +160,24 @@ exports it, imports the snapshot into a runtime of the second, and checks that t
 - its metadata, a nested key of `__proto__` included;
 - the model's next request, which reads as the first runtime would have sent it, after a compaction too, and with each
   call's own result when two replies call with one id;
-- its images, read back by their bytes;
+- its images, read back by their bytes, and one its store no longer holds, which goes as missing, so the model reads
+  that an image was there;
+- what it exports in turn, which holds what the snapshot held under its sessions' new ids, after a compaction too;
+- a call's details, kept as its tool gave them, also ones that name a session as a delegate's do;
 - a `{ remove }` selection that keeps a tool out of a session once the agent it moved to, which lacked the tool, has it
   again: the model is not offered it, and a call of it runs nothing;
 - an import that runs nothing, and that makes nothing more when it runs again, or when imports of one snapshot race;
+- a snapshot of many sessions with long histories, which one import makes;
 - imports of two snapshots that race, of which one lands and the other leaves nothing;
 - an import that failed, which leaves nothing, so another snapshot imports in its place, with a history that names its
   child by the id the child has;
 - an import after its sessions were deleted, which gives them ids no deleted session had;
 - `SessionUnsettledError` for an export while a session has work left, and `InvalidRequestError`, with nothing made,
-  for a value that is not a snapshot, two sessions with one `requestId`, a session that admitted one twice, a history
-  with a run that has not ended, a session of an agent that is not the instance's, an instance that holds a session of
-  its own, one created while the import put its images included, an instance that holds only some of the snapshot's
-  sessions, and a later snapshot of an instance an earlier one made.
+  for a value that is not a snapshot, two sessions with one `requestId`, a session that admitted one twice, a child
+  session created with one, a title `rename` would refuse, a reply without what it used, a history with a run that has
+  not ended, a snapshot of another agent's instance, a session of an agent that is not the instance's, an instance
+  that holds a session of its own, one that landed while the import put its images included, an instance that holds
+  only some of the snapshot's sessions, and a later snapshot of an instance an earlier one made.
 
 A snapshot goes from any runtime to any other, so the pairs that matter are every runtime into itself and into every
 other. `@chia1104/motoko-pi` runs the suite from itself into itself, into `@chia1104/motoko-durable` and back, and

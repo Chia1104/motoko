@@ -236,9 +236,9 @@ export function createDurableRuntime<Ports>(options: DurableRuntimeOptions<Ports
         },
         session: (id) => sessionOf(engine, { scope, sessionId: id }, known),
         export: () => exportInstance(engine, scope),
+        import: (snapshot) => importInstance(engine, scope, known, snapshot),
       };
     },
-    import: (snapshot) => importInstance(engine, roots, snapshot),
     async close(): Promise<void> {
       // Each provider session no other runtime holds is freed at once, or once its request in flight returns, which the
       // close then stops.

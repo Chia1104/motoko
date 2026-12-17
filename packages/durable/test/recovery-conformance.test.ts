@@ -40,7 +40,6 @@ registerRecoveryConformance({ describe, it }, "the durable runtime in this proce
     return {
       runtime: {
         get: (agent, name) => runtime.get(agent, name),
-        import: (snapshot) => runtime.import(snapshot),
         async close() {
           await runtime.close();
           await driver.close();

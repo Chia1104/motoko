@@ -46,8 +46,10 @@ migrated rejects with it too.
   commit, then read its session.
 - `import` inserts every session's row, stamped with a nonce of its own, only while the scope holds no session, then
   every entry of their logs where a row holds that nonce. Its first row takes the scope's import claim, so of imports
-  that race into an empty scope, the later ones fail on the claim's unique key, or InnoDB rolls them back as deadlocked
-  on the gap they meet in, and write nothing.
+  that race into an empty scope, the later ones fail on the claim's unique key and write nothing. One that InnoDB rolls
+  back as deadlocked on the gap they meet in goes again, up to five times in all, and then meets the first one's
+  sessions. An import goes as one packet, so a snapshot's sessions and logs together fit the server's
+  `max_allowed_packet`, 64 MB unless it is set; a larger one rejects, and writes nothing.
 - `commit` updates the row at the version it read and stamps a nonce of its own on it. MySQL reads the row's latest
   version under its lock, so of commits that race at one version, one updates it. The entries go in only where the row
   holds the commit's nonce, and the commit lands exactly then.

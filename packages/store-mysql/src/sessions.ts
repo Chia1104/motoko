@@ -19,6 +19,9 @@ import { durableEntries, durableSessions, INDEXED_LENGTHS } from "./schema.ts";
 /** An indexed string is its JSON encoding, so a NUL or a lone surrogate is kept and compared as it is. */
 const key = (value: string) => JSON.stringify(value);
 
+/** How many times an import that a deadlock rolled back goes in all, before the deadlock rejects it. */
+const IMPORT_TRIES = 5;
+
 const storedOf = (row: { id: string; version: unknown; doc: string; requestId: string | null }): StoredSession => ({
   id: JSON.parse(row.id) as string,
   version: Number(row.version),
@@ -105,14 +108,16 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
           WHERE ${ours}`;
       const outcome = sql`SELECT ${journalCheck.applied} AS applied,
         EXISTS (SELECT 1 FROM ${t} AS s WHERE ${ours}) AS committed`;
-      try {
-        const row = await checkedPacket(db, logged.length === 0 ? [insert, outcome] : [insert, append, outcome]);
-        return Number(row.committed) === 1;
-      } catch (error) {
-        // Imports that race into an empty scope can each lock the gap the other inserts into, and InnoDB rolls one
-        // back, as the claim would have.
-        if (errorNumber(error) === ER_DUP_ENTRY || errorNumber(error) === ER_LOCK_DEADLOCK) return false;
-        throw error;
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          const row = await checkedPacket(db, logged.length === 0 ? [insert, outcome] : [insert, append, outcome]);
+          return Number(row.committed) === 1;
+        } catch (error) {
+          if (errorNumber(error) === ER_DUP_ENTRY) return false;
+          // Imports that race into an empty scope can each lock the gap the other inserts into, and InnoDB rolls one
+          // back, which goes again: it then meets the other's sessions, or the scope as empty as it was.
+          if (errorNumber(error) !== ER_LOCK_DEADLOCK || attempt === IMPORT_TRIES) throw error;
+        }
       }
     },
     async list(scope) {

@@ -50,8 +50,10 @@ them. Every write to a session is a `commit`, which replaces the document and ap
 one atomic write while the session is still at `version`. So the store needs no lock and no lease.
 An [import](/docs/core/moving-an-instance) makes its sessions with one `import`, which writes them
 with their logs in one atomic write while the scope holds no session, or nothing when it holds one.
-Of imports that race into an empty scope, the store lets one write. The runtime gives each session
-it imports a new ID, so a call that still names a deleted session never reaches one an import made.
+Of imports that race into an empty scope, the store lets one write. A `create` that races an
+import may land beside its sessions, so the app keeps an instance from being written while it
+imports. The runtime gives each session it imports a new ID, so a call that still names a deleted
+session never reaches one an import made.
 `memorySessionStore` keeps its sessions in memory, for tests and for a process that keeps nothing
 across a restart. [store-postgres's](/docs/store-postgres/durable-sessions) and
 [store-mysql's](/docs/store-mysql/durable-sessions) `/durable` entries keep them in Postgres and
@@ -70,7 +72,7 @@ The suite checks what the runtime relies on:
 - An `import` makes its sessions, each at version 1 with its document and log, in a scope that
   holds no session, and once that session is deleted, again. It writes nothing when the scope holds
   a session, not even an entry for one with an ID it names, and of imports that race into an empty
-  scope, exactly one writes.
+  scope, exactly one writes. One import makes many sessions with long logs.
 - A `commit` lands only while the session is at the version it read, and a new version never
   repeats an earlier one. Of commits that race at one version, exactly one lands. A refused commit
   writes neither its document nor its entries.

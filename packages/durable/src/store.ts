@@ -179,7 +179,9 @@ export interface SessionStore {
   /**
    * Makes `sessions`, one or more, each at version 1 with its document and log, in one atomic write, in their order,
    * while the scope holds no session. No two of them share an id or a `requestId`. Resolves false, writing nothing, when
-   * the scope holds a session: of imports that race into a scope that holds none, exactly one writes.
+   * the scope holds a session: of imports that race into a scope that holds none, exactly one writes. A `create` that
+   * races it may land beside its sessions, as the app keeps a scope from being written while it imports. A failure of
+   * the store's own rejects, as every call's does.
    */
   import(scope: StorageScope, sessions: readonly ImportedSession[]): Promise<boolean>;
   /** The scope's sessions, oldest first. */

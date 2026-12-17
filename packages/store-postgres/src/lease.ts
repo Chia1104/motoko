@@ -8,7 +8,7 @@ import type { LeaseHolder, LeaseRow, Renewal } from "@chia1104/motoko-pi/store";
 
 import { rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";
-import { journalCheck, missingJournalAsVersionError } from "./migrations.ts";
+import { journalCheck, missingOrOlderSchemaAsVersionError } from "./migrations.ts";
 import { scopes } from "./schema.ts";
 
 const expiryIn = (ms: number) => sql`clock_timestamp() + ${ms}::double precision * interval '1 millisecond'`;
@@ -28,7 +28,7 @@ export async function acquireLease(
 ): Promise<LeaseRow | LeaseHolder> {
   const kind = sql`${scope.kind}::text`;
   const label = sql`${scope.name}::text`;
-  const rows = await missingJournalAsVersionError(db, () =>
+  const rows = await missingOrOlderSchemaAsVersionError(db, () =>
     rowsOf<{ applied: string[]; scope_id: unknown; lease_token: unknown }>(
       db,
       sql`WITH journal AS (SELECT ${journalCheck.applied} AS applied),

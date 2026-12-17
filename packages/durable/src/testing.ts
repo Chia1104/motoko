@@ -373,6 +373,22 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     expectJson(await store.entries(scope, "s-1", 2), [userEntry(3, "again")], "the log after the commit");
   },
 
+  async "makes an import of many sessions with long logs in one write"(store) {
+    const scope = freshScope("import-large");
+    const sessions = Array.from({ length: 40 }, (_session, at) => ({
+      id: `s-${at}`,
+      doc: docWith({ head: 100 }),
+      entries: Array.from({ length: 100 }, (_entry, index) => userEntry(index + 1, `${at}: ${"apples ".repeat(40)}`)),
+    }));
+    expectJson(await store.import(scope, sessions), true, "an import of 40 sessions of 100 entries each");
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      sessions.map(({ id }) => id),
+      "the sessions it made, in their order",
+    );
+    expectJson(await store.entries(scope, "s-39", 98), sessions[39]!.entries.slice(98), "the end of the last log");
+  },
+
   async "writes nothing of an import into a scope that holds a session, and lets one of imports that race write"(
     store,
   ) {

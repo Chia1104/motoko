@@ -83,13 +83,13 @@ describe("an import into the pi runtime", () => {
       images: { store: images, retry: { tries: 1 } },
     });
     try {
-      await expect(runtime.import(snapshot)).rejects.toBeInstanceOf(ImageStoreError);
+      await expect(runtime.get(agent, scope.name).import(snapshot)).rejects.toBeInstanceOf(ImageStoreError);
       await runtime.get(agent, scope.name).close();
       expect(erased).toHaveLength(1);
       const left = erased[0];
 
       failing.puts = false;
-      const { sessionIds } = await runtime.import(snapshot);
+      const { sessionIds } = await runtime.get(agent, scope.name).import(snapshot);
       await runtime.get(agent, scope.name).close();
       // This host keeps what it is asked to erase, so it is asked again at every close.
       expect(new Set(erased)).toEqual(new Set([left]));

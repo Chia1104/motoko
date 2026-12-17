@@ -6,7 +6,7 @@ import { readMigrationFiles } from "drizzle-orm/migrator";
 import type { MigrationMeta } from "drizzle-orm/migrator";
 import { migrate as drizzleMigrate, pgSchema, serial, text } from "drizzle-orm/pg-core";
 
-import { errorCode, INVALID_SCHEMA_NAME, UNDEFINED_TABLE } from "./database.ts";
+import { errorCode, INVALID_SCHEMA_NAME, UNDEFINED_COLUMN, UNDEFINED_TABLE } from "./database.ts";
 import type { ConnectionDatabase, Database } from "./database.ts";
 import { SHIPPED_MIGRATIONS } from "./shipped.ts";
 
@@ -119,12 +119,12 @@ export const journalCheck = {
   },
 };
 
-export async function missingJournalAsVersionError<T>(db: Database, run: () => Promise<T>): Promise<T> {
+export async function missingOrOlderSchemaAsVersionError<T>(db: Database, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
     const code = errorCode(error);
-    if (code === UNDEFINED_TABLE || code === INVALID_SCHEMA_NAME) await checkSchemaOf(db);
+    if (code === UNDEFINED_TABLE || code === INVALID_SCHEMA_NAME || code === UNDEFINED_COLUMN) await checkSchemaOf(db);
     throw error;
   }
 }

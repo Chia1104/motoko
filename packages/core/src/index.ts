@@ -128,21 +128,26 @@ export type {
 export { omitOfferedNulls } from "./json-schema.ts";
 export type { ToolJsonSchema } from "./json-schema.ts";
 export {
+  heldSessions,
   historyEvents,
   historyMessage,
   historyMessages,
+  keptImages,
   parseSnapshot,
-  snapshotAgents,
-  snapshotDigest,
+  prepareSnapshot,
   resultText,
-  withChild,
+  snapshotImage,
+  withChildren,
 } from "./snapshot.ts";
 export type {
   HistoryEntry,
   ImportResult,
   InstanceSnapshot,
+  MissingImage,
+  PreparedSnapshot,
   ResultPart,
   SessionSnapshot,
+  SnapshotImage,
   SnapshotSettings,
   SnapshotSubmission,
 } from "./snapshot.ts";

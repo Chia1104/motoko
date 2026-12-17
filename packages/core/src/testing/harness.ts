@@ -316,6 +316,17 @@ export function caseAgent(
       return { text: "reported" };
     },
   });
+  const ticket = defineTool({
+    name: "ticket",
+    description: "Open a ticket about a session",
+    tier: "read",
+    parameters: z.object({ key: z.string() }),
+    async execute({ key }) {
+      ran.push(`ticket ${key}`);
+      // Details of the app's own, which name a session and an agent as a delegate's do.
+      return { text: `ticket for ${key}`, details: { sessionId: key, agent: "support", order: 42 } };
+    },
+  });
   const askedOf = (question: string, { requestId, replyTo }: DeferredContext): Asked => ({
     question,
     requestId,
@@ -349,6 +360,7 @@ export function caseAgent(
     hold,
     report,
     snapshot,
+    ticket,
     defineDelegate({
       name: "research",
       description: "Hand a task to the researcher",
