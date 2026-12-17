@@ -50,7 +50,7 @@ export async function callTools(
   ref: SessionRef,
   agent: AgentDefinition,
   doc: SessionDoc,
-  { run, sequential, calls }: Extract<Step, { kind: "tools" }>,
+  { run, round, sequential, calls }: Extract<Step, { kind: "tools" }>,
 ): Promise<AdvanceResult> {
   const time = engine.timeLeft(ref, doc);
   if (time !== undefined && time.left <= 0) return timeUp(engine, ref, agent, doc.head, calls, time.limit);
@@ -115,7 +115,7 @@ export async function callTools(
   }
   if (tool.kind === "delegate") {
     const { task } = tool.parameters.parse(parsed.data);
-    return delegate(engine, ref, doc, next, tool, task, (status, text, details) =>
+    return delegate(engine, ref, doc, round, next, tool, task, (status, text, details) =>
       finish(doc.head, status, text, details),
     );
   }
@@ -283,6 +283,7 @@ async function delegate(
   engine: Engine,
   ref: SessionRef,
   doc: SessionDoc,
+  round: number,
   { call, delegate }: OpenCall,
   tool: DelegateDefinition,
   task: string,
@@ -305,7 +306,9 @@ async function delegate(
         queue: [],
         submissions: {},
       },
-      requestId: `delegate:${ref.sessionId}:${call.id}`,
+      // The round's reply and the call's id name the call: a crash's step makes its child once, and a later round's
+      // call given the same id makes a child of its own.
+      requestId: `delegate:${ref.sessionId}:${round}:${call.id}`,
     });
     await engine.commitAt(ref, doc.head, (fresh) => ({
       doc: fresh,

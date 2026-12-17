@@ -1,6 +1,6 @@
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import type { Message } from "@earendil-works/pi-ai";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 
 import { delegateDetailsSchema, foldEvents } from "@chia1104/motoko-wire";
@@ -122,17 +122,43 @@ function carriedBy(snapshot: InstanceSnapshot, ids: Readonly<Record<string, stri
 }
 
 /**
+ * Checks that each child session of `snapshot` is named by the one delegate's entry of the call that made it, in the
+ * session that owns it, and that the call's result names it too when its details are a delegate's: what an import gives
+ * a child its new id by. A round trip alone misses a link the first export lost.
+ */
+function assertLinked(snapshot: InstanceSnapshot, what: string): void {
+  const sessions = new Map(snapshot.sessions.map((session) => [session.id, session]));
+  for (const { id, parent } of snapshot.sessions) {
+    if (parent === undefined) continue;
+    const history = sessions.get(parent.sessionId)?.history ?? [];
+    const naming = history.flatMap((entry, at) => (entry.type === "delegate" && entry.sessionId === id ? [at] : []));
+    const calls = naming.map((at) => (history[at] as { readonly toolCallId: string }).toolCallId);
+    assertEqual(calls, [parent.toolCallId], `the delegates' calls in ${what} that name child session ${id}`);
+    const result = history
+      .slice(naming[0]! + 1)
+      .find((entry) => entry.type === "result" && entry.toolCallId === parent.toolCallId);
+    const details = result?.type === "result" ? delegateDetailsSchema.safeParse(result.details) : undefined;
+    if (details?.success === true) {
+      assertEqual(details.data.sessionId, id, `the child the result of its call names in ${what}`);
+    }
+  }
+}
+
+/**
  * `runtime`, with every import into an instance of it checked to give back what it took: once the import resolves, an
- * export of the instance holds what the snapshot held, each session by the id the import gave it. So a runtime that
- * loses or changes anything of a history, a setting or a submission as it imports or exports fails whichever case
- * carries it, whatever else the case checks.
+ * export of the instance holds what the snapshot held, each session by the id the import gave it, and both link every
+ * child session to its delegate's call (`assertLinked`). So a runtime that loses or changes anything of a history, a
+ * setting or a submission as it imports or exports fails whichever case carries it, whatever else the case checks.
  */
 export function givingBack(runtime: MotokoRuntime): MotokoRuntime {
   const checked = (instance: MotokoInstance): MotokoInstance => {
     const importing = async (snapshot: InstanceSnapshot): Promise<ImportResult> => {
       const result = await instance.import(snapshot);
+      const exported = await instance.export();
+      assertLinked(snapshot, "the snapshot");
+      assertLinked(exported, "an export of the instance the snapshot was imported into");
       assertEqual(
-        carriedBy(await instance.export()),
+        carriedBy(exported),
         carriedBy(snapshot, result.sessionIds),
         "what an export of the instance an import made gives back",
       );
@@ -501,6 +527,79 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
       "the details of the calls after the move: the delegate's names the child by its new id, the ticket's as it was",
     );
     await readAlike({ script, requests }, [session, imported], "what the next request read");
+  },
+
+  async "links each delegate's call to the child it made, also a later call the model gave the same id"({
+    instance,
+    imported: home,
+    script,
+    requests,
+  }) {
+    script([
+      callTool("research", { task: "Look into a" }, "same"),
+      fauxAssistantMessage("a is for apples."),
+      fauxAssistantMessage("Research says apples."),
+      callTool("research", { task: "Look into b" }, "same"),
+      fauxAssistantMessage("b is for bananas."),
+      fauxAssistantMessage("Research says bananas."),
+      // A deferred call given the id too, which nobody answers in time.
+      callTool("ask_briefly", { question: "Anyone?" }, "same"),
+      fauxAssistantMessage("Nobody answered."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await turn(session, "Research a", "m1");
+    await turn(session, "Research b", "m2");
+    await turn(session, "Ask around", "m3");
+    const { sessionIds } = await home.import(await instance.export());
+    const imported = home.session(sessionIds[id]!);
+    const childrenOf = async (each: MotokoSession) =>
+      (await streamOf(each, 3)).flatMap(({ event }) => {
+        const details = event.type === "tool:end" ? delegateDetailsSchema.safeParse(event.details) : undefined;
+        return details?.success === true ? [details.data.sessionId] : [];
+      });
+    const [first, second] = await childrenOf(session);
+    assertEqual(
+      await childrenOf(imported),
+      [sessionIds[first!], sessionIds[second!]],
+      "the children the delegates' calls name after the move",
+    );
+    await readAlike({ script, requests }, [session, imported], "what the next request read");
+  },
+
+  async "carries the answer a continue after an answer round gave the model, which reads it after the move"({
+    source,
+    target,
+    script,
+    requests,
+  }) {
+    const extractor = "conformance-extractor";
+    const instance = source.get(extractor, crypto.randomUUID());
+    const home = target.get(extractor, crypto.randomUUID());
+    const answer = fauxToolCall("answer", { vendor: "Acme", amount: 12 }, { id: "a-1" });
+    script([fauxAssistantMessage(answer, { stopReason: "toolUse" })]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await turn(session, "Extract it", "m1");
+    // A continue after an answer round has nothing to answer.
+    await session.wait((await session.continue({ requestId: "c1" })).submissionId);
+    const { sessionIds } = await home.import(await instance.export());
+    await readAlike({ script, requests }, [session, home.session(sessionIds[id]!)], "what the next request read");
+  },
+
+  async "carries submissions whatever their requestIds, in requestId order"({ instance, imported, script }) {
+    script(["One.", "Two.", "Three.", "Four."].map((text) => fauxAssistantMessage(text)));
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    // A key of an integer, which an object puts before the others.
+    for (const requestId of ["10", "2", "a", "1"]) await turn(session, `Message ${requestId}`, requestId);
+    const snapshot = await instance.export();
+    assertEqual(
+      snapshot.sessions[0]?.submissions.map(({ requestId }) => requestId),
+      ["1", "10", "2", "a"],
+      "the submissions the snapshot carries",
+    );
+    await imported.import(snapshot);
   },
 
   async "carries a run that a continue started with the input a failed run left waiting"({

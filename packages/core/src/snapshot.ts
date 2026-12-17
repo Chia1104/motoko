@@ -65,6 +65,7 @@ export interface SessionSnapshot {
   readonly requestId?: string;
   readonly settings: SnapshotSettings;
   readonly history: readonly HistoryEntry[];
+  /** In `requestId` order, by code unit, whatever order the runtime kept them in. */
   readonly submissions: readonly SnapshotSubmission[];
   /** What its own model requests spent, without its child sessions'. */
   readonly ownUsage: Spent;
@@ -148,7 +149,7 @@ const historyEntry = z.discriminatedUnion("type", [
     metadata: jsonObject.optional(),
     context: z.array(z.string()).optional(),
   }),
-  z.strictObject({ type: z.literal("continue"), at: z.number() }),
+  z.strictObject({ type: z.literal("continue"), at: z.number(), answered: assistantMessage.optional() }),
   z.strictObject({ type: z.literal("assistant"), message: assistantMessage }),
   z.strictObject({
     type: z.literal("approval"),

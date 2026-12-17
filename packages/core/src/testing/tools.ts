@@ -17,6 +17,7 @@ import {
   childOf,
   callTool,
   PIXEL,
+  runEnds,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
@@ -263,6 +264,35 @@ export const toolsCases: Record<string, RuntimeCase> = {
       SessionNotFoundError,
       "the child's settings once its parent is deleted",
     );
+  },
+
+  async "makes a child session for each delegate's call, also a later round's call the model gave an earlier call's id"({
+    instance,
+    script,
+  }) {
+    script([
+      callTool("research", { task: "Find the note on a" }, "same"),
+      fauxAssistantMessage("Note a says apples."),
+      fauxAssistantMessage("The note says apples."),
+      callTool("research", { task: "Find the note on b" }, "same"),
+      fauxAssistantMessage("Note b says bananas."),
+      fauxAssistantMessage("The note says bananas."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.wait((await session.submit({ text: "Research a", requestId: "m1" })).submissionId);
+    const second = await session.submit({ text: "Research b", requestId: "m2" });
+    assertEqual(
+      await session.wait(second.submissionId),
+      { status: "answered", text: "The note says bananas." },
+      "the answer of the run whose call reused the id",
+    );
+    const children = (await readUntil(session, runEnds(2))).flatMap(({ event }) =>
+      event.type === "tool:end" ? [(event.details as { sessionId: string }).sessionId] : [],
+    );
+    assertEqual(new Set(children).size, 2, "the child sessions the two calls made");
+    const last = await readUntil(instance.session(children[1]!), isRunEnd);
+    assertEqual(inputsOf(last), [{ text: "Find the note on b", steer: undefined }], "the second child's input");
   },
 
   async "aborts a delegate's child session with its parent's run"({ instance, script }) {

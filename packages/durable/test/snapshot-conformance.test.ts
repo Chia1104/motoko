@@ -63,8 +63,14 @@ async function exportReads(turns: number): Promise<{ calls: number; fields: numb
     }
     Object.assign(reads, { calls: 0, fields: 0 });
     const { sessions } = await instance.export();
-    expect(sessions[0]?.submissions.map(({ outcome }) => outcome)).toEqual(
-      Array.from({ length: turns }, (_, index) => ({ status: "answered", text: `Noted ${index}.` })),
+    // A snapshot lists its submissions in requestId order, so each is found by its requestId.
+    const outcomes = Object.fromEntries(
+      (sessions[0]?.submissions ?? []).map(({ requestId, outcome }) => [requestId, outcome]),
+    );
+    expect(outcomes).toEqual(
+      Object.fromEntries(
+        Array.from({ length: turns }, (_, index) => [`m${index}`, { status: "answered", text: `Noted ${index}.` }]),
+      ),
     );
     return reads;
   } finally {

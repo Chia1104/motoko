@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import { AgentDoc, AssistantEntry, CompactionEntry, configure, ToolResultEntry } from "@earendil-works/pi-durable";
 import type { Conversation, ConversationId, Cursor, EntryId, EntryRecord, Tx } from "@earendil-works/pi-durable";
 
@@ -28,18 +28,17 @@ import type {
   StorageScope,
   StoredToolSelection,
 } from "@chia1104/motoko-core";
-import type { StoredImage } from "@chia1104/motoko-wire";
+import type { MotokoEvent, StoredImage } from "@chia1104/motoko-wire";
 
 import { idFromString } from "../ids.ts";
 
 import { extensionName } from "./bind.ts";
-import { callsOf, startedCall } from "./calls.ts";
 import { historyOfRecord, HistoryRecord, ImportedDoc, recordOf } from "./history.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
-import { ContinueEntry, inputContent } from "./transcriber.ts";
+import { AnsweredEntry, ContinueEntry, inputContent } from "./transcriber.ts";
 import type { Transcribed } from "./transcriber.ts";
 import { sessionsSpent } from "./usage.ts";
 
@@ -101,25 +100,29 @@ const partOf = (part: ToolResultMessage["content"][number]): ResultPart<StoredIm
   part.type === "text" ? { type: "text", text: part.text } : { type: "image", ...storedImageOf(part) };
 
 /**
- * The child session a delegate's call made, by the call's id and the task that ran it and wrote its result, or
- * `undefined` for another call: a model may give two calls one id, but each runs in a task of its own.
+ * The child session a delegate's call made, by the task that ran the call and wrote its result, which owns the child,
+ * or `undefined` for a call of another tool. A model may give two calls one id, but each runs in a task of its own.
  */
-type DelegateOf = (
-  toolCallId: string,
-  taskId: number | undefined,
-) => { readonly sessionId: string; readonly agent: string } | undefined;
+type DelegateOf = (taskId: number | undefined) => { readonly sessionId: string; readonly agent: string } | undefined;
 
 /**
- * A session's history: the events its stream shows, each read with the committed entry it came from. What the model
- * read comes from the entry, and what the stream showed from the event, without how pi-durable ran it. An entry an
- * import carried is the history entry it holds.
+ * A session's history, from the entries it committed, in order: what the model read comes from each entry, and what
+ * the stream showed of it, such as how a call ended or a run's end, from the events the entry showed, without how
+ * pi-durable ran it. An entry an import carried is the history entry it holds, and one that shows no event still holds
+ * what the model read, as a continue's answer does. What the session's state showed after its newest entry, such as
+ * the end of a run that failed, comes last.
  */
 function historyOf(
   transcribed: readonly Transcribed[],
   entries: readonly EntryRecord[],
   delegateOf: DelegateOf,
 ): HistoryEntry<StoredImage>[] {
-  const byId = new Map(entries.map((entry) => [Number(entry.id), entry]));
+  const shown = new Map<number | undefined, MotokoEvent[]>();
+  for (const { event, from } of transcribed) {
+    const events = shown.get(from);
+    if (events === undefined) shown.set(from, [event]);
+    else events.push(event);
+  }
   const history: HistoryEntry<StoredImage>[] = [];
   // The entry behind each history entry, by which a compaction's first kept entry is found.
   const sources: number[] = [];
@@ -129,25 +132,19 @@ function historyOf(
   };
   // The stream gives a `continue` and a run's end no time: they take the time of the newest entry before or after.
   let at = 0;
-  // A run the input that comes next starts, or the entry of a continue that started one, until its time is known.
+  // A run the input that comes next starts, or the entry of a continue that started one and the answer it gave the
+  // model, until its time is known.
   let opening = false;
   let continued: number | undefined;
+  let answered: AssistantMessage | undefined;
   const begin = (when: number) => {
-    if (continued !== undefined) keep({ type: "continue", at: when }, continued);
+    if (continued !== undefined) keep({ type: "continue", at: when, ...(answered && { answered }) }, continued);
     continued = undefined;
+    answered = undefined;
   };
   const asked = new Set<string>();
-  for (const { event, from } of transcribed) {
-    const entry = from === undefined ? undefined : byId.get(from);
-    const source = from ?? sources.at(-1) ?? 0;
-    if (entry !== undefined && HistoryRecord.is(entry)) {
-      // Its events show the history entry it holds, which the history takes once: with its first event.
-      if (sources.at(-1) === entry.id) continue;
-      const carried = historyOfRecord(entry);
-      at = timeOf(carried) ?? at;
-      keep(carried, entry.id);
-      continue;
-    }
+  const read = (event: MotokoEvent, entry: EntryRecord | undefined) => {
+    const source = entry?.id ?? sources.at(-1) ?? 0;
     switch (event.type) {
       case "run:start":
         if (entry !== undefined && ContinueEntry.is(entry)) continued = entry.id;
@@ -211,7 +208,7 @@ function historyOf(
         break;
       case "tool:end": {
         const result = resultOf(entry, event.toolCallId);
-        const delegate = result === undefined ? undefined : delegateOf(event.toolCallId, entry?.byTaskId);
+        const delegate = result === undefined ? undefined : delegateOf(entry?.byTaskId);
         if (delegate !== undefined) keep({ type: "delegate", toolCallId: event.toolCallId, ...delegate }, source);
         at = result?.timestamp ?? at;
         keep(
@@ -264,8 +261,38 @@ function historyOf(
       default:
         break;
     }
+  };
+  for (const entry of entries) {
+    if (HistoryRecord.is(entry)) {
+      const carried = historyOfRecord(entry);
+      at = timeOf(carried) ?? at;
+      keep(carried, entry.id);
+    } else if (AnsweredEntry.is(entry)) {
+      // The answer a continue gave the model shows no event, and its time is the continue's.
+      const [message] = entry.model ?? [];
+      if (continued !== undefined && message?.role === "assistant") {
+        answered = message;
+        at = message.timestamp;
+      }
+    } else {
+      for (const event of shown.get(entry.id) ?? []) read(event, entry);
+    }
   }
+  for (const event of shown.get(undefined) ?? []) read(event, undefined);
   return history;
+}
+
+/** The conversations a conversation's tasks own, by the task that owns each: the child sessions its delegates made. */
+async function childrenByTask(opened: Opened, conversationId: ConversationId): Promise<Map<number, string>> {
+  const owned = new Map<number, string>();
+  let cursor: Cursor | undefined;
+  do {
+    const query = { ownerConversationId: conversationId };
+    const { items, next } = await opened.storage.scanConversations(query, PAGE, cursor, context);
+    for (const { id, owner } of items) if (owner !== undefined) owned.set(owner.taskId, String(id));
+    cursor = next;
+  } while (cursor !== undefined);
+  return owned;
 }
 
 /** The submissions a session admitted, settled each, with those an import carried. */
@@ -299,7 +326,7 @@ async function submissionsOf(
     }
     cursor = next;
   } while (cursor !== undefined);
-  return out;
+  return out.sort((a, b) => (a.requestId < b.requestId ? -1 : a.requestId > b.requestId ? 1 : 0));
 }
 
 /** What `export` gives of a session the instance holds, among the instance's `sessions`. */
@@ -321,12 +348,11 @@ async function sessionOf(
   const tools: StoredToolSelection | undefined =
     record.tools ??
     (state.tools !== undefined && !Array.isArray(state.tools) ? { remove: [...state.tools.remove] } : undefined);
-  const calls = await callsOf(harness, conversation.id);
-  const delegateOf: DelegateOf = (toolCallId, taskId) => {
-    const call = startedCall(calls, toolCallId, taskId);
-    if (call?.kind !== "delegate") return undefined;
-    const agent = sessions[call.sessionId]?.agent;
-    return agent === undefined ? undefined : { sessionId: call.sessionId, agent };
+  const owned = await childrenByTask(opened, conversation.id);
+  const delegateOf: DelegateOf = (taskId) => {
+    const child = taskId === undefined ? undefined : owned.get(taskId);
+    const agent = child === undefined ? undefined : sessions[child]?.agent;
+    return agent === undefined ? undefined : { sessionId: child!, agent };
   };
   const transcribed = await home.transcript(opened, conversation);
   return {

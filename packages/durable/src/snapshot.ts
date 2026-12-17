@@ -55,9 +55,11 @@ function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
         keep(seq, rest);
         break;
       }
-      case "continue":
-        keep(seq, { type: "continue", at: entry.at });
+      case "continue": {
+        const { submissionId: _submissionId, ...rest } = entry;
+        keep(seq, rest);
         break;
+      }
       case "assistant":
         keep(seq, { type: "assistant", message: entry.message });
         break;
@@ -113,7 +115,9 @@ async function sessionOf(engine: Engine, scope: StorageScope, stored: StoredSess
   const outcomes = outcomesIn(engine.agentOf(scope, doc), doc.submissions, log);
   // An ask admitted before its submission kept that it is one is known by its input.
   const asked = new Set(log.flatMap(({ entry }) => (entry.type === "user" && entry.ask ? [entry.submissionId] : [])));
-  const submissions = Object.entries(doc.submissions).map(([requestId, submitted]): SnapshotSubmission => {
+  // A record keeps a key of an integer before the others, so the snapshot's order is the requestIds' own.
+  const byRequest = Object.entries(doc.submissions).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const submissions = byRequest.map(([requestId, submitted]): SnapshotSubmission => {
     const outcome = outcomes.get(requestId);
     if (outcome === undefined) throw new SessionUnsettledError(id, "a run is going on");
     const { title } = submitted;

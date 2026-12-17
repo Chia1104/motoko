@@ -43,6 +43,8 @@ export interface ContinueEntry {
   readonly type: "continue";
   readonly at: number;
   readonly submissionId: string;
+  /** The reply the runtime an import carried it from gave the model in place of a request, which the model reads. */
+  readonly answered?: AssistantMessage;
 }
 
 /** A tool as a system entry declares it to the model, with the JSON text of its parameters' schema. */
@@ -243,6 +245,11 @@ export type Step =
   | {
       readonly kind: "tools";
       readonly run: number;
+      /**
+       * The seq of the reply whose calls the round runs, which tells a call from another the model gave the same id in
+       * an earlier round.
+       */
+      readonly round: number;
       /** Whether the round runs its calls in call order. */
       readonly sequential: boolean;
       readonly calls: readonly OpenCall[];
@@ -269,6 +276,7 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
   const continued = entries[0]?.type === "continue";
   const replies = entries.filter((entry): entry is AssistantEntry => entry.type === "assistant");
   const reply = replies.at(-1);
+  const round = log.findLast(({ entry }) => entry === reply)?.seq ?? run;
   if (reply === undefined)
     return { kind: "model", run, rounds: 0, afterTools: false, steeredThisRound: false, continued };
   const after = entries.slice(entries.lastIndexOf(reply) + 1);
@@ -293,7 +301,7 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
         ...(delegate !== undefined && { delegate }),
       };
     });
-  if (calls.length > 0) return { kind: "tools", run, sequential: reply.sequential === true, calls };
+  if (calls.length > 0) return { kind: "tools", run, round, sequential: reply.sequential === true, calls };
   const rounds = replies.filter((entry) => callsOf(entry.message).length > 0).length;
   const steeredThisRound = after.some((entry) => entry.type === "user" && entry.joined === "round");
   return { kind: "model", run, rounds, afterTools: true, steeredThisRound, continued };
@@ -347,6 +355,7 @@ export function messagesOfEntry(entry: Entry): Message[] {
     case "system":
       return [systemMessageOf(entry)];
     case "user":
+    case "continue":
     case "assistant":
     case "result":
       return entryMessages(entry);

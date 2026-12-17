@@ -48,7 +48,8 @@ and the run's answer is what the agent gives after it.
 Such a round answers the session as a reply does, so a `continue` after it has nothing to answer: its run ends at once
 as `nothing_to_answer`, with no request and no tool call ([Continuing a run](/docs/core/continuing-a-run)). motoko-pi
 places the answer after the round as a reply of the agent's model, which every later request reads, since pi-durable
-owes an answer to a context that ends in tool results.
+owes an answer to a context that ends in tool results; an instance [moved](/docs/core/moving-an-instance) to another
+runtime carries it, so the model reads it there too.
 
 ## The answer
 

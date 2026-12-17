@@ -121,10 +121,11 @@ the runtime was given, so a sub-agent has no instances of its own.
 
 The call takes three kinds of step after the gate:
 
-1. It makes the child with `create` and the request ID `delegate:<session>:<call>`, then commits a `delegate` entry
-   with the child's ID and sub-agent. The stream shows the entry as the call's `tool:update` with
-   `{ sessionId, agent }` in its details. A step that runs again, after a crash or on a second worker, gets the same
-   child from `create`, and only one entry lands.
+1. It makes the child with `create` and the request ID `delegate:<session>:<round>:<call>`, where `<round>` is the
+   seq of the reply that made the call, then commits a `delegate` entry with the child's ID and sub-agent. The stream
+   shows the entry as the call's `tool:update` with `{ sessionId, agent }` in its details. A step that runs again,
+   after a crash or on a second worker, gets the same child from `create`, and only one entry lands, while a call of a
+   later round that the model gave the same ID makes a child of its own.
 2. It submits the task to the child with the request ID `delegate:<call>`, so the child takes it once.
 3. Until the child's run ends, it returns `park` and commits nothing. The parent stays active, since its driver is
    still responsible for it. The child's next step after the run ends starts the parent's driver before the child

@@ -53,7 +53,16 @@ export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
       readonly context?: readonly string[];
     }
   /** A run started on the context as it was, by `continue`. */
-  | { readonly type: "continue"; readonly at: number }
+  | {
+      readonly type: "continue";
+      readonly at: number;
+      /**
+       * The reply the runtime gave the model in place of a request, as the continue found the session answered: on
+       * motoko-pi, the answer of a round of the agent's `answer`, which every later request reads and the stream does
+       * not show.
+       */
+      readonly answered?: AssistantMessage;
+    }
   /** A reply of the model, as pi-ai returned it. */
   | { readonly type: "assistant"; readonly message: AssistantMessage }
   /** A call waited for an operator's decision, with the arguments it runs with once approved. */
@@ -129,6 +138,8 @@ export function historyMessage(entry: HistoryEntry<StoredImage>): Message | unde
         content: userContent(entry.text, entry.images ?? [], entry.context ?? []),
         timestamp: entry.at,
       };
+    case "continue":
+      return entry.answered;
     case "assistant":
       return entry.message;
     case "result":
