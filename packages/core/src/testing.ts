@@ -17,7 +17,7 @@ import { persistenceCases } from "./testing/persistence.ts";
 import { recoveryCases } from "./testing/recovery.ts";
 import { repliesCases } from "./testing/replies.ts";
 import { sessionsCases } from "./testing/sessions.ts";
-import { snapshotCases } from "./testing/snapshots.ts";
+import { givingBack, snapshotCases } from "./testing/snapshots.ts";
 import { toolsCases } from "./testing/tools.ts";
 import { usageCases } from "./testing/usage.ts";
 
@@ -153,20 +153,21 @@ export function registerSnapshotConformance(
           agents: [agent, extractorAgent(ran)],
           models,
           defaultModel,
-          deliverReply: async () => fail("No case asks"),
+          // An ask's answer reaches its asker, which no case holds.
+          deliverReply: async () => undefined,
           // No image is kept in memory, so a runtime reads an image its store lost as lost.
           images: { store: images, retry: { firstMs: 1, maxMs: 1 }, cacheBytes: 0 },
         };
         await from((openSource) =>
           to(async (openTarget) => {
             const source = openSource(setup);
-            let target = openTarget(setup);
+            let target = givingBack(openTarget(setup));
             try {
               const instance = source.get(agent, crypto.randomUUID());
               const redeploy = async (change?: AgentChange) => {
                 await target.close();
                 const deployed = caseAgent(ran, Promise.withResolvers<void>().promise, asking, change);
-                target = openTarget({ ...setup, agents: [deployed, extractorAgent(ran)] });
+                target = givingBack(openTarget({ ...setup, agents: [deployed, extractorAgent(ran)] }));
                 return target;
               };
               const imported = target.get(agent, crypto.randomUUID());

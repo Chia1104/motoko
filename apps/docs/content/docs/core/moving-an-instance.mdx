@@ -26,9 +26,12 @@ A snapshot is JSON. It holds, for each session, oldest first and each child sess
   and a `tools` selection keeps its form ([What a session runs with](/docs/core/what-a-session-runs-with));
 - its history: what the model read and what its stream showed, as one list of entries: inputs and `continue`s, the
   model's replies as pi-ai returned them, decisions on gated calls, delegates' child sessions, the results of calls,
-  compactions and the ends of runs. It leaves out how its runtime worked, such as a call's claim or a deferred call's
-  reply token;
-- the submissions it admitted, each with how it settled;
+  compactions and the ends of runs. An input keeps the context its runtime kept with it, such as motoko-pi's
+  [`defineContext`](/docs/pi/context), which the model reads after it and the stream does not show, and a result keeps
+  its text and images in the order its tool gave them. It leaves out how its runtime worked, such as a call's claim or
+  a deferred call's reply token;
+- the submissions it admitted, each with how it settled, and an ask marked as one, so `withdraw` refuses it after the
+  move as it did before;
 - what its own model requests spent, without its child sessions'.
 
 Its images go in by their bytes, and the runtime that imports them keeps them in its own

@@ -1,13 +1,12 @@
 import {
   heldSessions,
   InvalidRequestError,
-  keptImages,
   nothingSpent,
   prepareSnapshot,
-  resultText,
   sessionModel,
   SessionUnsettledError,
-  snapshotImage,
+  snapshotHistory,
+  storedHistory,
   withChildren,
 } from "@chia1104/motoko-core";
 import type {
@@ -15,9 +14,8 @@ import type {
   HistoryEntry,
   ImportResult,
   InstanceSnapshot,
-  SessionSnapshot,
-  SnapshotImage,
   PreparedSnapshot,
+  SessionSnapshot,
   SnapshotSubmission,
   StorageScope,
 } from "@chia1104/motoko-core";
@@ -26,7 +24,7 @@ import type { StoredImage } from "@chia1104/motoko-wire";
 import type { Engine } from "./engine/engine.ts";
 import { outcomesIn } from "./engine/readers.ts";
 import { openRun } from "./log.ts";
-import type { Entry, LoggedEntry } from "./log.ts";
+import type { LoggedEntry } from "./log.ts";
 import type { ImportedSession, SessionDoc, StoredSession, StoredSubmission } from "./store.ts";
 
 /** What keeps a session from being exported, or `undefined` for a session with no work left. */
@@ -38,33 +36,23 @@ function waitingOf(doc: SessionDoc, log: readonly LoggedEntry[]): string | undef
   return undefined;
 }
 
-/** A session's images as a snapshot carries them: by their bytes, or as missing for one the store no longer holds. */
-async function carried(engine: Engine, scope: StorageScope, images: readonly StoredImage[]): Promise<SnapshotImage[]> {
-  const out: SnapshotImage[] = [];
-  for (const image of images) out.push(await snapshotImage(engine.images, scope, image));
-  return out;
-}
+// A log's entries of the conversation are history entries already, with what the runtime ran them by besides: an
+// input's and a continue's submission, an ask's mark, the order a round runs its calls in. Its other entries are how
+// the runtime worked, which a history leaves out.
 
 /** The log's entries as a history: what the model read and the stream showed, without how the runtime worked. */
-async function historyOf(engine: Engine, scope: StorageScope, log: readonly LoggedEntry[]): Promise<HistoryEntry[]> {
-  const history: HistoryEntry[] = [];
+function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
+  const history: HistoryEntry<StoredImage>[] = [];
   const seqs: number[] = [];
-  const keep = (seq: number, entry: HistoryEntry) => {
+  const keep = (seq: number, entry: HistoryEntry<StoredImage>) => {
     history.push(entry);
     seqs.push(seq);
   };
   for (const { seq, entry } of log) {
     switch (entry.type) {
       case "user": {
-        const images = entry.images === undefined ? undefined : await carried(engine, scope, entry.images);
-        keep(seq, {
-          type: "user",
-          text: entry.text,
-          ...(images !== undefined && images.length > 0 && { images }),
-          at: entry.at,
-          ...(entry.joined !== undefined && { joined: entry.joined }),
-          ...(entry.metadata !== undefined && { metadata: entry.metadata }),
-        });
+        const { submissionId: _submissionId, ask: _ask, ...rest } = entry;
+        keep(seq, rest);
         break;
       }
       case "continue":
@@ -76,47 +64,61 @@ async function historyOf(engine: Engine, scope: StorageScope, log: readonly Logg
       case "ask":
         keep(seq, { ...entry, type: "approval" });
         break;
-      case "decision":
-      case "delegate":
-      case "end":
-        keep(seq, entry);
-        break;
-      case "result": {
-        const { images: stored = [], text, ...rest } = entry;
-        const images = await carried(engine, scope, stored);
-        keep(seq, {
-          ...rest,
-          content: [{ type: "text", text }, ...images.map((image) => ({ type: "image" as const, ...image }))],
-        });
-        break;
-      }
       case "compaction": {
+        // It keeps the entries from a seq, which is the history's first entry at or after it.
         const firstKept = seqs.findIndex((kept) => kept >= entry.firstKept);
         keep(seq, { ...entry, firstKept: firstKept === -1 ? history.length : firstKept });
         break;
       }
-      case "system":
-      case "claim":
-      case "defer":
-      case "wait":
-      case "reply":
+      case "decision":
+      case "delegate":
+      case "result":
+      case "end":
+        keep(seq, entry);
+        break;
+      default:
         break;
     }
   }
   return history;
 }
 
+/**
+ * A history as the log of a session an import makes: an entry for each, whose seq is its place from 1. An input of
+ * the history has no submission of the snapshot's to name it, as the runtime that ran it took it by entry, so each gets
+ * an id of its own, which no `wait` names.
+ */
+function logOf(history: readonly HistoryEntry<StoredImage>[]): LoggedEntry[] {
+  return history.map((entry, index): LoggedEntry => {
+    const seq = index + 1;
+    switch (entry.type) {
+      case "user":
+      case "continue":
+        return { seq, entry: { ...entry, submissionId: crypto.randomUUID() } };
+      case "approval":
+        return { seq, entry: { ...entry, type: "ask" } };
+      case "compaction":
+        return { seq, entry: { ...entry, firstKept: entry.firstKept + 1 } };
+      default:
+        return { seq, entry };
+    }
+  });
+}
+
 async function sessionOf(engine: Engine, scope: StorageScope, stored: StoredSession): Promise<SessionSnapshot> {
   const { id, doc } = stored;
-  const log = (await engine.store.entries(scope, id, 0)).filter(({ seq }) => seq <= doc.head);
+  const log = (await engine.log({ scope, sessionId: id }, 0)).filter(({ seq }) => seq <= doc.head);
   const waiting = waitingOf(doc, log);
   if (waiting !== undefined) throw new SessionUnsettledError(id, waiting);
   const outcomes = outcomesIn(engine.agentOf(scope, doc), doc.submissions, log);
+  // An ask admitted before its submission kept that it is one is known by its input.
+  const asked = new Set(log.flatMap(({ entry }) => (entry.type === "user" && entry.ask ? [entry.submissionId] : [])));
   const submissions = Object.entries(doc.submissions).map(([requestId, submitted]): SnapshotSubmission => {
     const outcome = outcomes.get(requestId);
     if (outcome === undefined) throw new SessionUnsettledError(id, "a run is going on");
     const { title } = submitted;
-    return { requestId, ...(title !== undefined && { title }), outcome };
+    const ask = submitted.ask === true || asked.has(submitted.submissionId);
+    return { requestId, ...(title !== undefined && { title }), ...(ask && { ask }), outcome };
   });
   return {
     id,
@@ -137,7 +139,7 @@ async function sessionOf(engine: Engine, scope: StorageScope, stored: StoredSess
       ...(doc.requiresApproval !== undefined && { requiresApproval: doc.requiresApproval }),
       ...(doc.budget !== undefined && { budget: doc.budget }),
     },
-    history: await historyOf(engine, scope, log),
+    history: await snapshotHistory(engine.images, scope, historyOf(log)),
     submissions,
     ownUsage: doc.spent ?? nothingSpent(),
   };
@@ -155,43 +157,6 @@ export async function exportInstance(engine: Engine, scope: StorageScope): Promi
     exportedAt: Date.now(),
     sessions,
   };
-}
-
-/** A history entry as the log holds it, with its images kept as the runtime keeps them, for the session `owner`. */
-async function entryOf(
-  engine: Engine,
-  scope: StorageScope,
-  owner: string,
-  entry: HistoryEntry,
-  seqs: readonly number[],
-): Promise<Entry> {
-  const kept = (images: readonly SnapshotImage[]) => keptImages(engine.images, scope, owner, images);
-  // An input of the history has no submission of the snapshot's to name it, as the runtime that ran it took it by
-  // entry. Each gets an id of its own, which no `wait` names.
-  switch (entry.type) {
-    case "user": {
-      const { images, ...rest } = entry;
-      return {
-        ...rest,
-        ...(images !== undefined && { images: await kept(images) }),
-        submissionId: crypto.randomUUID(),
-      };
-    }
-    case "continue":
-      return { ...entry, submissionId: crypto.randomUUID() };
-    case "approval":
-      return { ...entry, type: "ask" };
-    case "result": {
-      // The log keeps a result as its text, then its images, so text that came after an image goes before it.
-      const { content, ...rest } = entry;
-      const images = await kept(content.flatMap(({ type: _type, ...part }) => ("text" in part ? [] : [part])));
-      return { ...rest, text: resultText(content), ...(images.length > 0 && { images }) };
-    }
-    case "compaction":
-      return { ...entry, firstKept: seqs[entry.firstKept] ?? seqs.length + 1 };
-    default:
-      return entry;
-  }
 }
 
 /** The document of a session the import makes, with its log of one entry for each of the history's. */
@@ -233,28 +198,12 @@ function importedDoc(
     // A plain object would take a `requestId` of `__proto__` as its prototype.
     // A carried submission gets an id of this runtime's, as a session does.
     submissions: Object.fromEntries(
-      session.submissions.map(({ requestId, title, outcome }): [string, StoredSubmission] => [
+      session.submissions.map(({ requestId, title, ask, outcome }): [string, StoredSubmission] => [
         requestId,
-        { submissionId: crypto.randomUUID(), ...(title !== undefined && { title }), outcome },
+        { submissionId: crypto.randomUUID(), ...(title !== undefined && { title }), ...(ask && { ask }), outcome },
       ]),
     ),
   };
-}
-
-/** The log of a session the import makes as `id`, its images put in the image store first. */
-async function importedLog(
-  engine: Engine,
-  scope: StorageScope,
-  session: SessionSnapshot,
-  id: string,
-  ids: ReadonlyMap<string, string>,
-): Promise<LoggedEntry[]> {
-  const seqs = session.history.map((_entry, index) => index + 1);
-  const entries: LoggedEntry[] = [];
-  for (const [index, entry] of withChildren(session.history, ids).entries()) {
-    entries.push({ seq: seqs[index]!, entry: await entryOf(engine, scope, id, entry, seqs) });
-  }
-  return entries;
 }
 
 const heldOf = (scope: StorageScope, prepared: PreparedSnapshot, stored: readonly StoredSession[]) =>
@@ -290,7 +239,7 @@ export async function importInstance(
     sessions.push({
       id,
       doc: importedDoc(agents.get(session.id)!, session, digest, ids),
-      entries: await importedLog(engine, scope, session, id, ids),
+      entries: logOf(await storedHistory(engine.images, scope, id, withChildren(session.history, ids))),
       ...(session.requestId !== undefined && { requestId: session.requestId }),
     });
   }

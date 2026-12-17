@@ -32,7 +32,7 @@ import { compactionOption } from "../compaction.ts";
 import type { CompactionPolicy } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
 import type { LoggedEntry } from "../log.ts";
-import { usageOf } from "../log.ts";
+import { current, usageOf } from "../log.ts";
 import type { DurableReport, DurableRuntimeOptions, DurableUsage } from "../options.ts";
 import { memoryLiveChannel, topicOf } from "../store.ts";
 import type { LiveChannel, LiveNotice, SessionDoc, SessionStore, StoredSession } from "../store.ts";
@@ -185,10 +185,15 @@ export class Engine {
     return doc.thinkingLevel ?? this.options.thinkingLevel ?? "off";
   }
 
+  /** The session's entries after seq `after`, as the runtime reads them now: every read of a log goes through it. */
+  async log(ref: SessionRef, after: number): Promise<LoggedEntry[]> {
+    return (await this.store.entries(ref.scope, ref.sessionId, after)).map(current);
+  }
+
   /** The session's entries from seq `from` up to the document's head. */
   async entries(ref: SessionRef, doc: SessionDoc, from: number): Promise<LoggedEntry[]> {
     if (from > doc.head) return [];
-    return (await this.store.entries(ref.scope, ref.sessionId, from - 1)).filter(({ seq }) => seq <= doc.head);
+    return (await this.log(ref, from - 1)).filter(({ seq }) => seq <= doc.head);
   }
 
   /** What is left of the time limit of the session's run, or `undefined` for a run without one. */
@@ -363,7 +368,7 @@ export class Engine {
       let log: Promise<LoggedEntry[]> | undefined;
       const { result, change, restart } = await build({
         stored,
-        log: () => (log ??= this.store.entries(ref.scope, ref.sessionId, 0)),
+        log: () => (log ??= this.log(ref, 0)),
       });
       if (change === undefined) {
         if (restart === true && stored.doc.active) await this.start(ref);

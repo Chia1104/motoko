@@ -8,11 +8,12 @@ import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "../agent.ts";
 import { InvalidRequestError, SessionNotFoundError, SessionUnsettledError } from "../errors.ts";
+import { withChildren } from "../history.ts";
 import { IMAGE_UNAVAILABLE, ImageStoreError } from "../images.ts";
 import type { JsonObject } from "../json.ts";
 import type { MotokoInstance, MotokoRuntime, MotokoSession } from "../session.ts";
-import { parseSnapshot, withChildren } from "../snapshot.ts";
-import type { InstanceSnapshot } from "../snapshot.ts";
+import { parseSnapshot } from "../snapshot.ts";
+import type { ImportResult, InstanceSnapshot } from "../snapshot.ts";
 
 import {
   assertEqual,
@@ -29,7 +30,10 @@ import {
 } from "./harness.ts";
 import type { AgentChange, TestImageStore } from "./harness.ts";
 
-/** A case of the snapshot suite: an instance in the runtime it is exported from, and the runtime it is imported into. */
+/**
+ * A case of the snapshot suite: an instance in the runtime it is exported from, and the runtime it is imported into.
+ * Every import into `target` that resolves is checked to give back what it took (`givingBack`).
+ */
 export interface SnapshotCase {
   /** The instance in `source`, which no other case's name. */
   readonly instance: MotokoInstance;
@@ -84,6 +88,24 @@ function viewOf(items: readonly StreamItem[], ids?: Readonly<Record<string, stri
 
 const streamOf = (session: MotokoSession, runs: number) => readUntil(session, runEnds(runs));
 
+/** Submits `text` to `session` and waits for how it settles. */
+const turn = async (session: MotokoSession, text: string, requestId: string) =>
+  session.wait((await session.submit({ text, requestId })).submissionId);
+
+/**
+ * Gives each of `sessions` the same next input, which the model answers alike, and checks that the model read the same
+ * of each: what it read before the move, the system prompt and tools apart.
+ */
+async function readAlike(
+  { script, requests }: Pick<SnapshotCase, "script" | "requests">,
+  sessions: readonly MotokoSession[],
+  what: string,
+): Promise<void> {
+  script(sessions.map(() => fauxAssistantMessage("Once more.")));
+  for (const session of sessions) await turn(session, "Anything else?", "next");
+  assertEqual(requests.at(-1), requests.at(-2), what);
+}
+
 /**
  * What a snapshot carries, as any export of the same sessions gives it: its sessions, with each session and each child
  * a history names by the id `ids` maps it to. It leaves out when the snapshot was exported and which instance it is of.
@@ -97,6 +119,55 @@ function carriedBy(snapshot: InstanceSnapshot, ids: Readonly<Record<string, stri
     ...(session.parent !== undefined && { parent: { ...session.parent, sessionId: idOf(session.parent.sessionId) } }),
     history: withChildren(session.history, mapped),
   }));
+}
+
+/**
+ * `runtime`, with every import into an instance of it checked to give back what it took: once the import resolves, an
+ * export of the instance holds what the snapshot held, each session by the id the import gave it. So a runtime that
+ * loses or changes anything of a history, a setting or a submission as it imports or exports fails whichever case
+ * carries it, whatever else the case checks.
+ */
+export function givingBack(runtime: MotokoRuntime): MotokoRuntime {
+  const checked = (instance: MotokoInstance): MotokoInstance => {
+    const importing = async (snapshot: InstanceSnapshot): Promise<ImportResult> => {
+      const result = await instance.import(snapshot);
+      assertEqual(
+        carriedBy(await instance.export()),
+        carriedBy(snapshot, result.sessionIds),
+        "what an export of the instance an import made gives back",
+      );
+      return result;
+    };
+    // The instance's own `import` is the one checked.
+    return new Proxy(instance, {
+      get: (target, key) => (Reflect.get(target, key, target) === target.import ? importing : bound(target, key)),
+    });
+  };
+  return new Proxy(runtime, {
+    get(target, key) {
+      if (key === "get") return (...args: Parameters<MotokoRuntime["get"]>) => checked(target.get(...args));
+      return bound(target, key);
+    },
+  });
+}
+
+/** `target`'s property `key`, a method bound to `target`. */
+function bound(target: object, key: string | symbol): unknown {
+  const value: unknown = Reflect.get(target, key, target);
+  return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+}
+
+/** An export of `instance` once its sessions have no work left, as an app retries one that found some. */
+async function settledExport(instance: MotokoInstance): Promise<InstanceSnapshot> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      return await instance.export();
+    } catch (error) {
+      if (!(error instanceof SessionUnsettledError) || Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
 }
 
 /** Sessions an instance holds, its own and its child sessions, with the runs of each, which a case reads back. */
@@ -191,9 +262,8 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const session = instance.session(made[0]!.id);
     const { submissionId } = await session.submit({ text: "What is on screen?", images: [PIXEL], requestId: "m3" });
     await session.wait(submissionId);
-    const snapshot = await instance.export();
-    const { sessionIds } = await imported.import(snapshot);
-    assertEqual(carriedBy(await imported.export()), carriedBy(snapshot, sessionIds), "what the instance exports");
+    // `imported` checks what an export gives back once the import resolves, as it does for every case.
+    await imported.import(await instance.export());
   },
 
   async "keeps a call's details as its tool gave them, also ones that name a session as a delegate's do"({
@@ -205,7 +275,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const { id } = await instance.createSession();
     script([callTool("ticket", { key: named.id }, "call-1"), fauxAssistantMessage("Opened.")]);
     const session = instance.session(id);
-    await session.wait((await session.submit({ text: "Open a ticket", requestId: "m1" })).submissionId);
+    await turn(session, "Open a ticket", "m1");
     const { sessionIds } = await imported.import(await instance.export());
     const detailsOf = async (each: MotokoSession) => eventOf(await streamOf(each, 1), "tool:end")?.details;
     const details = { sessionId: named.id, agent: "support", order: 42 };
@@ -262,12 +332,8 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const made = await fill(instance, script);
     const { sessionIds } = await imported.import(await instance.export());
     for (const { id } of made.slice(0, 2)) {
-      script([fauxAssistantMessage("Once more."), fauxAssistantMessage("Once more.")]);
-      for (const session of [instance.session(id), imported.session(sessionIds[id]!)]) {
-        const { submissionId } = await session.submit({ text: "Anything else?", requestId: "next" });
-        await session.wait(submissionId);
-      }
-      assertEqual(requests.at(-1), requests.at(-2), `what the next request of session ${id} read`);
+      const sessions = [instance.session(id), imported.session(sessionIds[id]!)];
+      await readAlike({ script, requests }, sessions, `what the next request of session ${id} read`);
     }
   },
 
@@ -284,8 +350,8 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     ]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
-    await session.wait((await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" })).submissionId);
-    await session.wait((await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" })).submissionId);
+    await turn(session, long("FIRST-NOTE"), "m1");
+    await turn(session, long("SECOND-NOTE"), "m2");
     await session.compact();
     const compacted = (each: MotokoSession) => readUntil(each, (event) => event.type === "session:compacted");
     await compacted(session);
@@ -293,13 +359,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const { sessionIds } = await home.import(snapshot);
     const imported = home.session(sessionIds[id]!);
     assertEqual(viewOf(await compacted(imported)), viewOf(await compacted(session)), "the view");
-    assertEqual(carriedBy(await home.export()), carriedBy(snapshot, sessionIds), "what the instance exports");
-
-    script([fauxAssistantMessage("Apples."), fauxAssistantMessage("Apples.")]);
-    for (const each of [session, imported]) {
-      await each.wait((await each.submit({ text: "Which fruit?", requestId: "m3" })).submissionId);
-    }
-    assertEqual(requests.at(-1), requests.at(-2), "what the next request read");
+    await readAlike({ script, requests }, [session, imported], "what the next request read");
     if (JSON.stringify(requests.at(-1)).includes("FIRST-NOTE"))
       fail("the model read what the summary took the place of");
   },
@@ -310,11 +370,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     script,
     requests,
   }) {
-    script([
-      fauxAssistantMessage("A pixel."),
-      fauxAssistantMessage("Still a pixel."),
-      fauxAssistantMessage("Still a pixel."),
-    ]);
+    script([fauxAssistantMessage("A pixel.")]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
     await session.wait(
@@ -329,10 +385,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const [image] = event?.images ?? [];
     const bytes = image === undefined ? undefined : "ref" in image ? await imported.image(image.ref) : image.data;
     assertEqual(bytes, PIXEL.data, "the bytes of the image the imported session shows");
-    for (const each of [session, imported]) {
-      await each.wait((await each.submit({ text: "And now?", requestId: "m2" })).submissionId);
-    }
-    assertEqual(requests.at(-1), requests.at(-2), "what the next request read");
+    await readAlike({ script, requests }, [session, imported], "what the next request read");
   },
 
   async "carries an image its store no longer holds as missing, so the model reads that an image was there"({
@@ -342,11 +395,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     requests,
     images,
   }) {
-    script([
-      fauxAssistantMessage("A pixel."),
-      fauxAssistantMessage("I cannot see it."),
-      fauxAssistantMessage("I cannot see it."),
-    ]);
+    script([fauxAssistantMessage("A pixel.")]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
     await session.wait((await session.submit({ text: "", images: [PIXEL], requestId: "m1" })).submissionId);
@@ -358,26 +407,22 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     if (carried === undefined || !("missing" in carried))
       fail(`the image the snapshot carries: ${JSON.stringify(carried)}`);
     const { sessionIds } = await imported.import(snapshot);
-    assertEqual(carriedBy(await imported.export()), carriedBy(snapshot, sessionIds), "what the instance exports");
-    for (const each of [session, imported.session(sessionIds[id]!)]) {
-      await each.wait((await each.submit({ text: "And now?", requestId: "m2" })).submissionId);
-    }
-    assertEqual(requests.at(-1), requests.at(-2), "what the next request read");
+    await readAlike({ script, requests }, [session, imported.session(sessionIds[id]!)], "what the next request read");
     if (!JSON.stringify(requests.at(-1)).includes(IMAGE_UNAVAILABLE)) fail("the model read nothing of the image");
   },
 
   async "imports a snapshot of many sessions with long histories"({ instance, imported, script }) {
     script([fauxAssistantMessage("Hello there.")]);
     const { id } = await instance.createSession();
-    await instance.session(id).wait((await instance.session(id).submit({ text: "Hi", requestId: "m1" })).submissionId);
+    await turn(instance.session(id), "Hi", "m1");
     const snapshot = await instance.export();
-    const [turn] = snapshot.sessions;
-    if (turn === undefined) fail("the export holds no session");
+    const [one] = snapshot.sessions;
+    if (one === undefined) fail("the export holds no session");
     // 50 sessions of 40 turns each, every one the turn the first runtime ran.
     const sessions = Array.from({ length: 50 }, (_session, at) => ({
-      ...turn,
+      ...one,
       id: `many-${at}`,
-      history: Array.from({ length: 40 }, () => turn.history).flat(),
+      history: Array.from({ length: 40 }, () => one.history).flat(),
       submissions: [],
     }));
     const { sessionIds } = await imported.import({ ...snapshot, sessions });
@@ -420,15 +465,89 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     ]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
-    await session.wait((await session.submit({ text: "What is a?", requestId: "m1" })).submissionId);
-    await session.wait((await session.submit({ text: "What is b?", requestId: "m2" })).submissionId);
+    await turn(session, "What is a?", "m1");
+    await turn(session, "What is b?", "m2");
     const { sessionIds } = await home.import(await instance.export());
     const imported = home.session(sessionIds[id]!);
-    script([fauxAssistantMessage("Both."), fauxAssistantMessage("Both.")]);
-    for (const each of [session, imported]) {
-      await each.wait((await each.submit({ text: "And both?", requestId: "m3" })).submissionId);
-    }
-    assertEqual(requests.at(-1), requests.at(-2), "what the next request read");
+    await readAlike({ script, requests }, [session, imported], "what the next request read");
+  },
+
+  async "tells a delegate's call from a later call with its id, whatever that call's details name"({
+    instance,
+    imported: home,
+    script,
+    requests,
+  }) {
+    script([
+      callTool("research", { task: "Look into b" }, "same"),
+      fauxAssistantMessage("b is for bananas."),
+      fauxAssistantMessage("Research says bananas."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await turn(session, "Research b", "m1");
+    const child = childOf(await streamOf(session, 1), "same");
+    // A model may give a later call an earlier call's id, and a tool's details may name any session.
+    script([callTool("ticket", { key: child }, "same"), fauxAssistantMessage("Opened.")]);
+    await turn(session, "Open a ticket about it", "m2");
+    const { sessionIds } = await home.import(await instance.export());
+    const imported = home.session(sessionIds[id]!);
+    const detailsOf = async (each: MotokoSession) =>
+      (await streamOf(each, 2)).flatMap(({ event }) => (event.type === "tool:end" ? [event.details] : []));
+    const [delegated, ticket] = await detailsOf(session);
+    assertEqual(
+      await detailsOf(imported),
+      [{ ...(delegated as JsonObject), sessionId: sessionIds[child] }, ticket],
+      "the details of the calls after the move: the delegate's names the child by its new id, the ticket's as it was",
+    );
+    await readAlike({ script, requests }, [session, imported], "what the next request read");
+  },
+
+  async "carries a run that a continue started with the input a failed run left waiting"({
+    instance,
+    imported: home,
+    script,
+    requests,
+  }) {
+    script([callTool("remove", { key: "a" }, "call-1"), fauxAssistantMessage("Noted.")]);
+    const { id } = await instance.createSession({ maxTurns: 1, requiresApproval: ["write"] });
+    const session = instance.session(id);
+    await session.submit({ text: "Delete a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.submit({ text: "And note it", requestId: "m2" });
+    await session.approve([{ toolCallId: "call-1", approved: true }]);
+    // The run ends at its turn limit, and leaves the input that queued behind it for the continue.
+    await readUntil(session, runEnds(1));
+    await session.wait((await session.continue({ requestId: "c1" })).submissionId);
+    // A continue after an answer has nothing to answer.
+    await session.wait((await session.continue({ requestId: "c2" })).submissionId);
+    const { sessionIds } = await home.import(await instance.export());
+    const imported = home.session(sessionIds[id]!);
+    assertEqual(viewOf(await streamOf(imported, 3)), viewOf(await streamOf(session, 3)), "the view");
+    await readAlike({ script, requests }, [session, imported], "what the next request read");
+  },
+
+  async "keeps an ask an ask: a retry of it returns what it did, and its withdraw is refused as before"({
+    instance,
+    imported,
+    script,
+  }) {
+    script([fauxAssistantMessage("Because.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const replyTo = { scope: instance.scope, sessionId: id, toolCallId: "ask-1", token: "t".repeat(32) };
+    const asked = await session.submit({ text: "Why?", requestId: "a1", replyTo });
+    const outcome = await session.wait(asked.submissionId);
+    const refused = (each: MotokoSession, submissionId: string, when: string) =>
+      assertRejects(() => each.withdraw(submissionId), InvalidRequestError, `a withdraw of the ask ${when}`);
+    await refused(session, asked.submissionId, "before the move");
+    // The export waits for the ask's answer to reach its asker.
+    const { sessionIds } = await imported.import(await settledExport(instance));
+    const again = imported.session(sessionIds[id]!);
+    const retried = await again.submit({ text: "Why?", requestId: "a1", replyTo });
+    assertEqual({ ...retried, submissionId: "" }, { ...asked, submissionId: "" }, "what a retry of the ask returns");
+    assertEqual(await again.wait(retried.submissionId), outcome, "the outcome of the ask");
+    await refused(again, retried.submissionId, "after the move");
   },
 
   async "keeps a tool a session removed out of it once the agent it moved to, which lacked the tool, has it again"({
@@ -473,7 +592,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     script([fauxAssistantMessage("Hello there."), fauxAssistantMessage("Still here.")]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
-    await session.wait((await session.submit({ text: "Hi", requestId: "m1" })).submissionId);
+    await turn(session, "Hi", "m1");
     const first = await instance.export();
     const results = await Promise.allSettled([imported.import(first), imported.import(first), imported.import(first)]);
     const made = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
@@ -485,7 +604,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
       "the sessions after imports that raced",
     );
 
-    await session.wait((await session.submit({ text: "Still there?", requestId: "m2" })).submissionId);
+    await turn(session, "Still there?", "m2");
     const later = await instance.export();
     await assertRejects(() => imported.import(later), InvalidRequestError, "an import of a later snapshot");
     assertEqual(
@@ -504,9 +623,9 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     script([fauxAssistantMessage("Hello there."), fauxAssistantMessage("Still here.")]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
-    await session.wait((await session.submit({ text: "Hi", requestId: "m1" })).submissionId);
+    await turn(session, "Hi", "m1");
     const first = await instance.export();
-    await session.wait((await session.submit({ text: "Still there?", requestId: "m2" })).submissionId);
+    await turn(session, "Still there?", "m2");
     const later = await instance.export();
     const [one, other] = await Promise.allSettled([imported.import(first), imported.import(later)]);
     const landed = [one, other].flatMap((result, index) =>
@@ -606,7 +725,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     script([fauxAssistantMessage("Hello there.")]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
-    await session.wait((await session.submit({ text: "Hi", requestId: "m1" })).submissionId);
+    await turn(session, "Hi", "m1");
     const snapshot = await instance.export();
     const deleted = (await imported.import(snapshot)).sessionIds[id]!;
     await imported.session(deleted).delete();
@@ -659,7 +778,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
   }) {
     script([fauxAssistantMessage("Hello there.")]);
     const { id } = await instance.createSession();
-    await instance.session(id).wait((await instance.session(id).submit({ text: "Hi", requestId: "m1" })).submissionId);
+    await turn(instance.session(id), "Hi", "m1");
     const snapshot = await instance.export();
     const root = snapshot.sessions[0]!;
     const other = "conformance-extractor";

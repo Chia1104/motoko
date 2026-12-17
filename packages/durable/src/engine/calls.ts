@@ -112,7 +112,7 @@ export function submitted(
       admitted = {
         ...doc,
         replies: [...(doc.replies ?? []), reply],
-        submissions: { ...doc.submissions, [input.requestId]: result },
+        submissions: { ...doc.submissions, [input.requestId]: { ...result, ask: true } },
       };
     } else {
       const firstMessage = doc.firstMessage ?? titleOf(input.text);
@@ -169,7 +169,13 @@ export function withdrawn(submissionId: string): Build<WithdrawResult> {
     refuseOwned(stored);
     const asked = (input: { readonly submissionId: string; readonly ask?: true }) =>
       input.submissionId === submissionId && input.ask === true;
-    if (doc.queue.some(asked) || (await log()).some(({ entry }) => entry.type === "user" && asked(entry))) {
+    const known = Object.values(doc.submissions).find((each) => each.submissionId === submissionId);
+    // An ask admitted before its submission kept that it is one is known by its input.
+    if (
+      (known !== undefined && asked(known)) ||
+      doc.queue.some(asked) ||
+      (await log()).some(({ entry }) => entry.type === "user" && asked(entry))
+    ) {
       throw new InvalidRequestError(`Input ${submissionId} is an ask: its asker waits for its answer`);
     }
     if (doc.queue.some((input) => input.submissionId === submissionId)) {
@@ -186,9 +192,7 @@ export function withdrawn(submissionId: string): Build<WithdrawResult> {
         result: { outcome: doc.run !== undefined && placed.seq >= doc.run ? "already_placed" : "settled" },
       };
     }
-    if (Object.values(doc.submissions).some((known) => known.submissionId === submissionId)) {
-      return { result: { outcome: "settled" } };
-    }
+    if (known !== undefined) return { result: { outcome: "settled" } };
     throw new InvalidRequestError(`Submission ${submissionId} is not one of session ${stored.id}'s`);
   };
 }

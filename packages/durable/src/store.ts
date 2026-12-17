@@ -54,6 +54,8 @@ export interface StoredSubmission {
   readonly placed?: number;
   /** Set for an input withdrawn, or dropped with an aborted run, before a run took it. */
   readonly dropped?: true;
+  /** Set for an ask, whose asker waits for its answer. */
+  readonly ask?: true;
   /** How it settled, for a submission an `import` made, which settled in the runtime it came from. */
   readonly outcome?: SubmissionOutcome;
 }

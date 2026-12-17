@@ -16,7 +16,7 @@ stops on `abort`. A failed run leaves its waiting inputs for the next `submit` o
 [`wait`](/docs/core/waiting-for-an-answer) finds the continue in the log; the stream shows the run as
 any other, `run:start` and then its inputs. A message's [images](/docs/core/images) and a tool result's are stored in
 its log entry, by reference with an [image store](/docs/core/images#an-image-store), so every later request reads them,
-and compaction counts their estimated tokens. A round of an agent's
+and compaction counts their estimated tokens. A result keeps its text and images in order, as the model reads them. A round of an agent's
 [`answer`](/docs/core/structured-answers) alone whose every call ends `ok` ends the run as `done`, with no request after
 it.
 
@@ -142,7 +142,8 @@ with `SessionOwnedError`, and `listSessions` leaves it out.
 
 An [ask](/docs/core/deferred-tools#asks) is a `submit` with `replyTo`, which queues like any input. The commit that
 admits it also records its answer as pending in the session's document, so a crash after `submit` loses nothing. Its
-input carries the mark of an ask, and `withdraw` refuses it.
+input and its submission carry the mark of an ask, and `withdraw` refuses it, after a
+[move](/docs/core/moving-an-instance) too.
 
 Once the log shows that the run holding the ask's input ended, the next step calls `deliverReply` with the answer: the
 run's last reply, or why it has none, such as `The asked agent ended without an answer (aborted).` An abort, or a

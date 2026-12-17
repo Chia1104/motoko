@@ -51,7 +51,7 @@ export function historyOfRecord(record: EntryRecord & { readonly data: JsonObjec
  */
 export const ImportedDoc = defineDoc<{
   spent: Spent;
-  submissions: { requestId: string; submissionId: string; title?: string; outcome: SubmissionOutcome }[];
+  submissions: { requestId: string; submissionId: string; title?: string; ask?: true; outcome: SubmissionOutcome }[];
 }>({
   kind: "runtime.imported",
   version: 1,

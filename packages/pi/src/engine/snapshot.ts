@@ -1,14 +1,15 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AgentDoc, CompactionEntry, configure } from "@earendil-works/pi-durable";
-import type { Conversation, ConversationId, Cursor, EntryId, EntryRecord } from "@earendil-works/pi-durable";
+import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import { AgentDoc, AssistantEntry, CompactionEntry, configure, ToolResultEntry } from "@earendil-works/pi-durable";
+import type { Conversation, ConversationId, Cursor, EntryId, EntryRecord, Tx } from "@earendil-works/pi-durable";
 
 import {
   heldSessions,
   InvalidRequestError,
-  keptImages,
   prepareSnapshot,
   SessionUnsettledError,
-  snapshotImage,
+  snapshotHistory,
+  storedHistory,
   storedImageOf,
   summaryText,
   withChildren,
@@ -23,22 +24,23 @@ import type {
   ResultPart,
   RuntimeImages,
   SessionSnapshot,
-  SnapshotImage,
   SnapshotSubmission,
   StorageScope,
   StoredToolSelection,
 } from "@chia1104/motoko-core";
-import { delegateDetailsSchema } from "@chia1104/motoko-wire";
-import type { MotokoEvent, StoredImage } from "@chia1104/motoko-wire";
+import type { StoredImage } from "@chia1104/motoko-wire";
 
 import { idFromString } from "../ids.ts";
 
 import { extensionName } from "./bind.ts";
+import { callsOf, startedCall } from "./calls.ts";
 import { historyOfRecord, HistoryRecord, ImportedDoc, recordOf } from "./history.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
+import { ContinueEntry, inputContent } from "./transcriber.ts";
+import type { Transcribed } from "./transcriber.ts";
 import { sessionsSpent } from "./usage.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -51,8 +53,8 @@ export interface SnapshotHome {
   /** The instance's agent and its sub-agents, by kind. */
   readonly agents: ReadonlyMap<string, AgentDefinition>;
   readonly images: RuntimeImages | undefined;
-  /** The events a reader from the session's start reads up to its newest commit. */
-  transcript(opened: Opened, conversation: Conversation): Promise<MotokoEvent[]>;
+  /** The events a reader from the session's start reads up to its newest commit, each with the entry it came from. */
+  transcript(opened: Opened, conversation: Conversation): Promise<Transcribed[]>;
 }
 
 async function entriesOf(conversation: Conversation): Promise<EntryRecord[]> {
@@ -66,178 +68,180 @@ async function entriesOf(conversation: Conversation): Promise<EntryRecord[]> {
   return entries;
 }
 
-/** A session's images as a snapshot carries them: by their bytes, or as missing for one the store no longer holds. */
-async function imagesOf(home: SnapshotHome, images: readonly StoredImage[] | undefined): Promise<SnapshotImage[]> {
-  const out: SnapshotImage[] = [];
-  for (const image of images ?? []) out.push(await snapshotImage(home.images, home.scope, image));
-  return out;
+/** The time of a history entry, or `undefined` for one that has none of its own. */
+function timeOf(entry: HistoryEntry<StoredImage>): number | undefined {
+  if (entry.type === "assistant") return entry.message.timestamp;
+  return "at" in entry ? entry.at : undefined;
 }
 
-function metadataOf(entry: EntryRecord | undefined): JsonObject | undefined {
-  const data = entry?.data;
+function metadataOf(entry: EntryRecord): JsonObject | undefined {
+  const data = entry.data;
   if (typeof data !== "object" || data === null || Array.isArray(data) || !("metadata" in data)) return undefined;
   const { metadata } = data;
   // SAFETY: `submit` keeps an input's metadata as the JSON object the app gave.
   return typeof metadata === "object" && metadata !== null ? (metadata as JsonObject) : undefined;
 }
 
+/** The context the runtime kept with an input after its own content: what the model reads that the stream hides. */
+function contextOf(entry: EntryRecord): string[] {
+  const [message] = entry.model ?? [];
+  if (message?.role !== "user" || typeof message.content === "string") return [];
+  const own = inputContent(entry.data, message.content);
+  return message.content.slice(own.length).flatMap((part) => (part.type === "text" ? [part.text] : []));
+}
+
+/** The message of a call's result an entry holds, when it holds the result of the call `toolCallId`. */
+function resultOf(entry: EntryRecord | undefined, toolCallId: string): ToolResultMessage | undefined {
+  if (entry === undefined || !ToolResultEntry.is(entry)) return undefined;
+  const [message] = entry.model ?? [];
+  return message?.role === "toolResult" && message.toolCallId === toolCallId ? message : undefined;
+}
+
+const partOf = (part: ToolResultMessage["content"][number]): ResultPart<StoredImage> =>
+  part.type === "text" ? { type: "text", text: part.text } : { type: "image", ...storedImageOf(part) };
+
 /**
- * The history the events of a session's stream show, with the messages and data of the entries they name: what the
- * model read and the stream showed, without how pi-durable ran it. `children` are the session's child sessions, each
- * with the id of the delegate's call that made it.
+ * The child session a delegate's call made, by the call's id and the task that ran it and wrote its result, or
+ * `undefined` for another call: a model may give two calls one id, but each runs in a task of its own.
  */
-async function historyOf(
-  home: SnapshotHome,
-  events: readonly MotokoEvent[],
+type DelegateOf = (
+  toolCallId: string,
+  taskId: number | undefined,
+) => { readonly sessionId: string; readonly agent: string } | undefined;
+
+/**
+ * A session's history: the events its stream shows, each read with the committed entry it came from. What the model
+ * read comes from the entry, and what the stream showed from the event, without how pi-durable ran it. An entry an
+ * import carried is the history entry it holds.
+ */
+function historyOf(
+  transcribed: readonly Transcribed[],
   entries: readonly EntryRecord[],
-  children: ReadonlyMap<string, string>,
-): Promise<HistoryEntry[]> {
-  const byId = new Map(entries.map((entry) => [String(entry.id), entry]));
-  // The results of each call id, oldest first: two replies may call with one id, and each call's result comes after
-  // the reply that made it.
-  const results = new Map<string, EntryRecord[]>();
-  for (const entry of entries) {
-    const [message] = entry.model ?? [];
-    if (message?.role !== "toolResult") continue;
-    const known = results.get(message.toolCallId);
-    if (known === undefined) results.set(message.toolCallId, [entry]);
-    else known.push(entry);
-  }
-  // The entry of the newest reply, after which the results of its calls come.
-  let replied = 0;
-  const history: HistoryEntry[] = [];
+  delegateOf: DelegateOf,
+): HistoryEntry<StoredImage>[] {
+  const byId = new Map(entries.map((entry) => [Number(entry.id), entry]));
+  const history: HistoryEntry<StoredImage>[] = [];
   // The entry behind each history entry, by which a compaction's first kept entry is found.
   const sources: number[] = [];
-  let source = 0;
-  let at = 0;
-  let started = false;
-  const asked = new Set<string>();
-  // The calls whose delegate's entry the history holds, until their results.
-  const delegated = new Set<string>();
-  // A delegate's call names its child session in its details, as it starts and as it ends. Any other call's details
-  // are its tool's, whatever they hold.
-  const delegateOf = (toolCallId: string, details: unknown) => {
-    const parsed = delegateDetailsSchema.safeParse(details);
-    return parsed.success && children.get(parsed.data.sessionId) === toolCallId ? parsed.data : undefined;
-  };
-  const keep = (entry: HistoryEntry, from = source) => {
+  const keep = (entry: HistoryEntry<StoredImage>, source: number) => {
     history.push(entry);
-    sources.push(from);
+    sources.push(source);
   };
-  // The stream gives a `continue` and the end of a run no time. One an import carried keeps the time it came with,
-  // and they come first, in the order of the stream's; one this runtime ran takes the time of what it follows.
-  const carriedTimes = (type: "continue" | "end") =>
-    entries.flatMap((entry) => {
-      if (!HistoryRecord.is(entry)) return [];
+  // The stream gives a `continue` and a run's end no time: they take the time of the newest entry before or after.
+  let at = 0;
+  // A run the input that comes next starts, or the entry of a continue that started one, until its time is known.
+  let opening = false;
+  let continued: number | undefined;
+  const begin = (when: number) => {
+    if (continued !== undefined) keep({ type: "continue", at: when }, continued);
+    continued = undefined;
+  };
+  const asked = new Set<string>();
+  for (const { event, from } of transcribed) {
+    const entry = from === undefined ? undefined : byId.get(from);
+    const source = from ?? sources.at(-1) ?? 0;
+    if (entry !== undefined && HistoryRecord.is(entry)) {
+      // Its events show the history entry it holds, which the history takes once: with its first event.
+      if (sources.at(-1) === entry.id) continue;
       const carried = historyOfRecord(entry);
-      return carried.type === type ? [carried.at] : [];
-    });
-  const continued = carriedTimes("continue");
-  const ended = carriedTimes("end");
-  const begin = (when: number, from?: number) => {
-    if (started) keep({ type: "continue", at: continued.shift() ?? when }, from);
-    started = false;
-  };
-  for (const event of events) {
+      at = timeOf(carried) ?? at;
+      keep(carried, entry.id);
+      continue;
+    }
     switch (event.type) {
       case "run:start":
-        started = true;
+        if (entry !== undefined && ContinueEntry.is(entry)) continued = entry.id;
+        else opening = true;
         break;
       case "user": {
-        const entry = byId.get(event.messageId);
-        source = entry?.id ?? source;
+        if (entry === undefined) break;
         at = event.at ?? at;
-        const images = await imagesOf(home, event.images);
+        begin(at);
         const metadata = metadataOf(entry);
-        keep({
-          type: "user",
-          text: event.text,
-          ...(images.length > 0 && { images }),
-          at,
-          ...(!started && { joined: event.steer === true ? "round" : "start" }),
-          ...(metadata !== undefined && { metadata }),
-        });
-        started = false;
+        const context = contextOf(entry);
+        keep(
+          {
+            type: "user",
+            text: event.text,
+            ...(event.images !== undefined && event.images.length > 0 && { images: event.images }),
+            at,
+            ...(!opening && { joined: event.steer === true ? "round" : "start" }),
+            ...(metadata !== undefined && { metadata }),
+            ...(context.length > 0 && { context }),
+          },
+          source,
+        );
+        opening = false;
         break;
       }
       case "assistant:end": {
-        const entry = byId.get(event.messageId);
-        const [message] = entry?.model ?? [];
-        if (entry === undefined || message?.role !== "assistant") break;
-        begin(message.timestamp, entry.id);
-        source = entry.id;
-        replied = entry.id;
+        const [message] = entry !== undefined && AssistantEntry.is(entry) ? (entry.model ?? []) : [];
+        if (message?.role !== "assistant") break;
         at = message.timestamp;
-        keep({ type: "assistant", message });
+        begin(at);
+        keep({ type: "assistant", message }, source);
         break;
       }
       case "approval:request":
         if (event.parentToolCallId !== undefined) break;
         asked.add(event.toolCallId);
-        // SAFETY: the arguments of a call of the model's, which the gate hands on as they are.
-        keep({ type: "approval", ...pick(event, "toolCallId", "toolName", "tier"), args: event.args as never });
+        keep(
+          {
+            type: "approval",
+            toolCallId: event.toolCallId,
+            toolName: event.toolName,
+            tier: event.tier,
+            // SAFETY: the arguments of a call of the model's, which the gate hands on as they are.
+            args: event.args as never,
+          },
+          source,
+        );
         break;
       case "approval:resolved":
         if (!asked.has(event.toolCallId)) break;
-        keep({
-          type: "decision",
-          toolCallId: event.toolCallId,
-          approved: event.approved,
-          ...(event.comment !== undefined && { comment: event.comment }),
-        });
+        keep(
+          {
+            type: "decision",
+            toolCallId: event.toolCallId,
+            approved: event.approved,
+            ...(event.comment !== undefined && { comment: event.comment }),
+          },
+          source,
+        );
         break;
-      case "tool:update": {
-        const delegate = delegateOf(event.toolCallId, event.details);
-        if (delegate !== undefined && !delegated.has(event.toolCallId)) {
-          delegated.add(event.toolCallId);
-          keep({ type: "delegate", toolCallId: event.toolCallId, ...delegate });
-        }
-        break;
-      }
       case "tool:end": {
-        const entry = results.get(event.toolCallId)?.find(({ id }) => id > replied);
-        const [message] = entry?.model ?? [];
-        const content: ResultPart[] = [];
-        if (message?.role === "toolResult") {
-          for (const part of message.content) {
-            if (part.type === "text") content.push({ type: "text", text: part.text });
-            else
-              content.push({ type: "image", ...(await snapshotImage(home.images, home.scope, storedImageOf(part))) });
-          }
-        } else content.push({ type: "text", text: event.error ?? "" });
-        // The stream of a call that ended shows its child only with its end, and a history names it before.
-        const delegate = delegateOf(event.toolCallId, event.details);
-        if (delegate !== undefined && !delegated.delete(event.toolCallId)) {
-          keep({ type: "delegate", toolCallId: event.toolCallId, ...delegate });
-        }
-        at = message?.timestamp ?? at;
+        const result = resultOf(entry, event.toolCallId);
+        const delegate = result === undefined ? undefined : delegateOf(event.toolCallId, entry?.byTaskId);
+        if (delegate !== undefined) keep({ type: "delegate", toolCallId: event.toolCallId, ...delegate }, source);
+        at = result?.timestamp ?? at;
         keep(
           {
             type: "result",
             toolCallId: event.toolCallId,
             toolName: event.toolName,
             status: event.status,
-            content,
+            // A call the run's end cut off has no result of its own.
+            content: result === undefined ? [{ type: "text", text: event.error ?? "" }] : result.content.map(partOf),
             // SAFETY: a call's details are JSON, which its tool returned.
             ...(event.details !== undefined && { details: event.details as never }),
             at,
           },
-          entry?.id ?? source,
+          source,
         );
         break;
       }
       case "session:compacted": {
-        const entry = byId.get(event.messageId);
-        if (!CompactionEntry.is(entry)) break;
+        if (entry === undefined || !CompactionEntry.is(entry)) break;
         const head = entry.head ?? entry.id;
         const firstKept = sources.findIndex((id) => id >= head);
+        at = event.at ?? at;
         keep(
           {
             type: "compaction",
             summary: event.summary,
             firstKept: firstKept === -1 ? history.length : firstKept,
             reason: entry.data.reason,
-            at: event.at ?? at,
+            at,
           },
           entry.id,
         );
@@ -245,24 +249,23 @@ async function historyOf(
       }
       case "run:end":
         begin(at);
-        keep({
-          type: "end",
-          reason: event.reason,
-          ...(event.code !== undefined && { code: event.code }),
-          ...(event.error !== undefined && { error: event.error }),
-          at: ended.shift() ?? at,
-        });
+        opening = false;
+        keep(
+          {
+            type: "end",
+            reason: event.reason,
+            ...(event.code !== undefined && { code: event.code }),
+            ...(event.error !== undefined && { error: event.error }),
+            at,
+          },
+          source,
+        );
         break;
       default:
         break;
     }
   }
   return history;
-}
-
-function pick<T, K extends keyof T>(value: T, ...keys: K[]): Pick<T, K> {
-  // SAFETY: each key is copied from `value`, which has it.
-  return Object.fromEntries(keys.map((key) => [key, value[key]])) as Pick<T, K>;
 }
 
 /** The submissions a session admitted, settled each, with those an import carried. */
@@ -274,10 +277,10 @@ async function submissionsOf(
   const { harness, storage } = opened;
   const out: SnapshotSubmission[] = [];
   const carried = await harness.snapshot(ImportedDoc, conversation.id, context);
-  for (const { requestId, title, outcome } of carried?.submissions ?? []) {
+  for (const { requestId, title, ask, outcome } of carried?.submissions ?? []) {
     // SAFETY: a JSON copy, as a document is pi-durable's proxy.
     const settled = JSON.parse(JSON.stringify(outcome)) as SnapshotSubmission["outcome"];
-    out.push({ requestId, ...(title !== undefined && { title }), outcome: settled });
+    out.push({ requestId, ...(title !== undefined && { title }), ...(ask === true && { ask }), outcome: settled });
   }
   const titles = (await harness.snapshot(TitlesDoc, conversation.id, context))?.titles ?? {};
   let cursor: Cursor | undefined;
@@ -290,22 +293,24 @@ async function submissionsOf(
       const outcome = await outcomeOf(harness, conversation, agent, settled);
       // A `submit` returns the title the session had as it admitted the input, which a continue and an ask do not.
       const title = titles[String(item.id)];
-      out.push({ requestId: item.requestId, ...(title !== undefined && { title }), outcome });
+      // An ask's submission notifies its courier as it settles.
+      const ask = item.notify !== undefined;
+      out.push({ requestId: item.requestId, ...(title !== undefined && { title }), ...(ask && { ask }), outcome });
     }
     cursor = next;
   } while (cursor !== undefined);
   return out;
 }
 
-/** What `export` gives of a session the instance holds. */
+/** What `export` gives of a session the instance holds, among the instance's `sessions`. */
 async function sessionOf(
   home: SnapshotHome,
   opened: Opened,
   id: string,
-  record: SessionRecord,
-  children: ReadonlyMap<string, string>,
+  sessions: Readonly<Record<string, SessionRecord>>,
 ): Promise<SessionSnapshot> {
   const { harness } = opened;
+  const record = sessions[id]!;
   const conversationId = idFromString<ConversationId>(id);
   const conversation = conversationId === undefined ? undefined : await harness.conversation(conversationId, context);
   if (conversation === undefined) throw new InvalidRequestError(`Session ${id} has no conversation`);
@@ -316,7 +321,14 @@ async function sessionOf(
   const tools: StoredToolSelection | undefined =
     record.tools ??
     (state.tools !== undefined && !Array.isArray(state.tools) ? { remove: [...state.tools.remove] } : undefined);
-  const events = await home.transcript(opened, conversation);
+  const calls = await callsOf(harness, conversation.id);
+  const delegateOf: DelegateOf = (toolCallId, taskId) => {
+    const call = startedCall(calls, toolCallId, taskId);
+    if (call?.kind !== "delegate") return undefined;
+    const agent = sessions[call.sessionId]?.agent;
+    return agent === undefined ? undefined : { sessionId: call.sessionId, agent };
+  };
+  const transcribed = await home.transcript(opened, conversation);
   return {
     id,
     ...(record.parent !== undefined && { parent: { ...record.parent } }),
@@ -338,7 +350,11 @@ async function sessionOf(
         ...(record.budget !== undefined && { budget: record.budget }),
       }),
     ),
-    history: await historyOf(home, events, await entriesOf(conversation), children),
+    history: await snapshotHistory(
+      home.images,
+      home.scope,
+      historyOf(transcribed, await entriesOf(conversation), delegateOf),
+    ),
     submissions: await submissionsOf(opened, conversation, agent),
     ownUsage: await sessionsSpent(harness, [id]),
   };
@@ -361,14 +377,7 @@ export async function exportSessions(home: SnapshotHome, opened: Opened): Promis
     if (task !== undefined) throw new SessionUnsettledError(id, `its ${task.record.kind} is under way`);
   }
   const out: SessionSnapshot[] = [];
-  for (const id of ids) {
-    const children = new Map(
-      Object.entries(sessions).flatMap(([child, { parent }]): [string, string][] =>
-        parent?.sessionId === id ? [[child, parent.toolCallId]] : [],
-      ),
-    );
-    out.push(await sessionOf(home, opened, id, sessions[id]!, children));
-  }
+  for (const id of ids) out.push(await sessionOf(home, opened, id, sessions));
   return {
     format: "motoko.instance",
     version: 1,
@@ -378,28 +387,24 @@ export async function exportSessions(home: SnapshotHome, opened: Opened): Promis
   };
 }
 
-/** A history entry with its images kept as the runtime keeps them, for the session `owner`. */
-async function keptEntry(home: SnapshotHome, owner: string, entry: HistoryEntry): Promise<HistoryEntry<StoredImage>> {
-  const kept = (images: readonly SnapshotImage[]) => keptImages(home.images, home.scope, owner, images);
-  switch (entry.type) {
-    case "user": {
-      const { images, ...rest } = entry;
-      return images === undefined ? rest : { ...rest, images: await kept(images) };
-    }
-    case "result": {
-      const content: ResultPart<StoredImage>[] = [];
-      for (const part of entry.content) {
-        if (part.type === "text") content.push(part);
-        else {
-          const { type, ...carried } = part;
-          const [image] = await kept([carried]);
-          content.push({ type, ...image! });
-        }
-      }
-      return { ...entry, content };
-    }
-    default:
-      return entry;
+/**
+ * Writes a history as a conversation's entries: a compaction as pi-durable's own, which the model's context starts at,
+ * and every other entry as the record of it, which the model and the transcriber read as they read the entry.
+ */
+async function appendHistory(tx: Tx, conversationId: ConversationId, history: readonly HistoryEntry<StoredImage>[]) {
+  const written: EntryId[] = [];
+  for (const entry of history) {
+    const { id } =
+      entry.type === "compaction"
+        ? await tx.appendEntry(CompactionEntry, conversationId, {
+            data: { reason: entry.reason },
+            model: [
+              { role: "user", content: [{ type: "text", text: summaryText(entry.summary) }], timestamp: entry.at },
+            ],
+            head: written[entry.firstKept] ?? "self",
+          })
+        : await tx.appendEntry(HistoryRecord, conversationId, recordOf(entry));
+    written.push(id);
   }
 }
 
@@ -460,9 +465,7 @@ export async function importSessions(
   const histories = new Map<string, HistoryEntry<StoredImage>[]>();
   for (const session of snapshot.sessions) {
     const id = ids.get(session.id)!;
-    const history: HistoryEntry<StoredImage>[] = [];
-    for (const entry of withChildren(session.history, ids)) history.push(await keptEntry(home, id, entry));
-    histories.set(session.id, history);
+    histories.set(session.id, await storedHistory(home.images, home.scope, id, withChildren(session.history, ids)));
   }
   const landed = await harness.commit(async (tx) => {
     const doc = await tx.doc(SessionsDoc);
@@ -472,36 +475,16 @@ export async function importSessions(
     for (const session of snapshot.sessions) {
       const id = ids.get(session.id)!;
       const conversationId = idFromString<ConversationId>(id)!;
-      const written: EntryId[] = [];
-      for (const entry of histories.get(session.id)!) {
-        if (entry.type === "compaction") {
-          const head = written[entry.firstKept];
-          const summary = {
-            role: "user" as const,
-            content: [{ type: "text" as const, text: summaryText(entry.summary) }],
-            timestamp: entry.at,
-          };
-          written.push(
-            (
-              await tx.appendEntry(CompactionEntry, conversationId, {
-                data: { reason: entry.reason },
-                model: [summary],
-                head: head ?? "self",
-              })
-            ).id,
-          );
-        } else {
-          written.push((await tx.appendEntry(HistoryRecord, conversationId, recordOf(entry))).id);
-        }
-      }
+      await appendHistory(tx, conversationId, histories.get(session.id)!);
       const imported = await tx.doc(ImportedDoc, conversationId);
       imported.spent = session.ownUsage;
-      for (const { requestId, title, outcome } of session.submissions) {
+      for (const { requestId, title, ask, outcome } of session.submissions) {
         // A carried submission gets an id that names no pi-durable submission, so the two never meet.
         imported.submissions.push({
           requestId,
           submissionId: crypto.randomUUID(),
           ...(title !== undefined && { title }),
+          ...(ask === true && { ask }),
           outcome,
         });
       }

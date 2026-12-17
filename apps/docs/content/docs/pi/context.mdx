@@ -72,7 +72,9 @@ steer and an ask included, and the task a delegate hands its sub-agent, when `ag
   delegate's input may resolve again when it is admitted again after a crash, so `input` only reads.
 - **Kept.** The model reads the context after the input's text in every later request, of its run and of the runs
   after it, as it reads the text: a restart, an idle close or a reopen reads what was stored and resolves nothing
-  again, and the provider's prefix cache holds. Compaction summarizes it with its input.
+  again, and the provider's prefix cache holds. Compaction summarizes it with its input. An instance
+  [moved](/docs/core/moving-an-instance) to another runtime, motoko-durable included, carries it, and the model reads
+  it there as before.
 - **Refused.** A throw or rejection rejects the `submit` with that error and admits nothing, so the app may submit
   again. A delegate's call ends with the error as its result, and an ask's submit rejects.
 - **Seen.** A client sees the input's text alone: the `user` event, the queue, the session's title and its first

@@ -150,20 +150,22 @@ registerSnapshotConformance({ describe, it }, name, exporting, importing);
 `registerSnapshotConformance` registers the cases of [moving an instance](/docs/core/moving-an-instance). It takes two
 providers of the same shape as `registerRuntimeConformance`'s: each case fills an instance in a runtime of the first,
 exports it, imports the snapshot into an instance of another name in a runtime of the second, and checks that the
-second serves it as the first did:
+second serves it as the first did. Every import that resolves is checked to give back what it took: an export of the
+instance holds what the snapshot held, under its sessions' new ids. Each case checks besides:
 
 - its sessions, their settings, titles, usage and streams, which fold into the same view, with a delegate's child
   session under its new id;
 - its submissions, settled, so a `createSession` or `submit` retried with a `requestId` the first runtime took returns
-  what it returned there and starts nothing, a `requestId` of `__proto__` too, and a `submit` the title the session
-  had then, though it was renamed since;
+  what it returned there and starts nothing, a `requestId` of `__proto__` too, a `submit` the title the session had
+  then, though it was renamed since, and an ask's, whose `withdraw` is refused after the move as before;
 - its metadata, a nested key of `__proto__` included;
-- the model's next request, which reads as the first runtime would have sent it, after a compaction too, and with each
-  call's own result when two replies call with one id;
+- the model's next request, which reads as the first runtime would have sent it, after a compaction too, with each
+  call's own result when two replies call with one id, and after a run that a `continue` started with the input a
+  failed run left waiting;
 - its images, read back by their bytes, and one its store no longer holds, which goes as missing, so the model reads
   that an image was there;
-- what it exports in turn, which holds what the snapshot held under its sessions' new ids, after a compaction too;
-- a call's details, kept as its tool gave them, also ones that name a session as a delegate's do;
+- a call's details, kept as its tool gave them, also ones that name a session as a delegate's do, and a later call
+  given a delegate's call's id, whose details name the delegate's child;
 - a `{ remove }` selection that keeps a tool out of a session once the agent it moved to, which lacked the tool, has it
   again: the model is not offered it, and a call of it runs nothing;
 - an import that runs nothing, and that makes nothing more when it runs again, or when imports of one snapshot race;

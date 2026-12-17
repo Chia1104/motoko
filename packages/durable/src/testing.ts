@@ -635,7 +635,7 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
           toolCallId: AWKWARD,
           toolName: "note",
           status: "ok",
-          text: large,
+          content: [{ type: "text", text: large }],
           details: { awkward: AWKWARD, list: [0, -1.25, null] },
           at: 5_000,
         },

@@ -390,21 +390,22 @@ export class SessionWatch {
     }
   }
 
-  /** The events a reader from the session's start reads up to its newest commit, without following it on. */
-  async transcript(): Promise<MotokoEvent[]> {
+  /**
+   * The events a reader from the session's start reads up to its newest commit, without following it on, each with the
+   * committed entry it came from.
+   */
+  async transcript(): Promise<Transcribed[]> {
     const release = this.hold();
     try {
       await this.ready;
-      const events: MotokoEvent[] = [];
-      const replay = this.#catchUp(undefined);
-      for (;;) {
-        const next = await replay.next();
-        if (next.done === true) {
-          if (next.value !== undefined) this.#readers.delete(next.value);
-          return events;
-        }
-        events.push(next.value.event);
-      }
+      const transcriber = new Transcriber(this.#history, this.#options.info);
+      const out: Transcribed[] = [];
+      for await (const page of transcriber.replay(this.#newest)) out.push(...page);
+      const rest = await this.#inChain(async () => {
+        const view = this.#view;
+        return view === undefined ? [] : transcriber.catchUp(this.#newest, view);
+      });
+      return [...out, ...rest];
     } finally {
       release();
     }
@@ -499,8 +500,8 @@ export class SessionWatches<Source extends WatchSource> {
     return watch;
   }
 
-  /** The events a reader from the session's start reads up to its newest commit. */
-  transcript(source: Source, conversation: Conversation): Promise<MotokoEvent[]> {
+  /** The events a reader from the session's start reads up to its newest commit, each with the entry it came from. */
+  transcript(source: Source, conversation: Conversation): Promise<Transcribed[]> {
     return this.of(source, conversation).transcript();
   }
 

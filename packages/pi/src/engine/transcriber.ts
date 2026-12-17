@@ -61,6 +61,8 @@ export type Position = Pick<CursorPosition, "entry" | "run">;
 export interface Transcribed {
   readonly event: MotokoEvent;
   readonly position: Position;
+  /** The id of the committed entry whose reading emitted it. Absent for an event of the session's live state. */
+  readonly from?: number;
 }
 
 export interface History {
@@ -588,7 +590,7 @@ export class Transcriber {
       this.#last = entry;
       batch.forEach(({ event, run }, index) => {
         const at = index === batch.length - 1 ? entry.id : before;
-        this.#out?.push({ event, position: { entry: at, ...(run !== undefined && { run }) } });
+        this.#out?.push({ event, position: { entry: at, ...(run !== undefined && { run }) }, from: entry.id });
       });
     }
   }

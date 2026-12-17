@@ -216,10 +216,9 @@ async function carriedResult(
   return { submissionId, ...(title !== undefined && { title }) };
 }
 
-/** How a submission an import carried settled, by its id, or `undefined` for one it did not carry. */
-async function carriedOutcome(harness: Harness, conversationId: ConversationId, submissionId: string) {
-  const carried = await carriedOf(harness, conversationId);
-  return carried.find((submission) => submission.submissionId === submissionId)?.outcome;
+/** A submission an import carried, by its id, or `undefined` for one it did not carry. */
+async function carriedSubmission(harness: Harness, conversationId: ConversationId, submissionId: string) {
+  return (await carriedOf(harness, conversationId)).find((submission) => submission.submissionId === submissionId);
 }
 
 function refusedMetadata({ metadata }: SubmitInput): string | undefined {
@@ -363,7 +362,11 @@ export class Session implements MotokoSession {
     const sessionId = this.id;
     return this.#serve(OWN, async ({ opened, conversation, watched }) => {
       const { harness } = opened;
-      if ((await carriedOutcome(harness, conversation.id, submissionId)) !== undefined) return { outcome: "settled" };
+      const carried = await carriedSubmission(harness, conversation.id, submissionId);
+      if (carried?.ask === true) {
+        throw new InvalidRequestError(`Input ${submissionId} is an ask: its asker waits for its answer`);
+      }
+      if (carried !== undefined) return { outcome: "settled" };
       const id = idFromString<SubmissionId>(submissionId);
       const record = id === undefined ? undefined : await (await harness.submission(id, context))?.status(context);
       if (id === undefined || record?.type !== "input" || record.conversationId !== conversation.id) {
@@ -391,7 +394,7 @@ export class Session implements MotokoSession {
     const home = this.#home;
     const sessionId = this.id;
     const waiting = this.#serve(ANY, async ({ opened, conversation, agent }) => {
-      const carried = await carriedOutcome(opened.harness, conversation.id, submissionId);
+      const carried = (await carriedSubmission(opened.harness, conversation.id, submissionId))?.outcome;
       if (carried !== undefined) return carried;
       const id = idFromString<SubmissionId>(submissionId);
       const submission = id === undefined ? undefined : await opened.harness.submission(id, context);

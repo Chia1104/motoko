@@ -289,7 +289,7 @@ export async function* events(
           shownQueue = shownRetry = shownCompaction = undefined;
           yield at(0, { type: "stream:reset" });
         }
-        const entries = await engine.store.entries(ref.scope, ref.sessionId, delivered);
+        const entries = await engine.log(ref, delivered);
         for (const logged of entries) {
           if (logged.seq > doc.head) break;
           if (startsRun(logged.entry)) run = logged.seq;

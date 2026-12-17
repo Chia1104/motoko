@@ -1,4 +1,4 @@
-import type { AssistantMessage, Message, ModelThinkingLevel, ToolCall, UserMessage } from "@earendil-works/pi-ai";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import * as z from "zod";
 
 import {
@@ -9,109 +9,18 @@ import {
   spentSchema,
   toolEndStatusSchema,
 } from "@chia1104/motoko-wire";
-import type {
-  CompactionReason,
-  Image,
-  MotokoEvent,
-  RunEndReason,
-  Spent,
-  StoredImage,
-  ToolEndStatus,
-} from "@chia1104/motoko-wire";
+import type { Spent } from "@chia1104/motoko-wire";
 
 import { agentsOf } from "./agent.ts";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
-import { summaryText } from "./compaction.ts";
 import { InvalidRequestError } from "./errors.ts";
-import { imageContentOf, sha256, storeImages } from "./images.ts";
-import type { RuntimeImages } from "./images.ts";
+import type { HistoryEntry } from "./history.ts";
+import { sha256 } from "./images.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
 import type { SessionBudget, SubmissionOutcome } from "./session.ts";
 import { refusedTitle } from "./settings.ts";
 import type { StoredApprovalRule, StoredToolSelection } from "./settings.ts";
-
-/**
- * An image the runtime a snapshot came from no longer held, as its app deleted it: its type, and the SHA-256 of its
- * bytes in hex. The runtime that imports it keeps a reference that names those bytes, so the model reads that an image
- * was there, as it did before the move.
- */
-export interface MissingImage {
-  readonly mimeType: Image["mimeType"];
-  readonly missing: string;
-}
-
-/** An image as a snapshot carries it: by its bytes, or as one the runtime it came from no longer held. */
-export type SnapshotImage = Image | MissingImage;
-
-/**
- * One step of a session's history, as a snapshot carries it from one runtime to another: what the model read and what
- * its stream showed, without how the runtime that ran it worked. `I` is how it holds an image: as a snapshot carries it,
- * or as a runtime keeps it, by reference with an image store.
- */
-export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
-  | {
-      readonly type: "user";
-      readonly text: string;
-      /** The images submitted with the text, which the model reads before it. */
-      readonly images?: readonly I[];
-      readonly at: number;
-      /**
-       * How it joined the run going on: with the input the run started at, or after one of the run's tool rounds, as a
-       * steer. Absent for the input a run started at.
-       */
-      readonly joined?: "start" | "round";
-      /** The app's, from `submit`. */
-      readonly metadata?: JsonObject;
-    }
-  /** A run started on the context as it was, by `continue`. */
-  | { readonly type: "continue"; readonly at: number }
-  /** A reply of the model, as pi-ai returned it. */
-  | { readonly type: "assistant"; readonly message: AssistantMessage }
-  /** A call waited for an operator's decision, with the arguments it runs with once approved. */
-  | {
-      readonly type: "approval";
-      readonly toolCallId: string;
-      readonly toolName: string;
-      readonly tier: string;
-      readonly args: ToolCall["arguments"];
-    }
-  | { readonly type: "decision"; readonly toolCallId: string; readonly approved: boolean; readonly comment?: string }
-  /** A delegate's call made its child session, which runs `agent`. */
-  | { readonly type: "delegate"; readonly toolCallId: string; readonly sessionId: string; readonly agent: string }
-  /** How a call ended, and the text and images the model read for it, in order. */
-  | {
-      readonly type: "result";
-      readonly toolCallId: string;
-      readonly toolName: string;
-      readonly status: ToolEndStatus;
-      readonly content: readonly ResultPart<I>[];
-      readonly details?: JsonValue;
-      readonly at: number;
-    }
-  /**
-   * A summary took the place of the entries before `firstKept`, the index in the history of the first entry the model
-   * still read after it.
-   */
-  | {
-      readonly type: "compaction";
-      readonly summary: string;
-      readonly firstKept: number;
-      readonly reason: CompactionReason;
-      readonly at: number;
-    }
-  | {
-      readonly type: "end";
-      readonly reason: RunEndReason;
-      readonly code?: string;
-      readonly error?: string;
-      readonly at: number;
-    };
-
-/** A part of what the model read for a call: text, or an image. */
-export type ResultPart<I extends StoredImage | MissingImage = SnapshotImage> =
-  | { readonly type: "text"; readonly text: string }
-  | ({ readonly type: "image" } & I);
 
 /**
  * What a session runs with, as it stores it: a field it never set is absent, so it keeps following its runtime's
@@ -133,6 +42,8 @@ export interface SnapshotSettings {
 export interface SnapshotSubmission {
   readonly requestId: string;
   readonly title?: string;
+  /** Set for an ask, whose asker waited for its answer, so `withdraw` refuses it as it did. */
+  readonly ask?: true;
   readonly outcome: SubmissionOutcome;
 }
 
@@ -177,6 +88,8 @@ export interface InstanceSnapshot {
 export interface ImportResult {
   readonly sessionIds: Readonly<Record<string, string>>;
 }
+
+// ─── The shape of a snapshot ──────────────────────────────────────────────────
 
 /** Whether `value` is JSON as `JSON.parse` gives it: finite numbers, and plain arrays and objects of JSON. */
 function isJson(value: unknown): value is JsonValue {
@@ -233,6 +146,7 @@ const historyEntry = z.discriminatedUnion("type", [
     at: z.number(),
     joined: z.enum(["start", "round"]).optional(),
     metadata: jsonObject.optional(),
+    context: z.array(z.string()).optional(),
   }),
   z.strictObject({ type: z.literal("continue"), at: z.number() }),
   z.strictObject({ type: z.literal("assistant"), message: assistantMessage }),
@@ -321,6 +235,7 @@ const sessionSnapshot = z.strictObject({
     z.strictObject({
       requestId: z.string(),
       title: title.optional(),
+      ask: z.literal(true).optional(),
       outcome,
     }),
   ),
@@ -335,19 +250,70 @@ const instanceSnapshot = z.strictObject({
   sessions: z.array(sessionSnapshot),
 });
 
+// ─── Checking a snapshot ──────────────────────────────────────────────────────
+
+/** The first of `values` that comes twice, or `undefined` for none. */
+function repeated(values: Iterable<string>): string | undefined {
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (seen.has(value)) return value;
+    seen.add(value);
+  }
+  return undefined;
+}
+
 /**
- * The snapshot `value` is, checked as an import takes it. Throws `InvalidRequestError` for anything else: a value that
- * is not a snapshot of this format and version, a session that names a parent that comes after it or not at all, a
- * root session that names an agent or a child session that names none or a `requestId`, two sessions created with one
- * `requestId`, a session that admitted one `requestId` twice, a title `rename` would refuse, a reply without what a
- * runtime reads of it, a history with a run that has not ended, a compaction that keeps an entry past the end of its
- * history, or a delegate whose child the snapshot lacks or names another call, session or agent.
- *
- * It is a copy of `value` as JSON, every key of its metadata and of a call's details kept, so nothing that changes
- * `value` afterwards changes what an import digests and writes.
+ * Why a snapshot refuses its session `session`, or `undefined` for one it takes. `before` holds the sessions that come
+ * before it, and `all` every session of the snapshot, by their ids.
  *
  * A history must end settled because a runtime reads its next step from it: a run that has not ended would go on with
  * the next input, and run whatever calls and decisions it holds.
+ */
+function refusedSession(
+  session: SessionSnapshot,
+  before: ReadonlySet<string>,
+  all: ReadonlyMap<string, SessionSnapshot>,
+): string | undefined {
+  const { id, parent, agent, history } = session;
+  if (parent !== undefined && !before.has(parent.sessionId)) {
+    return `Session ${id} comes before the session that owns it`;
+  }
+  if (parent === undefined && agent !== undefined) {
+    return `Root session ${id} names an agent, but runs the instance's own`;
+  }
+  if (parent !== undefined && agent === undefined) return `Child session ${id} names no agent`;
+  // A `createSession` retried with it would get the child, which no `listSessions` shows.
+  if (parent !== undefined && session.requestId !== undefined) {
+    return `Child session ${id} names a requestId, but its delegate's call made it`;
+  }
+  const twice = repeated(session.submissions.map(({ requestId }) => requestId));
+  if (twice !== undefined) return `Session ${id} admitted requestId ${twice} twice`;
+  if (history.some((entry, index) => entry.type === "compaction" && entry.firstKept > index)) {
+    return `A compaction of session ${id} keeps an entry after itself`;
+  }
+  const ended = history.findLastIndex((entry) => entry.type === "end");
+  if (history.slice(ended + 1).some((entry) => entry.type !== "compaction")) {
+    return `Session ${id} has a run that has not ended`;
+  }
+  for (const entry of history) {
+    if (entry.type !== "delegate") continue;
+    const child = all.get(entry.sessionId);
+    if (child === undefined) return `Session ${id} names child session ${entry.sessionId}, which it lacks`;
+    const made = child.parent?.sessionId === id && child.parent.toolCallId === entry.toolCallId;
+    if (!made || child.agent !== entry.agent) {
+      return `Child session ${child.id} is not the one its delegate's call made`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The snapshot `value` is, checked as an import takes it. Throws `InvalidRequestError` for anything else: a value that
+ * is not a snapshot of this format and version, two sessions of one id or created with one `requestId`, and a session
+ * `refusedSession` refuses, such as one with a run that has not ended.
+ *
+ * It is a copy of `value` as JSON, every key of its metadata and of a call's details kept, so nothing that changes
+ * `value` afterwards changes what an import digests and writes.
  */
 export function parseSnapshot(value: unknown): InstanceSnapshot {
   let copy: unknown;
@@ -360,67 +326,24 @@ export function parseSnapshot(value: unknown): InstanceSnapshot {
   if (!parsed.success) throw new InvalidRequestError(`Not an instance snapshot: ${z.prettifyError(parsed.error)}`);
   // SAFETY: the schema checks every field Motoko reads; a reply's other fields are pi-ai's, passed back as they were.
   const snapshot = parsed.data as unknown as InstanceSnapshot;
-  const seen = new Set<string>();
-  const requests = new Set<string>();
-  for (const session of snapshot.sessions) {
-    if (seen.has(session.id)) throw new InvalidRequestError(`The snapshot holds session ${session.id} twice`);
-    if (session.parent !== undefined && !seen.has(session.parent.sessionId)) {
-      throw new InvalidRequestError(`Session ${session.id} comes before the session that owns it`);
-    }
-    if ((session.parent === undefined) !== (session.agent === undefined)) {
-      throw new InvalidRequestError(
-        session.parent === undefined
-          ? `Root session ${session.id} names an agent, but runs the instance's own`
-          : `Child session ${session.id} names no agent`,
-      );
-    }
-    seen.add(session.id);
-    // A `createSession` retried with it would get the child, which no `listSessions` shows.
-    if (session.parent !== undefined && session.requestId !== undefined) {
-      throw new InvalidRequestError(`Child session ${session.id} names a requestId, but its delegate's call made it`);
-    }
-    if (session.requestId !== undefined) {
-      if (requests.has(session.requestId)) {
-        throw new InvalidRequestError(`Two sessions of the snapshot were created with requestId ${session.requestId}`);
-      }
-      requests.add(session.requestId);
-    }
-    const submitted = new Set<string>();
-    for (const { requestId } of session.submissions) {
-      if (submitted.has(requestId)) {
-        throw new InvalidRequestError(`Session ${session.id} admitted requestId ${requestId} twice`);
-      }
-      submitted.add(requestId);
-    }
-    session.history.forEach((entry, index) => {
-      if (entry.type === "compaction" && entry.firstKept > index) {
-        throw new InvalidRequestError(`A compaction of session ${session.id} keeps an entry after itself`);
-      }
-    });
-    const ended = session.history.findLastIndex((entry) => entry.type === "end");
-    if (session.history.slice(ended + 1).some((entry) => entry.type !== "compaction")) {
-      throw new InvalidRequestError(`Session ${session.id} has a run that has not ended`);
-    }
+  const { sessions } = snapshot;
+  const twice = repeated(sessions.map(({ id }) => id));
+  if (twice !== undefined) throw new InvalidRequestError(`The snapshot holds session ${twice} twice`);
+  const created = repeated(sessions.flatMap(({ requestId }) => (requestId === undefined ? [] : [requestId])));
+  if (created !== undefined) {
+    throw new InvalidRequestError(`Two sessions of the snapshot were created with requestId ${created}`);
   }
-  const byId = new Map(snapshot.sessions.map((session) => [session.id, session]));
-  for (const session of snapshot.sessions) {
-    for (const entry of session.history) {
-      if (entry.type !== "delegate") continue;
-      const child = byId.get(entry.sessionId);
-      if (child === undefined) {
-        throw new InvalidRequestError(`Session ${session.id} names child session ${entry.sessionId}, which it lacks`);
-      }
-      if (
-        child.parent?.sessionId !== session.id ||
-        child.parent.toolCallId !== entry.toolCallId ||
-        child.agent !== entry.agent
-      ) {
-        throw new InvalidRequestError(`Child session ${child.id} is not the one its delegate's call made`);
-      }
-    }
+  const all = new Map(sessions.map((session) => [session.id, session]));
+  const before = new Set<string>();
+  for (const session of sessions) {
+    const refusal = refusedSession(session, before, all);
+    if (refusal !== undefined) throw new InvalidRequestError(refusal);
+    before.add(session.id);
   }
   return snapshot;
 }
+
+// ─── Importing a snapshot ─────────────────────────────────────────────────────
 
 /** `value` as JSON with every object's keys in code unit order, so equal values encode to equal text. */
 function canonicalJson(value: unknown): string {
@@ -443,27 +366,6 @@ function snapshotDigest(snapshot: InstanceSnapshot): Promise<string> {
   return sha256(canonicalJson({ scope: snapshot.scope, sessions: snapshot.sessions }));
 }
 
-/**
- * The agent each session of `snapshot` runs, by its id, in an instance of `agent`: a root session runs `agent`, and a
- * child session the sub-agent it names. Throws `InvalidRequestError` for a child session of an agent that is not
- * `agent`'s or its sub-agents', so an import runs no agent but the instance's own.
- */
-function snapshotAgents(snapshot: InstanceSnapshot, agent: AgentDefinition): Map<string, AgentDefinition> {
-  const own = agentsOf([agent]);
-  return new Map(
-    snapshot.sessions.map((session) => {
-      if (session.agent === undefined) return [session.id, agent];
-      const sub = own.get(session.agent);
-      if (sub === undefined) {
-        throw new InvalidRequestError(
-          `Session ${session.id} runs \`${session.agent}\`, which is not an agent of \`${agent.kind}\``,
-        );
-      }
-      return [session.id, sub];
-    }),
-  );
-}
-
 /** A snapshot an import checked, with what the import goes by. */
 export interface PreparedSnapshot {
   readonly snapshot: InstanceSnapshot;
@@ -476,8 +378,8 @@ export interface PreparedSnapshot {
 /**
  * The snapshot `value` is, checked for an import into an instance of `agent`, before the import reads or writes
  * anything. Throws `InvalidRequestError` for what `parseSnapshot` refuses, for a snapshot of an instance of another
- * kind of agent, and for a child session of an agent that is not `agent`'s or its sub-agents'. The instance it came
- * from may have another name.
+ * kind of agent, and for a child session of an agent that is not `agent`'s or its sub-agents', so an import runs no
+ * agent but the instance's own. The instance it came from may have another name.
  */
 export async function prepareSnapshot(value: unknown, agent: AgentDefinition): Promise<PreparedSnapshot> {
   const snapshot = parseSnapshot(value);
@@ -486,7 +388,20 @@ export async function prepareSnapshot(value: unknown, agent: AgentDefinition): P
       `The snapshot is of an instance of \`${snapshot.scope.kind}\`, not of \`${agent.kind}\``,
     );
   }
-  return { snapshot, digest: await snapshotDigest(snapshot), agents: snapshotAgents(snapshot, agent) };
+  // A root session runs the instance's agent, and a child session the sub-agent it names.
+  const own = agentsOf([agent]);
+  const agents = new Map(
+    snapshot.sessions.map((session): [string, AgentDefinition] => {
+      const runs = session.agent === undefined ? agent : own.get(session.agent);
+      if (runs === undefined) {
+        throw new InvalidRequestError(
+          `Session ${session.id} runs \`${session.agent}\`, which is not an agent of \`${agent.kind}\``,
+        );
+      }
+      return [session.id, runs];
+    }),
+  );
+  return { snapshot, digest: await snapshotDigest(snapshot), agents };
 }
 
 /**
@@ -520,247 +435,4 @@ export function heldSessions(
     throw new InvalidRequestError(`Instance ${instance} holds only some of the snapshot's sessions`);
   }
   return held;
-}
-
-/**
- * An image a runtime keeps as a snapshot carries it: by its bytes, or as missing when the image store no longer holds
- * the object its reference names. A read that fails rejects with `ImageStoreError`, so an export gives no image up for
- * a store that is down.
- */
-export async function snapshotImage(
-  images: RuntimeImages | undefined,
-  scope: StorageScope,
-  image: StoredImage,
-): Promise<SnapshotImage> {
-  if ("data" in image) return image;
-  const data = await images?.reader.read(scope, image.ref);
-  if (data !== undefined) return { mimeType: image.mimeType, data };
-  return { mimeType: image.mimeType, missing: image.ref.slice(image.ref.indexOf("/") + 1) };
-}
-
-/**
- * A snapshot's images as a runtime keeps them for the session `owner`, in order: their bytes in the image store, or in
- * the session itself for a runtime without one, and a missing image as a reference that names its bytes, which no
- * object holds, so the model reads that an image was there.
- */
-export async function keptImages(
-  images: RuntimeImages | undefined,
-  scope: StorageScope,
-  owner: string,
-  carried: readonly SnapshotImage[],
-): Promise<StoredImage[]> {
-  const held = carried.filter((image): image is Image => "data" in image);
-  const stored = images === undefined || held.length === 0 ? held : await storeImages(images, scope, owner, held);
-  const ownerKey = carried.length > held.length ? await sha256(owner) : "";
-  let next = 0;
-  return carried.map((image): StoredImage =>
-    "data" in image ? stored[next++]! : { mimeType: image.mimeType, ref: `${ownerKey}/${image.missing}` },
-  );
-}
-
-const callsOf = (message: AssistantMessage): ToolCall[] =>
-  message.stopReason === "toolUse" ? message.content.filter((part): part is ToolCall => part.type === "toolCall") : [];
-
-/** An input's images and text as a user message's content: its text alone when it has no images. */
-function userContent(text: string, images: readonly StoredImage[]): UserMessage["content"] {
-  if (images.length === 0) return text;
-  // A provider may refuse an empty text block, so an input of images alone has none.
-  return [...images.map(imageContentOf), ...(text === "" ? [] : [{ type: "text" as const, text }])];
-}
-
-/**
- * The message a history entry holds for the model, or `undefined` for one that holds none. A reply that failed or was
- * cut off holds its message, which `historyMessages` leaves out.
- */
-export function historyMessage(entry: HistoryEntry<StoredImage>): Message | undefined {
-  switch (entry.type) {
-    case "user":
-      return { role: "user", content: userContent(entry.text, entry.images ?? []), timestamp: entry.at };
-    case "assistant":
-      return entry.message;
-    case "result":
-      return {
-        role: "toolResult",
-        toolCallId: entry.toolCallId,
-        toolName: entry.toolName,
-        content: entry.content.map((part) => (part.type === "text" ? part : imageContentOf(part))),
-        isError: entry.status !== "ok",
-        timestamp: entry.at,
-      };
-    default:
-      return undefined;
-  }
-}
-
-function messagesOfEntry(entry: HistoryEntry<StoredImage>): Message[] {
-  const message = historyMessage(entry);
-  if (message === undefined) return [];
-  // A failed or cut-off reply may hold calls that never ended, which no provider takes back.
-  return message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted")
-    ? []
-    : [message];
-}
-
-/**
- * What the model read of a history, its newest compaction's summary and the messages of the entries it kept, without
- * the system prompt and tools, which a runtime that imports the history tells the model again.
- */
-export function historyMessages(history: readonly HistoryEntry<StoredImage>[]): Message[] {
-  const at = history.findLastIndex((entry) => entry.type === "compaction");
-  const newest = at === -1 ? undefined : history[at];
-  if (newest?.type !== "compaction") return history.flatMap(messagesOfEntry);
-  const summary: Message = {
-    role: "user",
-    content: [{ type: "text", text: summaryText(newest.summary) }],
-    timestamp: newest.at,
-  };
-  return [
-    summary,
-    ...history.slice(newest.firstKept).flatMap((entry) => (entry.type === "compaction" ? [] : messagesOfEntry(entry))),
-  ];
-}
-
-const clip = (text: string, max = 500) => (text.length > max ? `${text.slice(0, max)}…` : text);
-
-/**
- * A history with the child sessions it names by the ids `ids` maps them to, as a runtime that imports it gives its
- * sessions ids of its own. A history names a child in its delegate's entry and in the details of that delegate's
- * result, the next result of the delegate's call. The details of any other call are its tool's, and stay as they are
- * whatever they hold.
- */
-export function withChildren<I extends StoredImage | MissingImage>(
-  history: readonly HistoryEntry<I>[],
-  ids: ReadonlyMap<string, string>,
-): HistoryEntry<I>[] {
-  // The child each delegate's call made, by the call's id, until the call's result.
-  const delegated = new Map<string, string>();
-  return history.map((entry) => {
-    if (entry.type === "delegate") {
-      delegated.set(entry.toolCallId, entry.sessionId);
-      return { ...entry, sessionId: ids.get(entry.sessionId) ?? entry.sessionId };
-    }
-    if (entry.type !== "result") return entry;
-    const child = delegated.get(entry.toolCallId);
-    if (child === undefined) return entry;
-    delegated.delete(entry.toolCallId);
-    const { details } = entry;
-    if (typeof details !== "object" || details === null || Array.isArray(details) || details.sessionId !== child) {
-      return entry;
-    }
-    return { ...entry, details: { ...details, sessionId: ids.get(child) ?? child } };
-  });
-}
-
-/** The text of a call's result, its text parts on lines of their own. */
-export const resultText = (content: readonly ResultPart<StoredImage | MissingImage>[]) =>
-  content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-
-/**
- * The events a history entry shows a session's stream, as any runtime shows them, with `messageId` as the id of the
- * entry that holds it. `describe` gives a tool of the session's agent its label and tier.
- */
-export function historyEvents(
-  entry: HistoryEntry<StoredImage>,
-  messageId: string,
-  describe: (toolName: string) => { readonly label: string; readonly tier: string },
-): MotokoEvent[] {
-  switch (entry.type) {
-    case "user":
-      return [
-        ...(entry.joined === undefined ? [{ type: "run:start" } as const] : []),
-        {
-          type: "user",
-          messageId,
-          text: entry.text,
-          ...(entry.images !== undefined && { images: [...entry.images] }),
-          at: entry.at,
-          ...(entry.joined === "round" && { steer: true as const }),
-        },
-      ];
-    case "continue":
-      return [{ type: "run:start" }];
-    case "assistant": {
-      const { message } = entry;
-      let text = "";
-      let thinking = "";
-      for (const part of message.content) {
-        if (part.type === "text") text += part.text;
-        else if (part.type === "thinking") thinking += part.thinking;
-      }
-      const { usage } = message;
-      return [
-        {
-          type: "assistant:end",
-          messageId,
-          text,
-          ...(thinking.length > 0 && { thinking }),
-          stopReason: message.stopReason,
-          ...(message.errorMessage !== undefined && { error: clip(message.errorMessage) }),
-          ...(usage !== undefined && {
-            usage: {
-              input: usage.input,
-              output: usage.output,
-              cacheRead: usage.cacheRead,
-              cacheWrite: usage.cacheWrite,
-              ...(usage.cost?.total !== undefined && { cost: usage.cost.total }),
-            },
-          }),
-          at: message.timestamp,
-        },
-        ...callsOf(message).map((call): MotokoEvent => {
-          const { label, tier } = describe(call.name);
-          return { type: "tool:start", toolCallId: call.id, toolName: call.name, label, tier, args: call.arguments };
-        }),
-      ];
-    }
-    case "approval":
-      return [
-        {
-          type: "approval:request",
-          toolCallId: entry.toolCallId,
-          toolName: entry.toolName,
-          tier: entry.tier,
-          args: entry.args,
-        },
-      ];
-    case "decision":
-      return [
-        {
-          type: "approval:resolved",
-          toolCallId: entry.toolCallId,
-          approved: entry.approved,
-          ...(entry.comment !== undefined && { comment: entry.comment }),
-        },
-      ];
-    case "delegate":
-      return [
-        {
-          type: "tool:update",
-          toolCallId: entry.toolCallId,
-          details: { sessionId: entry.sessionId, agent: entry.agent },
-        },
-      ];
-    case "result":
-      return [
-        {
-          type: "tool:end",
-          toolCallId: entry.toolCallId,
-          toolName: entry.toolName,
-          status: entry.status,
-          ...(entry.status === "error" && { error: clip(resultText(entry.content)) }),
-          ...(entry.details !== undefined && { details: entry.details }),
-        },
-      ];
-    case "compaction":
-      return [{ type: "session:compacted", messageId, summary: entry.summary, at: entry.at }];
-    case "end":
-      return [
-        {
-          type: "run:end",
-          reason: entry.reason,
-          ...(entry.code !== undefined && { code: entry.code }),
-          ...(entry.error !== undefined && { error: entry.error }),
-        },
-      ];
-  }
 }
