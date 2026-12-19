@@ -23,8 +23,8 @@ export type SessionRecord = {
   metadata?: JsonObject;
   requiresApproval?: StoredApprovalRule;
   /**
-   * The `tools` selection as `createSession` or `configure` gave it. pi-durable keeps it as the agent's tools to remove,
-   * which a list must be worked out again from once the agent's tools change (`Opened.matchTools`). A record written
+   * The `tools` selection as `createSession`, `configure` or an import gave it. pi-durable keeps it as the agent's tools
+   * to remove, which are worked out again from it once the agent's tools change (`Opened.matchTools`). A record written
    * before the runtime kept it has none, and keeps pi-durable's filter as it is.
    */
   tools?: StoredToolSelection;
@@ -32,13 +32,22 @@ export type SessionRecord = {
   requestId?: string;
   agent?: string;
   parent?: { sessionId: string; toolCallId: string };
+  /**
+   * For a session an `import` made: its id in the snapshot, and the snapshot's digest, by which an import of that
+   * snapshot finds it and an import of another is refused.
+   */
+  imported?: { from: string; snapshot: string };
 };
 
 // oxlint-disable-next-line typescript/consistent-type-definitions
 type Sessions = {
   sessions: Record<string, SessionRecord>;
+  /**
+   * The conversations the host erases once the instance lets go: deleted sessions', and those of an import that has
+   * yet to land them.
+   */
   erasing: number[];
-  /** The names of the agent's tools when the sessions' lists of tools were last applied to pi-durable's filters. */
+  /** The names of the agent's tools when the sessions' selections of tools were last applied to pi-durable's filters. */
   agentTools?: string[];
 };
 
@@ -47,7 +56,7 @@ export const SessionsDoc = defineDoc<Sessions>({
   version: 3,
   scope: "session",
   initial: () => ({ sessions: {}, erasing: [] }),
-  // Version 2 gave a record its `budget`, and version 3 its `tools` and the document its `agentTools`.
+  // Version 2 gave a record its `budget`, and version 3 its `tools` and `imported`, and the document its `agentTools`.
   // SAFETY: a document of an earlier version has none of them, so it is a document of version 3 as it is.
   migrate: (value) => value as Sessions,
   // A change that removes a session is stored whole, and pi-durable then drops the document's earlier revisions, since a
@@ -55,6 +64,20 @@ export const SessionsDoc = defineDoc<Sessions>({
   // leave storage in the commit that deletes it.
   checkpointWhen: (_value, ops, { deltasSinceBase }) =>
     deltasSinceBase >= 64 || ops.some((op) => op[0] === "d" && op[1][0] === "sessions"),
+});
+
+/**
+ * The title each `submit` of a session returned, by the id of the submission it admitted, which a retry of it returns
+ * again whatever the session is called since.
+ */
+export const TitlesDoc = defineDoc<{ titles: Record<string, string> }>({
+  kind: "runtime.titles",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ titles: {} }),
+  checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 64,
 });
 
 /** The sessions document as an instance last read it. */

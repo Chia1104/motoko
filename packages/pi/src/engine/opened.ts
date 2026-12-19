@@ -99,10 +99,10 @@ export class Opened {
   }
 
   /**
-   * Applies each session's list of tools to pi-durable's filter again once the agent's tools have changed since they
-   * were applied, so that a list leaves out a tool the agent gained. A `{ remove }` selection needs nothing: pi-durable
-   * keeps it as it is. The instance calls it as it opens, before anything of it runs, since an agent's tools change only
-   * with a runtime made from new definitions.
+   * Applies each session's selection of tools to pi-durable's filter again once the agent's tools have changed since
+   * they were applied: a list leaves out a tool the agent gained, and `{ remove }` removes a tool it names that the agent
+   * has now, as one an imported session removed while the agent it moved to lacked it. The instance calls it as it
+   * opens, before anything of it runs, since an agent's tools change only with a runtime made from new definitions.
    */
   async matchTools(agent: AgentDefinition): Promise<void> {
     const names = this.toolNames();
@@ -114,8 +114,10 @@ export class Opened {
       const doc = await tx.doc(SessionsDoc);
       for (const [sessionId, record] of Object.entries(doc.sessions)) {
         const id = idFromString<ConversationId>(sessionId);
-        if (id !== undefined && Array.isArray(record.tools))
+        // A child session runs its sub-agent, whose tools are not the instance's agent's.
+        if (id !== undefined && record.tools !== undefined && record.agent === undefined) {
           await configure(tx, id, this.toolsChange(agent, record.tools));
+        }
       }
       doc.agentTools = names;
     }, context);

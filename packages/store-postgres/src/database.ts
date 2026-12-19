@@ -39,6 +39,8 @@ export function errorCode(error: unknown): string | undefined {
 }
 
 export const UNDEFINED_TABLE = "42P01";
+export const UNDEFINED_COLUMN = "42703";
+export const UNIQUE_VIOLATION = "23505";
 export const INVALID_SCHEMA_NAME = "3F000";
 
 const ADMIN_SHUTDOWN = "57P01";

@@ -49,7 +49,7 @@ import type { DocumentRows, FencedLease } from "@chia1104/motoko-pi/store";
 import { commitPort } from "./commit.ts";
 import { rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";
-import { journalCheck, missingJournalAsVersionError } from "./migrations.ts";
+import { journalCheck, missingOrOlderSchemaAsVersionError } from "./migrations.ts";
 import { conversations, documentRevisions, documents, entries, scopes, submissions, tasks } from "./schema.ts";
 
 type Context = Parameters<Storage["close"]>[0];
@@ -131,7 +131,7 @@ const documentRows = (row: DocumentRow): DocumentRows => ({
 
 export async function openStorage(db: Database, lease: FencedLease, attempts: number): Promise<PostgresStorage> {
   if (lease.signal.aborted) throw lease.signal.reason;
-  const rows = await missingJournalAsVersionError(db, () =>
+  const rows = await missingOrOlderSchemaAsVersionError(db, () =>
     rowsOf<{ applied: string[]; scope_id: unknown; next_id: unknown }>(
       db,
       sql`SELECT ${journalCheck.applied} AS applied, s.${sql.identifier(scopes.scopeId.name)} AS scope_id,

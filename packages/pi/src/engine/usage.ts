@@ -7,18 +7,21 @@ import type { Spent } from "@chia1104/motoko-core";
 
 import { idFromString } from "../ids.ts";
 
+import { ImportedDoc } from "./history.ts";
 import { SessionsDoc, withChildren } from "./sessions.ts";
 import type { SessionsState } from "./sessions.ts";
 
 const context = BACKGROUND_CONTEXT;
 
 /**
- * What one session spent, by pi-durable's `pi.usage`, which it adds to in the commit that records each response: its
- * model requests by model, failed and aborted ones and compactions' included, and what its tools reported.
+ * What one session spent: what an import carried, and pi-durable's `pi.usage`, which it adds to in the commit that
+ * records each response: its model requests by model, failed and aborted ones and compactions' included, and what its
+ * tools reported.
  */
 async function spentOf(reader: DocumentReader, conversationId: ConversationId): Promise<Spent> {
   const state = await reader.snapshot(UsageDoc, conversationId, context);
-  let spent = nothingSpent();
+  // A session an import made counts on from what it spent in the runtime it came from.
+  let spent = (await reader.snapshot(ImportedDoc, conversationId, context))?.spent ?? nothingSpent();
   for (const [model, usage] of Object.entries(state?.models ?? {})) spent = addSpent(spent, totalsOf(usage), model);
   for (const usage of Object.values(state?.tools ?? {})) spent = addSpent(spent, totalsOf(usage));
   return spent;

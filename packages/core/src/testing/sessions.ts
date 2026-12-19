@@ -21,6 +21,7 @@ import {
   runEndsOf,
   eventOf,
   callTool,
+  long,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
@@ -142,7 +143,7 @@ export const sessionsCases: Record<string, RuntimeCase> = {
     script([fauxAssistantMessage("Noted.")]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
-    await session.submit({ text: "Buy apples", requestId: "m1" });
+    const submitted = await session.submit({ text: "Buy apples", requestId: "m1" });
     await readUntil(session, isRunEnd);
     assertEqual((await session.rename("Groceries")).title, "Groceries", "the renamed session");
     assertEqual(
@@ -150,6 +151,8 @@ export const sessionsCases: Record<string, RuntimeCase> = {
       ["Groceries"],
       "the listed title",
     );
+    // A submit returns the title the session had as it admitted the input.
+    assertEqual(await session.submit({ text: "Buy apples", requestId: "m1" }), submitted, "a retry after the rename");
     assertEqual((await session.rename(null)).title, "Buy apples", "the title after null");
   },
 
@@ -286,11 +289,3 @@ export const sessionsCases: Record<string, RuntimeCase> = {
     if (view.items.some((item) => item.kind === "compaction")) fail("the view shows a summary");
   },
 };
-
-const KEEP_RECENT_TOKENS = 20_000;
-const LONG_MESSAGE_TOKENS = KEEP_RECENT_TOKENS + 3_000;
-const CHARS_PER_TOKEN = 3.5;
-const FILLER = "apples and pears ";
-
-const long = (marker: string) =>
-  `${marker} ${FILLER.repeat(Math.ceil((LONG_MESSAGE_TOKENS * CHARS_PER_TOKEN) / FILLER.length))}`;

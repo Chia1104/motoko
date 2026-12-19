@@ -1,21 +1,28 @@
 import mysql from "mysql2/promise";
 import { describe, expect, it } from "vite-plus/test";
 
-import { registerRuntimeConformance } from "@chia1104/motoko-core/testing";
+import { registerRuntimeConformance, registerSnapshotConformance } from "@chia1104/motoko-core/testing";
+import type { RuntimeConformanceProvider } from "@chia1104/motoko-core/testing";
 import { createDurableRuntime } from "@chia1104/motoko-durable";
 import type { SessionStore } from "@chia1104/motoko-durable";
 import { registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
 
-import { createMysqlSessionStore, migrate, SchemaVersionError } from "../src/durable.ts";
+import { createMysqlSessionStore, migrate, MIGRATIONS_TABLE, SchemaVersionError } from "../src/durable.ts";
 
 import { MYSQL_URL, newPool, Recording, statementsOf, temporaryDatabase } from "./helpers.ts";
 
-async function open(): Promise<{ store: SessionStore; recording: () => Recording; close(): Promise<void> }> {
+async function open(): Promise<{
+  store: SessionStore;
+  pool: mysql.Pool;
+  recording: () => Recording;
+  close(): Promise<void>;
+}> {
   const database = await temporaryDatabase(MYSQL_URL as string);
   const pool = newPool(database.url, 8);
   await migrate(pool);
   return {
     store: createMysqlSessionStore(pool),
+    pool,
     recording: () => new Recording(pool),
     async close() {
       try {
@@ -56,6 +63,16 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
     }
   });
 
+  const durableOn: RuntimeConformanceProvider = async (use) => {
+    const opened = await open();
+    try {
+      await use((setup) => createDurableRuntime({ ...setup, store: opened.store, ports: {} }));
+    } finally {
+      await opened.close();
+    }
+  };
+  registerSnapshotConformance({ describe, it }, "a snapshot of the durable runtime", durableOn, durableOn);
+
   it("costs one round trip for each read and write, a transaction for each write", async () => {
     const opened = await open();
     try {
@@ -82,7 +99,13 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
           }),
         ),
         delete: await counted(() => store.delete(scope, "s-1")),
-      }).toEqual({ create: 1, createAgain: 1, read: 1, list: 1, entries: 1, commit: 1, delete: 1 });
+        import: await counted(() =>
+          store.import(scope, [
+            { id: "i-1", doc, entries: [{ seq: 1, entry: { type: "continue", at: 1, submissionId: "x" } }] },
+            { id: "i-2", doc, requestId: "r-2", entries: [] },
+          ]),
+        ),
+      }).toEqual({ create: 1, createAgain: 1, read: 1, list: 1, entries: 1, commit: 1, delete: 1, import: 1 });
       recording.reset();
       await store.commit(scope, "s-2", { version: 1, doc, entries: [] });
       expect(statementsOf(recording.statements[0])).toEqual([
@@ -104,7 +127,37 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
       await expect(opened.store.create(scope, { id: "s-1", doc, requestId: "é".repeat(800) })).rejects.toThrow(
         /too long/,
       );
+      // An import checks every session before it writes any.
+      const fits = { id: "s-1", doc, requestId: "r-1", entries: [] };
+      await expect(
+        opened.store.import(scope, [fits, { id: "s-2", doc, requestId: "x".repeat(759), entries: [] }]),
+      ).rejects.toThrow(/too long/);
       expect(await opened.store.list(scope)).toEqual([]);
+      expect(await opened.store.import(scope, [fits])).toBe(true);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  it("writes nothing of an import once a newer release migrated the database", async () => {
+    const opened = await open();
+    try {
+      const scope = { kind: "agent", name: "newer" };
+      const empty = { kind: "agent", name: "newer-empty" };
+      await opened.store.create(scope, { id: "s-1", doc });
+      const entries = [{ seq: 1, entry: { type: "continue" as const, at: 1, submissionId: "u-1" } }];
+      const future = "29991231000000_from_the_future";
+      await opened.pool.query(`INSERT INTO ${MIGRATIONS_TABLE} (hash, created_at, name) VALUES ('x', 0, ?)`, [future]);
+      // An import of a session the scope holds appends nothing to that session's log either.
+      await expect(opened.store.import(scope, [{ id: "s-1", doc, entries }])).rejects.toBeInstanceOf(
+        SchemaVersionError,
+      );
+      await expect(opened.store.import(empty, [{ id: "s-2", doc, entries }])).rejects.toBeInstanceOf(
+        SchemaVersionError,
+      );
+      await opened.pool.query(`DELETE FROM ${MIGRATIONS_TABLE} WHERE name = ?`, [future]);
+      expect(await opened.store.entries(scope, "s-1", 0)).toEqual([]);
+      expect(await opened.store.list(empty)).toEqual([]);
     } finally {
       await opened.close();
     }
@@ -118,6 +171,7 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
       const scope = { kind: "agent", name: "bare" };
       const calls: (() => Promise<unknown>)[] = [
         () => store.create(scope, { id: "s-1", doc }),
+        () => store.import(scope, [{ id: "s-1", doc, entries: [] }]),
         () => store.list(scope),
         () => store.read(scope, "s-1"),
         () => store.entries(scope, "s-1", 0),

@@ -47,6 +47,7 @@ import { Engine } from "./engine/engine.ts";
 import { events, wait } from "./engine/readers.ts";
 import { advance } from "./engine/step.ts";
 import type { DurableRuntimeOptions } from "./options.ts";
+import { exportInstance, importInstance } from "./snapshot.ts";
 import type { SessionDoc } from "./store.ts";
 
 /** The session API on a `SessionStore`, and the step a driver takes. */
@@ -234,6 +235,8 @@ export function createDurableRuntime<Ports>(options: DurableRuntimeOptions<Ports
           return sumSpent((await engine.store.list(scope)).map(({ doc }) => doc.spent ?? nothingSpent()));
         },
         session: (id) => sessionOf(engine, { scope, sessionId: id }, known),
+        export: () => exportInstance(engine, scope),
+        import: (snapshot) => importInstance(engine, scope, known, snapshot),
       };
     },
     async close(): Promise<void> {

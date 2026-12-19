@@ -21,7 +21,7 @@ import type {
   ToolSlot,
 } from "@earendil-works/pi-durable";
 
-import { storedImageOf } from "@chia1104/motoko-core";
+import { historyEvents, storedImageOf } from "@chia1104/motoko-core";
 import type {
   MotokoEvent,
   MotokoEventOf,
@@ -36,6 +36,7 @@ import { NO_DECISION_IN_TIME } from "./approvals.ts";
 import type { Decisions } from "./approvals.ts";
 import { startedCall } from "./calls.ts";
 import type { Calls } from "./calls.ts";
+import { historyOfRecord, HistoryRecord } from "./history.ts";
 
 export interface ToolInfo {
   readonly label: string;
@@ -60,6 +61,8 @@ export type Position = Pick<CursorPosition, "entry" | "run">;
 export interface Transcribed {
   readonly event: MotokoEvent;
   readonly position: Position;
+  /** The id of the committed entry whose reading emitted it. Absent for an event of the session's live state. */
+  readonly from?: number;
 }
 
 export interface History {
@@ -587,7 +590,7 @@ export class Transcriber {
       this.#last = entry;
       batch.forEach(({ event, run }, index) => {
         const at = index === batch.length - 1 ? entry.id : before;
-        this.#out?.push({ event, position: { entry: at, ...(run !== undefined && { run }) } });
+        this.#out?.push({ event, position: { entry: at, ...(run !== undefined && { run }) }, from: entry.id });
       });
     }
   }
@@ -721,6 +724,10 @@ export class Transcriber {
   }
 
   #read(entry: EntryRecord, decisions: Decisions) {
+    if (HistoryRecord.is(entry)) {
+      for (const event of historyEvents(historyOfRecord(entry), String(entry.id), this.#info)) this.#emit(event);
+      return;
+    }
     const [message] = entry.model ?? [];
     const resumed = this.#inRun && this.#runEntry === entry.id;
 

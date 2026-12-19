@@ -125,6 +125,15 @@ export const inputsOf = (items: readonly StreamItem[]) =>
 export const eventOf = <T extends MotokoEvent["type"]>(items: readonly StreamItem[], type: T) =>
   items.map((item) => item.event).find((event): event is Extract<MotokoEvent, { type: T }> => event.type === type);
 
+const KEEP_RECENT_TOKENS = 20_000;
+const LONG_MESSAGE_TOKENS = KEEP_RECENT_TOKENS + 3_000;
+const CHARS_PER_TOKEN = 3.5;
+const FILLER = "apples and pears ";
+
+/** A message longer than a compaction keeps, which `marker` starts. */
+export const long = (marker: string) =>
+  `${marker} ${FILLER.repeat(Math.ceil((LONG_MESSAGE_TOKENS * CHARS_PER_TOKEN) / FILLER.length))}`;
+
 /** A 1×1 PNG. */
 export const PIXEL = {
   mimeType: "image/png",
@@ -181,14 +190,16 @@ export interface AgentChange {
 }
 
 /**
- * An image store a case watches and breaks: what it holds, how many of the next puts and gets fail, and whether a put
- * keeps nothing, as a store whose objects expired at once.
+ * An image store a case watches and breaks: what it holds, how many of the next puts and gets fail, whether a put
+ * keeps nothing, as a store whose objects expired at once, and what runs as the next put starts, which it waits for.
  */
 export interface TestImageStore extends ImageStore {
   readonly objects: Map<string, Uint8Array>;
   failPuts: number;
   failGets: number;
   losePuts: boolean;
+  /** Runs once, as the next put starts, which waits for it: a case's way to act while a call waits on the store. */
+  beforePut?: (() => Promise<void>) | undefined;
 }
 
 export function testImageStore(): TestImageStore {
@@ -199,6 +210,9 @@ export function testImageStore(): TestImageStore {
     failGets: 0,
     losePuts: false,
     async put(key, bytes) {
+      const before = store.beforePut;
+      store.beforePut = undefined;
+      await before?.();
       if (store.failPuts > 0) {
         store.failPuts -= 1;
         throw new Error("The image store is down");
@@ -302,6 +316,17 @@ export function caseAgent(
       return { text: "reported" };
     },
   });
+  const ticket = defineTool({
+    name: "ticket",
+    description: "Open a ticket about a session",
+    tier: "read",
+    parameters: z.object({ key: z.string() }),
+    async execute({ key }) {
+      ran.push(`ticket ${key}`);
+      // Details of the app's own, which name a session and an agent as a delegate's do.
+      return { text: `ticket for ${key}`, details: { sessionId: key, agent: "support", order: 42 } };
+    },
+  });
   const askedOf = (question: string, { requestId, replyTo }: DeferredContext): Asked => ({
     question,
     requestId,
@@ -335,6 +360,7 @@ export function caseAgent(
     hold,
     report,
     snapshot,
+    ticket,
     defineDelegate({
       name: "research",
       description: "Hand a task to the researcher",

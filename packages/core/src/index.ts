@@ -27,6 +27,7 @@ export {
   SessionBusyError,
   SessionNotFoundError,
   SessionOwnedError,
+  SessionUnsettledError,
 } from "./errors.ts";
 export { callErrorOf, runCall } from "./call.ts";
 export {
@@ -126,3 +127,22 @@ export type {
 } from "./tool.ts";
 export { omitOfferedNulls } from "./json-schema.ts";
 export type { ToolJsonSchema } from "./json-schema.ts";
+export {
+  entryMessages,
+  historyEvents,
+  historyMessage,
+  resultText,
+  snapshotHistory,
+  storedHistory,
+  withChildren,
+} from "./history.ts";
+export type { HistoryEntry, MissingImage, ResultPart, SnapshotImage } from "./history.ts";
+export { heldSessions, parseSnapshot, prepareSnapshot } from "./snapshot.ts";
+export type {
+  ImportResult,
+  InstanceSnapshot,
+  PreparedSnapshot,
+  SessionSnapshot,
+  SnapshotSettings,
+  SnapshotSubmission,
+} from "./snapshot.ts";

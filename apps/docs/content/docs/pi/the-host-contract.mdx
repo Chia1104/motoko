@@ -80,8 +80,9 @@ such a host: a Durable Object's.
   running, or a sleep. It must never list fewer than those; it may list more, at the cost of opening them. A host
   learns what an instance left from `release(wake)`, which the runtime calls with `harness.wake()` as it closes the
   instance, and a scope whose lease was never released (its process crashed) counts too.
-- `erase(scope, lease, conversations)` erases deleted sessions: each conversation with its entries, tasks,
-  submissions and documents, and the conversations its tasks made. The runtime calls it with the lease held and the
+- `erase(scope, lease, conversations)` erases deleted sessions, and the conversations an
+  [import](/docs/core/moving-an-instance) that failed made: each conversation with its entries, tasks, submissions and
+  documents, and the conversations its tasks made. The runtime calls it with the lease held and the
   storage closed; the host skips a conversation that still has unfinished work or that another conversation forks
   from, and the runtime asks again at the instance's next close.
 

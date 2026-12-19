@@ -37,6 +37,7 @@ function faulty(store: SessionStore, fault: Fault): SessionStore {
   const once = (key: string) => !failed.has(key) && failed.add(key) !== undefined;
   return {
     create: (scope, session) => store.create(scope, session),
+    import: (scope, sessions) => store.import(scope, sessions),
     list: (scope) => store.list(scope),
     read: (scope, id) => store.read(scope, id),
     entries: (scope, id, after) => store.entries(scope, id, after),
@@ -338,6 +339,103 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     );
   },
 
+  async "makes the sessions of an import, each with its log, in a scope that holds none"(store) {
+    const scope = freshScope("imported");
+    const first = { id: "s-1", doc: docWith({ title: AWKWARD, head: 2 }), requestId: AWKWARD };
+    const second = { id: "s-2", doc: docWith({ head: 1 }) };
+    const logs = { "s-1": [userEntry(1, "hi"), userEntry(2, AWKWARD)], "s-2": [userEntry(1, "hello")] };
+    const imported = await store.import(scope, [
+      { ...first, entries: logs["s-1"] },
+      { ...second, entries: logs["s-2"] },
+    ]);
+    expectJson(imported, true, "an import into a scope that holds no session");
+    expectJson(
+      await store.list(scope),
+      [
+        { ...first, version: 1 },
+        { ...second, version: 1 },
+      ],
+      "the sessions the import made",
+    );
+    for (const [id, log] of Object.entries(logs))
+      expectJson(await store.entries(scope, id, 0), log, `the log of ${id}`);
+    expectJson(
+      (await store.create(scope, { id: "s-3", doc: docWith(), requestId: AWKWARD })).id,
+      "s-1",
+      "a create with the requestId of an imported session",
+    );
+    const doc = docWith({ head: 3 });
+    expectJson(
+      await store.commit(scope, "s-1", { version: 1, doc, entries: [userEntry(3, "again")] }),
+      true,
+      "a commit to an imported session",
+    );
+    expectJson(await store.entries(scope, "s-1", 2), [userEntry(3, "again")], "the log after the commit");
+  },
+
+  async "makes an import of many sessions with long logs in one write"(store) {
+    const scope = freshScope("import-large");
+    const sessions = Array.from({ length: 40 }, (_session, at) => ({
+      id: `s-${at}`,
+      doc: docWith({ head: 100 }),
+      entries: Array.from({ length: 100 }, (_entry, index) => userEntry(index + 1, `${at}: ${"apples ".repeat(40)}`)),
+    }));
+    expectJson(await store.import(scope, sessions), true, "an import of 40 sessions of 100 entries each");
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      sessions.map(({ id }) => id),
+      "the sessions it made, in their order",
+    );
+    expectJson(await store.entries(scope, "s-39", 98), sessions[39]!.entries.slice(98), "the end of the last log");
+  },
+
+  async "writes nothing of an import into a scope that holds a session, and lets one of imports that race write"(
+    store,
+  ) {
+    const scope = freshScope("import-refused");
+    const known = await store.create(scope, { id: "s-1", doc: docWith() });
+    const fresh = { id: "s-new", doc: docWith({ head: 1 }), entries: [userEntry(1, "hi")] };
+    for (const [what, sessions] of [
+      ["an import beside the scope's session", [fresh]],
+      // Its log goes to no session the import did not make.
+      ["an import of the session's id", [{ id: "s-1", doc: docWith({ head: 1 }), entries: [userEntry(1, "hi")] }]],
+    ] as const) {
+      expectJson(await store.import(scope, sessions), false, what);
+    }
+    expectJson(await store.list(scope), [known], "the sessions after the imports it refused");
+    expectJson(await store.entries(scope, "s-new", 0), [], "the log of a session of an import it refused");
+    expectJson(await store.entries(scope, "s-1", 0), [], "the log of the scope's session");
+    await store.delete(scope, "s-1");
+    expectJson(await store.import(scope, [fresh]), true, "an import once the scope's session was deleted");
+
+    // Imports of sessions none of which shares an id or a requestId with another's, as two snapshots' are, in rounds
+    // that give a store's locks a chance to meet.
+    const names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    for (let round = 0; round < 10; round += 1) {
+      const racing = freshScope("import-race");
+      const results = await Promise.all(
+        names.map((name) =>
+          store.import(racing, [
+            { id: `first-${name}`, doc: docWith({ title: name }), entries: [] },
+            { id: `second-${name}`, doc: docWith({ title: name, head: 1 }), entries: [userEntry(1, name)] },
+          ]),
+        ),
+      );
+      const winners = names.filter((_name, index) => results[index]);
+      if (winners.length !== 1) throw new Error(`Racing imports wrote ${winners.length} times`);
+      const winner = winners[0]!;
+      expectJson(
+        (await store.list(racing)).map(({ id, doc }) => [id, doc.title]),
+        [
+          [`first-${winner}`, winner],
+          [`second-${winner}`, winner],
+        ],
+        "the sessions after imports that raced",
+      );
+      expectJson(await store.entries(racing, `second-${winner}`, 0), [userEntry(1, winner)], "the winner's log");
+    }
+  },
+
   async "tells requestIds apart by every code unit"(store) {
     const scope = freshScope("request-units");
     const ids = ["\ud800", "\ufffd", "a\u0000b", "a"];
@@ -537,7 +635,7 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
           toolCallId: AWKWARD,
           toolName: "note",
           status: "ok",
-          text: large,
+          content: [{ type: "text", text: large }],
           details: { awkward: AWKWARD, list: [0, -1.25, null] },
           at: 5_000,
         },
@@ -556,9 +654,11 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
 
 /**
  * Registers the guarantees of a `SessionStore` under `name`: a create is idempotent by its requestId within a scope,
- * also when two race, and every read returns the requestId; a commit lands only at the version it read, and of commits racing at one version exactly one
- * lands; scopes are kept apart; a delete takes the log with it; and documents and entries come back as the JSON they
- * were, whatever their strings hold.
+ * also when two race, and every read returns the requestId; an import writes its sessions with their logs together,
+ * or nothing when the scope holds a session, and of imports that race exactly one writes; a commit lands only at the
+ * version it read, and of
+ * commits racing at one version exactly one lands; scopes are kept apart; a delete takes the log with it; and
+ * documents and entries come back as the JSON they were, whatever their strings hold.
  */
 export function registerSessionStoreConformance(
   runner: ConformanceRunner,

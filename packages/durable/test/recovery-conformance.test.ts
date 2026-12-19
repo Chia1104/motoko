@@ -12,6 +12,7 @@ const gone = () => Promise.reject(new Error("The process crashed"));
 function connection(store: SessionStore, crashed: () => boolean): SessionStore {
   return {
     create: (scope, session) => (crashed() ? gone() : store.create(scope, session)),
+    import: (scope, sessions) => (crashed() ? gone() : store.import(scope, sessions)),
     list: (scope) => (crashed() ? gone() : store.list(scope)),
     read: (scope, id) => (crashed() ? gone() : store.read(scope, id)),
     entries: (scope, id, after) => (crashed() ? gone() : store.entries(scope, id, after)),

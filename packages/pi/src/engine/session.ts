@@ -60,12 +60,13 @@ import { idFromString } from "../ids.ts";
 
 import { decide, ruleOf } from "./approvals.ts";
 import { ask } from "./asks.ts";
+import { ImportedDoc } from "./history.ts";
 import { contextSession, inputEntry, ownContent, resolveInput } from "./inputs.ts";
 import type { ResolvedInput, UnresolvedInput } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { applyReply } from "./replies.ts";
-import { infoOf, isJsonObject, SessionsDoc, touch } from "./sessions.ts";
+import { infoOf, isJsonObject, SessionsDoc, TitlesDoc, touch } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
 import { familySpent, refuseOverBudget } from "./usage.ts";
@@ -198,6 +199,28 @@ async function keptImages(
   return storeImages(home.images, home.scope, String(conversationId), images);
 }
 
+/** The submissions an import carried to the session. */
+async function carriedOf(harness: Harness, conversationId: ConversationId) {
+  return (await harness.snapshot(ImportedDoc, conversationId, context))?.submissions ?? [];
+}
+
+/** What a `submit` or `continue` an import carried returned, for a retry of it. */
+async function carriedResult(
+  harness: Harness,
+  conversationId: ConversationId,
+  requestId: string,
+): Promise<SubmitResult | undefined> {
+  const carried = (await carriedOf(harness, conversationId)).find((submission) => submission.requestId === requestId);
+  if (carried === undefined) return undefined;
+  const { submissionId, title } = carried;
+  return { submissionId, ...(title !== undefined && { title }) };
+}
+
+/** A submission an import carried, by its id, or `undefined` for one it did not carry. */
+async function carriedSubmission(harness: Harness, conversationId: ConversationId, submissionId: string) {
+  return (await carriedOf(harness, conversationId)).find((submission) => submission.submissionId === submissionId);
+}
+
 function refusedMetadata({ metadata }: SubmitInput): string | undefined {
   if (metadata === undefined) return undefined;
   return isJsonObject(metadata) ? undefined : "`metadata` is not a JSON object";
@@ -228,6 +251,8 @@ export class Session implements MotokoSession {
       starting("refresh", async () => {
         const { harness } = opened;
         const { text, requestId } = input;
+        const carried = await carriedResult(harness, conversation.id, requestId);
+        if (carried !== undefined) return carried;
         const steer = input.whenBusy === "steer";
         await refuseOverBudget(harness, opened.sessions, conversation.id, requestId);
         const resolved = await resolvedInput(opened, conversation.id, agent, requestId, {
@@ -254,9 +279,14 @@ export class Session implements MotokoSession {
               ...(input.whenBusy === "reject" && { whenBusy: "reject" as const }),
               ...(resolved.entry !== undefined && { entry: resolved.entry }),
             });
-            const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
-            if (known === undefined) touch(record, text);
-            return { admitted, title: record?.title ?? record?.firstMessage };
+            const { titles } = await tx.doc(TitlesDoc, conversation.id);
+            if (known === undefined) {
+              const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
+              touch(record, text);
+              const title = record?.title ?? record?.firstMessage;
+              if (title !== undefined) titles[String(admitted)] = title;
+            }
+            return { admitted, title: titles[String(admitted)] };
           }, context);
           return { submissionId: String(id.admitted), ...(id.title !== undefined && { title: id.title }) };
         } catch (error) {
@@ -270,6 +300,8 @@ export class Session implements MotokoSession {
     const sessionId = this.id;
     return this.#serve(OWN, ({ opened, conversation, agent, starting }) =>
       starting("refresh", async () => {
+        const carried = await carriedResult(opened.harness, conversation.id, input.requestId);
+        if (carried !== undefined) return { submissionId: carried.submissionId };
         await refuseOverBudget(opened.harness, opened.sessions, conversation.id, input.requestId);
         try {
           const { requestId } = input;
@@ -330,6 +362,11 @@ export class Session implements MotokoSession {
     const sessionId = this.id;
     return this.#serve(OWN, async ({ opened, conversation, watched }) => {
       const { harness } = opened;
+      const carried = await carriedSubmission(harness, conversation.id, submissionId);
+      if (carried?.ask === true) {
+        throw new InvalidRequestError(`Input ${submissionId} is an ask: its asker waits for its answer`);
+      }
+      if (carried !== undefined) return { outcome: "settled" };
       const id = idFromString<SubmissionId>(submissionId);
       const record = id === undefined ? undefined : await (await harness.submission(id, context))?.status(context);
       if (id === undefined || record?.type !== "input" || record.conversationId !== conversation.id) {
@@ -357,6 +394,8 @@ export class Session implements MotokoSession {
     const home = this.#home;
     const sessionId = this.id;
     const waiting = this.#serve(ANY, async ({ opened, conversation, agent }) => {
+      const carried = (await carriedSubmission(opened.harness, conversation.id, submissionId))?.outcome;
+      if (carried !== undefined) return carried;
       const id = idFromString<SubmissionId>(submissionId);
       const submission = id === undefined ? undefined : await opened.harness.submission(id, context);
       const record = await submission?.status(context);
@@ -415,7 +454,7 @@ export class Session implements MotokoSession {
         else if (rule !== undefined) record.requiresApproval = rule;
         if (tools === null) delete record.tools;
         else if (tools !== undefined) record.tools = tools;
-        if (Array.isArray(tools)) doc.agentTools = opened.toolNames();
+        if (record.tools !== undefined) doc.agentTools = opened.toolNames();
         if (metadata === null) delete record.metadata;
         else if (metadata !== undefined) record.metadata = metadata;
         if (budget === null) delete record.budget;

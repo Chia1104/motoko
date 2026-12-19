@@ -260,7 +260,9 @@ export const documentRevisions = runtimeTable(
  * `position` orders a scope's sessions by creation, and `scope_key` is the SHA-256 of its scope, as in `scopes`. `id`
  * and `request_id` hold the JSON encoding of the session's ID and of the `requestId` that created it. `version` changes
  * with every commit, and `doc` is the session's document as JSON. `commit_nonce` is the random value the last commit
- * stamped on the row, so the statements after its update append its entries only when the update landed.
+ * or import stamped on the row, so the statements after its write append its entries only when the write landed.
+ * `import_claim` is true on the first session an import made and null on every other, so of imports that race into an
+ * empty scope, the unique index lets one write.
  */
 export const durableSessions = runtimeTable(
   "durable_sessions",
@@ -276,10 +278,12 @@ export const durableSessions = runtimeTable(
     version: int8("version").notNull(),
     doc: json("doc").notNull(),
     commitNonce: binary("commit_nonce", { length: 16 }),
+    importClaim: boolean("import_claim"),
   },
   (t) => [
     uniqueIndex("durable_sessions_id").on(t.scopeKey, t.id),
     uniqueIndex("durable_sessions_request").on(t.scopeKey, t.requestId),
+    uniqueIndex("durable_sessions_import").on(t.scopeKey, t.importClaim),
   ],
 );
 

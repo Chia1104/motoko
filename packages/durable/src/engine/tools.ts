@@ -18,7 +18,7 @@ import type {
   DelegateDefinition,
   Image,
 } from "@chia1104/motoko-core";
-import type { MotokoEventOf } from "@chia1104/motoko-wire";
+import type { MotokoEventOf, StoredImage } from "@chia1104/motoko-wire";
 
 import type { AdvanceResult, SessionRef } from "../driver.ts";
 import { answerOf } from "../log.ts";
@@ -32,6 +32,12 @@ import type { Engine } from "./engine.ts";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** How a call ended: its text, then the images its tool made, which its result keeps in that order. */
+type Outcome = Pick<ResultEntry, "status" | "details"> & {
+  readonly text: string;
+  readonly images?: readonly StoredImage[];
+};
+
 type Finish = (status: ResultEntry["status"], text: string, details?: ResultEntry["details"]) => Promise<AdvanceResult>;
 
 /**
@@ -44,7 +50,7 @@ export async function callTools(
   ref: SessionRef,
   agent: AgentDefinition,
   doc: SessionDoc,
-  { run, sequential, calls }: Extract<Step, { kind: "tools" }>,
+  { run, round, sequential, calls }: Extract<Step, { kind: "tools" }>,
 ): Promise<AdvanceResult> {
   const time = engine.timeLeft(ref, doc);
   if (time !== undefined && time.left <= 0) return timeUp(engine, ref, agent, doc.head, calls, time.limit);
@@ -65,7 +71,7 @@ export async function callTools(
     text: string,
     details?: ResultEntry["details"],
     spent = 0,
-    images?: ResultEntry["images"],
+    images?: Outcome["images"],
   ) => {
     await engine.commitAt(ref, at, (fresh) => ({
       doc: spend(fresh, spent),
@@ -109,7 +115,7 @@ export async function callTools(
   }
   if (tool.kind === "delegate") {
     const { task } = tool.parameters.parse(parsed.data);
-    return delegate(engine, ref, doc, next, tool, task, (status, text, details) =>
+    return delegate(engine, ref, doc, round, next, tool, task, (status, text, details) =>
       finish(doc.head, status, text, details),
     );
   }
@@ -119,7 +125,7 @@ export async function callTools(
   // The work watches the session before an unsafe call is claimed, so a live channel that fails to subscribe throws
   // the step before the claim, and the call runs when the step is called again.
   const work = engine.work(ref, run);
-  let outcome: Pick<ResultEntry, "status" | "text" | "details" | "images"> | undefined;
+  let outcome: Outcome | undefined;
   let produced: readonly Image[] = [];
   try {
     if (unsafe) {
@@ -277,6 +283,7 @@ async function delegate(
   engine: Engine,
   ref: SessionRef,
   doc: SessionDoc,
+  round: number,
   { call, delegate }: OpenCall,
   tool: DelegateDefinition,
   task: string,
@@ -299,7 +306,9 @@ async function delegate(
         queue: [],
         submissions: {},
       },
-      requestId: `delegate:${ref.sessionId}:${call.id}`,
+      // The round's reply and the call's id name the call: a crash's step makes its child once, and a later round's
+      // call given the same id makes a child of its own.
+      requestId: `delegate:${ref.sessionId}:${round}:${call.id}`,
     });
     await engine.commitAt(ref, doc.head, (fresh) => ({
       doc: fresh,
@@ -318,7 +327,7 @@ async function delegate(
     await engine.mutate(child, submitted({ text: task, requestId }, true));
     return CONTINUE;
   }
-  const log = (await engine.store.entries(child.scope, child.sessionId, 0)).filter(({ seq }) => seq <= head);
+  const log = (await engine.log(child, 0)).filter(({ seq }) => seq <= head);
   const answer = answerOf(tool.agent, log, known.submissionId, "The sub-agent");
   if (answer === undefined) {
     if (stored.doc.active) await engine.start(child);

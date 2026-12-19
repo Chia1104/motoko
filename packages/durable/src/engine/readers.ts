@@ -12,8 +12,8 @@ import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import type { SessionRef } from "../driver.ts";
 import { eventsOf, startsRun } from "../log.ts";
-import type { AssistantEntry, EndEntry } from "../log.ts";
-import type { LiveNotice } from "../store.ts";
+import type { AssistantEntry, EndEntry, LoggedEntry } from "../log.ts";
+import type { LiveNotice, StoredSubmission } from "../store.ts";
 
 import type { Engine } from "./engine.ts";
 
@@ -114,6 +114,67 @@ function outcomeOf(agent: AgentDefinition, end: EndEntry, reply: AssistantEntry 
   };
 }
 
+/** What a read of a submission's outcome has found so far: whether its input, and the newest reply after it. */
+interface Scan {
+  found: boolean;
+  reply?: AssistantEntry;
+}
+
+/** Reads `entries` on from `scan` to the end of the run of the submission's input, and gives its outcome once there. */
+function scanFor(
+  agent: AgentDefinition,
+  submissionId: string,
+  scan: Scan,
+  entries: readonly LoggedEntry[],
+): SubmissionOutcome | undefined {
+  for (const { entry } of entries) {
+    if (!scan.found) {
+      scan.found = (entry.type === "user" || entry.type === "continue") && entry.submissionId === submissionId;
+    } else if (entry.type === "assistant") {
+      scan.reply = entry;
+    } else if (entry.type === "end") {
+      return outcomeOf(agent, entry, scan.reply);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * How each of a session's submissions settled, by its `requestId`, read from its log as `log` holds it up to its head,
+ * in one pass: `undefined` for one whose run goes on. An input the log does not hold was withdrawn.
+ */
+export function outcomesIn(
+  agent: AgentDefinition,
+  submissions: Readonly<Record<string, StoredSubmission>>,
+  log: readonly LoggedEntry[],
+): Map<string, SubmissionOutcome | undefined> {
+  // Each input the log holds, by its submission: how its run ended, once it has. A run's end settles every input it
+  // took, each with the newest reply that came after it.
+  const settled = new Map<string, SubmissionOutcome | undefined>();
+  let open: { readonly submissionId: string; readonly at: number }[] = [];
+  let reply: { readonly entry: AssistantEntry; readonly at: number } | undefined;
+  for (const [at, { entry }] of log.entries()) {
+    if (entry.type === "user" || entry.type === "continue") {
+      settled.set(entry.submissionId, undefined);
+      open.push({ submissionId: entry.submissionId, at });
+    } else if (entry.type === "assistant") {
+      reply = { entry, at };
+    } else if (entry.type === "end") {
+      for (const input of open) {
+        const answer = reply !== undefined && reply.at > input.at ? reply.entry : undefined;
+        settled.set(input.submissionId, outcomeOf(agent, entry, answer));
+      }
+      open = [];
+    }
+  }
+  return new Map(
+    Object.entries(submissions).map(([requestId, { submissionId, outcome, dropped }]) => [
+      requestId,
+      outcome ?? (dropped === true || !settled.has(submissionId) ? WITHDRAWN : settled.get(submissionId)),
+    ]),
+  );
+}
+
 /**
  * How a submission settled, once it has. It settles as soon as the caller's signal aborts, with its reason, or the
  * runtime closes, with `InstanceClosedError`, even while a read is going on, and stops the reading then.
@@ -145,8 +206,7 @@ async function settled(
   stop: AbortSignal,
 ): Promise<SubmissionOutcome> {
   let from: number | undefined;
-  let found = false;
-  let reply: AssistantEntry | undefined;
+  const scan: Scan = { found: false };
   // A wait that settled stops listening at once, even while a read it started is still going on.
   const notices = new Notices(engine, ref, stop);
   try {
@@ -161,6 +221,7 @@ async function settled(
         if (submitted === undefined) {
           throw new InvalidRequestError(`Submission ${submissionId} is not one of session ${ref.sessionId}'s`);
         }
+        if (submitted.outcome !== undefined) return submitted.outcome;
         if (from === undefined) {
           if (submitted.dropped === true) return WITHDRAWN;
           if (submitted.placed !== undefined) from = submitted.placed;
@@ -170,17 +231,10 @@ async function settled(
         if (from !== undefined) {
           const entries = await engine.entries(ref, doc, from);
           stop.throwIfAborted();
-          for (const { entry } of entries) {
-            if (!found) {
-              found = (entry.type === "user" || entry.type === "continue") && entry.submissionId === submissionId;
-            } else if (entry.type === "assistant") {
-              reply = entry;
-            } else if (entry.type === "end") {
-              return outcomeOf(engine.agentOf(ref.scope, doc), entry, reply);
-            }
-          }
+          const outcome = scanFor(engine.agentOf(ref.scope, doc), submissionId, scan, entries);
+          if (outcome !== undefined) return outcome;
           from = doc.head + 1;
-          if (!found) {
+          if (!scan.found) {
             // A session deleted while its entries were read reads as an empty log.
             const still = await engine.store.read(ref.scope, ref.sessionId);
             if (still === undefined) throw new SessionNotFoundError(ref.sessionId);
@@ -235,7 +289,7 @@ export async function* events(
           shownQueue = shownRetry = shownCompaction = undefined;
           yield at(0, { type: "stream:reset" });
         }
-        const entries = await engine.store.entries(ref.scope, ref.sessionId, delivered);
+        const entries = await engine.log(ref, delivered);
         for (const logged of entries) {
           if (logged.seq > doc.head) break;
           if (startsRun(logged.entry)) run = logged.seq;

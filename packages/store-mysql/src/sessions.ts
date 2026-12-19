@@ -1,5 +1,6 @@
 // MySQL has no RETURNING, so a commit stamps a nonce of its own on the session's row as it updates it, and the
-// statements after the update act only where the row holds that nonce: the update landed exactly then.
+// statements after the update act only where the row holds that nonce: the update landed exactly then. An import stamps
+// one on the rows it inserts in the same way.
 
 import { randomBytes } from "node:crypto";
 
@@ -9,7 +10,7 @@ import type { SQL } from "drizzle-orm";
 import type { StorageScope } from "@chia1104/motoko-core";
 import type { LoggedEntry, SessionDoc, SessionStore, StoredSession } from "@chia1104/motoko-durable";
 
-import { packet } from "./database.ts";
+import { ER_DUP_ENTRY, ER_LOCK_DEADLOCK, errorNumber, packet } from "./database.ts";
 import type { PoolDatabase } from "./database.ts";
 import { assertFits, scopeKeyOf } from "./expressions.ts";
 import { journalCheck, missingOrOlderSchemaAsVersionError } from "./migrations.ts";
@@ -17,6 +18,9 @@ import { durableEntries, durableSessions, INDEXED_LENGTHS } from "./schema.ts";
 
 /** An indexed string is its JSON encoding, so a NUL or a lone surrogate is kept and compared as it is. */
 const key = (value: string) => JSON.stringify(value);
+
+/** How many times an import that a deadlock rolled back goes in all, before the deadlock rejects it. */
+const IMPORT_TRIES = 5;
 
 const storedOf = (row: { id: string; version: unknown; doc: string; requestId: string | null }): StoredSession => ({
   id: JSON.parse(row.id) as string,
@@ -73,6 +77,48 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
       ]);
       if (row.id === null || row.doc === null) throw new Error(`The session ${sessionId} was not created`);
       return storedOf({ id: row.id, version: row.version, doc: row.doc, requestId: row.request_id });
+    },
+    async import(scope, sessions) {
+      const nonce = randomBytes(16);
+      const scopeKey = scopeKeyOf(scope.kind, scope.name);
+      const made = sessions.map(({ id, doc, requestId }, place) => {
+        const sessionId = key(id);
+        const request = requestId === undefined ? null : key(requestId);
+        assertFits(sessionId, INDEXED_LENGTHS.durableSessionId, "A durable session's ID");
+        if (request !== null) assertFits(request, INDEXED_LENGTHS.requestId, "A durable session's request ID");
+        return sql`SELECT ${place} AS place, ${sessionId} AS id, ${request} AS request_id, ${JSON.stringify(doc)} AS doc`;
+      });
+      const logged = sessions.flatMap(({ id, entries }) =>
+        entries.map(({ seq, entry }) => sql`SELECT ${key(id)} AS id, ${seq} AS seq, ${JSON.stringify(entry)} AS entry`),
+      );
+      // The rows go in only while the scope holds no session, in the order of the sessions, which their positions
+      // keep, each stamped with the import's nonce. The first holds the scope's import claim, which a unique key holds
+      // once per scope, so an import that raced this one into the empty scope fails the transaction, as an ID or a
+      // requestId another session holds does, and writes nothing.
+      const insert = sql`INSERT INTO ${t} (scope_kind, scope_name, id, request_id, version, doc, commit_nonce, import_claim)
+        SELECT ${scope.kind}, ${scope.name}, made.id, made.request_id, 1, made.doc, ${nonce},
+            IF(made.place = 0, TRUE, NULL)
+          FROM (${sql.join(made, sql` UNION ALL `)}) AS made
+          WHERE ${journalCheck.current} AND NOT EXISTS (SELECT 1 FROM ${t} AS s WHERE s.scope_key = ${scopeKey})
+          ORDER BY made.place`;
+      const ours = sql`s.scope_key = ${scopeKey} AND s.commit_nonce = ${nonce}`;
+      const append = sql`INSERT INTO ${e} (session, seq, entry)
+        SELECT s.position, logged.seq, logged.entry FROM ${t} AS s
+          JOIN (${sql.join(logged, sql` UNION ALL `)}) AS logged ON s.id = logged.id
+          WHERE ${ours}`;
+      const outcome = sql`SELECT ${journalCheck.applied} AS applied,
+        EXISTS (SELECT 1 FROM ${t} AS s WHERE ${ours}) AS committed`;
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          const row = await checkedPacket(db, logged.length === 0 ? [insert, outcome] : [insert, append, outcome]);
+          return Number(row.committed) === 1;
+        } catch (error) {
+          if (errorNumber(error) === ER_DUP_ENTRY) return false;
+          // Imports that race into an empty scope can each lock the gap the other inserts into, and InnoDB rolls one
+          // back, which goes again: it then meets the other's sessions, or the scope as empty as it was.
+          if (errorNumber(error) !== ER_LOCK_DEADLOCK || attempt === IMPORT_TRIES) throw error;
+        }
+      }
     },
     async list(scope) {
       return (await read(inScope(scope))).map(storedOf);

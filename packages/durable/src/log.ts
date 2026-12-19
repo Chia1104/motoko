@@ -1,12 +1,11 @@
 import { getCurrentSystemMessage, getToolStateChanges } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message, SystemMessage, Tool, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
-import { imageContentOf, replyAnswer, summaryText, unansweredAnswer } from "@chia1104/motoko-core";
-import type { AgentDefinition, JsonObject, JsonValue } from "@chia1104/motoko-core";
+import { entryMessages, historyEvents, replyAnswer, summaryText, unansweredAnswer } from "@chia1104/motoko-core";
+import type { AgentDefinition, JsonObject, JsonValue, ResultPart } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type {
   MotokoEvent,
-  MotokoEventOf,
   CompactionReason,
   StoredImage,
   RunEndReason,
@@ -30,6 +29,11 @@ export interface UserEntry {
   readonly joined?: "start" | "round";
   /** The app's, from `submit`. */
   readonly metadata?: JsonObject;
+  /**
+   * What the model reads after the input and the stream does not show: the context the runtime an import carried it
+   * from kept with it.
+   */
+  readonly context?: readonly string[];
   /** Set for an ask, whose asker waits for the answer of the run it is in. */
   readonly ask?: true;
 }
@@ -39,6 +43,8 @@ export interface ContinueEntry {
   readonly type: "continue";
   readonly at: number;
   readonly submissionId: string;
+  /** The reply the runtime an import carried it from gave the model in place of a request, which the model reads. */
+  readonly answered?: AssistantMessage;
 }
 
 /** A tool as a system entry declares it to the model, with the JSON text of its parameters' schema. */
@@ -143,15 +149,14 @@ export interface ReplyEntry {
   readonly isError: boolean;
 }
 
-/** How a call ended, and the text the model reads for it. */
+/** How a call ended, and the text and images the model reads for it, in order. */
 export interface ResultEntry {
   readonly type: "result";
   readonly toolCallId: string;
   readonly toolName: string;
   readonly status: ToolEndStatus;
-  readonly text: string;
-  /** The images the model reads after `text`: by reference with an image store. */
-  readonly images?: readonly StoredImage[];
+  /** Images by reference with an image store. */
+  readonly content: readonly ResultPart<StoredImage>[];
   readonly details?: JsonValue;
   readonly at: number;
 }
@@ -200,6 +205,22 @@ export interface LoggedEntry {
   readonly entry: Entry;
 }
 
+/** A result as the runtime wrote it before a result kept its content in order: its text, then its images. */
+interface EarlierResult {
+  readonly type: "result";
+  readonly text: string;
+  readonly images?: readonly StoredImage[];
+}
+
+/** An entry a store gives back, with a result written before a result kept its content in order as one is now. */
+export function current(logged: LoggedEntry): LoggedEntry {
+  const { entry } = logged;
+  if (entry.type !== "result" || "content" in entry) return logged;
+  const { text, images = [], ...rest } = entry as Omit<ResultEntry, "content"> & EarlierResult;
+  const content = [{ type: "text" as const, text }, ...images.map((image) => ({ type: "image" as const, ...image }))];
+  return { seq: logged.seq, entry: { ...rest, content } };
+}
+
 export interface OpenCall {
   readonly call: ToolCall;
   readonly asked: boolean;
@@ -224,6 +245,11 @@ export type Step =
   | {
       readonly kind: "tools";
       readonly run: number;
+      /**
+       * The seq of the reply whose calls the round runs, which tells a call from another the model gave the same id in
+       * an earlier round.
+       */
+      readonly round: number;
       /** Whether the round runs its calls in call order. */
       readonly sequential: boolean;
       readonly calls: readonly OpenCall[];
@@ -250,6 +276,7 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
   const continued = entries[0]?.type === "continue";
   const replies = entries.filter((entry): entry is AssistantEntry => entry.type === "assistant");
   const reply = replies.at(-1);
+  const round = log.findLast(({ entry }) => entry === reply)?.seq ?? run;
   if (reply === undefined)
     return { kind: "model", run, rounds: 0, afterTools: false, steeredThisRound: false, continued };
   const after = entries.slice(entries.lastIndexOf(reply) + 1);
@@ -274,7 +301,7 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
         ...(delegate !== undefined && { delegate }),
       };
     });
-  if (calls.length > 0) return { kind: "tools", run, sequential: reply.sequential === true, calls };
+  if (calls.length > 0) return { kind: "tools", run, round, sequential: reply.sequential === true, calls };
   const rounds = replies.filter((entry) => callsOf(entry.message).length > 0).length;
   const steeredThisRound = after.some((entry) => entry.type === "user" && entry.joined === "round");
   return { kind: "model", run, rounds, afterTools: true, steeredThisRound, continued };
@@ -322,33 +349,16 @@ export function contextOf(log: readonly LoggedEntry[]): {
   return { ...(summary !== undefined && { summary }), entries };
 }
 
-/** An input's images and text as a user message's content: its text alone when it has no images. */
-function userContent({ text, images = [] }: UserEntry): UserMessage["content"] {
-  if (images.length === 0) return text;
-  // A provider may refuse an empty text block, so an input of images alone has none.
-  return [...images.map(imageContentOf), ...(text === "" ? [] : [{ type: "text" as const, text }])];
-}
-
+/** The messages the model reads of an entry: an input, a reply and a result as any history entry, as core reads one. */
 export function messagesOfEntry(entry: Entry): Message[] {
   switch (entry.type) {
     case "system":
       return [systemMessageOf(entry)];
     case "user":
-      return [{ role: "user", content: userContent(entry), timestamp: entry.at }];
+    case "continue":
     case "assistant":
-      // A failed or cut-off reply may hold calls that never ended, which no provider takes back.
-      return entry.message.stopReason === "error" || entry.message.stopReason === "aborted" ? [] : [entry.message];
     case "result":
-      return [
-        {
-          role: "toolResult",
-          toolCallId: entry.toolCallId,
-          toolName: entry.toolName,
-          content: [{ type: "text", text: entry.text }, ...(entry.images ?? []).map(imageContentOf)],
-          isError: entry.status !== "ok",
-          timestamp: entry.at,
-        },
-      ];
+      return entryMessages(entry);
     default:
       return [];
   }
@@ -436,16 +446,6 @@ export function usageOf({ usage }: AssistantMessage): Usage | undefined {
   };
 }
 
-export function replyText(message: AssistantMessage): { text: string; thinking: string } {
-  let text = "";
-  let thinking = "";
-  for (const part of message.content) {
-    if (part.type === "text") text += part.text;
-    else if (part.type === "thinking") thinking += part.thinking;
-  }
-  return { text, thinking };
-}
-
 /** The answer of the run that took `submissionId`, by `agent`, as the model or agent that waits for it reads it. */
 export function answerOf(
   agent: AgentDefinition,
@@ -465,109 +465,27 @@ export function answerOf(
   return unansweredAnswer(who, ending);
 }
 
-function assistantEnd(seq: number, message: AssistantMessage): MotokoEventOf<"assistant:end"> {
-  const { text, thinking } = replyText(message);
-  const usage = usageOf(message);
-  return {
-    type: "assistant:end",
-    messageId: String(seq),
-    text,
-    ...(thinking.length > 0 && { thinking }),
-    stopReason: message.stopReason,
-    ...(message.errorMessage !== undefined && { error: clip(message.errorMessage) }),
-    ...(usage !== undefined && { usage }),
-    at: message.timestamp,
-  };
-}
-
+/**
+ * The events an entry shows the session's stream. An entry of the conversation shows what any history entry does, as
+ * core shows one, and one of how the runtime worked shows nothing but a deferred call's wait.
+ */
 export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): MotokoEvent[] {
+  const describe = (name: string) => {
+    const tool = agent.tool(name) ?? (name === agent.answer?.name ? agent.answer : undefined);
+    return { label: tool?.label ?? name, tier: tool?.tier ?? UNKNOWN_TIER };
+  };
   switch (entry.type) {
-    case "user":
-      return [
-        ...(entry.joined === undefined ? [{ type: "run:start" } as const] : []),
-        {
-          type: "user",
-          messageId: String(seq),
-          text: entry.text,
-          ...(entry.images !== undefined && { images: [...entry.images] }),
-          at: entry.at,
-          ...(entry.joined === "round" && { steer: true as const }),
-        },
-      ];
-    case "continue":
-      return [{ type: "run:start" }];
     case "system":
-      return [];
-    case "assistant":
-      return [
-        assistantEnd(seq, entry.message),
-        ...callsOf(entry.message).map((call): MotokoEvent => {
-          const tool = agent.tool(call.name) ?? (call.name === agent.answer?.name ? agent.answer : undefined);
-          return {
-            type: "tool:start",
-            toolCallId: call.id,
-            toolName: call.name,
-            label: tool?.label ?? call.name,
-            tier: tool?.tier ?? UNKNOWN_TIER,
-            args: call.arguments,
-          };
-        }),
-      ];
-    case "ask":
-      return [
-        {
-          type: "approval:request",
-          toolCallId: entry.toolCallId,
-          toolName: entry.toolName,
-          tier: entry.tier,
-          args: entry.args,
-        },
-      ];
-    case "decision":
-      return [
-        {
-          type: "approval:resolved",
-          toolCallId: entry.toolCallId,
-          approved: entry.approved,
-          ...(entry.comment !== undefined && { comment: entry.comment }),
-        },
-      ];
     case "claim":
     case "defer":
     case "reply":
       return [];
     case "wait":
       return [{ type: "reply:wait", toolCallId: entry.toolCallId, until: entry.until }];
-    case "delegate":
-      return [
-        {
-          type: "tool:update",
-          toolCallId: entry.toolCallId,
-          details: { sessionId: entry.sessionId, agent: entry.agent },
-        },
-      ];
-    case "compaction":
-      return [{ type: "session:compacted", messageId: String(seq), summary: entry.summary, at: entry.at }];
-    case "result":
-      return [
-        {
-          type: "tool:end",
-          toolCallId: entry.toolCallId,
-          toolName: entry.toolName,
-          status: entry.status,
-          ...(entry.status === "error" && { error: clip(entry.text) }),
-          ...(entry.details !== undefined && { details: entry.details }),
-        },
-      ];
-    case "end":
-      return [
-        {
-          type: "run:end",
-          reason: entry.reason,
-          ...(entry.code !== undefined && { code: entry.code }),
-          ...(entry.error !== undefined && { error: entry.error }),
-        },
-      ];
+    case "ask":
+      return historyEvents({ ...entry, type: "approval" }, String(seq), describe);
+    default:
+      return historyEvents(entry, String(seq), describe);
   }
 }
 

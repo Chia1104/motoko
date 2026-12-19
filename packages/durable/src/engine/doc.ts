@@ -196,8 +196,7 @@ export function resultEntry(
     toolCallId,
     toolName,
     status,
-    text,
-    ...(images.length > 0 && { images }),
+    content: [{ type: "text", text }, ...images.map((image) => ({ type: "image" as const, ...image }))],
     ...(details !== undefined && { details }),
     at: Date.now(),
   };

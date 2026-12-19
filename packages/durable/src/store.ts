@@ -6,6 +6,7 @@ import type {
   StorageScope,
   StoredApprovalRule,
   StoredToolSelection,
+  SubmissionOutcome,
 } from "@chia1104/motoko-core";
 import { scopeKey } from "@chia1104/motoko-core";
 import type { MotokoEvent, CompactionReason, ReplyAddress, Spent, StoredImage } from "@chia1104/motoko-wire";
@@ -53,6 +54,10 @@ export interface StoredSubmission {
   readonly placed?: number;
   /** Set for an input withdrawn, or dropped with an aborted run, before a run took it. */
   readonly dropped?: true;
+  /** Set for an ask, whose asker waits for its answer. */
+  readonly ask?: true;
+  /** How it settled, for a submission an `import` made, which settled in the runtime it came from. */
+  readonly outcome?: SubmissionOutcome;
 }
 
 /** An input waiting for a run. */
@@ -74,6 +79,11 @@ export interface QueuedInput {
 export interface SessionDoc {
   readonly createdAt: number;
   readonly updatedAt: number;
+  /**
+   * For a session an `import` made: its id in the snapshot, and the snapshot's digest, by which an import of that
+   * snapshot finds it and an import of another is refused.
+   */
+  readonly imported?: { readonly from: string; readonly snapshot: string };
   /** The name `rename` gave it. */
   readonly title?: string;
   /** The start of its first message, its title until it is renamed. */
@@ -137,6 +147,14 @@ export interface StoredSession {
   readonly requestId?: string;
 }
 
+/** A session an `import` makes: its document, and its log from seq 1. */
+export interface ImportedSession {
+  readonly id: string;
+  readonly doc: SessionDoc;
+  readonly requestId?: string;
+  readonly entries: readonly LoggedEntry[];
+}
+
 export interface SessionCommit {
   /** The version the commit read. The commit applies only while the session is still at it. */
   readonly version: number;
@@ -160,6 +178,14 @@ export interface SessionStore {
     scope: StorageScope,
     session: { readonly id: string; readonly doc: SessionDoc; readonly requestId?: string },
   ): Promise<StoredSession>;
+  /**
+   * Makes `sessions`, one or more, each at version 1 with its document and log, in one atomic write, in their order,
+   * while the scope holds no session. No two of them share an id or a `requestId`. Resolves false, writing nothing, when
+   * the scope holds a session: of imports that race into a scope that holds none, exactly one writes. A `create` that
+   * races it may land beside its sessions, as the app keeps a scope from being written while it imports. A failure of
+   * the store's own rejects, as every call's does.
+   */
+  import(scope: StorageScope, sessions: readonly ImportedSession[]): Promise<boolean>;
   /** The scope's sessions, oldest first. */
   list(scope: StorageScope): Promise<StoredSession[]>;
   read(scope: StorageScope, id: string): Promise<StoredSession | undefined>;
@@ -237,6 +263,17 @@ export function memorySessionStore(): SessionStore {
       };
       sessions.set(id, session);
       return stored(id, session);
+    },
+    async import(scope, imported) {
+      const sessions = sessionsOf(scope);
+      if (sessions.size > 0) return false;
+      // Every session is copied before any is set, so one that cannot be copied leaves the scope as it was.
+      const made = imported.map(({ id, doc, requestId, entries }): [string, MemorySession] => [
+        id,
+        { version: 1, doc: copy(doc), entries: copy([...entries]), ...(requestId !== undefined && { requestId }) },
+      ]);
+      for (const [id, session] of made) sessions.set(id, session);
+      return true;
     },
     async list(scope) {
       return [...sessionsOf(scope)].map(([id, session]) => stored(id, session));

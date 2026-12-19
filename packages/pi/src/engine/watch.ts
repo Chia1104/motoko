@@ -390,6 +390,27 @@ export class SessionWatch {
     }
   }
 
+  /**
+   * The events a reader from the session's start reads up to its newest commit, without following it on, each with the
+   * committed entry it came from.
+   */
+  async transcript(): Promise<Transcribed[]> {
+    const release = this.hold();
+    try {
+      await this.ready;
+      const transcriber = new Transcriber(this.#history, this.#options.info);
+      const out: Transcribed[] = [];
+      for await (const page of transcriber.replay(this.#newest)) out.push(...page);
+      const rest = await this.#inChain(async () => {
+        const view = this.#view;
+        return view === undefined ? [] : transcriber.catchUp(this.#newest, view);
+      });
+      return [...out, ...rest];
+    } finally {
+      release();
+    }
+  }
+
   async *#catchUp(from: Position | undefined): AsyncGenerator<StreamItem, Reader | undefined, undefined> {
     const { info } = this.#options;
     let transcriber = new Transcriber(this.#history, info);
@@ -477,6 +498,11 @@ export class SessionWatches<Source extends WatchSource> {
     this.#watches.set(conversation.id, watch);
     watch.ready.catch(() => undefined);
     return watch;
+  }
+
+  /** The events a reader from the session's start reads up to its newest commit, each with the entry it came from. */
+  transcript(source: Source, conversation: Conversation): Promise<Transcribed[]> {
+    return this.of(source, conversation).transcript();
   }
 
   /** Runs `work` with the session's events followed, so what it commits reaches the session's readers. */

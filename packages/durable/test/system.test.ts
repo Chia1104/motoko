@@ -13,7 +13,7 @@ import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import { contextTokens, planCompaction } from "../src/compaction.ts";
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { SessionStore } from "../src/index.ts";
-import { messagesOf, systemChange } from "../src/log.ts";
+import { current, messagesOf, systemChange } from "../src/log.ts";
 import type { Entry, LoggedEntry } from "../src/log.ts";
 
 import { overflowed, read, runEnds } from "./helpers.ts";
@@ -360,5 +360,49 @@ describe("a durable session whose tools keep changing", () => {
     expect(requests[5]).toMatchObject({ compacted: false });
     expect(requests[6]).toMatchObject({ offered: requests[5]!.offered, compacted: true, systems: 1 });
     expectTold(requests);
+  });
+});
+
+describe("a durable log written before a result kept its content in order", () => {
+  it("reads a result as its text, then its images, as the model read it when it was written", () => {
+    const image = { mimeType: "image/png", data: "AA==" } as const;
+    // SAFETY: an entry as the runtime wrote a result before, which no `Entry` holds now.
+    const earlier = {
+      seq: 2,
+      entry: {
+        type: "result",
+        toolCallId: "call-1",
+        toolName: "shot",
+        status: "ok",
+        text: "A dot.",
+        images: [image],
+        at: 2,
+      },
+    } as unknown as LoggedEntry;
+    const now = current(earlier);
+    expect(now.entry).toEqual({
+      type: "result",
+      toolCallId: "call-1",
+      toolName: "shot",
+      status: "ok",
+      content: [
+        { type: "text", text: "A dot." },
+        { type: "image", ...image },
+      ],
+      at: 2,
+    });
+    expect(messagesOf([now])).toEqual([
+      {
+        role: "toolResult",
+        toolCallId: "call-1",
+        toolName: "shot",
+        content: [
+          { type: "text", text: "A dot." },
+          { type: "image", ...image },
+        ],
+        isError: false,
+        timestamp: 2,
+      },
+    ]);
   });
 });

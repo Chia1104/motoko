@@ -4,9 +4,9 @@ import type { SQL } from "drizzle-orm";
 import type { StorageScope } from "@chia1104/motoko-core";
 import type { LoggedEntry, SessionDoc, SessionStore, StoredSession } from "@chia1104/motoko-durable";
 
-import { rowsOf } from "./database.ts";
+import { errorCode, rowsOf, UNIQUE_VIOLATION } from "./database.ts";
 import type { Database } from "./database.ts";
-import { journalCheck, missingJournalAsVersionError } from "./migrations.ts";
+import { journalCheck, missingOrOlderSchemaAsVersionError } from "./migrations.ts";
 import { durableEntries, durableSessions } from "./schema.ts";
 
 const name = (column: { name: string }): SQL => sql`${sql.identifier(column.name)}`;
@@ -48,7 +48,7 @@ async function checkedWrite<Row extends Record<string, unknown>>(
   db: Database,
   write: (current: SQL) => SQL,
 ): Promise<Row> {
-  const rows = await missingJournalAsVersionError(db, () =>
+  const rows = await missingOrOlderSchemaAsVersionError(db, () =>
     rowsOf<Row & { applied: string[] }>(
       db,
       sql`WITH journal AS (SELECT ${journalCheck.applied} AS applied) ${write(
@@ -70,7 +70,7 @@ const hashOf = (request: string) => sql`encode(sha256(convert_to(${request}::tex
 export function createSessionStore(db: Database): SessionStore {
   const t = durableSessions;
   const read = (where: SQL | undefined) =>
-    missingJournalAsVersionError(db, () => db.select(columns).from(t).where(where).orderBy(asc(t.position)));
+    missingOrOlderSchemaAsVersionError(db, () => db.select(columns).from(t).where(where).orderBy(asc(t.position)));
   return {
     async create(scope, { id, doc, requestId }) {
       const request = requestId === undefined ? null : key(requestId);
@@ -96,6 +96,47 @@ export function createSessionStore(db: Database): SessionStore {
       if (known === undefined) throw new Error(`The session created with requestId ${request} is gone`);
       return storedOf(known);
     },
+    async import(scope, sessions) {
+      const e = durableEntries;
+      const logged = sessions.flatMap(({ id, entries }) =>
+        entries.map(({ seq, entry }) => ({ id: key(id), seq, entry: JSON.stringify(entry) })),
+      );
+      try {
+        // The rows go in only while the scope holds no session, in the order of the sessions, which their positions
+        // keep. The first holds the scope's import claim, which a unique index holds once per scope, so an import
+        // that raced this one into the empty scope fails the statement, as an ID or a requestId another session
+        // holds does, and writes nothing.
+        const { created } = await checkedWrite<{ created: unknown }>(
+          db,
+          (current) => sql`, created AS (
+            INSERT INTO ${t} (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.scopeKey)}, ${name(t.id)},
+                ${name(t.requestId)}, ${name(t.requestHash)}, ${name(t.version)}, ${name(t.doc)}, ${name(t.importClaim)})
+              SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, made.id, made.request,
+                  encode(sha256(convert_to(made.request, 'UTF8')), 'hex'), 1, made.doc,
+                  CASE WHEN made.place = 1 THEN true END
+                FROM unnest(${sql.param(sessions.map(({ id }) => key(id)))}::text[],
+                  ${sql.param(sessions.map(({ requestId }) => (requestId === undefined ? null : key(requestId))))}::text[],
+                  ${sql.param(sessions.map(({ doc }) => JSON.stringify(doc)))}::text[])
+                  WITH ORDINALITY AS made (id, request, doc, place)
+                WHERE ${current} AND NOT EXISTS (SELECT 1 FROM ${t} WHERE ${inScope(scope)})
+                ORDER BY made.place
+              RETURNING ${name(t.position)}, ${name(t.id)}
+          ), appended AS (
+            INSERT INTO ${e} (${name(e.session)}, ${name(e.seq)}, ${name(e.entry)})
+              SELECT created.position, logged.seq, logged.entry FROM created
+                JOIN unnest(${sql.param(logged.map(({ id }) => id))}::text[],
+                  ${sql.param(logged.map(({ seq }) => seq))}::bigint[],
+                  ${sql.param(logged.map(({ entry }) => entry))}::text[]) AS logged (id, seq, entry)
+                ON logged.id = created.id
+          )
+          SELECT journal.applied, (SELECT count(*) FROM created) AS created FROM journal`,
+        );
+        return Number(created) > 0;
+      } catch (error) {
+        if (errorCode(error) === UNIQUE_VIOLATION) return false;
+        throw error;
+      }
+    },
     async list(scope) {
       return (await read(inScope(scope))).map(storedOf);
     },
@@ -104,7 +145,7 @@ export function createSessionStore(db: Database): SessionStore {
       return row === undefined ? undefined : storedOf(row);
     },
     async entries(scope, id, after) {
-      const rows = await missingJournalAsVersionError(db, () =>
+      const rows = await missingOrOlderSchemaAsVersionError(db, () =>
         db
           .select({ seq: durableEntries.seq, entry: durableEntries.entry })
           .from(durableEntries)

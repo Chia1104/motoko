@@ -46,7 +46,8 @@ export class ImageStoreError extends MotokoRuntimeError {
   override readonly name = "ImageStoreError";
 }
 
-async function sha256(data: Uint8Array | string): Promise<string> {
+/** The SHA-256 of `data`, a string's as its UTF-8, in hex. */
+export async function sha256(data: Uint8Array | string): Promise<string> {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
   // SAFETY: the digest reads the bytes only; a view over a shared buffer reads the same.
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));

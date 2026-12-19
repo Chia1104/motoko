@@ -34,7 +34,8 @@ export const notesAgent = defineAgent<NotesPorts>({
 The model calls `research` with `{ task }`. In one commit the call creates the child session, owned
 by the call, and configures it to run `researcher` alone: its tools, its instructions, and its model
 when it names one. The call then submits the task and parks. A rerun after a crash finds the same
-child and the same submission, so no crash makes a second of either. The result is the sub-agent's
+child and the same submission, so no crash makes a second of either, and each call makes a child of
+its own, also a call of a later round that the model gave an earlier call's id. The result is the sub-agent's
 answer. A child whose run ends without an answer (aborted, failed) gives an error result that says
 why, and the parent's run goes on.
 
