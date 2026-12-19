@@ -3,68 +3,85 @@ title: "Events from committed state"
 description: "How motoko-pi derives each session's stream from committed state, resumes a reader from a cursor, and bounds what it holds in memory."
 ---
 
-Each session's stream is derived from committed state by one transcriber, with one set of rules for history and for
-each new commit. It reads:
+`session.events()` gives a session's stream. One transcriber derives the stream from committed state, with the same
+rules for history and for each new commit. The transcriber reads these sources:
 
-- the entries: `pi.user`, `pi.assistant`, `pi.tool-result`, `pi.compaction`, and the runtime's `motoko.steer` and
-  `motoko.continue`;
+- the entries: pi-durable's `pi.user`, `pi.assistant`, `pi.tool-result` and `pi.compaction`, and the runtime's
+  `motoko.input`, `motoko.steer`, `motoko.continue`, `motoko.history` and `motoko.answered`;
 - the `pi.live` document;
 - the runtime's approval record;
-- the gate's memo of the arguments of a call waiting at it.
+- the gate's memo of the arguments of each call waiting at the gate.
 
-Stored facts (messages, tool calls, results, decisions, run ends) come from entries and documents; what only `pi.live`
-shows (a streaming reply, drafts, running output, a retry wait, a parked question, a compaction going on or the newest
-one's failure) is superseded by the stored events that follow it.
+`motoko.steer` holds a steer. `motoko.input` holds any other input that carries metadata or app context, and every
+other input is a `pi.user` entry. A `user` event shows the input's own text and images, without the context its app
+extensions added. `motoko.history` holds an entry of a
+history that an import carried, and the transcriber shows it as the history's own events. `motoko.answered` shows no
+event.
+
+Stored facts come from entries and documents. These facts are messages, tool calls, results, decisions and run ends.
+Some state only `pi.live` shows: a streaming reply, drafts, running output, a retry wait, a parked question, a
+compaction going on, or the newest compaction's failure. The stored events that follow such state supersede it.
 
 ## Cursors
 
-A cursor names a position in committed state: the session, the newest entry whose events the client has all folded,
-and the run it is in (the entry that started it: its input, or its continue's `motoko.continue` entry). It stays valid
-across a restart and in another process that opens the same storage. A cursor handed out from the live log also
-carries that log's place (`epoch`, `seq`). Resuming from a cursor:
+A cursor names a position in committed state. It holds the session, the newest entry whose events the client has all
+folded, and the run that entry is in. The run is named by the entry that started it, which is its input or, for a
+continue, its `motoko.continue` entry. A cursor stays valid across a restart, and in another process that opens the
+same storage. A cursor handed out from the live log also carries its place in that log, as `epoch` and `seq`.
+
+A reader that passes a cursor as `from` resumes in one of three ways:
 
 1. **Exact, from the log.** While the cursor's place is still in this process's log, the reader gets exactly the
-   events after it, live included: no duplicates, no gaps.
-2. **From committed state, anywhere else** (after a restart, in another process, or once the cursor's run has left
-   the log). The entries of the client's run up to its position are read silently to rebuild what the client knows
-   (its open calls, whether it is in a run); the entries committed after the position are sent; then the current
-   in-flight state is sent as events the reducer applies idempotently:
+   events after it, live events included. It gets no duplicates and no gaps.
+2. **From committed state, anywhere else.** This covers a resume after a restart, in another process, or once the
+   cursor's run has left the log. The runtime first reads the entries of the client's run up to the cursor's position
+   without sending them. This rebuilds what the client knows, such as its open calls and whether it is in a run. The
+   runtime then sends the entries committed after the position. Last, it sends the current in-flight state as events
+   that the reducer applies idempotently:
    - the run going on;
-   - the question of each call waiting for approval, and each decision of a call that left its wait;
+   - the question of each call waiting for approval, and the decision of each call that left its wait;
    - each deferred call's wait for its reply;
-   - running output, a retry wait, the reply streamed so far as one delta, drafted calls;
-   - the compaction going on or the newest one's failure (`compaction:start` or `compaction:end`);
-   - after the run's end, its wrap-up going on or none (`wrapup:start` or `wrapup:end`).
+   - running output, a retry wait, the reply streamed so far as one delta, and drafted calls;
+   - the compaction going on, or the newest compaction's failure, as `compaction:start` or `compaction:end`;
+   - after the run's end, its wrap-up going on or none, as `wrapup:start` or `wrapup:end`.
 
    The reader then joins the live log where it continues. The last step runs in the session's commit chain, so no
-   commit lands between the catch-up and the log. The folded view equals that of a client connected all along; the
-   events need not be the same ones.
+   commit lands between the catch-up and the log. The folded view equals the view of a client connected all along,
+   though the events need not be the same ones.
 
-3. `stream:reset` and a full replay only for a cursor storage cannot honour (it names an entry the session does not
-   hold, as after a restore from an older backup). A string that is not a cursor of this session rejects with
-   `InvalidCursorError`.
+3. **Reset.** The runtime sends `stream:reset` and a full replay only for a cursor that storage cannot honour. Such a
+   cursor names an entry the session does not hold, as after a restore from an older backup.
 
-`events()` without `from` replays the session from its start, a page of entries at a time, then joins the log the
+`events()` rejects with `InvalidCursorError` for a string that is not a cursor of this session. It also rejects a
+cursor whose place in this process's log lies past the log's end.
+
+`events()` without `from` replays the session from its start, a page of entries at a time. It then joins the log the
 same way.
 
-History read from storage shows how a run ended through its entries, except for a run that ended without an answer and
-left no entry saying why (`faulted`, `no_model`, `turn_limit`, ...), which `pi.live.runFailure` describes only until
-the next run starts. The runtime takes such a run's end from its input's settlement, or its continue's (`unanswered`,
-with the same reason and detail), which pi-durable keeps. pi-durable scans submissions only on the `Storage`, so the
-runtime reads the instance's own Storage for it.
+History read from storage shows how a run ended through the run's entries. One kind of run is the exception. A run
+that ended without an answer may leave no entry that says why, with a reason such as `faulted`, `no_model` or
+`turn_limit`. `pi.live.runFailure` describes such a run only until the next run starts. The runtime therefore takes
+the run's end from the settlement of its input, or of its continue. That settlement is `unanswered`, with the same
+reason and detail, and pi-durable keeps it. pi-durable scans submissions only on the `Storage`, so the runtime reads
+the instance's own `Storage` for it.
 
 ## What is held in memory
 
-- A session's stream (its observer, transcriber and log) exists only while it is needed: a reader is iterating, a
-  call (`submit`, `continue`, `approve`, `abort`, `withdraw`, `compact`) is under way, or the session has work (a run,
-  or queued input). A session with no reader and no run holds nothing; its stream closes and the next reader or call
-  opens it again from committed state.
-- While it exists, the log holds the events since the current run's `run:start`, plus the previous run's events only
-  while an attached reader has not read them yet. The transcriber holds the current run's open calls and questions. So
-  what is held is bounded by the run, not by the session's history. A reader that falls behind the log carries on
+- A session's stream is its observer, transcriber and log. It exists only while the session needs it:
+  - while a reader is iterating;
+  - while a call is under way, one of `submit`, `continue`, `approve`, `abort`, `withdraw` or `compact`;
+  - while the session has work, which is a run or queued input.
+
+  A session with no reader and no run holds nothing. Its stream closes, and the next reader or call opens it again
   from committed state.
-- A catch-up reads history a page (200 entries) at a time and holds one page of events; rebuilding the state of a run
-  (for a resumed client, or a stream that opens mid-run) reads that run's entries.
+
+- While the stream exists, its log holds the events since the current run's `run:start`. It also holds the previous
+  run's events, but only while an attached reader has not read them yet. The transcriber holds the current run's open
+  calls and questions. The run bounds what the stream holds, not the session's history. A reader that falls behind the
+  log carries on from committed state.
+- A catch-up reads history a page at a time, at 200 entries a page, and holds one page of events. Rebuilding the state
+  of a run reads that run's entries. The runtime rebuilds it for a resumed client, or for a stream that opens mid-run.
 - pi-durable's own view of the conversation is a window of at most 32 entries.
 
-A reader keeps its session's stream open until it ends (the loop breaks or returns, or its `signal` aborts).
+A reader keeps its session's stream open until the reader ends. It ends when its loop breaks or returns, or when its
+`signal` aborts.

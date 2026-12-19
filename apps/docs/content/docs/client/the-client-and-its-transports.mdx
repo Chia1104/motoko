@@ -3,9 +3,14 @@ title: "The client and its transports"
 description: "What the client owns and what a transport owns, the MotokoTransport interface, and how the WebSocket and HTTP transports send calls, follow sessions and reconnect."
 ---
 
-The client owns what is the same whatever carries it: each followed session's view, folded from its events in order;
-its cursor, the one right after the last event it folded; its status; and the calls, with their parsed results and
-typed errors. A transport owns its wire format and its reconnects, and does two things:
+The client owns what stays the same whatever carries it:
+
+- each followed session's view, folded from its events in order;
+- the session's cursor, the one right after the last event the client folded;
+- the follow's status;
+- the calls, with their parsed results and typed errors.
+
+A transport owns its wire format and its reconnects. It does two things:
 
 ```ts
 interface MotokoTransport {
@@ -20,71 +25,86 @@ interface FollowListener {
 }
 ```
 
-`call` resolves with the result as the server answered it, which the client parses, or rejects with a `MotokoError`,
-or with what the app's own code it runs throws before sending, such as `httpTransport`'s `headers` and `paths`. Once
-`signal` aborts (the client closed), it rejects with `connection_closed` and is not sent if it was not yet.
+`call` resolves with the result as the server answered it, and the client parses that result. Otherwise `call`
+rejects with a `MotokoError`. It can also reject with what the app's own code throws before anything is sent, such as
+`httpTransport`'s `headers` and `paths`. The client aborts `signal` when it closes. From then on, `call` rejects with
+`connection_closed`, and a call not yet sent is never sent.
 
-`follow` asks `from()` for the client's cursor each time it connects, so a reconnect resumes after the last event the
-client folded, not the last one the transport saw. `follow` may throw only before it has told the listener anything:
-the client's `follow` then throws that error, and the session's next follower starts it afresh. Once it has told the
-listener something, a follow it cannot keep ends with `ended(error)`.
+`follow` asks `from()` for the client's cursor each time it connects. So a reconnect resumes after the last event the
+client folded, not the last event the transport saw. `follow` may throw only before it has told the listener
+anything. The client's `follow` then throws that error, and the session's next follower starts the follow afresh. Once
+the transport has told the listener something, a follow it cannot keep ends with `ended(error)`. After `ended`, or once
+the client stops the follow, the transport tells the listener nothing more.
 
-Any other carrier (Electron IPC, a test double) is a transport of the app's own.
+For any other carrier, such as Electron IPC or a test double, the app writes a transport of its own.
 
 ## Over a WebSocket
 
-`webSocketTransport` speaks Motoko's socket protocol, whose frames
-[`@chia1104/motoko-wire/socket`](/docs/wire/the-socket-protocol) defines and
-[`@chia1104/motoko-cloudflare`](/docs/cloudflare/serving-the-socket) serves: a call is a `motoko:call` frame answered
-by `motoko:result` or `motoko:error`, a follow is a `subscribe` call, and the server streams `motoko:event` frames and
-a `motoko:ended`. Frames whose `type` does not start with `motoko:` are the app's, and the transport leaves them alone.
+`webSocketTransport` speaks Motoko's socket protocol.
+[`@chia1104/motoko-wire/socket`](/docs/wire/the-socket-protocol) defines its frames, and
+[`@chia1104/motoko-cloudflare`](/docs/cloudflare/serving-the-socket) serves them. A call is a `motoko:call` frame,
+which the server answers with `motoko:result` or `motoko:error`. A follow is a `subscribe` call. The server then
+streams `motoko:event` frames, and a `motoko:ended` frame when it stops. Frames whose `type` does not start with
+`motoko:` belong to the app, and the transport leaves them alone. It also ignores a Motoko frame that does not parse.
 
-A call made while the socket is closed is sent once it opens; one sent on a connection that closes before its reply
-rejects with `connection_closed`. A new connection follows nothing, so on every `open` each follow subscribes again,
-from the client's cursor. The transport drops a session's events until the server confirms its subscribe, so a follow
-started again on the same socket never mixes with the one it replaced. A follow the server ended is neither subscribed
-again nor unsubscribed.
+The transport queues a call made while the socket is closed, and sends it once the socket opens. It does the same with
+a call the socket refused to send. A call already sent on a connection that closes before its reply rejects with
+`connection_closed`.
+
+A new connection follows nothing. So on every `open`, the transport subscribes each follow again from the client's
+cursor. It drops a session's events until the server confirms the subscribe. So a follow started again on the same
+socket never mixes with the one it replaced. A subscribe the server refuses ends the follow with that error. A follow
+the server ended is neither subscribed again nor unsubscribed. When the client stops a follow, the transport sends
+`unsubscribe` only if the socket is open and the follow had subscribed on it.
 
 ## Over HTTP
 
-`httpTransport` makes each call a `POST {baseUrl}/call` with a JSON `{ method, params }`, and answers with its
-`{ result }` or rejects with its `{ error }`. An answer that is not the handler's (the app's own refusal in `resolve`,
-a proxy's error page) rejects with `forbidden` for a 401 or 403, and with `internal` otherwise.
+`httpTransport` makes each call a `POST {baseUrl}/call` with a JSON body `{ method, params }`. It drops trailing
+slashes from `baseUrl`. The call resolves with the answer's `{ result }`, or rejects with its `{ error }`. A call whose
+request fails before the answer arrives, as when the server cannot be reached, rejects with `connection_closed`. An
+answer that is not the handler's rejects with `forbidden` for a 401 or 403, and with `internal` otherwise. The app's
+own refusal in `resolve` and a proxy's error page are such answers.
 
-A follow is a `GET {baseUrl}/sessions/:sessionId/events`, its server-sent events read through `fetch`'s streaming body
-rather than `EventSource`, so it sends `headers` (an `Authorization` header, say) as a call does. A `headers` function
-is the app's code: what it throws rejects a call as it is, before anything is sent, and a follow tries again after the
-backoff below.
+A follow is a `GET {baseUrl}/sessions/:sessionId/events`. The transport reads its server-sent events through
+`fetch`'s streaming body rather than `EventSource`, so it sends `headers`, such as an `Authorization` header, as a call
+does. A `headers` function is the app's code. What it throws rejects a call as it is, before anything is sent. In a
+follow, the transport tries again after the backoff this section describes.
 
-The transport reads the stream as the SSE spec does: lines that end in CRLF, LF or CR, comments, `data` over several
-lines, and an `ended` event that ends the follow. It leaves `id` and `retry` alone: the cursor is in each event's data,
-and the client keeps its own.
+The transport reads the stream as the SSE spec does. It takes lines that end in CRLF, LF or CR, comments, `data` over
+several lines, and an `ended` event that ends the follow. It leaves `id` and `retry` alone, because the cursor is in
+each event's data and the client keeps its own. It skips an event that does not parse or that belongs to another
+session.
 
-When the stream ends without `ended`, or the server cannot be reached, the transport follows again after a backoff, as
-its `reconnect` option says: a random time from half to all of `firstMs`, then of twice as long each time, up to
-`maxMs`, by default half a second up to 30 seconds (`HTTP_RECONNECT`), with `firstMs` at least 1 ms, sending
-`Last-Event-ID` with the client's cursor, so the server resumes after the last event the client folded. A server that
-cannot serve the follow now is tried again the same way: a 408, a 429, or any 5xx, such as a proxy's 502 during a
-deploy or a 503 `lease_held` while the instance's home fails over.
+When the stream ends without `ended`, or the server cannot be reached, the transport follows again after a backoff.
+Its `reconnect` option sets the backoff. The first wait is a random time from half to all of `firstMs`. Each later wait
+draws from twice as long, up to `maxMs`. By default, `HTTP_RECONNECT` gives half a second up to 30 seconds. `firstMs`
+must be at least 1 ms. `maxMs` must be at least `firstMs`, and a `maxMs` left out is at least `firstMs`. A value out of
+range throws a `TypeError`. After a stream that was live drops, the backoff starts again from `firstMs`. Each
+connect sends `Last-Event-ID` with the client's cursor, once the client has one, so the server resumes after the last
+event the client folded.
 
-Any other answer before the stream starts is the server's answer to the follow: a cursor it cannot honour (400
-`invalid_cursor`), a caller it does not let (401, 403), a session that is gone (404). The follow ends with that error
-and is not tried again.
+The transport tries again the same way when the server cannot serve the follow now. That is a 408, a 429, or any 5xx,
+such as a proxy's 502 during a deploy or a 503 `lease_held` while the instance's home fails over.
+
+Any other answer before the stream starts is the server's answer to the follow. Examples are a cursor the server
+cannot honour, which is a 400 `invalid_cursor`, a caller it refuses with a 401 or 403, and a session that is gone,
+which is a 404. The follow ends with that error, and the transport does not try it again.
 
 ### The app's own routes
 
-An app that serves Motoko from routes of its own, its controllers rather than `motokoHandler`, says where each request
-goes with `paths`, below `baseUrl`: a call's path from the call, so one carries what its params say, and a session's
-events' path. Each starts with `/`, with what it takes from the call encoded.
+An app may serve Motoko from routes of its own, with its controllers rather than `motokoHandler`. It then tells the
+transport where each request goes with `paths`, below `baseUrl`. `paths.call` gives a call's path from the call, so
+the path can carry what the params say. `paths.events` gives a session's events' path. Each path starts with `/`, with
+what it takes from the call encoded.
 
-A path function is the app's code, so what it throws rejects the call, or throws from `follow`, as it is, and a path
-that does not start with `/` does so as a `TypeError`. Either way nothing is sent, so it is not a `connection_closed`
-to retry.
+A path function is the app's code. What it throws rejects the call, or throws from `follow`, as it is. A path that
+does not start with `/` does the same as a `TypeError`. Either way nothing is sent, so the error is not a
+`connection_closed` to retry.
 
-The requests and the answers stay the handler's: a call's JSON `{ method, params }` answered `{ result }` or
-`{ error }` with its status, and a follow's event stream, which node's `sessionEventStream` and `statusOf` give the
-app's routes (see node's
-[The app's own routes](/docs/node/calls-and-session-events-over-http#the-apps-own-routes)):
+The requests and the answers stay the handler's. A call sends JSON `{ method, params }` and is answered `{ result }`
+or `{ error }` with its status. A follow reads an event stream. Node's `sessionEventStream` and `statusOf` give the
+app's routes both, as node's
+[The app's own routes](/docs/node/calls-and-session-events-over-http#the-apps-own-routes) describes:
 
 ```ts
 const transport = httpTransport({

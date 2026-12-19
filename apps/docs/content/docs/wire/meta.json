@@ -1,4 +1,11 @@
 {
   "title": "Wire",
-  "pages": ["index", "events", "the-call-protocol", "the-socket-protocol", "how-the-vocabulary-was-unified"]
+  "pages": [
+    "index",
+    "events",
+    "the-call-protocol",
+    "the-socket-protocol",
+    "---Background---",
+    "how-the-vocabulary-was-unified"
+  ]
 }

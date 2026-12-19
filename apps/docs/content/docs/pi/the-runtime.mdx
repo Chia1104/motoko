@@ -1,7 +1,10 @@
 ---
 title: "The runtime"
-description: "createPiRuntime's options, the lifecycle its instances add to the session contract, how a busy session takes inputs, and what it reports."
+description: "How an app creates the pi runtime, what its options do, how an instance opens and closes, how a busy session takes inputs, and what the runtime reports."
 ---
+
+An app calls `createPiRuntime` once, with its agents, a host, model access and ports. It then gets an instance per
+caller with `runtime.get` and works through that instance's sessions.
 
 ```ts
 createPiRuntime(options): PiRuntime
@@ -12,22 +15,21 @@ instance.state                                // dormant · opening · open · c
 instance.open() · resume() · refreshModels() · refreshExtensions() · close()
 ```
 
+In a long-lived process, such as a Node server or an Electron backend, the host is `processHost(store)`. The store is
+the app's database, such as `@chia1104/motoko-node`'s SQLite files or `@chia1104/motoko-store-postgres`
+([A long-lived process](/docs/pi/the-host-contract#a-long-lived-process)).
+
 <TypeTable
   id="options"
   type={{
     agents: {
       type: "AgentDefinition[]",
-      description: (
-        <>
-          The agents whose instances it runs. One with a tool of another runtime, whose <code>runtime</code> names
-          other than <code>"pi"</code>, makes it throw a <code>TypeError</code>.
-        </>
-      ),
+      description: "The agents whose instances the runtime runs.",
       required: true,
     },
     host: {
       type: "MotokoHost",
-      description: "A store plus wake-ups.",
+      description: "A store plus wake-ups, such as processHost(store).",
       typeDescriptionLink: "/docs/pi/the-host-contract",
       required: true,
     },
@@ -36,18 +38,19 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       typeDescription: "{ store, cacheBytes?, retry?: { tries?, firstMs?, maxMs? } }",
       description: (
         <>
-          Keeps the bytes of messages' and tool results' images in <code>store</code>, which the entries then hold by
-          reference.
+          Keeps the bytes of messages' and tool results' images in <code>store</code>. The entries then hold the images
+          by reference.
         </>
       ),
-      default: "none: the entries hold the images",
+      default: "none, so the entries hold the images",
       typeDescriptionLink: "/docs/core/images#an-image-store",
     },
     models: {
       type: "ModelsSource",
       description: (
         <>
-          One <code>Models</code> for every instance. Exactly one of <code>models</code> and <code>modelsFor</code>.
+          One <code>Models</code> for every instance. Pass exactly one of <code>models</code> and{" "}
+          <code>modelsFor</code>.
         </>
       ),
     },
@@ -61,27 +64,27 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       type: "Ports",
       description: (
         <>
-          One ports object for every tool call. Exactly one of <code>ports</code> and <code>portsFor</code>.
+          One ports object for every tool call. Pass exactly one of <code>ports</code> and <code>portsFor</code>.
         </>
       ),
     },
     portsFor: {
       type: "(call) => Ports",
       typeDescription: "({ scope, sessionId, toolCallId, toolName, signal }) => Ports | Promise<Ports>",
-      description: "One tool call's ports, resolved right before it runs.",
+      description: "One tool call's ports, resolved right before the call runs.",
       typeDescriptionLink: "/docs/pi/models-and-ports-per-caller",
     },
     defaultModel: { type: "ModelRef", description: "The model of a new session that names none and whose agent names none." },
     onReport: { type: "(report: InstanceReport) => void", description: "Failures that fail no call of the app's." },
     closeIdleAfterMs: {
       type: "number",
-      description: "Close an instance idle this long.",
+      description: "Closes an instance once it has been idle this long, in ms.",
       default: "never",
       typeDescriptionLink: "/docs/pi/closing-idle-instances",
     },
     nestedApprovalTimeoutMs: {
       type: "number",
-      description: "How long a nested call waits for a decision.",
+      description: "How long a nested call waits for a decision, in ms.",
       default: "an hour",
       typeDescriptionLink: "/docs/pi/durable-approval",
     },
@@ -89,7 +92,7 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       type: "HarnessOptions['settings']",
       description: (
         <>
-          pi-durable's settings; the runtime sets <code>extensions</code>.
+          pi-durable's settings. The runtime sets <code>extensions</code> itself.
         </>
       ),
     },
@@ -120,43 +123,98 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
     },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
-      description: "How an ask's answer that failed to be delivered is tried again.",
-      default: "REPLY_RETRY: from 1 s up to 5 min, for a day",
+      description: "How the runtime tries again to deliver an ask's answer that failed to be delivered.",
+      default: "REPLY_RETRY, from 1 s up to 5 min, for a day",
       typeDescriptionLink: "/docs/core/deferred-tools#asks",
     },
   }}
 />
 
-`PiRuntime` and `PiInstance` are core's `MotokoRuntime` and `MotokoInstance` with pi-durable's lifecycle on
-top: `recover`, `inspect`, `state`, `open`, `resume`, `refreshModels`, `refreshExtensions` and `close`. `runtime.get`
-and `runtime.close`, an instance's `createSession`, `listSessions` and `session`, and every method of a session are
-[the session contract](/docs/core/the-session-contract)'s.
+`createPiRuntime` checks its options and throws a `TypeError` in each of these cases:
 
-`models` is a `ModelsSource` (a pi-ai `Models`, or a function returning the current one), passed to pi-durable as is.
-The static and the resolved forms are told apart by their option's name, never by `typeof`: a `ports` object may
-itself be callable, and `models` may be pi's function.
+- an agent has a tool whose `runtime` names a runtime other than `"pi"`;
+- two agent definitions have one kind, counting the sub-agents that delegates reach;
+- the options hold both or neither of `models` and `modelsFor`, or both or neither of `ports` and `portsFor`;
+- `closeIdleAfterMs` or `nestedApprovalTimeoutMs` is not a positive number of milliseconds.
+
+`models` is a `ModelsSource`. That is a pi-ai `Models`, or a function that returns the current one. The runtime passes
+it to pi-durable as it is. The runtime tells a static option from a resolver by the option's name, never by `typeof`.
+A `ports` object may itself be callable, and `models` may be pi's function.
+
+Without `deliverReply`, `submit` refuses an input with `replyTo`.
+
+`PiRuntime` and `PiInstance` are core's `MotokoRuntime` and `MotokoInstance` with pi-durable's lifecycle on top. The
+lifecycle adds `recover`, `inspect`, `state`, `open`, `resume`, `refreshModels`, `refreshExtensions` and `close`. The
+rest comes from [the session contract](/docs/core/the-session-contract). That is `runtime.get` and `runtime.close`, an
+instance's `createSession`, `listSessions`, `usage`, `export`, `import` and `session`, and every method of a session.
+
+## An instance's lifecycle
+
+`runtime.get(agent, name)` returns the instance `name` of `agent`. The runtime holds one instance per scope. While the
+app holds a handle, `runtime.get` returns that same handle. `runtime.get` throws a `TypeError` for an agent that is not
+one of the runtime's, and after `runtime.close()`.
+
+An instance opens at its first call. Opening takes the scope's lease from the host, opens the storage and opens one
+pi-durable Harness. It then carries on the work the last writer left. Each open calls `modelsFor`, `extensionsFor`,
+`telemetryFor` and `envFor` for the instance's scope. A throw from `extensionsFor`, `telemetryFor` or `envFor` fails
+the open. A failure in `modelsFor` does not fail the open
+([`modelsFor(scope)`](/docs/pi/models-and-ports-per-caller#modelsforscope)).
+
+An open that fails rejects every call waiting on it. The instance then goes back to `dormant`, and its next call opens
+it again.
+
+`instance.state` says where the instance is:
+
+- `dormant`: the instance holds nothing, because it has not opened yet or it closed for idleness. Its next call opens
+  it.
+- `opening`, `open` and `closing`: the instance holds its scope's lease or is acquiring it. `closing` is an idle close
+  that is releasing the lease.
+- `closed`, `lease_lost` and `failed`: the instance has ended and never reopens. Its calls reject with
+  `InstanceClosedError`, which says how it ended.
+
+The app calls these methods to steer the lifecycle:
+
+- `open()` opens the instance now rather than at its first call. It rejects with `LeaseHeldError` while another writer
+  holds the scope. It does not keep the instance open, so an idle close can still close it.
+- `resume()` is for an `alarm` host whose alarm fired. It runs what is due and what a lost process left.
+- `refreshModels()` resolves `modelsFor` again now, so the next model request of a run already going uses the result.
+  It does nothing while the instance is not open, and nothing with a static `models`.
+- `refreshExtensions()` resolves `extensionsFor` again and puts the result in place
+  ([Refreshing](/docs/pi/app-extensions#refreshing)).
+- `close()` ends the instance for good. `runtime.close()` ends every instance of the runtime.
+
+With `closeIdleAfterMs`, an instance closes once idle and reopens at its next call
+([Closing idle instances](/docs/pi/closing-idle-instances)). After a restart, `runtime.recover()` opens the instances
+the last process left with work ([Recovering after a restart](/docs/pi/recovering-after-a-restart)).
 
 ## Inputs to a busy session
 
-A session is a pi-durable conversation. An input to a busy session waits, as `whenBusy` says:
+A session is a pi-durable conversation. When the app submits an input to a busy session, `whenBusy` says what happens
+to it:
 
-- `queue` (the default, pi-durable's follow-up) waits for the run's answer and starts the next run;
-- `steer` joins the run going on at the end of its current tool round, so the model reads it before its next reply;
-- `reject` throws `SessionBusyError` instead.
+- `queue` is the default and is pi-durable's follow-up. The input waits for the run's answer and then starts the next
+  run.
+- `steer` joins the run going on at the end of its current tool round. The model reads the input before its next
+  reply.
+- `reject` makes `submit` throw `SessionBusyError` instead.
 
-With no run going, each starts a run. Its stream lists what waits as `queue` events and marks a steer's `user` event
-(see [wire](/docs/wire/events#steering-and-the-queue)). `withdraw` takes back an input still waiting, by the
-`submissionId` its `submit` gave; it rejects with `InvalidRequestError` for a submission the session does not hold,
-or an ask's. `abort` drops every input waiting, as pi-durable's abort does.
+With no run going, an input of any of the three starts a run. The session's stream lists the inputs that wait as
+`queue` events, and it marks a steer's `user` event ([wire](/docs/wire/events#steering-and-the-queue)).
 
-A steer is stored as a `motoko.steer` entry rather than `pi.user`, whichever run it lands in, so the stream can tell
-an input that joined a run from one a failed run handed to the next. Any other input with `metadata` is stored as
-`motoko.input` (see [Input metadata](/docs/pi/app-extensions#input-metadata)). pi-durable's `steeringMode` and
-`followUpMode` (in `settings`) say whether a boundary takes the first waiting steer or follow-up, or all of them.
+`withdraw` takes back an input that is still waiting, by the `submissionId` that its `submit` returned. It rejects with
+`InvalidRequestError` for a submission the session does not hold, and for an ask's input. `abort` drops every input
+that waits, as pi-durable's abort does.
+
+The runtime stores a steer as a `motoko.steer` entry rather than `pi.user`, whichever run the steer lands in. The
+stream can then tell an input that joined a run from one that a failed run handed to the next. The runtime stores any
+other input with `metadata` as `motoko.input` ([Input metadata](/docs/pi/app-extensions#input-metadata)).
+pi-durable's `steeringMode` and `followUpMode` in `settings` say whether a boundary takes the first waiting steer or
+follow-up, or all of them.
 
 ## Reports
 
-`onReport` receives an `InstanceReport` for failures that fail no call of the app's:
+`onReport` receives an `InstanceReport` for each failure that fails no call of the app's. The runtime ignores a throw
+from `onReport`.
 
 ```ts
 type InstanceReport =
@@ -177,39 +235,57 @@ type InstanceReport =
   | { source: "runtime"; scope: StorageScope; error: unknown; kind: "image_read_failed"; sessionId: string; ref: string };
 ```
 
-`image_missing` is an image the image store no longer holds, which the model read as text instead, and
-`image_read_failed` one the store failed to give after the tries its `retry` gives, which the model read as text too
-([An image store](/docs/core/images#an-image-store)).
+A report with `source: "pi"` carries pi-durable's report exactly as pi-durable gave it, such as a tool task that
+faulted or a storage failure. The runtime's own kinds mean the following:
 
-`reply_failed` is an ask whose reply `deliverReply` failed to deliver: it is tried again unless `gaveUp`. It is also
-reported, with `gaveUp` and `attempt: 0`, for an ask whose request was first submitted without a reply address, whose
-run's answer therefore reaches no one.
+- `listener_error`: the runtime could not turn a session's commit into events.
+- `close_failed` and `lease_release_failed`: closing the Harness or releasing the lease failed.
+- `arm_failed`: an `alarm` host's `arm` failed.
+- `models_failed`: `modelsFor` failed for the instance
+  ([`modelsFor(scope)`](/docs/pi/models-and-ports-per-caller#modelsforscope)).
+- `reopen_failed`: the reopen for a due sleep failed ([Sleeping work](/docs/pi/closing-idle-instances#sleeping-work)).
+- `erase_failed`: the host failed to erase deleted sessions. The runtime tries again at the instance's next close.
+- `ports_failed`: `portsFor` failed for the tool call it names, and that call ended with an error result
+  ([`portsFor(call)`](/docs/pi/models-and-ports-per-caller#portsforcall)).
 
-`task_blocked` is a task of the session `sessionId` that this open cannot run: no extension provides a definition of
-`taskKind` (`missing_task`), or the one that does is older than the task (`task_too_old`) or cannot migrate its state
-(`migration_failed`, which pi-durable reports too, with the error). It keeps its session busy until an open provides
-the definition again or the session is aborted (see [Stable names](/docs/pi/app-extensions#stable-names)). Each open
-reports a task once: one already blocked or sleeping when the instance opens, as it opens, and one that becomes blocked
-while it is open, then.
+`image_missing` names an image the image store no longer holds. The model read it as text instead.
+`image_read_failed` names an image the store failed to give after the tries that its `retry` allows. The model read
+that image as text too ([An image store](/docs/core/images#an-image-store)).
+
+`reply_failed` names an ask whose reply `deliverReply` failed to deliver. The runtime tries again unless `gaveUp` is
+true. The runtime also reports `reply_failed`, with `gaveUp` and `attempt: 0`, for an ask whose request was first
+submitted without a reply address. That run's answer reaches no one.
+
+`task_blocked` names a task of the session `sessionId` that this open cannot run. The `reason` says why:
+
+- `missing_task`: no extension provides a definition of `taskKind`.
+- `task_too_old`: the definition that an extension provides is older than the task.
+- `migration_failed`: the definition cannot migrate the task's state. pi-durable reports this too, with the error.
+
+The task keeps its session busy until an open provides the definition again or the app aborts the session
+([Stable names](/docs/pi/app-extensions#stable-names)). Each open reports a task once. A task already blocked or
+sleeping when the instance opens is reported as the instance opens. A task that becomes blocked while the instance is
+open is reported then.
 
 ## Telemetry
 
-`telemetryFor(scope)` gives an instance its pi-telemetry `TelemetryContext`, which the runtime hands to pi-durable's
-`HarnessOptions.telemetry` each time the instance opens. It then receives pi-durable's content-free spans and metrics
-(`pi.durable.submit`, `pi.durable.phase`, ...) for that instance alone, so an app can tag them with the scope or send
-each caller's to its own exporter. A throw fails the open. The app imports pi-telemetry itself; this package depends
-on none of it.
+`telemetryFor(scope)` gives an instance its pi-telemetry `TelemetryContext`. The runtime hands it to pi-durable's
+`HarnessOptions.telemetry` each time the instance opens. The context then receives pi-durable's content-free spans and
+metrics, such as `pi.durable.submit` and `pi.durable.phase`, for that instance alone. An app can tag them with the
+scope, or send each caller's to its own exporter. A throw from `telemetryFor` fails the open. The app imports
+pi-telemetry itself, because this package depends on none of it.
 
 ## Execution environment
 
-`envFor(scope)` gives an instance its execution environment: pi-durable's `HarnessOptions.env`, a function that builds
-the `ExecutionEnv` a tool call reads as `api.env`. The runtime hands it to the Harness each time the instance opens,
-so an app's shell tool, such as pi-durable's `createBashTool()`, runs in the working directory the app keeps for that
-scope:
+`envFor(scope)` gives an instance its execution environment. It returns pi-durable's `HarnessOptions.env`, a function
+that builds the `ExecutionEnv` a tool call reads as `api.env`. The runtime hands it to the Harness each time the
+instance opens. An app's shell tool, such as pi-durable's `createBashTool()`, then runs in the working directory the
+app keeps for that scope:
 
 ```ts
 envFor: (scope) => () => new NodeExecutionEnv({ cwd: join(workspaces, scope.kind, scope.name) }),
 ```
 
-`NodeExecutionEnv` is pi-durable's, from `@earendil-works/pi-durable/env/node`; a sandbox supplies its own. A throw
-fails the open. Without `envFor` a call has no environment, and a tool that needs one, such as `bash`, fails it.
+`NodeExecutionEnv` is pi-durable's, from `@earendil-works/pi-durable/env/node`. A sandbox supplies its own. A throw
+from `envFor` fails the open. Without `envFor`, a call has no environment, and a tool that needs one, such as `bash`,
+fails the call.

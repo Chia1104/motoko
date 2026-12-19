@@ -3,37 +3,50 @@ title: "The wake"
 description: "How the capability keeps pi-durable's wake as one Lifecycle job, so work in an evicted object carries on from its alarm with no call from anyone."
 ---
 
-In an evicted object pi-durable has no process to keep its timers in, so the runtime arms the host with pi-durable's
-wake: `active` while some task can run or is running, and `at`, the earliest sleep. The host keeps one Lifecycle job
-for it:
+An evicted object has no process for pi-durable to keep its timers in. So the runtime arms the host with pi-durable's
+wake instead. The wake has two parts. `active` is true while some task can run or is running. `at` is the time of the
+earliest sleep. The host keeps one Lifecycle job for the wake:
 
-- `active`: the job is due now;
-- asleep until `at`, nothing running: the job is due at `at`;
-- nothing to do: the job is cancelled.
+- While `active` is true, the job is due now.
+- While nothing runs and a sleep waits until `at`, the job is due at `at`.
+- While there is nothing to do, the job is cancelled.
 
-The runtime arms only `active` from before every call that can start work until the call is done, also while other
-calls end, and arms what is due once no such call is under way, so a call that started nothing leaves no job behind
-and no job is cancelled under a call starting work.
+Before every call that can start work, the runtime arms `active`, and it keeps `active` armed until the call is done.
+That holds while other calls end too. Once no such call is under way, the runtime arms what is due. So a call that
+started nothing leaves no job behind, and no job is cancelled under a call that is starting work. The host wakes only
+the capability's own scope, and it refuses to arm any other scope with a `TypeError`.
 
 ## When the job runs
 
-When the job runs it calls `instance.resume()`. That opens the instance if the object was evicted, and opening
-carries on what the lost isolate left: pi-durable sends an interrupted model request again and reruns a replay-safe
-tool call. It also runs the sleeps now due.
+When the job runs, it calls `instance.resume()`. If the object was evicted, that opens the instance. Opening carries on
+what the lost isolate left. pi-durable sends an interrupted model request again and reruns a replay-safe tool call.
+`resume()` also runs the sleeps now due.
 
-While work runs, the job waits on it past its own run, inside the alarm's work (`trackAlarmWork`, so the alarm's
-memory-limit breaker counts it), and keeps the job a heartbeat, `wake.heartbeatMs`, out: an object evicted mid-run is
-restarted by that alarm and carries the run on, with no call from anyone. A wait lasts at most `wake.waitBudgetMs`,
-which must be less than the fifteen minutes an alarm may run; longer work is waited on by a fresh alarm. While the job
-runs or waits, an arm only updates what it reads when it is done, so the job is never moved under itself.
+While work runs, the job waits on it past the job's own run. The wait runs inside the alarm's work through
+`trackAlarmWork`, so the alarm's memory-limit breaker counts it. Meanwhile the job stays due one heartbeat out,
+`wake.heartbeatMs`. If the object is evicted mid-run, that alarm restarts it, and the run carries on with no call from
+anyone. A sleep that falls due during the wait runs then, because with an alarm host pi-durable arms no timer of its
+own for a sleep.
 
-A run that fails through the Lifecycle's retries (the instance cannot open) is tried again a heartbeat out, doubling
-up to `wake.maxBackoffMs`, its count kept in the object's storage.
+One wait lasts at most `wake.waitBudgetMs`, which must be less than the fifteen minutes an alarm may run. A fresh alarm
+waits on longer work. While the job runs or waits, an arm only records the newest wake. The job reads it when it is
+done, so the job is never moved under itself.
 
-The capability's `wake` option sets the three, each field left out taking `WAKE_TIMING`'s: a heartbeat of 30 seconds,
-a wait of ten minutes, and failures up to ten minutes apart. A shorter heartbeat restarts an evicted object sooner and
-runs more alarms; a shorter wait ends each alarm sooner, so the object is billed for less of its time asleep on work
-that a later alarm waits on all the same.
+A job can fail through the Lifecycle's retries, as when the instance cannot open. The capability then emits the error
+on the Lifecycle's `events` as `motoko:wake_error`, with the error's message. It runs the job again a heartbeat out,
+and doubles the delay with each failure up to `wake.maxBackoffMs`. It keeps the count of failures in the object's
+storage, and clears it once a job succeeds.
 
-The capability never calls `ctx.storage.setAlarm()` and defines no `alarm()`: the Lifecycle owns the object's one
-alarm and sets it from the job queue.
+The capability's `wake` option sets the three timings. Each field left out takes `WAKE_TIMING`'s value. The heartbeat
+is 30 seconds, the wait is ten minutes, and failures are at most ten minutes apart. The capability throws a
+`TypeError` when it is made with a timing out of range:
+
+- `waitBudgetMs` must be less than 15 minutes.
+- `heartbeatMs` must be at least 1 ms.
+- `maxBackoffMs` must be at least `heartbeatMs`, and it defaults to the larger of ten minutes and `heartbeatMs`.
+
+A shorter heartbeat restarts an evicted object sooner and runs more alarms. A shorter wait ends each alarm sooner. The
+object is then billed for less of its time asleep on work, which a later alarm waits on all the same.
+
+The capability never calls `ctx.storage.setAlarm()` and defines no `alarm()`. The Lifecycle owns the object's one alarm
+and sets it from the job queue.

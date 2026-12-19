@@ -4,24 +4,31 @@ description: "Motoko's runtime for a server's own durable engine: the session AP
 ---
 
 Motoko's runtime for a server that already has a durable engine, such as Vercel Workflow, Temporal, Inngest or a job
-queue. `createDurableRuntime` implements [`@chia1104/motoko-core`](/docs/core)'s
-[session contract](/docs/core/the-session-contract) on a [`SessionStore`](/docs/durable/the-session-store), and holds
-no state between calls: each call reads the store, and each change is a compare-and-set on it. The agent's work goes
-one step at a time through [`advance`](/docs/durable/advance-and-the-driver), which the app's driver calls from its
-engine. Motoko ships no adapter for any engine. A driver is a few lines of the app's own code.
+queue. The app makes it with `createDurableRuntime`, which implements [`@chia1104/motoko-core`](/docs/core)'s
+[session contract](/docs/core/the-session-contract) on a [`SessionStore`](/docs/durable/the-session-store). The
+runtime holds no state between calls. Each call reads the store, and each change is a compare-and-set on it. The
+agent's work goes one step at a time through [`advance`](/docs/durable/advance-and-the-driver), which the app's driver
+calls from its engine. Motoko ships no adapter for any engine. A driver is a few lines of the app's own code.
 
-It needs pi-ai, not pi-durable, and uses no Node built-ins, so it runs wherever the engine's workers run. Where one
-process owns an instance's state, [`@chia1104/motoko-pi`](/docs/pi) fits instead: see
-[Which runtime](/docs/choosing-packages#which-runtime).
+The runtime needs pi-ai, not pi-durable. It uses no Node built-ins, so it runs wherever the engine's workers run.
+Where one process owns an instance's state, [`@chia1104/motoko-pi`](/docs/pi) fits instead, as
+[Which runtime](/docs/choosing-packages#which-runtime) explains.
 
 ```npm
 npm i @chia1104/motoko-core @chia1104/motoko-durable @earendil-works/pi-ai@1.9.1
 ```
 
+## Entries
+
+| Entry                              | What                                                                                                                               |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `@chia1104/motoko-durable`         | `createDurableRuntime`, `memoryDriver`, `memorySessionStore`, `memoryLiveChannel`, `topicOf`, `COMPACTION_POLICY`, and their types |
+| `@chia1104/motoko-durable/testing` | `registerDriverConformance`, `registerSessionStoreConformance` and `crashableDurable`, the suites a driver and a store pass        |
+
 ## Usage
 
-Without `start`, the runtime steps each session with `memoryDriver`, in the same process, which keeps nothing across a
-restart.
+Without `start`, the runtime steps each session itself with `memoryDriver`, in the same process. That driver keeps
+nothing across a restart.
 
 <include meta='title="examples/in-process.ts"'>../../../../../packages/durable/examples/in-process.ts</include>
 

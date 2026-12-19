@@ -1,0 +1,409 @@
+---
+title: "Writing a runtime"
+description: "The conformance suites a runtime package passes, for the session contract, recovery after a crash and snapshots, and the checks every runtime shares."
+---
+
+This page is for the author of a runtime, a host or a store. An app that only uses a runtime needs none of it.
+
+A runtime implements [the session contract](/docs/core/the-session-contract): `MotokoRuntime`, `MotokoInstance` and
+`MotokoSession`. Two things keep every runtime alike:
+
+- `@chia1104/motoko-core/testing` holds three conformance suites. A runtime package runs them against its runtime, and
+  a store runs them against each runtime over its storage.
+- `@chia1104/motoko-core` exports the checks and texts that every runtime shares. A runtime that uses them refuses the
+  same inputs and words its answers the same way as every other runtime.
+
+motoko-pi and motoko-durable both pass the three suites and use the shared checks.
+
+## Testing a runtime
+
+```ts
+import { registerRuntimeConformance } from "@chia1104/motoko-core/testing";
+
+registerRuntimeConformance({ describe, it }, name, async (use) => {
+  const storage = await openStorage();
+  try {
+    // setup: { agents, models, defaultModel, deliverReply, images? }, for the runtime under test
+    await use((setup) => makeRuntime(setup, storage));
+  } finally {
+    await storage.drop();
+  }
+});
+```
+
+`registerRuntimeConformance` takes the test runner's `describe` and `it`, such as Vitest's, a name, and a provider.
+The suite calls the provider once for each case. The provider makes one new storage for the case, and hands the suite
+a function that makes a runtime on that storage from a `setup`. The suite closes every runtime it makes. It opens the
+next runtime only once the one before it has closed. A case of what a runtime keeps closes the runtime and makes
+another on the same storage. The second runtime must find what the first committed, as an app does after a restart or
+a deploy.
+
+The `setup` holds what the runtime under test serves:
+
+- `agents` are the suite's agents. Their tools take no ports.
+- `models` is pi-ai model access, whose replies the suite scripts on pi-ai's faux provider. So the suite runs offline.
+- `defaultModel` is the model of a new session that names none, when its agent names none either.
+- `deliverReply` hands an ask's answer to `reply` in the same runtime.
+- `images` is given only in the cases of the image store. The runtime keeps images in that store, as its `images`
+  option says ([An image store](/docs/core/images#an-image-store)).
+
+Each case works on an instance whose name no other case uses. So cases never share data, even on a shared database.
+
+The suite registers the cases every runtime must pass, through the contract alone.
+
+**Sessions and their streams:**
+
+- a message answered with `run:start`, `user`, `assistant:end` and `run:end` `done`;
+- one session per `requestId`, listed oldest first and titled by its first message;
+- one submission per `requestId`, so a retry starts no second run;
+- any string as a `requestId`, also one an object inherits, such as `__proto__`;
+- a resume from any cursor of the stream without a replay, into the view a reader there all along folds;
+- `configure`, and `null` that puts back the defaults;
+- `rename`, and `null` that puts back the first message as the title;
+- `delete`, after which the session leaves the list and its calls reject with `SessionNotFoundError`;
+- `SessionNotFoundError` for a session the instance does not hold.
+
+**Compaction:**
+
+- a compaction that summarizes older messages, which the model then reads in their place, with the summary request
+  pi-durable sends;
+- no summary request when nothing is old enough to summarize;
+- a failed compaction that ends with its error, after which the model reads the messages as they were.
+
+**Tools and approvals:**
+
+- a tool call and its result, which the model reads;
+- a tool result's images, which the model reads after its text, while clients see the result's details;
+- a call of a tool the session removed, which ends with an error and runs nothing;
+- a gated call parked until it is approved, then run once;
+- a declined call, which never runs, and whose operator's comment the model reads;
+- a batch of decisions with a call that is not waiting, which `ApprovalNotPendingError` refuses whole;
+- a round with a sequential call, which runs in call order, so no call passes one that waits for a decision;
+- that round's call order kept after a `configure` takes away the sequential tool that set it.
+
+**Delegates:**
+
+- a delegate's sub-agent run in a child session that only its call drives, whose answer the call returns;
+- a child session for each delegate's call, also for a later round's call that the model gave an earlier call's id;
+- a child session aborted with its parent's run;
+- a call the sub-agent gates, which waits in the child session until the child's `approve` decides it, and a
+  delegate's call that is never gated again once it started.
+
+**Deferred calls and asks:**
+
+- a deferred call's reply returned as its result, and a wrong token or a decision for the call refused;
+- an error result for a reply that says `isError`, and for a `start` that throws;
+- an error result once the deadline passes, after which no reply lands;
+- a waiting call stopped with its run, whose `cancel` runs with its address, after which no reply lands;
+- a waiting call kept past the gate after the session's rule comes to gate its tier;
+- a reply that comes while `start` still runs;
+- an ask's answer delivered to the call that asked once the run it starts ends, with no title in its `submit`'s result;
+- an ask submitted again, which returns the first submission and delivers its answer once;
+- an error delivered to an ask whose input an abort drops before its run;
+- the asks `submit` refuses, which steer, reject or carry `metadata`, and the `withdraw` of an ask, which is refused.
+
+**Inputs and waits:**
+
+- a message's images, which the model reads before its text, and which its `user` event carries;
+- images of a type no model takes, images that are not base64, and an ask with images, all refused with nothing
+  admitted;
+- `whenBusy: "reject"` during a run, `withdraw` of a queued input, and `abort`, which ends the run;
+- `wait` for an answered input, which gives the answer again once settled;
+- the input of a failed run, settled `unanswered` with the `reason`, `code` and `error` of its `run:end`;
+- an aborted run's input, settled as `aborted`, and inputs withdrawn or dropped before a run took them, settled as
+  `withdrawn`;
+- a `continue`, settled with the answer of the run it starts;
+- a `wait` that its signal ends with the signal's reason, while the input goes on;
+- a `wait` rejected with `SessionNotFoundError` once its session is deleted;
+- a `wait` rejected with `InstanceClosedError` once the runtime closes, and one that starts after the close;
+- a `wait` for a submission of another session, or for none, refused with `InvalidRequestError`;
+- `maxTurns`, which ends a run as `turn_limit`, a `continue` that carries the run on from its results, and a
+  `continue` after an answer, which ends as `nothing_to_answer`;
+- a steer that joins the run after its tool round, and a queued input that starts the next run once the run answers;
+- waiting steers that join one per tool round, each read by a model request of its own;
+- the inputs a failed run leaves waiting, until a `continue` whose run starts at them.
+
+**Structured answers:**
+
+- an `answer` call whose arguments are the answer, which ends the run at that round with no approval and gives `wait`
+  its `data`;
+- an `answer` call the output refuses, which the model reads as an error, and the model's next call, which answers;
+- a reply of JSON text the output takes, which answers, and other text, which gives no `data`;
+- a `continue` after an answer round, which finds nothing to answer however many calls the round made;
+- `answer` offered in a session whose `tools` leave none of the agent's, and listed among none.
+
+**Usage and budgets:**
+
+- what each reply spent, a child session's in its parent's, and an instance's sessions together;
+- a budget that refuses input once spent, but not the retry of an input admitted, until `configure` raises it;
+- a run that starts once the budget is spent, stopped before its request, with the queue behind it withdrawn;
+- the ask of a run a budget stopped, answered with why, and an ask queued behind it, answered as never answered;
+- a budget that is not one, refused with a `TypeError`.
+
+**An image store:**
+
+- a message's images kept in the store, whose bytes the model reads while the events hold references;
+- a tool result's images kept in the store, whose bytes the model reads;
+- a `submit` whose images the store cannot keep, rejected with nothing admitted, and taken when tried again;
+- a retried `submit` that returns the first submission while the store cannot keep its images;
+- a tool call whose images the store cannot keep, which ends with an error result the model reads;
+- an image's bytes by reference for the session that stored it, and none for another session;
+- a deleted session's images left in the store for the app to delete, and given to no one;
+- text in place of an image the store no longer holds;
+- text in place of an image the store fails to give after its retries, while the run goes on;
+- a read of the store that failed and is tried again, after which the model reads the image.
+
+**Across a restart and a deploy:**
+
+- the sessions, their settings, titles, usage and streams, and settled waits;
+- a `createSession` and a `submit` retried with a `requestId` they took before the restart, which return the first
+  session and submission and run neither again;
+- an agent deployed with other tools. A list of `tools` leaves out a tool the agent gains, while `{ remove }` and a
+  session that selected none offer it, by `createSession` and by `configure`;
+- an agent that no longer has a tool a session's list names. The list selects the rest, and a retry of the
+  `createSession` that listed it returns the session;
+- an agent deployed with another approval policy, which gates the calls of a session with no rule or with
+  `{ add, remove }`, while a session that listed its own tiers keeps them;
+- an agent deployed with other instructions, which an existing session's next model request tells the model. The
+  session keeps its settings, budget and metadata, and a `createSession` or `submit` retried with a `requestId` it
+  took before the deploy returns what it did.
+
+A runtime's own lifecycle stays in its own tests, such as how it closes or opens. `@chia1104/motoko-pi` runs the suite
+on an in-memory host that keeps each scope's storage. `@chia1104/motoko-durable` runs it on its in-memory store.
+store-postgres and store-mysql run it on both runtimes over their databases. They run motoko-pi on their
+shared-database store, and motoko-durable on their session store.
+
+An image store has a suite of its own, `registerImageStoreConformance`
+([Checking a store](/docs/core/images#checking-a-store)).
+
+### Testing recovery
+
+```ts
+import { registerRecoveryConformance } from "@chia1104/motoko-core/testing";
+
+registerRecoveryConformance({ describe, it }, name, async (use) => {
+  const storage = await openStorage();
+  try {
+    await use((setup) => {
+      const runtime = makeRuntime(setup, storage);
+      return {
+        runtime,
+        crash: () => killTheProcess(runtime), // it writes nothing more, and its leases expire
+        recover: () => carryOn(runtime), // as the app does as it starts
+      };
+    });
+  } finally {
+    await storage.drop();
+  }
+});
+```
+
+`registerRecoveryConformance` registers the cases of work a crash cuts off. In each case, a runtime crashes in the
+middle of a run. Another runtime opens on the same storage and recovers, and the work goes on as the contract says:
+
+- a model request the crash cut off is sent again, and its run ends once;
+- an [unsafe](/docs/core/definitions#tools) call the crash cut off ends as `aborted` without running again, and the
+  run goes on;
+- a call waiting for approval keeps waiting, and runs once it is approved;
+- a [deferred call](/docs/core/deferred-tools) keeps its reply address, and takes the reply sent to it;
+- an ask's answer whose delivery the crash cut off is delivered once the runtime recovers.
+
+How a runtime recovers depends on where it runs. So the provider returns the runtime with a way to crash it and a way
+to recover. A crash is not a `close()`. The crashed runtime writes nothing more and lets go of nothing. The requests it
+has in flight never return. Its leases expire at once, so the next runtime may take over. The suite closes every
+runtime it makes, a crashed one too.
+
+Each runtime's `/testing` makes such runtimes:
+
+- `crashablePi(open, expire)` of `@chia1104/motoko-pi` makes runtimes on hosts that `open` makes. When a runtime
+  crashes, its storages refuse every call, and `expire` ends each lease it held. It recovers with
+  [`recover()`](/docs/pi/recovering-after-a-restart) ([Across a crash](/docs/pi/the-host-contract#across-a-crash)).
+- `crashableDurable(store)` of `@chia1104/motoko-durable` makes runtimes that reach the store through a connection the
+  crash cuts. It recovers as the app's [driver](/docs/durable/advance-and-the-driver) does, by starting again every
+  session it was given to drive ([Across a crash](/docs/durable/the-session-store#across-a-crash)).
+
+Each runtime runs the suite on its in-memory storage. store-postgres and store-mysql run it on both runtimes over their
+databases, where a crashed process's lease runs out in the database itself.
+
+### Testing a snapshot
+
+```ts
+import { registerSnapshotConformance } from "@chia1104/motoko-core/testing";
+
+registerSnapshotConformance({ describe, it }, name, exporting, importing);
+```
+
+`registerSnapshotConformance` registers the cases of [moving an instance](/docs/core/moving-an-instance). It takes two
+providers of the same shape as `registerRuntimeConformance`'s. Each case fills an instance in a runtime of the first
+provider and exports it. It imports the snapshot into an instance of another name in a runtime of the second provider.
+Then it checks that the second runtime serves the instance as the first did.
+
+Both runtimes keep images in one image store, and neither keeps an image in memory, so a runtime reads an image the
+store lost as lost. Their `deliverReply` delivers nowhere, since no case holds the asker.
+
+The suite checks every import that resolves. An export of the instance the import made must hold what the snapshot
+held, under the sessions' new ids. Both must name each child session by the one delegate's call that made it, in its
+parent's history and in that call's result.
+
+The cases check:
+
+- the sessions, their settings, titles, usage and streams, which fold into the same view, with a delegate's child
+  session under its new id;
+- the submissions, settled, so a `createSession` or `submit` retried with a `requestId` the first runtime took returns
+  what it returned there and starts nothing. This holds for a `requestId` of `__proto__` too. A retried `submit`
+  returns the title the session had then, though it was renamed since;
+- an ask's submission, whose retry returns what it did and whose `withdraw` is refused after the move as before;
+- the submissions carried in `requestId` order, whatever the `requestId`s;
+- no submission of a child session, whose delegate's call gave it its input;
+- the metadata, a nested key of `__proto__` included;
+- the model's next request, which reads as the first runtime would have sent it. That holds after a compaction, when
+  two replies call with one id and each call keeps its own result, after a run that a `continue` started with the
+  input a failed run left waiting, and after a `continue` that found the session answered by a structured answer's
+  round;
+- the images, read back by their bytes, and an image the store no longer holds, which goes as missing so the model
+  reads that an image was there;
+- a call's details, kept as its tool gave them, also details that name a session as a delegate's do, and a later call
+  given a delegate's call's id, whose details name the delegate's child;
+- each delegate's call with the child it made, also when a later delegate's or deferred call was given its id, and
+  when an abort cut the delegate's call off;
+- a `{ remove }` selection that keeps a tool out of a session once the agent it moved to, which lacked the tool, has
+  it again. The model is not offered the tool, and a call of it runs nothing;
+- an import that runs nothing, and that makes nothing more when it runs again or when imports of one snapshot race;
+- a snapshot of many sessions with long histories, which one import makes;
+- a snapshot without sessions, which makes nothing, and which an instance with a session still refuses;
+- imports of two snapshots that race, of which one lands and the other leaves nothing;
+- an import that failed, which leaves nothing, so another snapshot imports in its place, with a history that names its
+  child by the id the child has;
+- an import after its sessions were deleted, which gives them ids no deleted session had;
+- an export while a run that started during it goes on, which gives the sessions as they were or refuses with
+  `SessionUnsettledError`, and never waits for that run;
+- `SessionUnsettledError` for an export while a session has work left;
+- `InvalidRequestError`, with nothing made, for a value of another format or a later version, a session after its
+  child, two sessions with one `requestId`, a session that admitted one twice, a child session created with one, a
+  child session that selects tools, a title `rename` would refuse, a reply without what it used, a history with a run
+  that has not ended, a snapshot of another agent's instance, a root session of the instance's sub-agent, a child
+  session of an agent that is not the instance's, an instance that holds a session of its own, an instance where a
+  session lands while the import puts its images, an instance that holds only some of the snapshot's sessions, and a
+  later snapshot of an instance an earlier one made.
+
+A snapshot goes from any runtime to any other, so the pairs that matter are every runtime into itself and into every
+other. `@chia1104/motoko-pi` runs the suite from itself into itself, into `@chia1104/motoko-durable`, and from
+motoko-durable back into itself. `@chia1104/motoko-durable` runs it from itself into itself. store-postgres and
+store-mysql run each runtime into itself over their databases.
+
+## Checks every runtime shares
+
+### Settings
+
+A runtime refuses the same settings as every other runtime, with the checks core exports. Each check throws a
+`TypeError`, or returns the reason, and the runtime passes it on as it is.
+
+- `storedTools(agent, selection)` checks a `tools` selection against the agent's tools. It copies the selection in the
+  form it was given, which the runtime stores.
+- `enabledTools(agent, stored)` resolves a stored selection against the agent's tools as they are now. It gives their
+  names in the agent's order.
+- `storedRule(kind, tiers, rule)` checks a `requiresApproval` rule against the tiers the agent's tools have, and copies
+  it.
+- `storedBudget(budget)` checks a `budget` and copies it into plain JSON.
+- `refusedTitle(title)` says why `rename` refuses a title.
+- `refusedImages(input)` says why `submit` refuses its `images`. `submittedImages(input)` gives the images `submit`
+  stores, as `{ mimeType, data }` alone, once `refusedImages` took them.
+- `resultImages(toolName, images)` gives a tool result's images for the model, and throws for anything but a list of
+  images.
+- `refusedAsk(input, canReply)` says why `submit` refuses an ask. `canReply` says whether the runtime has a
+  `deliverReply`.
+- `sessionModel(agent, named, fallback)` is a session's model: the one named, else the agent's, else the runtime's
+  default. It throws when there is none.
+- `agentsOf(roots)` gives every agent the roots reach, sub-agents included, by kind. It throws for two definitions of
+  one kind.
+- `assertRunnable(agents, name, runtime)` refuses an agent with a tool that carries the options of a runtime other than
+  `runtime`. One such tool is declared with motoko-pi's `definePiTool` and run on any other runtime.
+- `isGated(agent, tool, rule)` says whether a call waits for a decision under the session's rule, else under the
+  agent's policy. A tool of no known tier always waits, and the agent's `answer` never does.
+
+### Answers
+
+Every runtime reads an agent's answer the same way:
+
+- `ANSWER_TOOL` is the name of the tool an agent with an `output` answers with, `answer`.
+- `instructionsOf(agent)` is the agent's system prompt. For an agent with an `output`, it adds `ANSWER_INSTRUCTIONS`
+  after the instructions.
+- `replyAnswer(agent, message)` is the answer a run's last reply gives, as `text` and, for an agent with an `output`,
+  `data` ([Structured answers](/docs/core/structured-answers#the-answer)).
+- `endsAnswered(agent, messages)` says whether a context ends in a round of `answer` alone whose every call returned
+  without an error. A `continue` after such a round finds nothing to answer.
+
+### Usage and budgets
+
+- `totalsOf(usage)` turns a usage report, pi-ai's or the wire's, into totals.
+- `addSpent(spent, usage, model?)` and `sumSpent(all)` add usage up into a `Spent`. `nothingSpent()` and `noUsage()`
+  are the zero values.
+- `tokensOf(usage)` counts every token the provider counted: input, output and the cache's reads and writes.
+- `overBudget(budget, spent)` says why a session with that budget takes no more input, or gives `undefined` while it
+  has budget left. Its reason goes into `BudgetExceededError`.
+
+### Replies and asks
+
+Every runtime makes a deferred call's reply address and an ask's answer the same way, with what core exports:
+
+- `newReplyToken()` makes a reply token of 24 random bytes in hex.
+- `sameReplyToken(expected, given)` compares two tokens in a time that does not depend on where they differ. So a guess
+  learns nothing.
+- `deferredRequestId(scope, sessionId, toolCallId)` is the `requestId` a deferred call's `start` and `cancel` get. So
+  the work a call starts is the same on either runtime.
+- `DROPPED_ASK_ANSWER` is the answer an ask gets when an abort, or a budget's stop, drops its input.
+- `unansweredAnswer(who, end)` is the answer that a delegate's parent and an asker read for a run that ended without
+  one. It reads `<who> ended without an answer (<code>: <error>).`, from the `code`, else the `reason`, and the `error`
+  of the run's `run:end`.
+- `replyRetryOption(given)` checks a runtime's `replyRetry` option and fills each field left out from `REPLY_RETRY`.
+  `REPLY_DEADLINE_PASSED` is the error of the last `reply_failed` report for a try that came later than `giveUpMs`
+  ([The courier](/docs/core/deferred-tools#the-courier)).
+
+### Compaction summaries
+
+A compaction's summary request is pi-durable's on every runtime:
+
+- `SUMMARY_SYSTEM_PROMPT` is its system prompt.
+- `SUMMARY_PROMPT` follows the transcript of what it summarizes, which sits in a `<conversation>` block. A
+  compaction's `instructions` follow the prompt as `Additional focus: <instructions>`.
+- `summaryText(summary)` is the message the model reads in place of what the summary summarized.
+
+The conformance suite checks the whole request and that message on every runtime. So a pi-durable release that changes
+them fails motoko-pi's run until core follows it.
+
+### Snapshots
+
+A runtime's `export` and `import` share core's reading of a snapshot:
+
+- `HistoryEntry` is one step of a session's history as every runtime reads it.
+- `parseSnapshot(value)` checks a value as an import takes it, and gives a JSON copy of it.
+- `prepareSnapshot(value, agent)` checks a snapshot for an import into an instance of `agent`. It gives the snapshot's
+  digest and the agent each session runs.
+- `heldSessions(scope, prepared, sessions)` gives the ids of the sessions an earlier import of the snapshot made, and
+  throws for an instance that holds another session or only some of them.
+- `snapshotHistory` gives a runtime's history as a snapshot carries it, and `storedHistory` gives a snapshot's history
+  as a runtime keeps it, with its images in the image store.
+- `withChildren` gives a history that names its child sessions by their new ids.
+- `entryMessages` gives the messages the model reads of a history entry, and `historyEvents` the events it shows a
+  session's stream.
+
+### Images
+
+A runtime with an image store keeps and reads images the same way:
+
+- `runtimeImages(options)` checks a runtime's `images` option and fills its defaults.
+- `storeImages` puts a call's images in the store and gives their references. `imageReader` reads them back, with
+  retries and a cache.
+- `resolveImages` reads the images a model request holds by reference, and puts `IMAGE_UNAVAILABLE` or
+  `IMAGE_UNREADABLE` text in place of one it cannot read. `holdsImageRefs` says whether a request holds any.
+
+### Waits and timers
+
+- `untilAborted(work, signal, reason?)` settles as `work` does. Once the signal aborts, it rejects with `reason()`,
+  which defaults to the signal's reason, also while `work` is still under way. A runtime's
+  [`wait`](/docs/core/waiting-for-an-answer) ends this way at its caller's signal and at the runtime's close.
+- `backoffMs({ firstMs, maxMs }, retry)` is the wait before a retry: `firstMs`, then twice as long each time, up to
+  `maxMs`.
+- `backoffOption`, `msOption` and `countOption` check a runtime's options of backoff, milliseconds and counts, and
+  throw a `TypeError` for a value out of range.
+- `MAX_TIMEOUT_MS` is `setTimeout`'s longest delay. A runtime reaches a later deadline in steps of at most this.

@@ -3,30 +3,35 @@ title: "Listing and naming sessions"
 description: "What listSessions answers for each session, how a session gets its title, and how the app or a user renames it."
 ---
 
-`listSessions()` answers what a list of sessions shows, each session as `createSession` answers it,
-oldest first: `{ id, createdAt, updatedAt, title?, metadata? }`. It is one read of the sessions record
-(see [Deleting a session](/docs/core/deleting-a-session)), however many sessions there are.
+An app shows a list of sessions with `listSessions()`. It answers each session as `createSession` answers it, oldest
+first: `{ id, createdAt, updatedAt, title?, metadata? }`. It leaves out child sessions, which their parent names. The
+runtime answers it with one read of the sessions record ([Deleting a session](/docs/core/deleting-a-session)),
+however many sessions there are.
 
-- `updatedAt` is its creation, or the last `submit` or `continue` it admitted, written in the commit
-  that admits it; a retry of either changes nothing, and an ask (`replyTo`) leaves it as it was.
-- `title` is, until the session is named, the start of the first message submitted to it, on one
-  line: wire's `titleOf`, each run of whitespace one space, trimmed and cut to 100 characters (code
-  points). It is absent before the first message. `submit` answers the title as its commit left it,
-  so a client lists it without listing again, whatever order its submits answer in.
-- `session.rename(title)` names it, after the first message or before it, and resolves the session as
-  the list shows it now; the name stays whatever is submitted later. `rename(null)` puts back the
-  first message's. A title that is blank or longer than 100 characters, once on one line, rejects with
-  `InvalidRequestError` and changes nothing. A child session's rejects with `SessionOwnedError`.
-- `metadata` is the app's, a JSON object: `createSession({ metadata })` sets it,
-  `configure({ metadata })` replaces it whole and `null` takes it away, and `settings()` reads it.
-  Something else rejects with a `TypeError` and changes nothing. Every listing reads all of it, so
-  keep it small: the project a session is filed under, say, not its files. No call of a client sets it;
-  over a transport, `sessionOptions` gives each new session its own.
+- `updatedAt` is the time of the session's creation, or of the last `submit` or `continue` it admitted. The runtime
+  writes it in the commit that admits the input. A retry of either call changes nothing. An ask, which is a
+  `submit` with `replyTo`, leaves `updatedAt` as it was.
+- `title` is the start of the first message submitted to the session, on one line, until the session is named. The
+  runtime makes it with wire's `titleOf`. `titleOf` turns each run of whitespace into one space, trims the text and
+  cuts it to 100 characters, counted in code points. A session has no `title` before its first message.
+- `submit` answers with the title as its commit left it. So a client lists the title without listing again, whatever
+  order its submits answer in.
+- `session.rename(title)` names the session, before or after its first message. It resolves the session as the list
+  shows it now. The name stays, whatever is submitted later. `rename(null)` puts back the first message's title.
+- `rename` rejects with `InvalidRequestError` and changes nothing for a title that is not well-formed Unicode, that is
+  blank, or that is longer than 100 characters once it is on one line. On a child session, `rename` rejects with
+  `SessionOwnedError`.
+- `metadata` belongs to the app and is a JSON object. `createSession({ metadata })` sets it, `configure({ metadata })`
+  replaces it whole, `null` takes it away, and `settings()` reads it. A value that is not a JSON object rejects with a
+  `TypeError` and changes nothing.
+- Every listing reads all of each session's `metadata`, so keep it small. Store the project a session is filed under,
+  for example, and not the project's files. No client call sets `metadata`. Over a transport, `sessionOptions` gives
+  each new session its own.
 
 ## Naming a session on the server
 
-The wire's `renameSession` call is `rename`, so a user names a session from the client. A server that
-names it itself, say with a small model of its own, calls `rename` with the model's answer:
+The wire's `renameSession` call runs `rename`, so a user names a session from the client. A server that names the
+session itself, for example with a small model of its own, calls `rename` with the model's answer:
 
 ```ts
 import { titleOf } from "@chia1104/motoko-wire";

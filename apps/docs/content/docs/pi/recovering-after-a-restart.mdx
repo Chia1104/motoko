@@ -3,27 +3,30 @@ title: "Recovering after a restart"
 description: "runtime.recover(), which opens every instance the host lists as unfinished so cut-off runs, calls and sleeps carry on without a call."
 ---
 
-The runtime's timer for a sleep lives in its process, and opening an instance is what carries on its unfinished work.
-After a restart, or a crash, nothing opens an instance until a call comes for it. `runtime.recover()` opens every
-instance the host's `unfinished()` lists, so a run a closed process cut off, a call it left running, and a sleep it
-closed with carry on without a call:
+An app calls `runtime.recover()` at startup. It opens every instance that the host's `unfinished()` lists. A run that a
+closed process cut off, a call it left running and a sleep it closed with then carry on without a call from the app.
 
 ```ts
 const runtime = createPiRuntime({ agents, host, models, ports, closeIdleAfterMs: 60_000 });
 const { opened, held, unknown, failed } = await runtime.recover({ concurrency: 4 });
 ```
 
-It returns what it did with each listed scope:
+Without `recover()`, nothing opens an instance after a restart or a crash until a call comes for it. Opening an
+instance is what carries on its unfinished work, and the runtime's timer for a sleep lived in the old process.
 
-- `opened`: the open resumed its work;
-- `held`: another writer holds the scope and carries its work on;
-- `unknown`: an agent kind this runtime does not have;
-- `failed`: with the error.
+`concurrency` is how many instances open at a time. It defaults to 4, and `recover()` throws a `TypeError` unless it is
+a positive integer. `recover()` returns what it did with each scope the host listed:
 
-Use it with `closeIdleAfterMs`: an instance with nothing to do closes again once idle, and one with a sleep due later
-closes and is reopened at that time, as any [idle instance](/docs/pi/closing-idle-instances) is. Without it, every
-recovered instance stays open until `close()`.
+- `opened`: the open carried on the scope's work.
+- `held`: another writer holds the scope and carries on its work.
+- `unknown`: the scope is of an agent kind this runtime does not have.
+- `failed`: the open failed, with the error.
 
-Run it at startup. Where several processes share a storage, run it again from time to time as well (a lease TTL
-apart, say): a crashed process's scopes are `held` until their leases expire, and the next run takes them over.
+Use `recover()` with `closeIdleAfterMs`. A recovered instance with nothing to do then closes again once idle. One with
+a sleep due later closes and is reopened at that time, as any [idle instance](/docs/pi/closing-idle-instances) is.
+Without `closeIdleAfterMs`, every recovered instance stays open until `close()`.
+
+Run `recover()` at startup. Where several processes share a storage, also run it again from time to time, such as
+once every lease TTL. A crashed process's scopes are `held` until their leases expire, and the next `recover()` takes
+them over.
 `recover()` throws a `TypeError` for a host without `unfinished()`.

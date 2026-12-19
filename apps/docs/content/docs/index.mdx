@@ -3,18 +3,18 @@ title: Introduction
 description: Motoko is a portable, durable runtime for interactive AI agents.
 ---
 
-Give each user or workspace a named **instance** of an agent. Each conversation with that instance is a
-**session**. Users can steer a **run** while the agent works, close the app, and return to approve a tool call
-even after a server restart.
+An app gives each user or workspace a named instance of an agent. Each conversation with that instance is a session.
+A user can steer a run while the agent works, close the app, and come back to approve a tool call, even after the
+server restarts.
 
-The same agent definition runs in Electron, on Node.js, or in a Cloudflare Durable Object. Use
-[`@chia1104/motoko-pi`](/docs/pi) with pi-durable when your host owns the instance's state, or
-[`@chia1104/motoko-durable`](/docs/durable) when your server already has a durable engine.
-Both runtimes implement the same [session API](/docs/core/the-session-contract).
+The same agent definition runs in Electron, on Node.js and in a Cloudflare Durable Object. Use
+[`@chia1104/motoko-pi`](/docs/pi) with pi-durable when your host owns the instance's state. Use
+[`@chia1104/motoko-durable`](/docs/durable) when your server already has a durable engine. Both runtimes implement the
+same [session contract](/docs/core/the-session-contract).
 
 <Callout type="warn" title="Experimental">
-  Motoko is experimental and under active development. APIs, wire formats and storage schemas may change without
-  notice between releases, so do not rely on it in production yet.
+  Motoko is experimental and has no release yet. Until its first release, a change to an API, the wire protocol or a
+  store's tables lands without a deprecation period. Do not run it in production yet.
 </Callout>
 
 <Cards>
@@ -28,48 +28,60 @@ Both runtimes implement the same [session API](/docs/core/the-session-contract).
 
 ## Features
 
-- **One agent definition, any host.** The same definition runs in an Electron process on SQLite, a Node server on
-  Postgres or MySQL, or a Cloudflare Durable Object on its own SQLite. A host supplies only three things per instance:
+- **One agent definition, any host.** The same definition runs in an Electron process on SQLite, on a Node server on
+  Postgres or MySQL, and in a Cloudflare Durable Object on its own SQLite. A host supplies three things per instance:
   storage, a single-writer lease and wake-ups.
-- **Restarts and crashes lose no committed work.** pi-durable commits every message, tool call and decision before
-  anything is shown. Opening an instance carries on what the last process left, and `runtime.recover()` reopens
-  unfinished instances after a restart without waiting for a call.
-- **Approvals that outlive the process.** A call waiting for approval is parked in committed state, so it can still be
-  approved or declined after a restart. Each session can run with a subset of the agent's tools and its own approval
-  rule.
-- **Each caller gets their own instance.** A multi-user server resolves models and ports (the app's capabilities that
-  tools call) from the instance's scope, so a run resumed after a restart finds its caller's credentials again and
-  never anyone else's. Instances nobody uses close and release their leases.
-- **Steer a run while it is going.** A message sent during a run either joins it once the current tool round has its
-  results, or waits as a follow-up that starts the next run. A queued message can be withdrawn before the agent reads
-  it.
-- **Agents that work together.** A delegate runs a sub-agent in a child session and returns its answer as the tool's
-  result. A deferred tool asks another instance and waits for its reply. Neither holds a process while it waits.
-- **One client, resumable by cursor.** Each session's events come from committed state. The client folds them into a
-  view and resumes from its cursor after a dropped connection or a server restart, over a WebSocket to a Durable
-  Object or HTTP and SSE to a Node server. `/react` adds hooks for a session and the session list.
-- **Several Node servers on one database (experimental).** An instance runs on whichever node holds its lease. A node
-  refused the lease forwards the call there in one hop, with no message queue.
-- **pi stays the app's own dependency.** Every `@earendil-works/*` package is a peer dependency at exactly `1.9.1`,
-  so the app installs pi once and imports models, providers and storages from it directly. Each release runs on one
-  pi version, and [upgrading pi](/docs/upgrading-pi) says which of the app's code follows pi's own changes.
+- **Restarts and crashes lose no committed work.** pi-durable commits every message, tool call and decision before a
+  client sees it. Opening an instance carries on the work the last process left. After a restart,
+  [`runtime.recover()`](/docs/pi/recovering-after-a-restart) reopens the unfinished instances, so their work goes on
+  before any call comes.
+- **Approvals that outlive the process.** The runtime parks a call that waits for approval in committed state, so an
+  operator can approve or decline it after a restart ([Durable approval](/docs/pi/durable-approval)). Each session can
+  run with a subset of the agent's tools and its own approval rule
+  ([What a session runs with](/docs/core/what-a-session-runs-with)).
+- **Each caller gets their own instance.** On a multi-user server, the runtime resolves models and ports from the
+  instance's scope ([Models and ports per caller](/docs/pi/models-and-ports-per-caller)). A run that resumes after a
+  restart finds its own caller's credentials again, and never another caller's. With `closeIdleAfterMs`, the runtime
+  closes the instances nobody uses and releases their leases
+  ([Closing idle instances](/docs/pi/closing-idle-instances)).
+- **Steer a run while it is going.** A message's `whenBusy` decides what it does during a run. A steer joins the run
+  after its current tool round. A queued message waits for the run's answer and then starts the next run.
+  `session.withdraw` takes back a queued message before a run reads it
+  ([The session contract](/docs/core/the-session-contract)).
+- **Agents that work together.** A [delegate](/docs/core/delegates) runs a sub-agent in a child session and returns its
+  answer as the tool's result. A [deferred tool](/docs/core/deferred-tools) starts work elsewhere, such as in another
+  instance, and its result is the reply that the work sends back. Neither holds a process while it waits.
+- **One client, resumable by cursor.** The runtime reads each session's events from committed state, and the client
+  folds them into a view. After a dropped connection or a server restart, the client resumes from its cursor. It talks
+  to a Durable Object over a WebSocket and to a Node server over HTTP and server-sent events
+  ([The client and its transports](/docs/client/the-client-and-its-transports)). `@chia1104/motoko-client/react` adds
+  hooks for one session and for the session list.
+- **Move an instance to another runtime.** `instance.export()` gives an instance's sessions as a snapshot.
+  `instance.import()` makes them in an instance of the same agent in any runtime, so an instance can move from an
+  Electron app on SQLite to a server on Postgres ([Moving an instance](/docs/core/moving-an-instance)).
+- **Several Node servers on one database.** This feature is experimental. An instance runs on the node that holds its
+  lease, which is its home. A node that cannot take the lease forwards the call to the home in one hop, with no message
+  queue ([Forwarding](/docs/node/forwarding-experimental)).
+- **pi stays the app's own dependency.** Motoko takes every `@earendil-works/*` package it uses as a peer dependency
+  at exactly `1.9.1`. The app installs pi once and imports models, providers and storages from it directly. Each Motoko
+  release runs on one pi version. [Upgrading pi](/docs/upgrading-pi) lists the app code that follows pi's own changes.
 
 ## Packages
 
-| Package                                                   | What                                                                                                | Runs in                                   |
-| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| [`@chia1104/motoko-core`](/docs/core)                     | Agent definitions, the session contract, `runCall` and the errors; no runtime                       | anywhere without Node built-ins           |
-| [`@chia1104/motoko-wire`](/docs/wire)                     | Wire events, cursors, the `applyEvent` reducer and the call and socket protocols                    | anywhere (only zod)                       |
-| [`@chia1104/motoko-pi`](/docs/pi)                         | The runtime on pi-durable: the host contract, `processHost` and `createPiRuntime`                   | anywhere without Node built-ins           |
-| [`@chia1104/motoko-durable`](/docs/durable)               | The runtime on the app's durable engine: `createDurableRuntime`, `advance` and `SessionStore`       | anywhere without Node built-ins           |
-| [`@chia1104/motoko-node`](/docs/node)                     | SQLite per scope and Node's `http`; `/http` serves calls and SSE as a Fetch handler                 | Node ≥ 22.19; `/http` anywhere with Fetch |
-| [`@chia1104/motoko-cloudflare`](/docs/cloudflare)         | An Agents SDK capability on a Durable Object's SQLite and alarm                                     | a Cloudflare Durable Object               |
-| [`@chia1104/motoko-store-postgres`](/docs/store-postgres) | A Postgres store (storage and lease) on Drizzle, with migrations, and a durable `SessionStore`      | Node ≥ 22.19                              |
-| [`@chia1104/motoko-store-mysql`](/docs/store-mysql)       | A MySQL 8.0.24+ store (storage and lease) on Drizzle, with migrations, and a durable `SessionStore` | Node ≥ 22.19                              |
-| [`@chia1104/motoko-client`](/docs/client)                 | The browser client over a WebSocket or HTTP and SSE, with React hooks                               | a browser                                 |
+| Package                                                   | What                                                                                          | Runs in                                   |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| [`@chia1104/motoko-core`](/docs/core)                     | Agent definitions, the session contract, `runCall` and the errors; no runtime                 | anywhere without Node built-ins           |
+| [`@chia1104/motoko-wire`](/docs/wire)                     | Wire events, cursors, the `applyEvent` reducer and the call and socket protocols              | anywhere, with zod its only dependency    |
+| [`@chia1104/motoko-pi`](/docs/pi)                         | The runtime on pi-durable: `createPiRuntime`, `processHost` and the host contract             | anywhere without Node built-ins           |
+| [`@chia1104/motoko-durable`](/docs/durable)               | The runtime on the app's durable engine: `createDurableRuntime`, `advance` and `SessionStore` | anywhere without Node built-ins           |
+| [`@chia1104/motoko-node`](/docs/node)                     | SQLite per scope and Node's `http`; `/http` serves calls and SSE as a Fetch handler           | Node ≥ 22.19; `/http` anywhere with Fetch |
+| [`@chia1104/motoko-cloudflare`](/docs/cloudflare)         | An Agents SDK capability on a Durable Object's SQLite and alarm                               | a Cloudflare Durable Object               |
+| [`@chia1104/motoko-store-postgres`](/docs/store-postgres) | A Postgres store on Drizzle, with migrations, and a `SessionStore` for motoko-durable         | Node ≥ 22.19                              |
+| [`@chia1104/motoko-store-mysql`](/docs/store-mysql)       | A MySQL 8.0.24+ store on Drizzle, with migrations, and a `SessionStore` for motoko-durable    | Node ≥ 22.19                              |
+| [`@chia1104/motoko-client`](/docs/client)                 | The browser client over a WebSocket or HTTP and SSE, with React hooks                         | a browser                                 |
 
-Each package's pages are its spec: its tests cite them by title, and a change in its behaviour changes them. Every
-usage example is a file in the package's `examples/`, typechecked with the package.
+Every usage example in these docs is a file that its package typechecks, so the example matches the package's current
+API.
 
 ## Words
 

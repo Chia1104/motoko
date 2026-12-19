@@ -1,28 +1,33 @@
 ---
 title: "Calls and session events over HTTP"
-description: "motokoHandler's two routes: calls and their statuses, following a session over server-sent events, resolve and authorize, the app's own handling of a call, the app's own routes and Node's http."
+description: "How motokoHandler answers calls and session follows over HTTP, how the app decides who may do what, and how the app serves the same routes from its own code or from Node's http."
 ---
 
-`motokoHandler(runtime, options)`, of `@chia1104/motoko-node/http`, serves the
-[call protocol](/docs/wire/the-call-protocol) as a Fetch handler, `(request: Request, context) => Promise<Response>`.
-It uses nothing of Node, so it mounts in any runtime and framework that speaks `Request` and `Response`, such as Hono
-on Node, Bun or Deno, or a Next.js route handler, and in Node's `http` through `nodeListener`. Its two routes are
-under `basePath`:
+`motokoHandler(runtime, options)` of `@chia1104/motoko-node/http` returns a Fetch handler,
+`(request: Request, context) => Promise<Response>`. The handler serves the
+[call protocol](/docs/wire/the-call-protocol).
+It uses no Node API, so the app can mount it in any runtime and framework that speaks `Request` and `Response`. Hono
+on Node, Bun or Deno is one example, and a Next.js route handler is another. In Node's `http`, the app mounts it
+through `nodeListener`. The handler has two routes under `basePath`:
 
 | Route                                       | Request                                                 | Answer                                 |
 | ------------------------------------------- | ------------------------------------------------------- | -------------------------------------- |
 | `POST {basePath}/call`                      | `{ method, params }` as `application/json`              | `{ result }` or `{ error: CallError }` |
 | `GET {basePath}/sessions/:sessionId/events` | the cursor to resume after: `Last-Event-ID` or `?from=` | the session's wire events, as SSE      |
 
-A browser calls them with [`@chia1104/motoko-client`](/docs/client)'s `httpTransport`, the same client that talks to
-a Durable Object over its socket. It reads a follow's stream with `fetch` rather than `EventSource`, so a follow sends
-the app's headers, such as `Authorization`, and it reconnects with `Last-Event-ID` set to the client's cursor.
+`basePath` starts with `/`, or `motokoHandler` throws a `TypeError`. The handler drops trailing slashes from it.
+
+A browser calls both routes with `httpTransport` of [`@chia1104/motoko-client`](/docs/client). It is the same client
+that talks to a Durable Object over its socket. The client reads a follow's stream with `fetch` rather than
+`EventSource`, so a follow sends the app's headers, such as `Authorization`. When the stream ends, the client
+reconnects with `Last-Event-ID` set to its cursor.
 
 ## Calls
 
-The handler parses a call's body with wire's `callSchemas` and runs it with core's `runCall`, or with the app's
-override of its method (see [The app's own handling of a call](#the-apps-own-handling-of-a-call)). A call that fails
-is answered with its `CallError` and this status, which `statusOf(code)` answers too:
+The handler parses a call's body with wire's `callSchemas`. It runs the call with core's `runCall`, or with the app's
+override of its method ([The app's own handling of a call](#the-apps-own-handling-of-a-call)). A body that is not
+JSON, or a call that `callSchemas` rejects, is 400 `invalid_request`. When a call fails, the handler answers its
+`CallError` with the status below. `statusOf(code)` returns the same status:
 
 | `code`                 | Status |
 | ---------------------- | ------ |
@@ -39,23 +44,26 @@ is answered with its `CallError` and this status, which `statusOf(code)` answers
 | `instance_closed`      | 503    |
 | `lease_held`           | 503    |
 
-Four refusals of the handler's own also carry `invalid_request`:
+The handler refuses four more requests on its own, each with the code `invalid_request`:
 
 - A path that is not a route is 404.
-- The wrong method is 405, with `Allow`.
-- A call whose body is not `application/json` is 415, which means a cross-site form cannot post a call without a CORS
+- The wrong method is 405, with an `Allow` header.
+- A call whose body is not `application/json` is 415. A cross-site form therefore cannot post a call without a CORS
   preflight.
-- A call whose body is longer than `maxBodyBytes` (default 1 MiB) is 413: the handler refuses a longer
-  `Content-Length` before reading any of it, and a body sent without one once it streams past the cap, then cancels
-  the rest unread.
+- A call whose body is longer than `maxBodyBytes` is 413. The default is 1 MiB. The handler refuses a longer
+  `Content-Length` before it reads any of the body. A body sent without `Content-Length` is refused once it streams
+  past the cap, and the handler cancels the rest unread.
 
-An error that is not one of the runtime's, such as a throw in `resolve`, goes to `onError`. Its request is answered
-`internal` with the message `Internal error`, so no detail of it reaches the client.
+The handler checks the route and the method before it calls `resolve`.
+
+An error that is not one of the runtime's goes to `onError`. A throw in `resolve` is one example. The handler answers
+that request `internal` with the message `Internal error`, so no detail of the error reaches the client.
 
 ## Following a session
 
-`GET .../events` answers `text/event-stream`. It sends the session's events after the cursor, then each new event as
-it comes. Each event is one message without an event name, so EventSource delivers it to `onmessage`:
+`GET .../events` answers `text/event-stream`. The handler first sends the session's events after the cursor. It then
+sends each new event as it comes. Each event is one message without an event name, so `EventSource` delivers it to
+`onmessage`:
 
 ```
 id: 1.0.9.f0421efc541e40d7.1
@@ -63,51 +71,60 @@ data: {"sessionId":"1","cursor":"1.0.9.f0421efc541e40d7.1","event":{"type":"run:
 
 ```
 
-`data` is wire's `followedEventSchema`, and `id` is the cursor right after the event. So the browser's `lastEventId`
-is always the cursor of the last event the client received. The stream carries two other frames:
+`data` follows wire's `followedEventSchema`. `id` is the cursor right after the event, so the browser's `lastEventId`
+is always the cursor of the last event the client received. The response sets `Cache-Control: no-cache` and
+`X-Accel-Buffering: no`, so nginx does not hold events back. The stream carries two other frames:
 
-- `event: ended`, with `data` as `followEndedSchema` (`{ sessionId, error }`), when the server stops following the
-  session: it was deleted (`session_not_found`), or it cannot be read. The stream closes after it. Close the
-  EventSource on `ended`. Otherwise the browser reconnects, and the reconnect is answered 404.
-- `: heartbeat`, a comment line every `heartbeatMs` (default 15 000), so a proxy keeps a quiet stream open.
-  EventSource ignores comments. `heartbeatMs` is from 1 to 2 147 483 647, the delays `setInterval` keeps;
-  `motokoHandler` throws a `TypeError` for another, which would send a heartbeat about every millisecond.
+- `event: ended` comes when the server stops following the session. Its `data` follows `followEndedSchema`,
+  `{ sessionId, error }`. The server stops when the session was deleted, with `session_not_found`, or when it cannot
+  read the session. The stream closes after this frame. Close the `EventSource` on `ended`. Otherwise the browser
+  reconnects, and the handler answers the reconnect with 404.
+- `: heartbeat` is a comment line that comes every `heartbeatMs`, 15 000 by default, so a proxy keeps a quiet stream
+  open. `EventSource` ignores comments. `heartbeatMs` must be from 1 to 2 147 483 647, the delays `setInterval` keeps.
+  `motokoHandler` throws a `TypeError` for any other value, because `setInterval` would send a heartbeat about every
+  millisecond.
 
-A stream that closes without `ended` means that the instance closed: the server shut down, or lost the instance's
-lease. EventSource reconnects with `Last-Event-ID`, and whatever serves the instance then resumes the client after its
-last event.
+A stream that closes without `ended` means that the instance closed. The server shut down, or it lost the instance's
+lease. `EventSource` then reconnects with `Last-Event-ID`. Whatever serves the instance at that point resumes the
+client after its last event.
 
-The cursor comes from the `Last-Event-ID` header, which EventSource sends when it reconnects, or from the `from` query
-parameter, which a client sets for its first connection, since EventSource cannot set headers. When a request has
-both, `Last-Event-ID` wins: EventSource reconnects to the URL it opened, so its `from` is older. With neither, the
-stream starts at the session's start. Resuming follows motoko-pi's
-[cursor rules](/docs/pi/events-from-committed-state#cursors): exact while the cursor's run is in this process's log,
-and from committed state anywhere else.
+The handler reads the cursor from the `Last-Event-ID` header or from the `from` query parameter. `EventSource` sends
+the header when it reconnects. A client sets `from` for its first connection, because `EventSource` cannot set
+headers. When a request has both, `Last-Event-ID` wins, because `EventSource` reconnects to the URL it opened and its
+`from` is older. With neither, the stream starts at the session's start. Resuming follows the
+[cursor rules](/docs/pi/events-from-committed-state#cursors) of motoko-pi. A resume is exact while the cursor's run is
+in this process's log. Anywhere else it resumes from committed state.
 
-Before the stream starts, the handler answers these with a call error and its status: a cursor that is not one of the
-session's (400 `invalid_cursor`), a session that does not exist (404), and an instance this process cannot open (503
-`lease_held`). EventSource does not reconnect after a refusal. A delegate's child session exists while its parent
-does, so it is followed as any session is, though `listSessions` leaves it out.
+Before the stream starts, the handler answers these cases with a call error and its status:
 
-The body is read only as fast as the client takes it. When the client goes away (`request.signal` aborts, or the body
-is cancelled), the handler stops the session's reader, so the instance closes once idle (`closeIdleAfterMs`).
+- A cursor that is not one of the session's is 400 `invalid_cursor`.
+- A session that does not exist is 404.
+- An instance this process cannot open is 503 `lease_held`.
+- A session ID in the path that is not one is 400 `invalid_request`.
+
+`EventSource` does not reconnect after a refusal. A delegate's child session exists while its parent does. A client
+follows it as it follows any session, though `listSessions` leaves it out.
+
+The handler reads the session only as fast as the client takes the body. The client counts as gone when
+`request.signal` aborts or when the body is cancelled. The handler then stops the session's reader, so the instance
+closes once it has been idle for `closeIdleAfterMs`.
 
 ## Who may do what
 
 Two of the app's functions decide, as on the [Cloudflare socket](/docs/cloudflare/authorization):
 
 - `resolve(request, context)` authenticates. It answers the instance the request is for, `{ agent, name }`, or a
-  `Response` to refuse, such as a 401, which is sent as it is before anything runs. Its answer may carry more of the
-  app's fields, such as the signed-in user, and `authorize` and `sessionOptions` get all of it as `target`. `context`
-  is whatever the app called the handler with.
-- `authorize(request, call, target)` decides each request that `resolve` let through: every call, and every follow.
-  `call` is an `HttpCall`, one of wire's `Call`s or a follow, `{ method: "follow", params: { sessionId, from? } }`,
-  which `method` tells apart. Any answer but `true` is 403 `forbidden`, and nothing runs. Without `authorize`, the
+  `Response` that refuses the request, such as a 401. The handler sends that `Response` as it is, before anything
+  runs. The answer may carry more of the app's fields, such as the signed-in user. `authorize` and `sessionOptions`
+  get the whole answer as `target`. `context` is whatever the app called the handler with.
+- `authorize(request, call, target)` decides each request that `resolve` let through, every call and every follow.
+  `call` is an `HttpCall`. It is one of wire's `Call`s or a follow,
+  `{ method: "follow", params: { sessionId, from? } }`, and `method` tells them apart. Any answer but `true` is 403 `forbidden`, and nothing runs. Without `authorize`, the
   handler allows every call. To make a caller read-only, refuse each call whose `callSchemas[call.method].writes` is
   true. A follow writes nothing.
 
-An app whose own middleware already signed the caller in hands that to the handler as its second argument, so
-`resolve` reads it instead of the request again. The handler's type follows `resolve`'s:
+When the app's own middleware has already signed the caller in, the app hands that result to the handler as its
+second argument. `resolve` then reads it instead of reading the request again. The handler's type follows `resolve`'s:
 
 ```ts
 const handler = motokoHandler(runtime, {
@@ -119,28 +136,29 @@ const handler = motokoHandler(runtime, {
 app.all("/motoko/*", requireUser, (c) => handler(c.req.raw, { user: c.get("user") }));
 ```
 
-Without a second argument, `context` is `undefined` and the handler takes the request alone, as `nodeListener` calls
-it. A forwarded request reaches the home as a request: the home's route builds its own context from it, as for any
-other request, and its `resolve` runs again.
+Without a second argument, `context` is `undefined`, and the handler takes the request alone, as `nodeListener` calls
+it. A forwarded request reaches the home as a request. The home's route builds its own context from it, as for any
+other request, and the home runs `resolve` again.
 
-What a session runs with is the server's to choose as well: a `createSession` call carries only its request ID.
-`sessionOptions(target)` answers the options of each session `createSession` makes, as core's `createSession` takes
-them without `requestId` (`model`, `thinkingLevel`, `maxTurns`, `tools`, `requiresApproval`, `metadata`), such as a
-model by the user's plan, or as its metadata the project the request's route names. It is asked for each
-`createSession`, a retry's too, whose first session stands as it was made. A throw is answered `internal`, goes to
-`onError`, and makes no session. Without it, a session runs with the agent's defaults.
+The server also chooses what a session runs with. A `createSession` call carries only its request ID.
+`sessionOptions(target)` answers the options of each session that `createSession` makes. They are the options core's
+`createSession` takes, without `requestId`: `model`, `thinkingLevel`, `maxTurns`, `tools`, `requiresApproval` and
+`metadata`. The app might pick a model by the user's plan, or put the project that the request's route names into the
+metadata. The handler asks `sessionOptions` at each `createSession`, a retry's too. A retry's first session stands as
+it was made. A throw in `sessionOptions` is answered `internal` and goes to `onError`, and no session is made. Without
+`sessionOptions`, a session runs with the agent's and the runtime's defaults.
 
 <Callout type="warn" title="CORS is the app's">
-  Answer preflight requests before the handler, which answers `OPTIONS` with 405.
+  Answer preflight requests before the handler. The handler answers `OPTIONS` with 405.
 </Callout>
 
 ## The app's own handling of a call
 
-`calls` takes over some calls, by method, for an app whose services do more around one, such as filing each new
-session in its own tables, or refusing what its own rules forbid. Each override gets the call's params as the handler
-parsed them, once `authorize` let the call through, and `{ target, request, run }`. `run(params?)` runs the call on
-the instance as the handler would have, with other params if it is given them. What the override answers is the
-call's result, typed by the method:
+`calls` lets the app take over some calls, by method. An app uses it when its services do more around a call, such
+as filing each new session in its own tables, or refusing what its own rules forbid. Each override runs once
+`authorize` let the call through. It gets the call's params as the handler parsed them, and `{ target, request, run }`.
+`run(params?)` runs the call on the instance as the handler would have. Given other params, it runs the call with
+those. What the override answers is the call's result, typed by the method:
 
 ```ts
 const handler = motokoHandler(runtime, {
@@ -162,27 +180,32 @@ const handler = motokoHandler(runtime, {
 });
 ```
 
-An override that does not call `run` answers by itself, and nothing runs on the instance. A rejection is answered as
-one of the call's: one of core's errors with its code (`InvalidRequestError` from `@chia1104/motoko-core` answers
-`invalid_request`), anything else `internal`, through `onError`. In a cluster, a call whose `run` finds its instance
-held by another node is forwarded there, and the override runs again on that node, so what it does before `run` must
-be safe to do twice.
+An override that does not call `run` answers by itself, and nothing runs on the instance. The handler answers an
+override's rejection as it answers one of the call's. One of core's errors is answered with its code. For example,
+`InvalidRequestError` from `@chia1104/motoko-core` answers `invalid_request`. Any other rejection is answered
+`internal` and goes to `onError`. In a cluster, a call whose `run` finds its instance held by another node is
+forwarded to that node, and the override runs again there. Whatever the override does before `run` must therefore be
+safe to do twice.
 
 ## The app's own routes
 
-An app that serves Motoko from controllers of its own, with its own paths, DTOs and services, uses what the handler is
-made of:
+Some apps serve Motoko from controllers of their own, with their own paths, DTOs and services. Such an app uses the
+parts the handler is made of:
 
-- Core's `runCall` runs a call and `callErrorOf` reads what it rejects with.
-- `statusOf(code)` is the status the handler answers that with.
-- `sessionEventStream(instance, sessionId, options)` is a follow's answer, the `text/event-stream` `Response` above,
-  with its heartbeat, its `ended` frame and its reader stopped once `signal` aborts. `from` is the cursor as the client
-  sent it, `Last-Event-ID` or a query parameter.
+- Core's `runCall` runs a call, and `callErrorOf` reads what `runCall` rejects with.
+- `statusOf(code)` is the status the handler answers that error with.
+- `sessionEventStream(instance, sessionId, options)` is a follow's answer, the `text/event-stream` `Response` that
+  [Following a session](#following-a-session) describes. It has the heartbeat and the `ended` frame, and it stops the
+  session's reader once `signal` aborts. `from` is the cursor as the client sent it, from `Last-Event-ID` or a query
+  parameter. An empty `from` means the session's start.
 
-Before the stream starts, `sessionEventStream` rejects with a `TypeError` for a `heartbeatMs` the handler would refuse,
-such as `NaN` from an unset variable. It rejects with core's `InvalidCursorError` for a cursor that is not the
-session's, `SessionNotFoundError` for a session the instance does not hold, and what opening the instance rejects
-with, such as `LeaseHeldError`, each answered by its code:
+`sessionEventStream` rejects before the stream starts in these cases, and `callErrorOf` and `statusOf` answer each by
+its code:
+
+- A `heartbeatMs` the handler would refuse, such as `NaN` from an unset variable, rejects with a `TypeError`.
+- A cursor that is not the session's rejects with core's `InvalidCursorError`.
+- A session the instance does not hold rejects with `SessionNotFoundError`.
+- An instance that does not open rejects with what opening it rejects with, such as `LeaseHeldError`.
 
 ```ts
 import { callErrorOf, runCall } from "@chia1104/motoko-core";
@@ -213,22 +236,30 @@ app.get("/api/chats/:id/events", requireUser, (c) =>
 );
 ```
 
-The client's `httpTransport` sends each call and follow to the app's paths with its `paths` option
-([over HTTP](/docs/client/the-client-and-its-transports#over-http)), and reads the answers as the handler's: a call's
-`{ result }` or `{ error }`, and a follow's stream. On a framework of Node's own `req` and `res`, such as Express,
-`nodeListener` writes the `Response`:
-`nodeListener((request) => sessionEventStream(instance, id, { from, signal: request.signal }))(req, res)`.
-Forwarding is the handler's: an app's own route answers an instance held by another node 503 `lease_held`.
+The client's `httpTransport` sends each call and each follow to the app's paths through its `paths` option
+([over HTTP](/docs/client/the-client-and-its-transports#over-http)). It reads the answers as it reads the handler's,
+a call's `{ result }` or `{ error }` and a follow's stream. On a framework built on Node's own `req` and `res`, such as
+Express, `nodeListener` writes the `Response`:
+
+```ts
+nodeListener((request) => sessionEventStream(instance, id, { from, signal: request.signal }))(req, res);
+```
+
+Only the handler forwards. An app's own route answers an instance held by another node with 503 `lease_held`.
 
 ## Node's `http`
 
-`nodeListener(handler)` is a request listener for `http.createServer` or `https.createServer`. It turns each
-`IncomingMessage` into a `Request` whose body streams from the socket and whose `signal` aborts when the client
-disconnects. It writes each `Response` with Node's `pipeline`, which reads the body only as the socket drains, and
-cancels the body if the client goes away first. A handler that rejects is answered 500, and the error goes to
-`onError`. `motokoHandler` answers its own errors.
+`nodeListener(handler)` returns a request listener for `http.createServer` or `https.createServer`. It turns each
+`IncomingMessage` into a `Request`. The request's body streams from the socket, and its `signal` aborts when the client
+disconnects. A request URL that does not parse is answered 400. The listener sends the response's status and headers
+at once, because an event stream may send its first event much later. It writes the body with Node's `pipeline`, which
+reads the body only as the socket drains. If the client goes away first, the listener cancels the body.
+
+When the handler rejects, the listener answers 500 and passes the error to `onError`. When the response's body fails
+after the response began, the listener cuts the connection and passes the error to `onError`. `motokoHandler` answers
+its own errors, so it does not reject.
 
 <Callout type="warn" title="A follow does not end on its own">
   `server.close()` alone waits for it forever. Call `server.closeAllConnections()` too, as the
-  [example](/docs/node#usage) does: each client then reconnects to the next process after its last cursor.
+  [example](/docs/node#usage) does. Each client then reconnects to the next process after its last cursor.
 </Callout>

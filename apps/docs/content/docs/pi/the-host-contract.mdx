@@ -3,6 +3,9 @@ title: "The host contract"
 description: "What a store and a host supply for each instance, processHost for a long-lived process, the conformance suites a host and a shared-database store run, and the store base they build on."
 ---
 
+This page is for the author of a host or a store. An app in a long-lived process needs one part of it. The app passes
+`processHost(store)` as `createPiRuntime`'s `host`, as [A long-lived process](#a-long-lived-process) describes.
+
 ```ts
 interface StorageScope { kind: string; name: string }                       // one agent instance
 interface Lease {
@@ -35,61 +38,67 @@ type ProcessStore<L extends Lease = Lease> = {  // a MotokoStore, or a storage a
 }
 ```
 
-`assertScope` accepts a scope whose `kind` and `name` are strings of 1 to 1024 characters (Unicode code points),
-well-formed Unicode (`isWellFormed()`: no lone surrogates), with no NUL character, and throws a `TypeError` naming the
-part that is not. The runtime checks every instance it makes; a host or storage that keys anything by scope calls it
-too.
+`assertScope` accepts a scope whose `kind` and `name` are each a string of 1 to 1024 Unicode code points. Each must be
+well-formed Unicode by `isWellFormed()`, so it holds no lone surrogates, and must hold no NUL character. For any other
+scope, `assertScope` throws a `TypeError` that names the part at fault. The runtime checks every instance it makes. A
+host or a storage that keys anything by scope calls `assertScope` too.
 
 ## Stores and hosts
 
-A database supplies the store: its lease and its storage, always as one pair, because a storage may fence its commits
-with the lease its own `lease()` made. The environment adds the wake-ups that make the store a host, such as
-`processHost(store)` in a long-lived process. The store's methods may take a narrower lease than `Lease`, since the
-runtime hands `storage` and `erase` the lease that the same store's `lease()` returned.
+A database supplies the store, which is its lease and its storage. The two always come as one pair, because a storage
+may fence its commits with the lease that its own `lease()` made. The environment adds the wake-ups that make the store
+a host, such as `processHost(store)` in a long-lived process. The runtime hands `storage` and `erase` the lease that the
+same store's `lease()` returned. So a store's methods may take a narrower lease than `Lease`.
 
-pi-durable keeps durability in the storage, so this is all a host supplies. Opening an instance takes the lease, opens
-the storage, opens one Harness, attaches to the sessions that have unfinished work and calls `harness.resume()`. A lost
-lease closes the instance at once.
+pi-durable keeps durability in the storage, so this is all a host supplies. To open an instance, the runtime takes the
+lease, opens the storage and opens one Harness. It then attaches to the sessions that have unfinished work and calls
+`harness.resume()`. A lost lease closes the instance at once.
 
 ### A long-lived process
 
-`processHost(store)` is the host of a Node, Bun or Deno server or an Electron backend: pi-durable's own timers wake
-sleeping work. Its store is `sqliteStore` of `@chia1104/motoko-node`, one of a database package such as
-`@chia1104/motoko-store-postgres`, or the app's own. The store's storage and `erase` get only the lease that its own
-`lease` returns.
+`processHost(store)` is the host of a Node, Bun or Deno server, or of an Electron backend. pi-durable's own timers wake
+sleeping work. Its store is `sqliteStore` of `@chia1104/motoko-node`, the store of a database package such as
+`@chia1104/motoko-store-postgres`, or the app's own. The store's storage and `erase` get only the lease that the
+store's own `lease` returns. `processHost` calls each of the store's members as a method of the store.
 
 A store with no `lease` gets `processLeases`, so its storage must take any lease, as `sqliteStorage({ directory })`
-does. A storage that fences its commits with its own lease, such as Postgres's, does not, so
+does. A storage that fences its commits with its own lease, such as Postgres's, cannot take any lease. So
 `processHost({ storage: store.storage })` of a Postgres store does not type-check.
 
-`inProcessLeases()` admits one writer per scope among the hosts given the same function, and sees no other process.
-`processLeases` is one, made once for the process: the lease of every `processHost` whose store brings none.
+`inProcessLeases()` admits one writer per scope among the hosts given the same function. It sees no other process.
+`processLeases` is one such function, made once for the process. It is the lease of every `processHost` whose store
+brings none, so two runtimes in one process never both write a scope.
 
 ### An alarm host
 
-With an `alarm` host the runtime passes pi-durable's `onWake` to `arm`. From before every call that can start work
-(`submit`, `approve`, `abort`, `resume`, `delete`) until the call is done, it arms only `{ active: true }`, whatever
-other calls and runs report meanwhile, since pi-durable reports a call's work only after the commit that starts it.
-Once no such call is under way it arms `harness.wake()` (pi-durable reports only changes, and a call that started
-nothing changes nothing). The host calls `instance.resume()` when its alarm fires. `@chia1104/motoko-cloudflare` is
-such a host: a Durable Object's.
+With an `alarm` host, the runtime passes pi-durable's `onWake` to `arm`. Some calls can start work. They are a
+session's `submit`, `continue`, `approve`, `reply`, `abort`, `compact` and `delete`, and an instance's `resume`. From
+before such a call until the call is done, the runtime arms the host with `active: true`, whatever other calls and runs
+report meanwhile. It does so because pi-durable reports a call's work only after the commit that starts it. Once no
+such call is under way, the runtime arms `harness.wake()`. pi-durable reports only changes, and a call that started
+nothing changes nothing, so the runtime arms the wake itself. The runtime also arms the host as it opens an instance,
+before `harness.resume()`. A failed arm is reported as `arm_failed`.
+
+The host calls `instance.resume()` when its alarm fires. `@chia1104/motoko-cloudflare` is such a host, a Durable
+Object's.
 
 ### Optional capabilities
 
-- `unfinished()` lists the scopes whose storage may hold work that needs a process: a task that can run or was
-  running, or a sleep. It must never list fewer than those; it may list more, at the cost of opening them. A host
-  learns what an instance left from `release(wake)`, which the runtime calls with `harness.wake()` as it closes the
-  instance, and a scope whose lease was never released (its process crashed) counts too.
-- `erase(scope, lease, conversations)` erases deleted sessions, and the conversations an
-  [import](/docs/core/moving-an-instance) that failed made: each conversation with its entries, tasks, submissions and
-  documents, and the conversations its tasks made. The runtime calls it with the lease held and the
-  storage closed; the host skips a conversation that still has unfinished work or that another conversation forks
-  from, and the runtime asks again at the instance's next close.
+- `unfinished()` lists the scopes whose storage may hold work that needs a process. That work is a task that can run
+  or was running, or a sleep. The list must never leave out such a scope. It may list more, at the cost of opening
+  them. A host learns what an instance left from `release(wake)`. The runtime calls it with `harness.wake()` as it
+  closes the instance. A scope whose lease was never released, because its process crashed, counts too.
+- `erase(scope, lease, conversations)` erases deleted sessions, and the conversations that a failed
+  [import](/docs/core/moving-an-instance) made. It erases each conversation with its entries, tasks, submissions and
+  documents, and the conversations its tasks made. The runtime calls it with the lease held and the storage closed.
+  The host skips a conversation that still has unfinished work, and one that another conversation forks from. The
+  runtime asks again at the instance's next close. Without `erase`, a deleted session is hidden and its data stays.
 
 ## Checking a host
 
-`@chia1104/motoko-pi/testing` holds the contract as a suite every host runs against itself. It takes the host's own
-test runner, as pi-durable's `registerStorageConformance` does, so the package depends on no test framework:
+`@chia1104/motoko-pi/testing` holds the contract as a suite that every host runs against itself. The suite takes the
+host's own test runner, as pi-durable's `registerStorageConformance` does, so the package depends on no test
+framework:
 
 ```ts
 import { registerHostConformance } from "@chia1104/motoko-pi/testing";
@@ -101,24 +110,25 @@ registerHostConformance({ describe, expect, it }, "my host", async (use) => {
 });
 ```
 
-Each case runs on scopes of its own, so one host may serve every case. The suite checks that:
+Each case runs on scopes of its own, so one host may serve every case. The suite checks these rules:
 
-- a held scope refuses a second `lease()` with `LeaseHeldError`, and `release()` frees it;
-- a second `release()` after another holder took the scope frees nothing;
-- scopes differing only in where a `/` falls hold separate leases and storages;
-- an invalid scope is rejected with a `TypeError`;
+- A held scope refuses a second `lease()` with `LeaseHeldError`, the holder keeps its lease, and `release()` frees the
+  scope.
+- A second `release()`, after another holder took the scope, frees nothing.
+- Scopes that differ only in where a `/` falls hold separate leases and storages.
+- The host rejects an invalid scope with a `TypeError`.
 - `storage(scope, lease)` opens a pi-durable `Storage` that commits and reads back, while the lease's `signal` stays
-  unaborted;
+  unaborted.
 - `release(wake)` frees the scope.
 
-For a host that has them, it checks that `unfinished()` lists a scope released with work that can run or with a
-sleep, and that `erase()` removes a session the runtime deleted and keeps the others. What one host adds (expiry,
-other processes, fencing) stays in its own tests.
+For a host that has them, the suite also checks two more rules. `unfinished()` lists a scope released with work that
+can run or with a sleep. `erase()` removes a session that the runtime deleted and keeps the others. What one host adds,
+such as expiry, other processes and fencing, stays in that host's own tests.
 
-A host that serves one scope alone, as a Durable Object's serves the object's own, runs
-`registerSingleScopeHostConformance` instead. Its provider makes a fresh host for each case and names the scope it
-serves, `use(host, scope)`; the cases run on that scope, and in place of keeping two scopes apart the host must refuse
-every other scope with a `TypeError`.
+A host that serves one scope alone runs `registerSingleScopeHostConformance` instead. A Durable Object's host is one,
+since it serves the object's own scope. Its provider makes a fresh host for each case and names the scope it serves, as
+`use(host, scope)`. The cases run on that scope. In place of keeping two scopes apart, the host must refuse every other
+scope with a `TypeError`.
 
 ### Across a crash
 
@@ -136,53 +146,61 @@ registerRecoveryConformance({ describe, it }, "my host", async (use) => {
 });
 ```
 
-A host runs core's [recovery suite](/docs/core/the-session-contract#testing-recovery) with `crashablePi(open, expire)`,
-which makes each of the suite's runtimes a process of one app, on the host `open` makes for it. A crash closes the
-process's storages, which refuse every call from then on, and calls `expire(scope, lease)` for each lease it held, which
-ends the lease as its time running out would, so the next process takes the scope at once. Recovery is
-`runtime.recover()`, which must open every scope whose lease the crashed process held, each of which the suite crashes
-in the middle of its work, find no scope of an agent it does not have, and leave none held or failed. So a host whose
-`unfinished()` leaves out a scope the crash cut off fails the suite, even where a later call would open the scope and
-carry its work on.
+A host runs core's [recovery suite](/docs/core/writing-a-runtime#testing-recovery) with `crashablePi(open, expire)`.
+`crashablePi` makes each of the suite's runtimes a process of one app, on the host that `open` makes for it. A crash
+closes the process's storages, which refuse every call from then on. The crash then calls `expire(scope, lease)` for
+each lease the process held. `expire` ends the lease as its time running out would, so the next process takes the
+scope at once.
+
+Recovery is `runtime.recover()`. It must open every scope whose lease the crashed process held, and the suite crashes
+each of those scopes in the middle of its work. It must find no scope of an agent it does not have, and leave no scope
+held or failed. So a host whose `unfinished()` leaves out a scope that the crash cut off fails the suite. It fails even
+where a later call would open the scope and carry its work on.
 
 ## Shared-database stores
 
-`@chia1104/motoko-pi/store` is what every store that keeps many scopes in one database has in common, whatever its SQL
-dialect:
+`@chia1104/motoko-pi/store` holds what every store that keeps many scopes in one database has in common, whatever its
+SQL dialect:
 
-- a row lease per scope with a fencing token and an expiry by the database clock, renewed for all of a store's leases
+- a row lease per scope, with a fencing token and an expiry by the database clock, renewed for all of a store's leases
   in one statement per interval;
 - a commit that reads the check state once, runs pi-durable's batch checks in memory, and writes the accepted batches'
-  net effect once, atomically, only if a guard holds (the lease token current and unexpired, `next_seq` unchanged).
+  net effect once and atomically, only if a guard holds. The guard is that the lease token is current and unexpired
+  and `next_seq` is unchanged.
 
-`createSharedStore(dialect, options)` makes the store from a `StoreDialect`, the statements of the store and its
-lease. A dialect's storage commits with `commitBatches` through a `CommitPort`: read the check state, write a plan if
-the guard holds and say why it refused, read a copy's source. A plan claims only the IDs no stored record claims yet,
-so a commit that only rewrites a task claims nothing.
+`createSharedStore(dialect, options)` makes the store from a `StoreDialect`, which holds the statements of the store
+and its lease. A dialect's storage commits with `commitBatches` through a `CommitPort`. The port reads the check state,
+writes a plan if the guard holds and says why it refused otherwise, and reads a copy's source. A plan claims only the
+IDs that no stored record claims yet, so a commit that only rewrites a task claims nothing.
 
-A `StorageShell` is the rest of a dialect's storage that is not SQL: it admits calls until `close()` and drains them,
-mints IDs in memory, runs the commit, retries a read after a transient connection failure, and keeps the content
-`findDocument` read for the `document()` call that follows (`DocumentRows`, `materializeDocument`). The dialect owns
-its storage's reads, its schema and its migrations. [`@chia1104/motoko-store-postgres`](/docs/store-postgres) and
-[`@chia1104/motoko-store-mysql`](/docs/store-mysql) are such stores.
+A `StorageShell` is the part of a dialect's storage that is not SQL. It admits calls until `close()` and drains them,
+mints IDs in memory, runs the commit, and retries a read after a transient connection failure. It also keeps the content
+that `findDocument` read for the `document()` call that follows, through `DocumentRows` and `materializeDocument`. The
+dialect owns its storage's reads, its schema and its migrations.
+[`@chia1104/motoko-store-postgres`](/docs/store-postgres) and [`@chia1104/motoko-store-mysql`](/docs/store-mysql) are
+such stores.
 
 ### Checking a store
 
 `registerStoreConformance(runner, name, provider)` of `@chia1104/motoko-pi/store/testing` is the suite such a store
-runs against itself, on the runner shape of `registerHostConformance`. The provider hands each case a target: the
-store, and what only the dialect can do to its database (expire a lease now, delete a scope's row behind its holders,
-cut a connection, run something between a commit's read and its write, count a scope's rows). It checks:
+runs against itself, on the runner shape of `registerHostConformance`. The provider hands each case a target. The
+target is the store, and what only the dialect can do to its database. The dialect can expire a lease now, delete a
+scope's row behind its holders, cut a connection, run something between a commit's read and its write, and count a
+scope's rows. The suite checks these rules:
 
-- that a writer that lost its lease writes nothing;
-- that a lease expires and is taken over;
-- that a release records the wake `unfinished()` lists;
-- that scopes in one database are apart;
-- the rules of `erase()` and `deleteScope()`;
-- that two storages under one lease cannot both commit.
+- A writer that lost its lease writes nothing, even before it notices the loss.
+- A lease expires and is taken over, also after its holder's process dies without releasing it.
+- Of several acquirers racing for a new or expired scope, exactly one gets the lease.
+- A release records the wake that `unfinished()` lists.
+- Scopes in one database are apart.
+- `erase()` and `deleteScope()` follow their rules.
+- Two storages under one lease cannot both commit.
+- The store rejects scopes that a text column cannot store.
 
-A target without `otherProcess` (a database of one connection) passes the case that needs another process without
-running it.
+A target without `otherProcess`, such as a database of one connection, passes the case that needs another process
+without running it.
 
-store-postgres and store-mysql also run core's suites on the pi runtime over their stores: [the session
-contract's](/docs/core/the-session-contract#testing-a-runtime), snapshots', and recovery's with `crashablePi`, where
-a crashed process's lease runs out in the database and the next process finds its scope in `unfinished()`.
+store-postgres and store-mysql also run core's suites on the pi runtime over their stores. They run
+[the session contract's suite](/docs/core/writing-a-runtime#testing-a-runtime), the snapshot suite, and the recovery
+suite with `crashablePi`. In the recovery suite, a crashed process's lease runs out in the database, and the next
+process finds its scope in `unfinished()`.

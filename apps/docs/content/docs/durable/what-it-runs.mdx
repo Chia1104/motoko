@@ -3,203 +3,269 @@ title: "What it runs"
 description: "How the durable runtime runs a session: inputs, tool calls, approvals, retries, what each request tells the model, the provider session it names and the time limit, then deferred tools, delegates, asks and compaction, step by step in the session's log."
 ---
 
-A session takes inputs with `submit`, whose `whenBusy` queues, steers or rejects them as
-[pi's](/docs/pi/the-runtime#inputs-to-a-busy-session) does. It runs a round's tool calls one at a time, and parks a
-gated call until an operator decides it. A round whose calls are all parallel runs the calls that need no decision
-first. A round with a [sequential](/docs/core/definitions#tools) call runs in call order, as pi-durable's does, so a
-call waits for the decision on an earlier one; its reply's entry records the order, so a later change to the session's
-`tools` leaves it alone. It stops a run at `maxTurns`,
-carries a run on with `continue`, sends a model request that failed for a passing reason again after a backoff, and
-stops on `abort`. A failed run leaves its waiting inputs for the next `submit` or `continue`, as pi-durable's
-`afterFailedRun: "keep"` does, except one a [budget](/docs/core/usage-and-budgets) stopped, which drops them. A
-`continue` places an entry of its own, where its run starts, and the waiting inputs join that run, so
-[`wait`](/docs/core/waiting-for-an-answer) finds the continue in the log; the stream shows the run as
-any other, `run:start` and then its inputs. A message's [images](/docs/core/images) and a tool result's are stored in
-its log entry, by reference with an [image store](/docs/core/images#an-image-store), so every later request reads them,
-and compaction counts their estimated tokens. A result keeps its text and images in order, as the model reads them. A round of an agent's
-[`answer`](/docs/core/structured-answers) alone whose every call ends `ok` ends the run as `done`, with no request after
-it.
+The app gives a session work with `submit`, `continue`, approvals, replies and `abort`. The durable runtime turns that
+work into steps, and records each step in the session's log. This page covers what it does, in this order:
 
-It runs [deferred tools](#deferred-tools) and [delegates](#delegates), answers [asks](#asks), and compacts a session
-when asked and when its context nears the model's window ([Compaction](#compaction)). Its stream sends
-[wire's events](/docs/wire/events), which fold into the same view live, replayed or resumed.
+- [Inputs and runs](#inputs-and-runs): how inputs start, join and end a run.
+- [Tool calls](#tool-calls): the order of a round's calls, gates, images and the agent's `answer`.
+- [What the model is told](#what-the-model-is-told): the instructions and tools each request sends.
+- [The provider session](#the-provider-session): the id each request gives pi-ai, and when the runtime frees it.
+- [Time limit](#time-limit): what `maxRunMs` counts, and how a run ends at it.
+- [Deferred tools](#deferred-tools), [delegates](#delegates) and [asks](#asks).
+- [Compaction](#compaction): when the runtime summarizes a session's context.
+
+The session's stream sends [wire's events](/docs/wire/events). They fold into the same view whether the reader
+follows them live, replays them or resumes them.
+
+## Inputs and runs
+
+The app gives a session an input with `submit`. Its `whenBusy` queues, steers or rejects the input, as
+[pi's](/docs/pi/the-runtime#inputs-to-a-busy-session) does. `continue` carries a run on. The runtime stops a run at
+`maxTurns`, with the code `turn_limit`. It sends a model request that failed for a passing reason again after a
+backoff, as the [`retry` option](/docs/durable/the-runtime) says. `abort` stops the run and drops the waiting inputs.
+
+A failed run leaves its waiting inputs for the next `submit` or `continue`, as pi-durable's `afterFailedRun: "keep"`
+does. A run that a [budget](/docs/core/usage-and-budgets) stopped is the exception, and it drops them.
+
+A `continue` places an entry of its own where its run starts, and the waiting inputs join that run. So
+[`wait`](/docs/core/waiting-for-an-answer) finds the continue in the log. The stream shows the run as any other, with
+`run:start` and then its inputs.
+
+## Tool calls
+
+The runtime runs a round's tool calls one at a time. It parks a gated call until an operator decides it. A round whose
+calls are all parallel runs the calls that need no decision first. A round with a
+[sequential](/docs/core/definitions#tools) call runs in call order, as pi-durable's does, so a call waits for the
+decision on an earlier one. The round's reply entry records the order, so a later change to the session's `tools`
+leaves it alone.
+
+A message's [images](/docs/core/images) and a tool result's are stored in its log entry. With an
+[image store](/docs/core/images#an-image-store), the entry holds them by reference. Every later request reads them,
+and compaction counts their estimated tokens. A result keeps its text and images in order, as the model reads them.
+
+A round of the agent's [`answer`](/docs/core/structured-answers) alone, whose every call ends `ok`, ends the run as
+`done`. No request follows that round.
 
 ## What the model is told
 
 A request tells the model the agent's instructions and the session's tools only where they changed, as pi-durable
-does. The first request tells all of them, even when there are no instructions and no tools. A later one sends, after
-what the model read before, the instructions when they differ and the tools that are new, gone or redefined, as
-pi-ai's `getToolStateChanges` finds them. A redefined tool is removed and added again, and the same tools in another
-order send nothing. The model reads the instructions as the system prompt's `runtime:agent` section, as on motoko-pi,
-so a change reads as that section's update.
+does. The first request tells all of them, even when there are no instructions and no tools. A later request sends
+only what changed, after what the model read before. It sends the instructions when they differ, and the tools that are
+new, gone or redefined, as pi-ai's `getToolStateChanges` finds them. A redefined tool is removed and added again. The
+same tools in another order send nothing. The model reads the instructions as the system prompt's `runtime:agent`
+section, as on motoko-pi, so a change reads as that section's update.
 
-So each request's transcript starts with the one before it, and a change to the session's `tools`, or an agent
-deployed with new instructions, rewrites nothing the model read. That is not yet a hit in the provider's prompt cache,
-which depends on how pi-ai sends the changes to the model. A model that takes tool changes mid-conversation keeps the
-prefix. One that takes only added tools sends a removal in its request's tools. One that takes no system message
-mid-conversation reads every change folded into the leading one. The tools a session starts with count too: pi-ai's
-Anthropic adapter, for one, sends a session that started with no tools its first tool in the request's tools, even on
-a model that takes tool changes mid-conversation.
+So each request's transcript starts with the one before it. A change to the session's `tools`, or an agent deployed
+with new instructions, rewrites nothing the model read. That does not yet make a hit in the provider's prompt cache.
+The hit depends on how pi-ai sends the changes to the model:
+
+- A model that takes tool changes mid-conversation keeps the prefix.
+- A model that takes only added tools sends a removal in its request's tools.
+- A model that takes no system message mid-conversation reads every change folded into the leading one.
+
+The tools a session starts with count too. pi-ai's Anthropic adapter, for one, sends a session that started with no
+tools its first tool in the request's tools. It does so even on a model that takes tool changes mid-conversation.
 
 A change goes in the log as a `system` entry, committed with the reply of the request that sent it. A request that
-fails and goes again sends it again. The first `system` entry leads every request, ahead of the input that came before
-it in the log, as a provider reads only a leading system message as the prompt and tools. After a
-[compaction](#compaction), the next request tells everything again, and the model no longer reads the `system` entries
-the compaction kept. A compaction counts the estimated tokens of the `system` entries the model reads, as pi-durable's
-does, so a session whose tools keep changing compacts like any other. The entry keeps each tool's parameter schema as
-its JSON text, so a store that keeps entries in a JSON column type that reorders an object's keys, such as MySQL's
-`JSON` or Postgres' `jsonb`, gives back the tools as they were sent. store-postgres and store-mysql keep entries as
-text.
+fails and goes again sends the change again. The first `system` entry leads every request, ahead of the input that
+came before it in the log, because a provider reads only a leading system message as the prompt and tools.
+
+After a [compaction](#compaction), the next request tells everything again. The model no longer reads the `system`
+entries that the compaction kept. A compaction counts the estimated tokens of the `system` entries the model reads, as
+pi-durable's does. So a session whose tools keep changing compacts like any other.
+
+The entry keeps each tool's parameter schema as its JSON text. Some JSON column types reorder an object's keys, such as
+MySQL's `JSON` and Postgres' `jsonb`. A store that keeps entries in such a column still gives back the tools as they
+were sent. store-postgres and store-mysql keep entries as text.
 
 ## The provider session
 
-Every model request of a session gives pi-ai the same `sessionId`: the session's provider session id, a random id its
-document keeps from its creation, as pi-durable's `pi.provider` document does. pi-ai's providers key on it what they
-keep of a conversation, each as its model allows: a prompt cache key, headers that send a session's requests to the
-same replica, Anthropic's message threads, the Codex websocket a session reuses. So a session names one id across tool
-rounds, resends, restarts and workers, and every session, a delegate's child session too, names its own, so what a
-provider keeps by the id is one session's alone. It is not the session's id, which the app's clients address the
-session by and no provider needs. A session made before the runtime kept one takes one in a commit of its own before
-its next model request, and a worker that commits second keeps the first's.
+Every model request of a session gives pi-ai the same `sessionId`, the session's provider session id. It is a random
+id that the session's document keeps from its creation, as pi-durable's `pi.provider` document does. pi-ai's providers
+key on it what they keep of a conversation, each as its model allows:
+
+- a prompt cache key;
+- headers that send a session's requests to the same replica;
+- Anthropic's message threads;
+- the Codex websocket a session reuses.
+
+So a session names one id across tool rounds, resends, restarts and workers. Every session names its own id, a
+delegate's child session too, so what a provider keeps by the id belongs to one session alone. The provider session id
+is not the session's id. The app's clients address the session by its id, and no provider needs that id. A session made
+before the runtime kept a provider session id takes one in a commit of its own before its next model request. A worker
+that commits second keeps the first worker's id.
 
 Two workers that take the same step send the same request under the same id, and the log commits one reply. What a
-provider keeps of the other harms nothing: every request is built from what the log committed, and pi-ai continues an
-Anthropic thread only when the request starts with the messages the thread holds, so the next request starts a new
-thread rather than build on a reply the log dropped. A compaction's summary request gives the session's id and asks
-for no caching, as pi-durable's does, so that a provider keeps nothing of the summary in place of the conversation.
-How far that holds is up to pi-ai's adapter for the provider: its Azure OpenAI Responses adapter, for one, still sends
-the id as the summary's prompt cache key.
+provider keeps of the other reply harms nothing. Every request is built from what the log committed. pi-ai continues
+an Anthropic thread only when the request starts with the messages the thread holds. So the next request starts a new
+thread rather than build on a reply the log dropped.
 
-pi-ai keeps some of it by the id, once for the whole process that sent the requests, until `cleanupSessionResources`
-frees it: Anthropic's thread state, the Codex websockets and their idle timers, the sessions over a provider's limit of
-strict tools. So the runtimes of a process share one record of the provider sessions they sent requests for, by id,
-and free one once no request for it is in flight, of any of them, and either its session is deleted or no runtime that
-sent its requests is still open. A runtime learns of a deletion when it deletes the session, its child sessions with
-it, and when a step finds the session deleted, for the provider session it sent the session's requests under. Its
-`close` lets go of the provider sessions it sent requests for, and one that another runtime of the process also sent
-requests for stays until that one closes too. So no request loses its connection midway. A runtime sends no request
-once it closes, not even one whose `modelsFor` outlasted the close. The record keeps 10,000 provider sessions with no
-request in flight at most, as many as pi-ai keeps Anthropic thread states for, and frees the least recently used past
-that, as a request goes and as one returns, so a long-lived worker whose sessions are deleted elsewhere keeps a bounded
-number of them; one of them still in use connects again at its next request. What a cleanup frees is up to pi-ai's
-providers: pi-ai 1.9.1's Codex adapter, for one, keeps a session's websocket statistics and its fallback to server-sent
-events. A cleanup that throws is reported as `cleanup_failed` to the runtime that sent the provider session's latest
-request, or once that one closes, to another runtime that sent its requests, and changes nothing of any session's.
+A compaction's summary request gives the session's provider session id and asks for no caching, as pi-durable's does.
+So a provider keeps nothing of the summary in place of the conversation. How far that holds is up to pi-ai's adapter
+for the provider. Its Azure OpenAI Responses adapter, for one, still sends the id as the summary's prompt cache key.
+
+pi-ai keeps some resources by the id, once for the whole process that sent the requests, until
+`cleanupSessionResources` frees them. They are Anthropic's thread state, the Codex websockets and their idle timers,
+and the sessions over a provider's limit of strict tools. So the runtimes of a process share one record of the provider
+sessions they sent requests for, by id. They free a provider session once both of these hold:
+
+- No request for it is in flight, from any of them.
+- Its session is deleted, or no runtime that sent its requests is still open.
+
+A runtime learns of a deletion when it deletes the session, and the session's child sessions with it. It also learns of
+one when a step finds the session deleted, and then frees the provider session it sent the session's requests under.
+
+A runtime's `close` lets go of the provider sessions it sent requests for. A provider session that another runtime of
+the process also sent requests for stays until that runtime closes too. So no request loses its connection midway. A
+runtime sends no request once it closes, not even one whose `modelsFor` outlasted the close.
+
+The record keeps at most 10,000 provider sessions with no request in flight, as many as pi-ai keeps Anthropic thread
+states for. Past that, it frees the least recently used, as a request goes and as one returns. So a long-lived worker
+whose sessions are deleted elsewhere keeps a bounded number of them. A freed provider session that is still in use
+connects again at its next request.
+
+What a cleanup frees is up to pi-ai's providers. pi-ai 1.9.1's Codex adapter, for one, keeps a session's websocket
+statistics and its fallback to server-sent events. A cleanup that throws changes nothing of any session's. It is
+reported as `cleanup_failed` to the runtime that sent the provider session's latest request. Once that runtime
+closes, the report goes to another runtime that sent its requests.
 
 ## Time limit
 
-With `maxRunMs`, a run may spend that many milliseconds in model requests and app tool calls, summed over the run in
-its session's document. A model request's time includes reading its images from the
-[image store](/docs/core/images#an-image-store), the waits between a read's tries too. The request or call going on
-when the time runs out is stopped, a read of images before its request is sent, the round's calls that have not ended
-end as `aborted`, a delegate's with the details that name its child, and the run ends as `error` with the code
-`time_limit`.
+The app passes `maxRunMs` to limit how long a run works. A run may spend that many milliseconds in model requests and
+app tool calls, summed over the run in its session's document. A child session's runs take the limit of its sub-agent.
 
-Waits for an operator's decision, a deferred call's reply, a child session or a retry of a model request do not count,
-and neither do a compaction's summary request and a deferred call's `start`. A call that ignores its signal and returns late keeps its
-result, and the run ends before its next request or call, or a steer joins it, and the steer waits for the next run.
-A child session's runs take the limit of its sub-agent.
+A model request's time includes reading its images from the [image store](/docs/core/images#an-image-store), with the
+waits between a read's tries. A tool call's time starts after its claim, so a claim slow to commit spends none of it.
+These do not count:
+
+- waits for an operator's decision, a deferred call's reply, a child session or a retry of a model request;
+- a compaction's summary request;
+- a deferred call's `start`.
+
+When the time runs out, the runtime stops the request or call going on, or the read of images before a request is
+sent. The round's calls that have not ended end as `aborted`. A delegate's call ends with details that name its child.
+The runtime aborts the child sessions of those delegate calls, and runs the `cancel` of each deferred call that holds
+a reply address. The run ends as `error` with the code `time_limit`.
+
+A call that ignores its signal and returns late keeps its result. The run then ends before its next request or call.
+It also ends before a steer joins it, and the steer waits for the next run. Once a run's time is spent, the runtime
+asks for no approval, and the call that would wait for one ends as `aborted`.
 
 ## Deferred tools
 
-A [deferred tool's](/docs/core/deferred-tools) call keeps core's order: the gate, then its reply address, then
-`start`, then a wait for the reply or the deadline. Each part is an entry in the session's log. The step after the
-gate commits the call's token and deadline, so every run of `start` hands out the same address and the same
-`requestId` as motoko-pi's. A step that `start` returned from commits the wait, and the stream shows `reply:wait`. A
-crash before that commit runs `start` again.
+A [deferred tool's](/docs/core/deferred-tools) call keeps core's order. The gate comes first, then the call's reply
+address, then `start`, then a wait for the reply or the deadline. Each part is an entry in the session's log.
 
-While the call waits, its step returns `sleep` until the deadline. `reply` commits the reply and starts the driver,
-which cuts the sleep short, and the next step ends the call with the reply's text. A reply that lands while `start`
-still runs is kept, and the call ends with it without waiting. An `abort` runs the tool's `cancel` before it ends the
-call, and runs it again when its step runs again. A call that went past the gate is never gated again, whatever the
-session's rule says by then.
+The step after the gate commits the call's token and deadline. So every run of `start` hands out the same address, and
+the same `requestId` as motoko-pi's. A step that `start` returned from commits the wait, and the stream shows
+`reply:wait`. A crash before that commit runs `start` again.
+
+While the call waits, its step returns `sleep` until the deadline. The app's `reply` commits the reply and starts the
+driver, which cuts the sleep short. The next step ends the call with the reply's text. A reply that lands while `start`
+still runs is kept, and the call ends with it without waiting. A call whose deadline passes with no reply ends with an
+error.
+
+An `abort` runs the tool's `cancel` before it ends the call. The runtime runs `cancel` again when that step runs again.
+A call that went past the gate is never gated again, whatever the session's rule says by then.
 
 ## Delegates
 
 A [delegate's](/docs/core/delegates) call runs its sub-agent in a child session of the caller's, in the same scope.
-Its `agent` and `parent` fields name the sub-agent and the session and call that own it. `get` serves only the agents
+The child's `agent` and `parent` fields name the sub-agent, and the session and call that own the child. The child runs
+on the sub-agent's model, or on the parent session's model when the sub-agent names none. `get` serves only the agents
 the runtime was given, so a sub-agent has no instances of its own.
 
-The call takes three kinds of step after the gate:
+After the gate, the call takes three kinds of step:
 
 1. It commits a `delegate` entry with the child's ID and sub-agent, and that commit makes the child
-   ([The session store](/docs/durable/the-session-store)). The stream shows the entry as the call's `tool:update` with
-   `{ sessionId, agent }` in its details. Of steps that take this one at once, after a crash or on a second worker, one
-   commit lands, so the call has one child, and a step whose commit lost makes none: one whose run an `abort` ended
-   first leaves no child behind. A call of a later round that the model gave the same ID makes a child of its own.
+   ([The session store](/docs/durable/the-session-store)). The stream shows the entry as the call's `tool:update`,
+   with `{ sessionId, agent }` in its details. Steps may take this one at once, after a crash or on a second worker.
+   Only one commit lands, so the call has one child, and a step whose commit lost makes none. So a step whose run an
+   `abort` ended first leaves no child behind. A call of a later round that the model gave the same ID makes a child
+   of its own.
 2. It submits the task to the child with the request ID `delegate:<call>`, so the child takes it once.
 3. Until the child's run ends, it returns `park` and commits nothing. The parent stays active, since its driver is
-   still responsible for it. The child's next step after the run ends starts the parent's driver before the child
+   still responsible for it. After the run ends, the child's next step starts the parent's driver before the child
    goes inactive. A crash between the two starts it again. The parent's next step reads the answer from the child's
    log, as an ask does, and ends the call with it. A child that ends without an answer gives an error result, such as
    `The sub-agent ended without an answer (aborted).`
 
-A call that went past the gate is never gated again, whatever the session's rule says by then. Aborting the parent
-aborts the children of its open calls in the abort's step, which runs again if the step does. Deleting the parent
-deletes its children and theirs first, then the parent. A crash on the way leaves the parent, so deleting it again
-deletes the rest. The child's `submit`, `continue`, `withdraw`, `configure`, `compact`, `rename` and `delete` reject
-with `SessionOwnedError`, and `listSessions` leaves it out.
+A call that went past the gate is never gated again, whatever the session's rule says by then.
+
+Aborting the parent aborts the children of its open calls in the abort's step. That step aborts them again if it runs
+again. Deleting the parent deletes its children and theirs first, then the parent. A crash on the way leaves the
+parent, so deleting it again deletes the rest.
+
+A child session's `submit`, `continue`, `withdraw`, `configure`, `compact`, `rename` and `delete` reject with
+`SessionOwnedError`. `listSessions` leaves the child out.
 
 ## Asks
 
-An [ask](/docs/core/deferred-tools#asks) is a `submit` with `replyTo`, which queues like any input. The commit that
+An [ask](/docs/core/deferred-tools#asks) is a `submit` with `replyTo`, and it queues like any input. The commit that
 admits it also records its answer as pending in the session's document, so a crash after `submit` loses nothing. Its
-input and its submission carry the mark of an ask, and `withdraw` refuses it, after a
+input and its submission carry the mark of an ask. `withdraw` refuses it, after a
 [move](/docs/core/moving-an-instance) too.
 
-Once the log shows that the run holding the ask's input ended, the next step calls `deliverReply` with the answer: the
-run's last reply, or why it has none, such as `The asked agent ended without an answer (aborted).` An abort, or a
-budget's stop, that drops the ask's input before a run takes it fixes the answer in its own commit,
-`The asked agent never answered.`, as an error, and starts the driver to deliver it.
+Once the log shows that the run holding the ask's input ended, the next step calls `deliverReply` with the answer. The
+answer is the run's last reply, or why it has none, such as `The asked agent ended without an answer (aborted).` An
+abort, or a budget's stop, can drop the ask's input before a run takes it. Its commit then fixes the answer as an error,
+`The asked agent never answered.`, and starts the driver to deliver it.
 
-A delivery that resolves takes the answer off the pending list. One that rejects keeps the answer with the ask, so every
-later delivery sends the same answer without reading the log back to its run. It is reported as `reply_failed` with its
-attempt from 1, and goes again as the runtime's `replyRetry` option says: 1 second later by default, then after twice
-the wait each time, at most 5 minutes. A delivery whose next would come later than `giveUpMs` after the first, by
-default a day, is the last, and its report says `gaveUp`. A step that comes later than that, after a slow driver or a
-restart, tries nothing and gives up, with `REPLY_DEADLINE_PASSED` as its report's error. Until the next delivery is due, `advance` returns `sleep` for
-at most the time left, also when the session's run parks at an approval or sleeps longer, and an idle session stays
-active, so the driver stays responsible for it. An input that starts a run meanwhile, or a `continue`, starts the driver all the same, so the run
+A delivery that resolves takes the answer off the pending list. A delivery that rejects keeps the answer with the ask,
+so every later delivery sends the same answer without reading the log back to its run. The runtime reports a rejected
+delivery as `reply_failed`, with its attempt from 1. It tries again as the runtime's `replyRetry` option says. By
+default, the next try comes 1 second later, and each wait after that is twice the one before, up to 5 minutes.
+
+A delivery is the last when its next try would come later than `giveUpMs` after the first, by default a day. Its
+report then says `gaveUp`. A step that comes later than that, after a slow driver or a restart, tries nothing and gives
+up. Its report's error is `REPLY_DEADLINE_PASSED`.
+
+Until the next delivery is due, `advance` returns `sleep` for at most the time left. It does so also when the
+session's run parks at an approval or sleeps longer. An idle session stays active meanwhile, so the driver stays
+responsible for it. An input that starts a run meanwhile, or a `continue`, starts the driver all the same, so the run
 does not wait for the delivery.
 
 <Callout type="warn" title="A delivery may come twice">
-  A delivery is a step like any other: the session's next step waits for it. A crash after a delivery, or two workers
-  that take one at once, can send it twice, so `deliverReply` must take a reply that already landed, as `reply` does
-  with `already_replied`.
+  A delivery is a step like any other, and the session's next step waits for it. A crash after a delivery, or two
+  workers that take one at once, can send it twice. So `deliverReply` must take a reply that already landed, as `reply`
+  does with `already_replied`.
 </Callout>
 
-Deleting the session stops a delivery that is going on, through its signal, and sends nothing more. The runtime's
-`close` stops it too, and the next step delivers again.
+Deleting the session stops a delivery that is going on, through its signal, and the runtime sends nothing more. The
+runtime's `close` stops a delivery too, and the next step delivers again.
 
 ## Compaction
 
+The app compacts a session with `session.compact()`. The runtime also compacts on its own, unless the runtime's
+`compaction` option says `enabled: false`. `session.compact()` compacts either way.
+
 A compaction works as pi-durable's harness does, so a session reads the same on either runtime. It keeps the newest
-`keepRecentTokens` estimated tokens of the context, by default 20,000, and summarizes what comes before them, cutting
-where no tool call parts from its result. A context too small to cut ends the compaction without a summary. The summary
-request goes to the session's model at its thinking level, with pi-durable's prompts, and the summary becomes a user
-message before the kept messages. The log keeps every entry: a `compaction` entry records the summary and the first
-entry the model still reads.
+`keepRecentTokens` estimated tokens of the context, by default 20,000. It summarizes what comes before them, and cuts
+where no tool call parts from its result. A context too small to cut ends the compaction without a summary.
 
-The session's next step waits for the summary, so a run goes on once it lands or fails. A summary request that fails
-for a passing reason goes again after the same backoff as a model request. An abort of the run going on, the session's
-deletion and the runtime's `close` stop a summary request the way they stop a model request, so none of them waits for
-the provider. An abort also ends a compaction that holds its run up.
+The summary request goes to the session's model at its thinking level, with pi-durable's prompts. It asks for at most
+80% of `reserveTokens`, and for 1 token or more. It also asks for no more than the model's `maxTokens`. The summary
+becomes a user message before the kept messages. The log keeps every entry. A `compaction` entry records the summary
+and the first entry the model still reads.
 
-It compacts on its own, unless the runtime's `compaction` option says `enabled: false`; `session.compact()` compacts
-either way:
+The session's next step waits for the summary, so a run goes on once the summary lands or fails. A summary request that
+fails for a passing reason goes again after the same backoff as a model request. An abort of the run going on, the
+session's deletion and the runtime's `close` each stop a summary request the way they stop a model request. So none of
+them waits for the provider. An abort also ends a compaction that holds its run up.
 
-- before a model request whose context passes the model's `contextWindow` less `reserveTokens`, by default 16,384
-  (`reason: "threshold"`). It counts the context as pi-durable does: what the provider reported for the newest reply
-  since the last compaction, plus an estimate of every message after it;
-- after a request the provider refused as too long for the window (`overflow`), and then sends the request again; a
-  refused request is never sent again as it was.
+The runtime compacts on its own at two points:
 
-The summary request asks for at most 80% of `reserveTokens`, and for 1 token or more. With compaction not enabled, an
-overflow ends the run with the provider's error. Such a compaction holds its run up: when no summary lands, the run
-ends with `model_error`, and its error is `Compaction failed: ` and the compaction's error for a threshold, or the
-provider's error for an overflow.
-A threshold with nothing to cut lets the request go as it is. A compaction always summarizes entries the one before it
-kept, so it never repeats on a log that has not grown.
+- Before a model request whose context passes the model's `contextWindow` less `reserveTokens`, by default 16,384.
+  The compaction's `reason` is `"threshold"`. The runtime counts the context as pi-durable does. It takes what the
+  provider reported for the newest reply since the last compaction, and adds an estimate of every message after it.
+- After the provider refused a request as too long for the window. The `reason` is `"overflow"`, and the runtime
+  then sends the request again. It never sends a refused request again as it was.
+
+A compaction at either point holds its run up. When no summary lands, the run ends with `model_error`. For a
+threshold, the run's error is `Compaction failed: ` followed by the compaction's error. For an overflow, it is the
+provider's error. With compaction not enabled, an overflow ends the run with the provider's error, and so does an
+overflow with nothing to cut. A threshold with nothing to cut lets the request go as it is. A compaction always
+summarizes entries that the one before it kept, so it never repeats on a log that has not grown.
 
 pi-durable also starts a compaction in the background 32,768 tokens before the threshold, while the run goes on. This
-runtime does not: its steps run one at a time, so such a compaction would hold the session up all the same.
+runtime does not. Its steps run one at a time, so such a compaction would hold the session up all the same.

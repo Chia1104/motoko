@@ -16,14 +16,15 @@ type HttpCall = Call | FollowCall                                         // wha
 interface FollowCall { method: "follow"; params: { sessionId: string; from?: Cursor } }
 
 // @chia1104/motoko-node
-nodeListener(handler, { onError? }?): (req: IncomingMessage, res: ServerResponse) => void
+nodeListener(handler: FetchHandler, { onError? }?): (req: IncomingMessage, res: ServerResponse) => void
+type FetchHandler = (request: Request) => Promise<Response>
 nodeCluster(options: ClusterOptions): MotokoCluster       // experimental
 FORWARDED_BY = "motoko-forwarded-by"                      // the header a forward sets
 
-sqliteStore({ directory } | { path }, lease?): MotokoStore // sqliteStorage with unfinished and erase
-sqliteStorage({ directory } | { path }): StorageFactory
+sqliteStore({ directory | path, sqlite?, lease? }): MotokoStore  // sqliteStorage with unfinished and erase
+sqliteStorage({ directory | path, sqlite? }): StorageFactory    // path: (scope) => string
 sqliteScopes(directory): AsyncIterable<StorageScope>     // every scope with a file under directory
-eraseSqliteConversations(file, conversations, { prefix? })
+eraseSqliteConversations(file, conversations, { prefix? }?)
 scopeFile(directory, scope) · scopeFileSegment(value)
 type StorageFactory = (scope: StorageScope, lease: Lease) => Promise<Storage>;
 type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
@@ -36,18 +37,18 @@ type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
   type={{
     resolve: {
       type: "(request, context: C) => T | Response | Promise<T | Response>",
-      description: <>The instance a request is for, <code>{"{ agent, name }"}</code> with the app's own fields, or a <code>Response</code> that refuses it.</>,
+      description: <>Answers the instance a request is for, as <code>{"{ agent, name }"}</code> with the app's own fields, or a <code>Response</code> that refuses the request.</>,
       required: true,
     },
     authorize: {
       type: "(request, call: HttpCall, target: T) => boolean | Promise<boolean>",
-      description: <>Decides every call and every follow; any answer but <code>true</code> is 403 <code>forbidden</code>.</>,
+      description: <>Decides every call and every follow. Any answer but <code>true</code> is 403 <code>forbidden</code>.</>,
       default: "every call allowed",
     },
     sessionOptions: {
       type: '(target: T) => Omit<SessionOptions, "requestId"> | Promise<...>',
-      description: <>What each session <code>createSession</code> makes runs with.</>,
-      default: "the agent's defaults",
+      description: <>Answers the options of each session that <code>createSession</code> makes.</>,
+      default: "the agent's and the runtime's defaults",
     },
     calls: {
       type: "CallOverrides<T>",
@@ -55,32 +56,32 @@ type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
     },
     onError: {
       type: "(error: unknown) => void",
-      description: <>Gets an error that is not the runtime's, such as a throw in <code>resolve</code>; its request is answered <code>internal</code>.</>,
+      description: <>Receives an error that is not the runtime's, such as a throw in <code>resolve</code>. The handler answers that request <code>internal</code>.</>,
     },
     basePath: {
       type: "string",
-      description: <>The path the routes are under, such as <code>/motoko</code>.</>,
+      description: <>The path the routes are under, such as <code>/motoko</code>. It starts with <code>/</code>, or <code>motokoHandler</code> throws a <code>TypeError</code>. Trailing slashes are dropped.</>,
       default: "the root",
     },
     heartbeatMs: {
       type: "number",
-      description: "How often a follow sends a comment line, from 1 to 2 147 483 647.",
+      description: "How often a follow sends a comment line, in milliseconds, from 1 to 2 147 483 647.",
       default: "15 000",
     },
     maxBodyBytes: {
       type: "number",
-      description: "The most bytes of a call's body the handler reads; a longer body is 413.",
+      description: "The most bytes of a call's body the handler reads. A longer body is 413.",
       default: "1 MiB",
     },
     cluster: {
       type: "MotokoCluster",
-      description: <>Experimental: forwards a request whose instance a peer holds, such as <code>nodeCluster(options)</code>.</>,
+      description: <>Experimental. Forwards a request whose instance a peer holds, such as <code>nodeCluster(options)</code> does.</>,
     },
   }}
 />
 
-How the handler answers, and what each option decides, is in
-[Calls and session events over HTTP](/docs/node/calls-and-session-events-over-http).
+[Calls and session events over HTTP](/docs/node/calls-and-session-events-over-http) describes how the handler answers
+and what each option decides.
 
 ## `nodeCluster`'s options
 
@@ -89,25 +90,25 @@ How the handler answers, and what each option decides, is in
   type={{
     self: {
       type: "string",
-      description: <>This node's internal base URL, <code>basePath</code> included, and its lease holder.</>,
+      description: <>This node's internal base URL, <code>basePath</code> included. It is also the node's lease holder.</>,
       required: true,
     },
     peers: {
       type: "readonly string[] | ((holder: string) => boolean)",
-      description: <>The holders it may forward to: every node's <code>self</code>, or a predicate of one holder.</>,
+      description: <>The holders this node may forward to. Give every node's <code>self</code>, or a predicate on one holder.</>,
       required: true,
     },
     connectTimeoutMs: {
       type: "number",
-      description: "How long a forward waits to connect to the home.",
+      description: "How long a forward waits to connect to the home, in milliseconds.",
       default: "2 000",
     },
   }}
 />
 
-What a node forwards, and what it sends, is in [Forwarding (experimental)](/docs/node/forwarding-experimental).
+[Forwarding (experimental)](/docs/node/forwarding-experimental) describes what a node forwards and what it sends.
 
 ## The SQLite store
 
-`sqliteStore`, `sqliteStorage` and their options, the file layout and the lease are in
-[SQLite storage](/docs/node/sqlite-storage).
+[SQLite storage](/docs/node/sqlite-storage) describes `sqliteStore`, `sqliteStorage` and their options, the file
+layout and the lease.

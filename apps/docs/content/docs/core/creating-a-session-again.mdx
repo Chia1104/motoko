@@ -1,14 +1,11 @@
 ---
 title: "Creating a session again"
-description: "createSession is idempotent on its request ID: a retry returns the session the first call made."
+description: "How a request ID makes a retried createSession return the session the first call made."
 ---
 
-`createSession({ requestId })` is idempotent, as `submit` is: a retry with the same request ID returns
-the session the first call made, so a caller whose reply was lost (a dropped connection, a forwarded
-call tried again) never makes a second one. The ID is stored on the session's entry in the sessions
-record, in the commit that creates the session, and looked up in that same commit, so it holds
-across calls made at once, an idle close, a restart and another process on the same storage, and no
-crash can leave a session without it.
+An app that passes a `requestId` to `createSession` may send the call again safely. A retry with the same request ID
+returns the session that the first call made, as a retried `submit` does. So a caller whose reply was lost never
+makes a second session. A reply is lost, for example, when a connection drops or a forwarded call is tried again.
 
 ```ts
 const requestId = crypto.randomUUID();
@@ -18,9 +15,15 @@ const again = await instance.createSession({ requestId });
 // again.id === first.id
 ```
 
-- A retry gets the first session as it is, whatever its other options say, as a `submit` retry gets
-  the first submission whatever its text.
-- The ID is remembered while its session is listed. Deleting the session forgets it, so the record
-  grows with the sessions alone, and a later call with that ID makes a new session; the deleted one
-  stays gone.
-- Without a `requestId`, every call makes a session.
+The runtime stores the ID with the session, in the write that creates the session, and looks the ID up in that same
+write. On motoko-pi, the ID sits on the session's entry in the sessions record, in the commit that creates the
+session. On motoko-durable, the session store's `create` checks the ID and creates the session in one call. So the ID
+holds across calls made at once, an idle close, a restart and another process on the same storage. No crash can leave
+a session without its ID.
+
+- A retry gets the first session as it is now, whatever the retry's other options say. This holds even for options
+  the runtime would now refuse, such as a tool that a deploy removed. In the same way, a `submit` retry gets the first
+  submission whatever its text.
+- The runtime remembers the ID while its session is listed. Deleting the session forgets the ID, so the record grows
+  with the sessions alone. A later call with that ID makes a new session, and the deleted session stays gone.
+- Without a `requestId`, every call makes a new session.

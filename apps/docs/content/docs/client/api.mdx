@@ -1,6 +1,6 @@
 ---
 title: "API"
-description: "The client's calls and follows, its two transports, the React hooks, and how it shares follows, reports errors and leaves retries to the app."
+description: "The client's calls and follows, its two transports, the React hooks, and how the client shares follows, reports errors and leaves retries to the app."
 ---
 
 ```ts
@@ -73,7 +73,7 @@ useMotokoSessions(client: MotokoClient): MotokoSessionsState & {
     baseUrl: {
       type: "string",
       required: true,
-      description: <>Where <code>motokoHandler</code>'s routes are, its <code>basePath</code>: <code>"/motoko"</code>, or a full URL.</>,
+      description: <>Where <code>motokoHandler</code>'s routes are, which is its <code>basePath</code>, such as <code>"/motoko"</code> or a full URL.</>,
     },
     fetch: {
       type: "(input: string, init: RequestInit) => Promise<Response>",
@@ -82,50 +82,67 @@ useMotokoSessions(client: MotokoClient): MotokoSessionsState & {
     },
     headers: {
       type: "HttpHeaders | (() => HttpHeaders | Promise<HttpHeaders>)",
-      description: <>Sent with every request, such as <code>Authorization</code>. A function is asked for each request.</>,
+      description: <>Sent with every request, such as <code>Authorization</code>. The transport asks a function again for each request.</>,
     },
     paths: {
       type: "{ call?(call: { method, params }): string; events?(sessionId: string): string }",
       default: '"/call" and "/sessions/:sessionId/events"',
       description: <>Each request's path below <code>baseUrl</code>, for the app's own routes.</>,
     },
+    reconnect: {
+      type: "{ firstMs?, maxMs? }",
+      default: "HTTP_RECONNECT, which is 500 ms up to 30 s",
+      description: "How long a follow waits before it connects again, doubling from firstMs up to maxMs.",
+    },
   }}
 />
 
-How `httpTransport` sends calls and follows, and what `headers` and `paths` may throw, is in
-[Over HTTP](/docs/client/the-client-and-its-transports#over-http).
+[Over HTTP](/docs/client/the-client-and-its-transports#over-http) describes how `httpTransport` sends calls and
+follows, how `reconnect` waits, and what `headers` and `paths` may throw.
 
 ## Follows
 
-Every follower of a session shares one follow. Once the last one leaves, the client keeps the follow and its state for
-`lingerMs`, five seconds by default (`LINGER_MS`), then stops it; with `lingerMs: 0` it stops it at once. A follower who
-comes back meanwhile, as a remounted component or React's `StrictMode` does, picks the follow up where it is instead of
-replaying the session from its start. A follow the server ended is not kept. A listener that throws is reported as
-uncaught, as an `EventTarget`'s listener is, and the others still hear the state.
+Every follower of a session shares one follow. Once the last follower leaves, the client keeps the follow and its state
+for `lingerMs`, then stops the follow. `lingerMs` defaults to five seconds, which `LINGER_MS` holds. With
+`lingerMs: 0`, the client stops the follow at once. A follower who comes back meanwhile picks the follow up where it
+is, instead of replaying the session from its start. A remounted component does that, and so does React's
+`StrictMode`. The client does not keep a follow the server ended. When a listener throws, the client reports the error
+as uncaught, as an `EventTarget` does for its listeners, and the other listeners still hear the state.
+
+`sessionState` gives the state of a session that is followed, or kept since its last follower left. For any other
+session, it gives an empty view with the status `connecting`.
 
 ## Images
 
-`client.image` reads an image a session's events show by reference, and keeps the images it read last in memory, up
-to `imageCacheBytes` of base64, 32 MiB by default (`CLIENT_IMAGE_CACHE_BYTES`), since a reference always names the same
-bytes; `imageCacheBytes: 0` keeps none. Reads of one image under way at once share one call. A failed read, and an
-image not found, are not kept. `deleteSession` drops the session's images, and `close` drops them all. A kept image
-still shows after the app deleted its object from the [image store](/docs/core/images#who-deletes-an-image), so an app that
-must stop showing one sets `imageCacheBytes: 0`; a read already under way may still give it to the reads that share
-it.
+`client.image` reads an image that a session's events show by reference. The client keeps the images it read last in
+memory, up to `imageCacheBytes` of base64, because a reference always names the same bytes. `imageCacheBytes` defaults
+to 32 MiB, which `CLIENT_IMAGE_CACHE_BYTES` holds, and `imageCacheBytes: 0` keeps none. The client does not keep an
+image larger than `imageCacheBytes`. Reads of one image under way at once share one call. The client does not keep a
+failed read, nor an image the server did not find. `deleteSession` drops the session's images, and `close` drops them
+all.
+
+A kept image still shows after the app deleted its object from the
+[image store](/docs/core/images#who-deletes-an-image). So an app that must stop showing an image sets
+`imageCacheBytes: 0`. A read already under way may still give the image to the reads that share it.
+
+`motokoClient` throws a `TypeError` for `lingerMs` outside 0 to 2147483647 ms, and for an `imageCacheBytes` that is not
+a whole number of 0 or more.
 
 ## Errors and retries
 
-Each result is parsed with wire's `callSchemas`, so a call resolves with what its schema says or rejects:
+The client parses each result with wire's `callSchemas`. So a call resolves with what its schema says, or rejects:
 
-- A call the server refuses rejects with a `MotokoError` whose `code` is the call error's (`session_busy`,
-  `session_owned`, `reply_not_pending`, `forbidden` and the others of
-  [the call protocol](/docs/wire/the-call-protocol)).
-- A call whose reply cannot come rejects with `connection_closed`: it was sent but not answered, so it may or may not
-  have run. `submit` or `createSession` with the same `requestId` again is safe, as is `reply` again.
+- A call the server refuses rejects with a `MotokoError` whose `code` is the call error's code. The codes are
+  `session_busy`, `session_owned`, `reply_not_pending`, `forbidden` and the others of
+  [the call protocol](/docs/wire/the-call-protocol).
+- A result that does not match its schema rejects with `internal`.
+- A call whose reply cannot come rejects with `connection_closed`. The call was sent but not answered, so it may or
+  may not have run. Sending `submit` or `createSession` again with the same `requestId` is safe, and so is sending
+  `reply` again.
 
-The client retries no call itself: when to try again, and whether to, is the app's. `createSession` sends a fresh
-`requestId` unless it is given one, so a forwarded call tried again never makes a second session; to retry it from the
-app, pick the ID before the first call:
+The client retries no call itself. The app decides whether and when to try again. `createSession` sends a fresh
+`requestId` unless it is given one, so a forwarded call that is tried again never makes a second session. To retry it
+from the app, the app picks the ID before the first call:
 
 ```ts
 const requestId = crypto.randomUUID();
@@ -136,21 +153,22 @@ const session = await create().catch((error: unknown) => {
 });
 ```
 
-A request ID is all `createSession` takes: what a session runs with stays the server's to choose, so no client can
-loosen the approval gate.
+A request ID is all that `createSession` takes. The server chooses what a session runs with, so no client can loosen
+the approval gate.
 
 ## Asks and replies
 
-`submit` with `replyTo` makes the submission an ask, and `reply` answers a deferred call (see core's
-[Deferred tools](/docs/core/deferred-tools)). Both are for the app's server code, which delivers one instance's answer
-to another: a browser has no reply address to give, nor a token to reply with.
+`submit` with `replyTo` makes the submission an ask, and `reply` answers a deferred call, as core's
+[Deferred tools](/docs/core/deferred-tools) describes. Both are for the app's server code, which delivers one
+instance's answer to another. A browser has no reply address to give, and no token to reply with.
 
 ## One client per transport
 
-`motokoClient` keeps one client per transport, and `webSocketTransport` one transport per socket, so
-`motokoClient(webSocketTransport(agent))` in a component's render is the same client every time. Its options make the
-client, so only the first call's for a transport count, and a later call gets the client as it was made.
+`motokoClient` keeps one client per transport, and `webSocketTransport` keeps one transport per socket. So
+`motokoClient(webSocketTransport(agent))` in a component's render gives the same client every time. The options make
+the client, so only the first call's options for a transport count. A later call gets the client as it was made. After
+`close`, the next `motokoClient` for the same transport makes a new client.
 
 <Callout type="warn">
-  An `httpTransport` is a new one at each call: make it once, outside render.
+  Each call of `httpTransport` makes a new transport. Make it once, outside render.
 </Callout>

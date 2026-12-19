@@ -3,29 +3,32 @@ title: "The socket protocol"
 description: "The frames that carry Motoko's calls and a connection's followed sessions on one WebSocket, beside the Agents SDK's and the app's own."
 ---
 
-The socket carries Motoko's [call protocol](/docs/wire/the-call-protocol): `createSession`, `listSessions`, `submit`,
-`continue`, `approve`, `reply`, `abort`, `withdraw`, `compact`, `renameSession` and `deleteSession`, with their
-params, results and error codes, run on the instance by `@chia1104/motoko-core`'s `runCall`. What the socket adds is
-its framing, and the two calls and one error that exist because one socket follows several sessions.
+A client can make every call of Motoko's [call protocol](/docs/wire/the-call-protocol) over one WebSocket, and follow
+several sessions on the same socket. The socket carries each call `callSchemas` defines, with its params, result and
+error codes, and `@chia1104/motoko-core`'s `runCall` runs it on the instance. The socket adds its framing. It also adds
+two calls and one error, which exist because one socket follows several sessions.
 
-`@chia1104/motoko-wire/socket` defines every frame once with zod. Its server
-([`@chia1104/motoko-cloudflare`'s `MotokoCapability`](/docs/cloudflare/serving-the-socket)) and its client
-([`@chia1104/motoko-client`'s `webSocketTransport`](/docs/client/the-client-and-its-transports#over-a-websocket)) both
-import it.
+`@chia1104/motoko-wire/socket` defines every frame once with zod. The server,
+[`MotokoCapability` of `@chia1104/motoko-cloudflare`](/docs/cloudflare/serving-the-socket), imports it. So does the
+client, [`webSocketTransport` of `@chia1104/motoko-client`](/docs/client/the-client-and-its-transports#over-a-websocket).
 
 ## Frames
 
-Every frame is a JSON text frame whose `type` starts with `motoko:`, so it rides one socket beside the frames of the
-Agents SDK and of the app. The client sends calls; the server answers each, and streams the events of the sessions the
-connection follows.
+Every frame is a JSON text frame whose `type` starts with `motoko:`. So Motoko's frames share one socket with the frames
+of the Agents SDK and of the app. The client sends calls. The server answers each call, and streams the events of the
+sessions the connection follows.
 
-| Frame           | Direction       | Fields                                                    |
-| --------------- | --------------- | --------------------------------------------------------- |
-| `motoko:call`   | client → server | `id`, `method`, `params`                                  |
-| `motoko:result` | server → client | `id`, `result`                                            |
-| `motoko:error`  | server → client | `id`, `error: { code, message }`                          |
-| `motoko:event`  | server → client | `sessionId`, `cursor`, `event` (a `MotokoEvent`)          |
-| `motoko:ended`  | server → client | `sessionId`, `error: { code, message }`: the follow ended |
+| Frame           | Direction       | Fields                                           |
+| --------------- | --------------- | ------------------------------------------------ |
+| `motoko:call`   | client → server | `id`, `method`, `params`                         |
+| `motoko:result` | server → client | `id`, `result`                                   |
+| `motoko:error`  | server → client | `id`, `error: { code, message }`                 |
+| `motoko:event`  | server → client | `sessionId`, `cursor`, `event` (a `MotokoEvent`) |
+| `motoko:ended`  | server → client | `sessionId`, `error: { code, message }`          |
+
+A call's `id` is a string of 1 to 64 characters, and the server's `motoko:result` or `motoko:error` repeats it. The
+server checks `params` against the method's schema in a second step, so a call with bad params still gets a
+`motoko:error` for its `id`. A `motoko:ended` frame says that the server stopped following the session.
 
 ## The socket's own calls
 
@@ -36,28 +39,35 @@ connection follows.
 | `subscribe`   | `sessionId`, `from?` (a cursor) | `null`   |
 | `unsubscribe` | `sessionId`                     | `null`   |
 
+`subscribe` follows a session's events on this connection from the cursor `from`, or from the session's start by
+default. It replaces an earlier follow of the same session. Its result comes before the first event of the follow, so
+a client folds nothing of the follow before the result. A `from` of another session is `invalid_cursor`.
+`unsubscribe` stops following the session. Neither call writes, so a readonly connection may make both.
+
 ## The socket's own error
 
 `code` is any of wire's codes, or the socket's own:
 
-| `code`                   | When                                                                                              |
-| ------------------------ | ------------------------------------------------------------------------------------------------- |
-| `too_many_subscriptions` | The connection follows as many sessions as it may: `MAX_SUBSCRIPTIONS` (8) on `MotokoCapability`. |
+| `code`                   | When                                                                                                                                                |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `too_many_subscriptions` | A `subscribe` of a new session, while the connection follows as many sessions as it may. `MotokoCapability` allows `MAX_SUBSCRIPTIONS`, which is 8. |
 
-`invalid_request` also answers a frame of Motoko's that does not parse.
+`invalid_request` also answers a frame of Motoko's that does not parse, when the frame has a string `id` to answer. The
+server drops such a frame without one.
 
 ## Schemas
 
 - `callFrameSchema`: the client's `motoko:call`, with an `id`, a `method` and its `params`.
 - `serverFrameSchema`: the server's `motoko:result` and `motoko:error` for a call's `id`, and `motoko:event` and
-  `motoko:ended` (`followedEventSchema` and `followEndedSchema`, with their `type`) for a session the connection
-  follows.
-- `motokoCalls`: `callSchemas` and the socket's own two calls, `subscribe` and `unsubscribe`.
-- `motokoErrorCodeSchema`: the call error codes and the socket's own, `too_many_subscriptions`.
-- `motokoFrame(message)`: a text frame of Motoko's as JSON, or `undefined` for the SDK's or the app's.
+  `motoko:ended` for a session the connection follows. The last two are `followedEventSchema` and `followEndedSchema`
+  with their `type`.
+- `motokoCalls`: `callSchemas`, and the socket's own two calls, `subscribe` and `unsubscribe`.
+- `motokoErrorCodeSchema`: the call error codes, and the socket's own, `too_many_subscriptions`.
+- `motokoFrame(message)`: a text frame of Motoko's as JSON, or `undefined` for a message of the SDK's or the app's.
 
 `MotokoMethod`, `MotokoParams<M>`, `MotokoResult<M>`, `MotokoCall` and `MotokoErrorCode` are their types.
+`CallFrame`, `ServerFrame` and `MotokoErrorBody` are the types of a call frame, a server frame and an error's body.
 
-How a follow runs over these frames, across reconnects and the object's hibernation, is the server's:
-[Serving the socket](/docs/cloudflare/serving-the-socket). How the client queues calls and follows again on every
-`open` is [the client's](/docs/client/the-client-and-its-transports#over-a-websocket).
+[Serving the socket](/docs/cloudflare/serving-the-socket) says how the server runs a follow over these frames, across
+reconnects and the object's hibernation. [The client's page](/docs/client/the-client-and-its-transports#over-a-websocket)
+says how the client queues calls and follows again on every `open`.

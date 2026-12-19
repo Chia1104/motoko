@@ -1,23 +1,34 @@
 ---
 title: "@chia1104/motoko-pi"
-description: "Motoko's runtime on pi-durable: createPiRuntime, the host contract, tools with pi-durable's own options, the shared-database store base and the SQLite helpers."
+description: "What the pi runtime package exports, how to install it beside pi, and an app that runs an agent on it."
 ---
 
-Motoko's runtime on pi-durable. `createPiRuntime` runs named agent instances of
-[`@chia1104/motoko-core`](/docs/core)'s definitions and implements its
-[session contract](/docs/core/the-session-contract), with pi-durable's lifecycle on top. Beside it are:
+`@chia1104/motoko-pi` is Motoko's runtime on pi-durable. Its `createPiRuntime` runs named instances of the agents an app
+defines with [`@chia1104/motoko-core`](/docs/core). Each instance implements core's
+[session contract](/docs/core/the-session-contract), and pi-durable's lifecycle adds opening, closing and recovery on
+top.
 
-- [the host contract](/docs/pi/the-host-contract), with `processHost(store)`, the host of a long-lived process on any
-  store, such as `@chia1104/motoko-node`'s SQLite files or `@chia1104/motoko-store-postgres`'s database;
-- `@chia1104/motoko-pi/store`, the [shared-database store](/docs/pi/the-host-contract#shared-database-stores) base
-  that `@chia1104/motoko-store-postgres` and `@chia1104/motoko-store-mysql` build on;
-- `@chia1104/motoko-pi/sqlite`, the statements that erase sessions on pi-durable's SQLite schema;
-- `@chia1104/motoko-pi/tools`, [`definePiTool`](/docs/pi/tools-for-pi), an app's tool with pi-durable's own options.
+The package has these entries:
 
-It uses no Node built-ins, so it can run in a Node process, Electron or a Durable Object.
+- `@chia1104/motoko-pi` holds [`createPiRuntime`](/docs/pi/the-runtime) and
+  [`processHost(store)`](/docs/pi/the-host-contract#a-long-lived-process). `processHost` is the host an app passes to
+  the runtime in a long-lived process. It takes any store, such as `@chia1104/motoko-node`'s SQLite files or
+  `@chia1104/motoko-store-postgres`'s database.
+- `@chia1104/motoko-pi/tools` holds [`definePiTool`](/docs/pi/tools-for-pi), which defines an app's tool with
+  pi-durable's own options.
+- `@chia1104/motoko-pi/testing` holds the [host conformance suite](/docs/pi/the-host-contract#checking-a-host) and
+  `crashablePi`, for the author of a host.
+- `@chia1104/motoko-pi/store` holds the [shared-database store](/docs/pi/the-host-contract#shared-database-stores) base
+  that `@chia1104/motoko-store-postgres` and `@chia1104/motoko-store-mysql` build on.
+- `@chia1104/motoko-pi/store/testing` holds the
+  [suite a shared-database store runs](/docs/pi/the-host-contract#checking-a-store).
+- `@chia1104/motoko-pi/sqlite` holds [`eraseConversations`](/docs/core/deleting-a-session), the statements that erase
+  deleted sessions from pi-durable's SQLite schema.
 
-pi is a peer dependency: install `@earendil-works/pi-durable`, `pi-ai`, `chord` and `pi-schema` at `1.9.1` beside
-the runtime, and import models, providers and storages from them.
+The package uses no Node built-ins. It runs in a Node process, in Electron or in a Durable Object.
+
+pi is a peer dependency. Install `@earendil-works/pi-durable`, `pi-ai`, `chord` and `pi-schema` at `1.9.1` beside the
+runtime. The app imports models, providers and storages from them.
 
 ```npm
 npm i @chia1104/motoko-core @chia1104/motoko-pi @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
@@ -25,7 +36,8 @@ npm i @chia1104/motoko-core @chia1104/motoko-pi @earendil-works/pi-durable@1.9.1
 
 ## Usage
 
-The host here is written out to show the contract; `processHost(store)` makes the same from a store.
+The example writes its host out to show what a host holds. In an app, `processHost({ storage })` makes the same kind of
+host from a store, with the leases that every `processHost` of the process shares.
 
 <include meta='title="examples/notes-agent.ts"'>../../../../../packages/pi/examples/notes-agent.ts</include>
 
@@ -33,17 +45,18 @@ The host here is written out to show the contract; `processHost(store)` makes th
 
 Motoko exports what it adds:
 
-- `defineTool` (zod parameters, ports, tiers), `defineDelegate`, `defineDeferredTool` and `defineAgent`, and
-  `definePiTool` for a tool with pi-durable's own options;
-- the host contract with `assertScope`, `scopeKey`, `inProcessLeases`, `processHost` and the
+- `defineTool`, which takes zod parameters, ports and tiers, along with `defineDelegate`, `defineDeferredTool` and
+  `defineAgent`, and `definePiTool` for a tool with pi-durable's own options;
+- the host contract, with `assertScope`, `scopeKey`, `inProcessLeases`, `processHost` and the
   `@chia1104/motoko-pi/testing` suite;
 - `createPiRuntime`, and the session, approval, reply and recovery API;
-- `defineContext`, the app's context in a session's requests, and `runInputs` and `locateInputs` for the app's hooks;
-- the error classes, which hide pi's own, such as `ConversationBusy`;
+- `defineContext`, which puts the app's context in a session's requests, and `runInputs` and `locateInputs` for the
+  app's hooks;
+- the error classes, which hide pi's own errors, such as `ConversationBusy`;
 - the wire events;
 - `eraseConversations` of `@chia1104/motoko-pi/sqlite`.
 
-Everything else is pi's and comes from `@earendil-works/*`:
+Everything else is pi's, and the app imports it from `@earendil-works/*`:
 
 | From                                             | What                                                                                       |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------ |
@@ -52,21 +65,15 @@ Everything else is pi's and comes from `@earendil-works/*`:
 | `@earendil-works/pi-durable/storage/sqlite/node` | `openNodeSqliteStorage`                                                                    |
 | `@earendil-works/chord/json`                     | `JsonValue`                                                                                |
 
+The pages below follow the sidebar's order. The last page is for the authors of hosts and stores. An app in a
+long-lived process reads its section on `processHost` too.
+
 <Cards>
   <Card title="The runtime" href="/docs/pi/the-runtime">
-    `createPiRuntime`'s options, the instance's lifecycle and what it reports.
-  </Card>
-  <Card title="The host contract" href="/docs/pi/the-host-contract">
-    What a store and a host supply per instance, and the suites that check them.
+    `createPiRuntime`'s options, an instance's lifecycle and what the runtime reports.
   </Card>
   <Card title="Models and ports per caller" href="/docs/pi/models-and-ports-per-caller">
     Credentials and capabilities resolved from the instance's scope, never from a request.
-  </Card>
-  <Card title="Closing idle instances" href="/docs/pi/closing-idle-instances">
-    When an instance closes on its own, and how it reopens.
-  </Card>
-  <Card title="Recovering after a restart" href="/docs/pi/recovering-after-a-restart">
-    Opening the instances a closed process left unfinished.
   </Card>
   <Card title="Durable approval" href="/docs/pi/durable-approval">
     Calls parked at the gate until an operator decides them.
@@ -75,9 +82,21 @@ Everything else is pi's and comes from `@earendil-works/*`:
     The app's own pi-durable tools, hooks and tasks, and input metadata.
   </Card>
   <Card title="Context" href="/docs/pi/context">
-    The app's context in a session's requests: memory, retrieved documents, the session's project.
+    The app's context in a session's requests, such as memory, retrieved documents and the session's project.
+  </Card>
+  <Card title="Tools for pi" href="/docs/pi/tools-for-pi">
+    `definePiTool`, an app's tool with pi-durable's own options, and how tool search and code mode use it.
   </Card>
   <Card title="Events from committed state" href="/docs/pi/events-from-committed-state">
-    How a session's stream is derived, resumed by cursor and held in memory.
+    How the runtime derives a session's stream, resumes it by cursor and holds it in memory.
+  </Card>
+  <Card title="Closing idle instances" href="/docs/pi/closing-idle-instances">
+    When an instance closes on its own, and how it reopens.
+  </Card>
+  <Card title="Recovering after a restart" href="/docs/pi/recovering-after-a-restart">
+    Opening the instances a closed process left unfinished.
+  </Card>
+  <Card title="The host contract" href="/docs/pi/the-host-contract">
+    `processHost` for a long-lived process, what a store and a host supply per instance, and the suites that check them.
   </Card>
 </Cards>

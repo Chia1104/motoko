@@ -3,12 +3,11 @@ title: "The call protocol"
 description: "Every call a client makes of an instance, as callSchemas defines it: its params, its result, whether it writes, and the errors it may answer."
 ---
 
-A call is a client's request of one instance. `callSchemas` defines each call once with zod: what it
-takes (`params`), what it answers (`result`), and whether it changes the instance's sessions
-(`writes`). Every transport carries the same calls, as `@chia1104/motoko-cloudflare` does over a
-WebSocket to a Durable Object, and `@chia1104/motoko-node` over HTTP, and
-`@chia1104/motoko-client` makes them over either. A transport frames them in its own envelope and
-adds what only it has, such as following several sessions on one socket.
+A client works with an instance through calls. `callSchemas` defines each call once with zod. A call has its
+`params`, its `result`, and `writes`, which says whether the call changes the instance's sessions. Every transport
+carries the same calls. `@chia1104/motoko-cloudflare` carries them over a WebSocket to a Durable Object,
+`@chia1104/motoko-node` carries them over HTTP, and `@chia1104/motoko-client` makes them over either. A transport frames
+the calls in its own envelope. It adds only what it alone has, such as following several sessions on one socket.
 
 | `method`        | `params`                                                             | `result`                    | `writes` |
 | --------------- | -------------------------------------------------------------------- | --------------------------- | -------- |
@@ -28,77 +27,127 @@ adds what only it has, such as following several sessions on one socket.
 
 ## Sessions
 
-A session, as these answer it, is `{ id, createdAt, updatedAt, title?, metadata? }`, what a list of
-sessions shows. `createdAt` and `updatedAt` are epoch ms; `updatedAt` is its creation, or the last
-`submit` or `continue` it admitted, an ask's aside. `title` is the name `renameSession` gave it, or
-else the start of the first message submitted to it, absent before either: `titleOf(text)` makes
-one, each run of whitespace one space, trimmed and cut to `MAX_TITLE_LENGTH` (100) characters.
-`renameSession` with `title: null` puts the first message's back, and refuses a title that is blank or
-longer than that (`invalid_request`). `metadata` is a JSON object the server gave the session, such as
-the project it is filed under; no call of a client sets it.
+`createSession`, `listSessions` and `renameSession` answer a session as a list of sessions shows it:
+
+```ts
+{ id, createdAt, updatedAt, title?, metadata? }
+```
+
+`createdAt` and `updatedAt` are epoch milliseconds. `updatedAt` is the session's creation, or the last `submit` or
+`continue` it admitted. An ask leaves `updatedAt` as it was. `createSession`'s `requestId`, like `submit`'s, makes a
+retry return the session the first call made.
+
+`title` is the name `renameSession` gave the session, or else the start of the first message submitted to it. It is
+absent before either. `titleOf(text)` makes a title from text. It turns each run of whitespace into one space, trims
+the result, and cuts it to `MAX_TITLE_LENGTH` characters, which is 100. `renameSession` takes its title through
+`titleOf` too, so the title is on one line. It refuses a title that is blank or longer than 100 characters with
+`invalid_request`. `renameSession` with `title: null` puts back the start of the first message as the title.
+
+`metadata` is a JSON object the server gave the session, such as the project the session is filed under. No call of a
+client sets it.
+
+`deleteSession` deletes the session and its child sessions, and stops its run. Their calls then fail with
+`session_not_found`.
 
 ## Inputs
 
-`submit`'s `images` are what the model reads with its text ([Images](/docs/core/images)), and its `whenBusy` is `queue` (default), `steer` or `reject` ([Steering and the queue](/docs/wire/events#steering-and-the-queue)), and
-its `submissionId` is what `withdraw` takes back while the input waits. Its `title` is the session's
-title once the input was admitted, as `listSessions` lists it then, absent for an ask. `withdraw`'s `outcome` is
-`withdrawn`, `already_placed` when a run took the input first, or `settled` when it was answered,
-withdrawn or dropped already, so it may be sent again. `abort` drops every input waiting too.
-`compact` asks for a compaction, with `instructions` for what its summary should keep, and is answered
-once it is admitted; the stream shows it go ([Compactions](/docs/wire/events#compactions)).
-`image` reads the bytes of an image a `user` event shows by reference, as base64 `data`, or `null` when the session did
-not store it or the [image store](/docs/core/images#an-image-store) no longer holds it; a `ref` that is not a reference
-is `invalid_request`.
+`submit` sends text to a session. Its `images` are what the model reads with the text, in order
+([Images](/docs/core/images)). Its `whenBusy` is `queue`, the default, `steer` or `reject`
+([Steering and the queue](/docs/wire/events#steering-and-the-queue)). It matters only while a run or a wrap-up goes on.
+Otherwise every input starts a run. The result's `submissionId` is what `withdraw` takes to take the input back while
+it waits. The result's `title` is the session's title once the input was admitted, as `listSessions` lists it then. It
+is absent for an ask, and for a session that still has no title.
+
+`withdraw` takes back an input still waiting for a run. Its `outcome` is one of three values:
+
+- `withdrawn`: the input was waiting, and it never reaches the agent.
+- `already_placed`: a run took the input first.
+- `settled`: the input was answered, withdrawn or dropped already. So a client may send the same `withdraw` again.
+
+`abort` stops the run, and drops every waiting input too. What the run produced so far is kept, and the run ends as
+`aborted`.
+
+`compact` asks for a compaction, with `instructions` for what its summary should keep. The server answers once it
+admits the compaction, and the stream shows the compaction go ([Compactions](/docs/wire/events#compactions)).
+
+`image` reads the bytes of an image that a `user` event shows by reference, and answers them as base64 `data`. It
+answers `null` when the session did not store the image, when the [image store](/docs/core/images#an-image-store) no
+longer holds it, or when the runtime has no image store. A `ref` that is not a reference is `invalid_request`.
+
+## Approvals
+
+`approve` decides calls waiting for approval, all in one commit. Each decision names a `toolCallId`, says whether the
+call is `approved`, and may carry a `comment`. A declined call ends with its comment as the result the model reads. A
+batch holds at least one decision. If any call in the batch is not waiting, no decision applies, and `approve` fails
+with `approval_not_pending`. Each result's `outcome` is `applied`, or `already_decided` for a call that a decision
+reached first.
+
+## Usage
+
+`usage` answers what the session spent on model requests, its child sessions included. `total` and each entry of
+`models` hold `input`, `output`, `cacheRead`, `cacheWrite` and `cost`, and `models` is keyed `provider/modelId`. `cost`
+is in the providers' currency units. [Usage and budgets](/docs/core/usage-and-budgets) says which requests count.
 
 ## Continuing a run
 
-`continue` starts a run on the session's context as it is, without a new message: it carries on a run
-that ended without an answer, such as one at its turn limit (`run:end` with `code: "turn_limit"`) or
-one whose model request found no credentials (`code: "no_credentials"`, once the app holds the key
-again), from where it stopped. Inputs the failed run left waiting join it, so its first `user` event
-is theirs; otherwise it shows `run:start` and the model's reply, with no `user` event. It is refused
-while a run is going (`session_busy`), and a context with nothing to answer ends its run at once
-(`run:end` with `code: "nothing_to_answer"`). Its `requestId`, like `submit`'s, makes a retry return
-the first continue.
+`continue` starts a run on the session's context as it is, without a new message. It carries on a run that ended
+without an answer, from where that run stopped. One example is a run at its turn limit, which ended with `run:end` and
+`code: "turn_limit"`. Another is a run whose model request found no credentials, with `code: "no_credentials"`, once
+the app holds the key again.
+
+Inputs the failed run left waiting join the new run, so its first `user` event is theirs. Otherwise the run shows
+`run:start` and the model's reply, with no `user` event. `continue` is refused with `session_busy` while a run is
+going. A context with nothing to answer ends its run at once, with `run:end` and `code: "nothing_to_answer"`. The
+`requestId` of `continue`, like `submit`'s, makes a retry return the first continue.
 
 ## Asks and replies
 
-`submit`'s `replyTo` makes the submission an ask: the asked instance delivers the answer of the run it
-starts to that reply address (`replyAddressSchema`: `{ scope, sessionId, toolCallId, token }`), as a
-`reply` call to the asker. An ask always queues: it takes no `whenBusy: "reject"` or `"steer"`, and it
-cannot be withdrawn, since its asker waits for its answer. `reply` answers a deferred call with the
-token of its address. Its `outcome` is `applied`, or `already_replied` for a call that has its reply, so a delivery
-may be sent again.
+`submit`'s `replyTo` makes the submission an ask. The asked instance delivers the answer of the run that the ask starts
+to that reply address, as a `reply` call to the asker. `replyAddressSchema` parses the address:
+
+```ts
+{ scope, sessionId, toolCallId, token }
+```
+
+`scope` is the asking instance's `{ kind, name }`. `token` is a string that only the work the asking call started
+knows. An ask always queues. It takes no `whenBusy: "reject"` or `"steer"`, and no images. It cannot be withdrawn,
+because its asker waits for its answer.
+
+`reply` answers a deferred call with the token of its reply address. The session may be a child session. The call
+returns `text` as its result, or as an error result with `isError`. The `outcome` is `applied`, or `already_replied`
+for a call that already has its reply, so a delivery may be sent again.
 
 ## Types
 
-`CallParams<M>` is what a sender writes, `CallResult<M>` what a receiver reads, and `Call<M>` a call of
-method `M` with its params parsed, `{ method, params }`, as the server runs it. `Call` alone is a call of
-any method. A readonly caller may make only the calls whose `writes` is false. `@chia1104/motoko-core`'s `runCall` runs a `Call` on an instance, and
-its `callErrorOf` maps what the instance threw to a code.
+`CallParams<M>` is what a sender writes for method `M`, and `CallResult<M>` is what a receiver reads. `Call<M>` is a
+call of method `M` with its params parsed, `{ method, params }`, as the server runs it. `Call` alone is a call of any
+method. `CallMethod` names every method. `CallSchema` is one call's schemas, as a transport that adds calls of its own
+writes them. A readonly caller may make only the calls whose `writes` is false. `@chia1104/motoko-core`'s `runCall`
+runs a `Call` on an instance, and its `callErrorOf` maps what the instance threw to a code.
 
 ## Errors
 
-A call that fails answers a `CallError`, `{ code, message }` (`callErrorSchema`):
+A call that fails answers a `CallError`, `{ code, message }`, which `callErrorSchema` parses. A client branches on
+`code`. `message` is for people.
 
-| `code`                 | When                                                                                                                                                               |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `invalid_request`      | A call that does not parse, or core's `InvalidRequestError` (a refused `replyTo` or title, or a `withdraw` of an ask's input or of one the session does not hold). |
-| `session_not_found`    | Core's `SessionNotFoundError`; also the end of a follow whose session was deleted.                                                                                 |
-| `session_busy`         | Core's `SessionBusyError`: `submit` with `whenBusy: "reject"`, or `continue`, while a run is going.                                                                |
-| `session_owned`        | Core's `SessionOwnedError`: `submit`, `continue`, `withdraw`, `compact`, `renameSession` or `deleteSession` of a child session.                                    |
-| `approval_not_pending` | Core's `ApprovalNotPendingError`; no decision of the batch was applied.                                                                                            |
-| `reply_not_pending`    | Core's `ReplyNotPendingError`: no such call waits for this reply, or its token is wrong.                                                                           |
-| `budget_exceeded`      | Core's `BudgetExceededError`: `submit` or `continue` of a session that spent its [budget](/docs/core/usage-and-budgets); nothing was admitted.                     |
-| `invalid_cursor`       | A cursor of another session, or core's `InvalidCursorError`.                                                                                                       |
-| `instance_closed`      | Core's `InstanceClosedError`: the instance lost its lease or its storage failed.                                                                                   |
-| `lease_held`           | Core's `LeaseHeldError`: another writer holds the instance.                                                                                                        |
-| `forbidden`            | A readonly caller's call that writes, or one the app's `authorize` refused; nothing ran.                                                                           |
-| `internal`             | Anything else; the message says nothing, and the server reports the error.                                                                                         |
+| `code`                 | When                                                                                                                                                                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_request`      | A call that does not parse, such as one with an unknown method or a missing field. Also core's `InvalidRequestError`, for a refused `replyTo` or title, or a `withdraw` of an ask's input or of an input the session does not hold. |
+| `session_not_found`    | Core's `SessionNotFoundError`. It also ends a follow whose session was deleted.                                                                                                                                                     |
+| `session_busy`         | Core's `SessionBusyError`, for `submit` with `whenBusy: "reject"` or for `continue`, while a run is going or wraps up after `wrapup:start`.                                                                                         |
+| `session_owned`        | Core's `SessionOwnedError`, for `submit`, `continue`, `withdraw`, `compact`, `renameSession` or `deleteSession` of a child session. Only its delegate submits to it, and it goes with its parent.                                   |
+| `approval_not_pending` | Core's `ApprovalNotPendingError`. No decision of the batch was applied.                                                                                                                                                             |
+| `reply_not_pending`    | Core's `ReplyNotPendingError`. No such call waits for this reply, because the call waits for none, has ended or passed its deadline, or the token is another.                                                                       |
+| `budget_exceeded`      | Core's `BudgetExceededError`, for `submit` or `continue` of a session that spent its [budget](/docs/core/usage-and-budgets). Nothing was admitted.                                                                                  |
+| `invalid_cursor`       | A cursor of another session, or core's `InvalidCursorError`.                                                                                                                                                                        |
+| `instance_closed`      | Core's `InstanceClosedError`. The instance lost its lease, or its storage failed.                                                                                                                                                   |
+| `lease_held`           | Core's `LeaseHeldError`. Another writer holds the instance.                                                                                                                                                                         |
+| `forbidden`            | A readonly caller's call that writes, or a call the app's `authorize` refused. Nothing of it ran.                                                                                                                                   |
+| `internal`             | Anything else. The message says nothing, and the server reports the error.                                                                                                                                                          |
 
 ## Following a session
 
-A client that follows a session gets each event as `{ sessionId, cursor, event }`
-(`followedEventSchema`), and `{ sessionId, error }` (`followEndedSchema`) when the server stops
-following it: the session was deleted, or it cannot be read. `sessionIdSchema` is the session id
-every call and frame carries.
+A client that follows a session gets each event as `{ sessionId, cursor, event }`, which `followedEventSchema` parses.
+When the server stops following the session, the client gets `{ sessionId, error }`, which `followEndedSchema` parses.
+The server stops when the session was deleted or cannot be read. `sessionIdSchema` parses the session id that every
+call and frame carries, a string of 1 to 64 characters.

@@ -1,6 +1,6 @@
 ---
 title: "Context"
-description: "defineContext: the app's context in a session's requests, in the system prompt before each request or kept with each input, such as memory, retrieved documents and the session's project."
+description: "How defineContext puts the app's context, such as memory, retrieved documents or the session's project, in a session's requests, either in the system prompt before each request or kept with each input."
 ---
 
 ```ts
@@ -9,17 +9,17 @@ import { defineContext } from "@chia1104/motoko-pi";
 defineContext({ name, agents?, system?, input? }): AppExtension
 ```
 
-`defineContext` makes an [app extension](/docs/pi/app-extensions) that puts the app's context in a session's requests:
-what the agent should know that its definition cannot hold, such as the user's memories, documents retrieved for a
-message, or the project a session belongs to. It goes in `extensionsFor`, so it reads the app's resources for the
-instance's scope, and the store behind the memory or the documents stays the app's.
+`defineContext` makes an [app extension](/docs/pi/app-extensions) that puts the app's context in a session's requests.
+The context is what the agent should know that its definition cannot hold. Examples are the user's memories, documents
+retrieved for a message, and the project a session belongs to. The app returns the extension from `extensionsFor`, so
+it reads the app's resources for the instance's scope. The store behind the memory or the documents stays the app's.
 
 <TypeTable
   id="spec"
   type={{
     name: {
       type: "string",
-      description: "Names the app extension, and tags what it adds as <name>…</name>. Lowercase letters, digits, _ and -, from a letter, but instructions.",
+      description: "Names the app extension, and tags what it adds as <name>…</name>. Lowercase letters, digits, _ and -, starting with a letter, and not instructions.",
       required: true,
     },
     agents: {
@@ -38,50 +38,62 @@ instance's scope, and the store behind the memory or the documents stays the app
   }}
 />
 
-It needs a `system`, an `input` or both, and a name of that form other than `instructions`, the section pi-durable
-keeps for a conversation's own instructions; otherwise it throws a `TypeError`. No name takes the agent's
-instructions' place, as they render under a key no tag can be. Either may be
-async. `session` is `{ id, metadata? }`, with the session's metadata as `createSession` or `configure` set it, which a
-delegate's child session does not have. `undefined` or `""` adds nothing.
+`defineContext` throws a `TypeError` in each of these cases:
+
+- It has neither a `system` nor an `input`.
+- Its `name` does not have the form above.
+- Its `name` is `instructions`. pi-durable keeps that section for a conversation's own instructions.
+
+No name takes the place of the agent's instructions, because they render under a key that no tag can be.
+
+`system` and `input` may each be async. `session` is `{ id, metadata? }`. Its `metadata` is the session's metadata as
+`createSession` or `configure` set it. A delegate's child session has no metadata. A return of `undefined` or `""`
+adds nothing.
 
 <include meta='title="examples/memory.ts"'>../../../../../packages/pi/examples/memory.ts</include>
 
 ## `system`
 
-`system` renders a section of the system prompt before each model request of a session that takes the context, the
-request after a tool round too, as pi-durable renders its sections. It is tagged `<name>…</name>`, and the sections
-render in selection order, before the agent's instructions. It reads what it needs at each request, so a change of the
-session's metadata, or of the memories it reads, reaches the next request. `signal` aborts when the request is stopped.
+`system` renders a section of the system prompt before each model request of a session that takes the context. This
+includes the request after a tool round, as pi-durable renders its sections. The runtime tags the section
+`<name>…</name>`. The sections render in selection order, before the agent's instructions. `system` reads what it
+needs at each request, so a change to the session's metadata, or to the memories it reads, reaches the next request.
+Its `signal` aborts when the request is stopped, because the run is aborted or the instance closes.
 
-A throw leaves the section out of that request, which goes on without it, and is reported to `onReport` as
-pi-durable's `extension_error`, with the extension's name.
+When `system` throws, the runtime leaves the section out of that request, and the request goes on without it. The
+throw is reported to `onReport` as pi-durable's `extension_error`, with the extension's name.
 
-pi-durable sends a section again only when its text changes, so a stable text keeps the provider's prefix cache, and a
-text that changes with every request, such as the time, sends an update with every request. Context that changes per
+pi-durable sends a section again only when its text changes. A stable text keeps the provider's prefix cache. A text
+that changes with every request, such as the time, sends an update with every request. Context that changes per
 message belongs in `input`.
 
 ## `input`
 
-`input` resolves the context of each input a session that takes the context is given: a message `submit` admits, a
-steer and an ask included, and the task a delegate hands its sub-agent, when `agents` names the sub-agent's kind. A
-`continue` has no input of its own. It gets the input's `text` and the `metadata` it was submitted with.
+`input` resolves the context of each input given to a session that takes the context. These inputs are:
 
-- **Once.** It runs before the input is admitted, and what it returns is stored with the input, after its text, as a
-  text block tagged `<name>…</name>`; one block per context, in the order `extensionsFor` lists them. A submit
-  retried with a `requestId` already admitted returns the first submission and resolves nothing. An ask's or a
-  delegate's input may resolve again when it is admitted again after a crash, so `input` only reads.
-- **Kept.** The model reads the context after the input's text in every later request, of its run and of the runs
-  after it, as it reads the text: a restart, an idle close or a reopen reads what was stored and resolves nothing
-  again, and the provider's prefix cache holds. Compaction summarizes it with its input. An instance
-  [moved](/docs/core/moving-an-instance) to another runtime, motoko-durable included, carries it, and the model reads
-  it there as before.
-- **Refused.** A throw or rejection rejects the `submit` with that error and admits nothing, so the app may submit
-  again. A delegate's call ends with the error as its result, and an ask's submit rejects.
-- **Seen.** A client sees the input's text alone: the `user` event, the queue, the session's title and its first
+- a message that `submit` admits, including a steer and an ask;
+- the task that a delegate hands its sub-agent, when `agents` names the sub-agent's kind.
+
+A `continue` has no input of its own. `input` gets the input's `text` and the `metadata` it was submitted with.
+
+- **Once.** `input` runs before the input is admitted. The runtime stores what it returns with the input, after the
+  input's text, as a text block tagged `<name>…</name>`. Each context adds one block, in the order `extensionsFor`
+  lists them. A submit retried with a `requestId` that was already admitted returns the first submission and resolves
+  nothing. An ask's or a delegate's input may resolve again when it is admitted again after a crash, so `input` must
+  only read.
+- **Kept.** The model reads the context after the input's text in every later request, both in its run and in the runs
+  after it, as it reads the text. A restart, an idle close or a reopen reads what was stored and resolves nothing
+  again, so the provider's prefix cache holds. Compaction summarizes the context with its input. An instance
+  [moved](/docs/core/moving-an-instance) to another runtime carries the context, motoko-durable included, and the model
+  reads it there as before.
+- **Refused.** When `input` throws or rejects, the `submit` rejects with that error and admits nothing, so the app may
+  submit again. A delegate's call ends with the error as its result, and an ask's submit rejects.
+- **Seen.** A client sees the input's text alone. The `user` event, the queue, the session's title and its first
   message leave the context out. The session's stream shows no context.
 
-An app extension of its own may take an input's context without `defineContext`: its `context` field is a function of
-the same input, whose text goes after the input as it is, untagged ([App extensions](/docs/pi/app-extensions#context)).
+An app extension of the app's own may add an input's context without `defineContext`. Its `context` field is a
+function of the same input. The text it returns goes after the input as it is, untagged
+([App extensions](/docs/pi/app-extensions#context)).
 
 ## Placement and caching
 
@@ -90,7 +102,8 @@ the same input, whose text goes after the input as it is, untagged ([App extensi
 | The agent's own | its `instructions`                       | with the definition                        |
 | The instance's  | `system`, read from the instance's scope | at any request, as the app's store changes |
 | The session's   | `system`, from the session's `metadata`  | at the request after a `configure`         |
-| A message's     | `input`                                  | never: it is kept with the message         |
+| A message's     | `input`                                  | never, since it is kept with the message   |
 
-[Input metadata](/docs/pi/app-extensions#input-metadata) is the other way to give a message context: the app works it
-out when it submits, and a hook of its own puts it in the run's requests, which keep it only while that run goes on.
+[Input metadata](/docs/pi/app-extensions#input-metadata) is the other way to give a message context. The app works the
+metadata out when it submits, and a hook of the app's own puts it in the run's requests. The requests keep it only
+while that run goes on.

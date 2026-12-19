@@ -3,9 +3,10 @@ title: "Continuing a run"
 description: "session.continue starts a run on the session's context as it is, to carry on a run that ended without an answer."
 ---
 
-A run that ended without an answer, such as one at its turn limit, keeps what it did: its replies and
-its calls' results. `session.continue({ requestId })` starts a run on the session's context as it is,
-without a new message, so the model carries on from where the run stopped, on the round's results:
+An app carries on a run that ended without an answer with `session.continue({ requestId })`. A run at its turn limit
+is one such run. The run that ended keeps what it did, its replies and its calls' results. `continue` starts a new run
+on the session's context as it is, without a new message. The model carries on from where the run stopped, from the
+last round's results:
 
 ```ts
 const { id } = await instance.createSession({ maxTurns: 3 });
@@ -14,22 +15,30 @@ await instance.session(id).configure({ maxTurns: 10 });
 await instance.session(id).continue({ requestId: crypto.randomUUID() });
 ```
 
-- It is pi-durable's continue. It starts a run only while none is going: a busy session rejects with
-  `SessionBusyError` (`session_busy`), and nothing is written. Inputs a failed run left waiting
-  (pi-durable's `afterFailedRun: "keep"`, its default) join the run it starts.
-- A context with nothing to answer, empty or ending in an answer, ends the run at once without a
-  model request: `run:end` with `reason: "error"` and `code: "nothing_to_answer"`.
-- It is idempotent on `requestId`, as `submit` is: a retry, also at once, returns the first continue's
-  `submissionId` and starts nothing.
-- The run resolves the scope's models first, as `submit` does. A child session refuses it with
-  `SessionOwnedError`.
+- `continue` starts a run only while no run is going. On a busy session, it rejects with `SessionBusyError`,
+  whose code is `session_busy`, and the runtime writes nothing. On motoko-pi, it is pi-durable's continue.
+- Inputs that a failed run left waiting join the run that `continue` starts. On motoko-pi, a failed run leaves them
+  waiting under pi-durable's `afterFailedRun: "keep"`, which is its default.
+- A context has nothing to answer when it is empty or ends in an answer. Such a context ends the run at once, without
+  a model request. The run ends with a `run:end` with `reason: "error"` and `code: "nothing_to_answer"`.
+- `continue` is idempotent on `requestId`, as `submit` is. A retry, even one sent at the same moment, returns the first
+  continue's `submissionId` and starts nothing.
+- A session that spent its [budget](/docs/core/usage-and-budgets) refuses `continue` with `BudgetExceededError`, as it
+  refuses `submit`.
+- The run resolves the scope's models first, as a `submit` does.
+- A child session refuses `continue` with `SessionOwnedError`.
 
 ## In the stream
 
-pi-durable's continue places no entry, so the stream could not tell from history alone where the
-failed run ended and the continued one began. In the commit that admits a continue whose run takes no
-waiting input, the runtime writes a `motoko.continue` entry (nothing the model reads) naming the
-continue's submission. The stream shows that run as `run:start` there, then its replies and calls, and
-its `run:end`, live and in history alike, and a cursor's `run` names that entry, as it names the user
-entry of a run an input started ([Cursors](/docs/pi/events-from-committed-state#cursors)). A run that takes waiting inputs starts at the first of
-them, as any run does.
+The stream shows a continued run as `run:start`, then its replies and calls, then its `run:end`. It shows the run the
+same way live and in history.
+
+On motoko-pi, pi-durable's continue places no entry. History alone would not tell where the failed run ended and the
+continued run began. So in the commit that admits a continue whose run takes no waiting input, motoko-pi writes a
+`motoko.continue` entry that names the continue's submission. The model reads nothing of that entry. The stream shows
+`run:start` at that entry. A cursor's `run` names that entry, as it names the user entry of a run that an input
+started ([Cursors](/docs/pi/events-from-committed-state#cursors)). A run that takes waiting inputs starts at the first
+of them, as any run does.
+
+motoko-durable writes a `continue` entry for every continue, and the run starts at that entry. The waiting inputs that
+join the run follow it.

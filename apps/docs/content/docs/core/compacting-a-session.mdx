@@ -1,33 +1,48 @@
 ---
 title: "Compacting a session"
-description: "A compaction summarizes a session's older messages into what the model reads, on the runtime's own or when session.compact asks for one."
+description: "How a compaction summarizes a session's older messages into what the model reads, on the runtime's own or when session.compact asks for one."
 ---
 
-A runtime may compact a session on its own when its context nears or overflows the model's
-window, and `session.compact({ instructions? })` asks for a compaction now: it resolves once the
-compaction is admitted. The compaction summarizes the session's older messages, keeping the newest ones verbatim,
-into what the model reads from then on; the thread keeps them. Its summary lands at once when the
-session is idle, else at the run's next boundary. `instructions` is added to the summarization
-prompt, to say what the summary should keep.
+Call `session.compact({ instructions? })` to compact a session now. It resolves once the runtime admits the
+compaction.
 
 ```ts
 await session.compact({ instructions: "Keep every decision the user made." });
 ```
 
+A compaction summarizes the session's older messages and keeps the newest ones as they are. From then on the model
+reads the summary in place of the older messages. The thread keeps every message. The summary lands at once when the
+session is idle, and otherwise at the run's next boundary.
+
+`instructions` says what the summary should keep. The runtime adds it to the summary request after the summary prompt,
+as `Additional focus: <instructions>`.
+
+A runtime also compacts a session on its own when the session's context nears or overflows the model's window. A
+compaction with nothing old enough to summarize sends no summary request and places no summary.
+
 ## In the stream
 
-The stream shows it as it goes: `compaction:start` (`reason: "manual"`, or `threshold` and
-`overflow` for the runtime's own), then `session:compacted` with the summary and `compaction:end`. A
-reader sees `compaction:start` and `compaction:end` only while it reads as they happen.
+The stream shows a compaction as it goes:
 
-A compaction whose summary fails (the model's error, after the runtime's retries) ends with `compaction:end` and
-its `error`, and the model reads the messages as they were; the view keeps the failure until a later
-compaction succeeds. A compaction runs on the scope's models, as a run does. A child session refuses
-it with `SessionOwnedError`: what its sub-agent reads is its delegate's call's.
+1. `compaction:start`, with `reason: "manual"` for `compact`, or `threshold` or `overflow` for the runtime's own.
+2. `session:compacted`, with the summary.
+3. `compaction:end`.
+
+A reader sees `compaction:start` and `compaction:end` only while it reads as they happen. A replay shows
+`session:compacted` alone.
+
+A summary can fail with the model's error, after the runtime's retries. Then the compaction ends with `compaction:end`
+and its `error`, and places no summary. The model reads the messages as they were. The view keeps the failure until a
+later compaction succeeds.
+
+A compaction runs on the scope's models, as a run does. A child session refuses `compact` with `SessionOwnedError`,
+because what its sub-agent reads is its delegate's call's to decide.
 
 ## On each runtime
 
-[pi's runtime](/docs/pi) compacts as pi-durable's `compaction` settings say, in `settings`, and
-resolves the scope's models again before `compact` as before `submit`. Its summary request runs while
-the session keeps working. [The durable runtime](/docs/durable/what-it-runs#compaction) compacts with the same
-prompts and the same cut, at fixed thresholds, and the session's next step waits for its summary.
+[motoko-pi](/docs/pi) compacts as pi-durable's `compaction` settings say, which an app sets in the runtime's
+`settings`. It resolves the scope's models again before `compact`, as it does before `submit`. Its summary request runs
+while the session keeps working.
+
+[motoko-durable](/docs/durable/what-it-runs#compaction) compacts with the same prompts and the same cut, as its
+`compaction` option says. The session's next step waits for the summary.

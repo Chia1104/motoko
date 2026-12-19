@@ -3,8 +3,8 @@ title: "Calls"
 description: "runCall runs a call of the wire protocol on an instance, and callErrorOf maps the runtime's errors to the protocol's codes."
 ---
 
-The call protocol of [`@chia1104/motoko-wire`](/docs/wire/the-call-protocol) maps onto an instance here,
-free of any transport:
+A transport runs each call of the [call protocol](/docs/wire/the-call-protocol) of `@chia1104/motoko-wire` on an
+instance with `runCall`, and answers a failed call with `callErrorOf`. Neither function depends on a transport:
 
 ```ts
 runCall<M>(instance, call: Call<M>, { sessionOptions? }?): Promise<CallResult<M>>  // a call parsed with wire's callSchemas
@@ -13,17 +13,17 @@ callErrorOf(error): CallError | undefined                                       
 
 ## Running a call
 
-`runCall` runs the call on the instance and rejects with what the instance threw.
+`runCall` runs the call on the instance. When the instance throws, `runCall` rejects with that error.
 
-A `createSession` call carries only its request ID, so what the session runs with is the server's to choose:
-`sessionOptions()` answers it, as `createSession`'s options without `requestId`, and is asked for each
-`createSession`, a retry's too, whose first session stands as it was made. A throw or rejection makes no session, and
-`runCall` rejects with it. The transports take it from the app: `motokoHandler`'s and `MotokoCapability`'s
-`sessionOptions`.
+A `createSession` call carries only its request ID, so the server chooses what the session runs with. `runCall` asks
+`sessionOptions()` for it. `sessionOptions()` answers with `createSession`'s options, without `requestId`. `runCall`
+asks it for each `createSession` call, a retry's included. A retry still gets its first session as that session was
+made. When `sessionOptions()` throws or rejects, `runCall` makes no session and rejects with that error. The
+transports take `sessionOptions` from the app as an option of `motokoHandler` and of `MotokoCapability`.
 
 ## Errors
 
-`callErrorOf` maps the runtime's errors to their codes:
+`callErrorOf` maps each of the runtime's errors to its code:
 
 | Error                     | `code`                 |
 | ------------------------- | ---------------------- |
@@ -38,7 +38,12 @@ A `createSession` call carries only its request ID, so what the session runs wit
 | `InstanceClosedError`     | `instance_closed`      |
 | `LeaseHeldError`          | `lease_held`           |
 
-For any other error it returns `undefined`, and the transport reports the error and answers `internal`.
+The result's `message` is the error's message. For any other error, `callErrorOf` returns `undefined`. Core's other
+error classes, such as `ImageStoreError` and `SessionUnsettledError`, are among those. The transport then reports the
+error and answers `internal`.
 
-What only a transport knows stays there: whether its caller is readonly (it refuses a call whose
-`callSchemas[method].writes` is true) and the app's `authorize`.
+Two checks belong to the transport alone, because only the transport knows what they need:
+
+- A readonly caller may not make a call that writes. The transport refuses a call whose `callSchemas[method].writes`
+  is true.
+- The app's `authorize` decides whether a caller may make the call.

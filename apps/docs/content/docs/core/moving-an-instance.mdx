@@ -1,12 +1,12 @@
 ---
 title: "Moving an instance"
-description: "export gives an instance's sessions as a snapshot, and import makes them in an instance of any runtime: to move an instance from one runtime or store to another, such as from a desktop app to a server."
+description: "How export and import move an instance's sessions from one runtime or store to another, such as from a desktop app to a server."
 ---
 
-`instance.export()` gives an instance's sessions as a snapshot, and `instance.import(snapshot)` makes them in an
-instance of the same agent, in any runtime: motoko-pi on any store, or motoko-durable. So an instance moves from one
-runtime or store to another, such as from an Electron app on SQLite to a server on Postgres, and its conversations go
-with it.
+Call `instance.export()` to get an instance's sessions as a snapshot. Call `instance.import(snapshot)` to make those
+sessions in an instance of the same agent, in any runtime: motoko-pi on any store, or motoko-durable. An instance moves
+this way from one runtime or store to another, such as from an Electron app on SQLite to a server on Postgres. Its
+conversations go with it.
 
 ```ts
 const snapshot = await desktop.get(assistant, "local").export();
@@ -14,47 +14,52 @@ const { sessionIds } = await server.get(assistant, user.id).import(snapshot);
 // sessionIds: { [id in the snapshot]: id it has now }
 ```
 
-The app names the instance that imports, as it names every instance it serves, so a snapshot lands where the app's own
-check of its caller says. The snapshot keeps the scope it was exported from, which may have another name: only its
-agent's kind must be the importing instance's.
+The app names the instance that imports, as it names every instance it serves. So a snapshot lands where the app's
+own check of its caller says. The snapshot keeps the scope it was exported from, and that scope may have another name.
+Only its agent's kind must match the importing instance's.
 
-A snapshot is JSON. It holds, for each session, oldest first and each child session after the session that owns it:
+A snapshot is JSON. It lists the sessions oldest first, and each child session after the session that owns it. For
+each session it holds:
 
-- what `listSessions` shows of it, its title and its first message apart, so `rename(null)` still puts back the first
-  message's title;
-- what it runs with, as it stores it: a setting it never set stays unset, so it keeps following the runtime's default,
-  and a `tools` selection keeps its form ([What a session runs with](/docs/core/what-a-session-runs-with));
-- its history: what the model read and what its stream showed, as one list of entries: inputs and `continue`s, the
-  model's replies as pi-ai returned them, decisions on gated calls, delegates' child sessions, the results of calls,
-  compactions and the ends of runs. An input keeps the context its runtime kept with it, such as motoko-pi's
-  [`defineContext`](/docs/pi/context), which the model reads after it and the stream does not show, a result keeps
-  its text and images in the order its tool gave them, and a `continue` the reply its runtime gave the model in place
-  of a request, such as motoko-pi's answer after a [structured answer](/docs/core/structured-answers)'s round. It
-  leaves out how its runtime worked, such as a call's claim or a deferred call's reply token;
-- the submissions it admitted, in `requestId` order, each with how it settled, and an ask marked as one, so `withdraw`
-  refuses it after the move as it did before. A child session's are left out: its delegate's call gave it its input,
-  by a `requestId` of the runtime's own;
-- what its own model requests spent, without its child sessions'.
+- What `listSessions` shows of the session. Its title and its first message are kept apart, so `rename(null)` still
+  puts back the first message's title.
+- What the session runs with, as the session stores it. A setting the session never set stays unset, so it keeps
+  following the runtime's default. A `tools` selection keeps its form
+  ([What a session runs with](/docs/core/what-a-session-runs-with)).
+- Its history, as one list of entries of what the model read and what the stream showed. The entries are inputs and
+  `continue`s, the model's replies as pi-ai returned them, decisions on gated calls, delegates' child sessions, the
+  results of calls, compactions and the ends of runs.
+  - An input keeps the context its runtime kept with it, such as motoko-pi's [`defineContext`](/docs/pi/context). The
+    model reads that context after the input, and the stream does not show it.
+  - A result keeps its text and images in the order its tool gave them.
+  - A `continue` keeps the reply its runtime gave the model in place of a request. One such reply is motoko-pi's
+    answer after a [structured answer](/docs/core/structured-answers)'s round.
+  - The history leaves out how its runtime worked, such as a call's claim or a deferred call's reply token.
+- The submissions it admitted, in `requestId` order, each with how it settled. An ask is marked as one, so `withdraw`
+  refuses it after the move as it did before. A child session's submissions are left out, because its delegate's call
+  gave it its input by a `requestId` of the runtime's own.
+- What its own model requests spent, without its child sessions' spending.
 
-Its images go in by their bytes, and the runtime that imports them keeps them in its own
-[image store](/docs/core/images#an-image-store), under the sessions it makes. An image the app deleted from its store
-since goes as missing, with its type and the SHA-256 of its bytes, so the model reads after the move what it read
-before: that an image was there. An image store that fails to read rejects the export, to run again.
+Its images go in by their bytes. The runtime that imports them keeps them in its own
+[image store](/docs/core/images#an-image-store), under the sessions it makes. An image the app has since deleted from
+its store goes as missing, with its type and the SHA-256 of its bytes. So after the move the model reads what it read
+before, that an image was there. If the image store fails to read, the export rejects, and the app runs it again.
 
 ## Moving
 
-Export and import move data: the app moves where the instance is served.
+Export and import move the data. The app moves where the instance is served.
 
 <Steps>
 
-1. Stop sending the instance anything, and let every session settle: no run going on, no input waiting, no call
-   waiting for a decision or a reply, no ask's answer to deliver, no compaction under way. `export` rejects with
-   `SessionUnsettledError`, naming the session and what it waits for, while one has work left, and exports nothing.
-   It never waits for the work to end: a session that gets an input as it exports is refused the same way, or
-   exported as it was before the input. `abort` ends a run, and the work it did stays.
-2. `export`, then `import` into an instance of the new runtime that holds no session. Send that instance nothing until
-   the import resolves: an import refuses an instance that holds a session, but a session created while it writes may
-   land beside the sessions it makes.
+1. Stop sending the instance anything, and let every session settle. No run may be going on, no input waiting, no
+   call waiting for a decision or a reply, no ask's answer waiting for delivery and no compaction under way. While a
+   session has work left, `export` rejects with `SessionUnsettledError` and exports nothing. The error names the
+   session and what it waits for. `export` never waits for the work to end. A session that gets an input during the
+   export is refused the same way, or exported as it was before the input. `abort` ends a run, and the work the run
+   did stays.
+2. Call `export`, then `import` into an instance of the new runtime that holds no session. Send that instance nothing
+   until the import resolves. An import refuses an instance that holds a session, but a session created while the
+   import writes may land beside the sessions it makes.
 3. Check the new instance, then send its calls there.
 4. Keep the old instance until the move is done. Nothing deletes it.
 
@@ -62,59 +67,75 @@ Export and import move data: the app moves where the instance is served.
 
 ## What the import does
 
-- Each session gets a new id of the runtime's own, never one a deleted session had, which `sessionIds` maps from its id
-  in the snapshot. A delegate's call names its child by its new id, and the details of every other call stay as its
-  tool gave them. A stream's cursor is the old runtime's, so a client reads a moved session from its start.
-- It copies the snapshot before it reads or writes anything, so a value that changes while it imports changes nothing
-  of what it writes. A key whose value is `undefined` counts as left out, as JSON leaves it.
-- Nothing runs as it imports: no model request, no tool and no delivery. The model's next request reads the history as
-  the old runtime would have sent it, its newest compaction's summary and what that kept, and the runtime tells the
-  model its agent's instructions and tools again, as after a compaction.
-- A `createSession` or `submit` retried with a `requestId` the old runtime took returns what it returned there, the
-  title it had then included, and `wait` gives how it settled, so a request whose reply was lost in the move starts
-  nothing. A submission has a new id, as a session does, which the retried `submit` returns.
-- A snapshot of an instance without sessions makes nothing.
-- The sessions land together or not at all. An import that fails before it writes them, such as one whose images the
-  image store cannot keep, leaves the instance as it was, ready for the same snapshot or another; images it put stay in
-  the image store, for the app to keep or delete as any other. An import that rejects without saying whether it wrote,
-  as when the store's answer was lost, is run again with the same snapshot, which makes the sessions or resolves the
-  ones that landed.
-- Every session it makes keeps the snapshot's digest: a hash of its format, scope and sessions, so two exports of an
-  instance that did not change between them are the same snapshot. An import of a snapshot whose sessions landed already, run
-  again or racing the import that landed them, makes nothing and resolves the ids they have. Of imports of two
-  snapshots that race into an empty instance, one lands and the other is refused, and an import of another snapshot
-  into an instance an import made, such as a later export of the old instance, is refused before it writes anything.
-  To move a later snapshot, import it into an instance that holds nothing. One snapshot imports into any number of
-  instances, each of which holds it on its own.
-- A session keeps its settings as it stored them, checked against the agent as it is now, as after a deploy: a
-  `tools` list that names a tool the agent no longer has selects the rest, and `{ remove }` keeps a tool it names out,
-  even one the agent lacks now and gains later.
-- An import writes its sessions in one write, so a snapshot is as large as the store takes in one: on
-  [store-mysql's session store](/docs/store-mysql/durable-sessions), the server's `max_allowed_packet`. One that is
-  too large rejects, and writes nothing.
-- It rejects with `InvalidRequestError`, and makes nothing, for:
-  - a value that JSON does not hold, such as one with a date or a number that is not finite, or that is not a snapshot
-    of this format and version, or one with two sessions created with one `requestId`, a session that admitted one
-    `requestId` twice, a child session created with a `requestId`, a title `rename` would refuse, or a reply without
-    what the runtime reads of it, such as what it used;
+- **New ids.** Each session gets a new id of the runtime's own, never one a deleted session had. `sessionIds` maps
+  each session's id in the snapshot to its new id. A delegate's call names its child by the child's new id. The details
+  of every other call stay as its tool gave them. A stream's cursor belongs to the old runtime, so a client reads a
+  moved session from its start.
+- **A copy first.** The import copies the snapshot before it reads or writes anything. A value that changes during the
+  import changes nothing of what the import writes. A key whose value is `undefined` counts as left out, as JSON leaves
+  it out.
+- **Nothing runs.** The import sends no model request, runs no tool and makes no delivery. The model's next request
+  reads the history as the old runtime would have sent it, from its newest compaction's summary and what that
+  compaction kept. The runtime tells the model its agent's instructions and tools again, as after a compaction.
+- **Retries still answer.** A `createSession` or `submit` retried with a `requestId` the old runtime took returns what
+  it returned there, including the title the session had then. `wait` gives how that submission settled. So a request
+  whose reply was lost in the move starts nothing. A submission has a new id, as a session does, and the retried
+  `submit` returns the new id.
+- **An empty snapshot.** A snapshot of an instance without sessions makes nothing. An instance that holds a session
+  still refuses it.
+- **All or nothing.** The sessions land together or not at all. An import can fail before it writes them, such as one
+  whose images the image store cannot keep. That import leaves the instance as it was, ready for the same snapshot or
+  another. The images it put stay in the image store, for the app to keep or delete as any other. An import can also
+  reject without saying whether it wrote, as when the store's answer was lost. Run it again with the same snapshot.
+  The retry makes the sessions, or resolves the ones that landed.
+- **Bound to one snapshot.** Every session the import makes keeps the snapshot's digest. The digest is a hash of the
+  snapshot's format, version, scope and sessions. Two exports of an instance that did not change between them are the
+  same snapshot. An import of a snapshot whose sessions landed already makes nothing and resolves the ids they have.
+  This holds for an import run again and for one that raced the import that landed them. Of imports of two snapshots
+  that race into an empty instance, one lands and the other is refused. An import of another snapshot into an
+  instance an import made is refused before it writes anything, such as a later export of the old instance. To move a
+  later snapshot, import it into an instance that holds nothing. One snapshot imports into any number of instances,
+  and each of them holds it on its own.
+- **Settings as stored.** A session keeps its settings as it stored them, checked against the agent as it is now, as
+  after a deploy. A `tools` list that names a tool the agent no longer has selects the rest. `{ remove }` keeps a tool
+  it names out, even one the agent lacks now and gains later.
+- **One write.** An import writes its sessions in one write, so a snapshot can be only as large as the store takes in
+  one write. On [store-mysql's session store](/docs/store-mysql/durable-sessions), that limit is the server's
+  `max_allowed_packet`. A snapshot that is too large rejects, and nothing is written.
+- **Refusals.** The import rejects with `InvalidRequestError`, and makes nothing, for:
+  - a value that JSON does not hold, such as one with a date or with a number that is not finite;
+  - a value that is not a snapshot of this format and version;
+  - two sessions with one id, or two sessions created with one `requestId`;
+  - a session that admitted one `requestId` twice;
+  - a child session created with a `requestId`, or one that names no agent;
+  - a child session that comes before the session that owns it, a session that names a child the snapshot lacks, and
+    a child that is not the one its delegate's call made;
+  - a title `rename` would refuse;
+  - a reply without what the runtime reads of it, such as what it used;
+  - a compaction that keeps an entry after itself;
   - a history with a run that has not ended, which the runtime would take up again with the next input;
-  - a snapshot of an instance of another agent, a root session that names an agent, since it runs the instance's own,
-    a child session of an agent that is not the instance's or one of its sub-agents, and a child session that selects
-    tools, since no call sets them and it runs all of its agent's;
+  - a snapshot of an instance of another agent;
+  - a root session that names an agent, since a root session runs the instance's own;
+  - a child session of an agent that is neither the instance's nor one of its sub-agents;
+  - a child session that selects tools, since no call sets them and it runs all of its agent's;
   - an instance that holds a session the snapshot did not make, another snapshot's included;
   - an instance that holds only some of the snapshot's sessions, as after deleting the rest.
 
 <Callout type="warn" title="A snapshot is as trusted as where it came from">
-An import checks that a snapshot is well formed, and takes its sessions as it says they were: what they run with,
-approval rules and budgets included, what they spent, and a history that the model reads as its own. Import a snapshot
-only from where you would take those from, such as a runtime of your own. When a user hands you one, such as an export
-of their desktop app, import it into that user's own instance, and `configure` its sessions after the import with the
-settings your server holds them to.
+An import checks that a snapshot is well formed, and takes its sessions as the snapshot says they were. That covers
+what they run with, approval rules and budgets included, what they spent, and a history that the model reads as its
+own. Import a snapshot only from a source you would take those from, such as a runtime of your own. When a user hands
+you one, such as an export of their desktop app, import it into that user's own instance. After the import,
+`configure` its sessions with the settings your server holds them to.
 </Callout>
 
 ## What stays behind
 
-A snapshot does not carry what a runtime makes for itself or the app gives it: provider sessions, leases and a
-driver's work, ports and credentials, the documents and tasks of motoko-pi's
-[app extensions](/docs/pi/app-extensions), and deleted sessions. Work a session has not finished does not move either:
-it settles before the move, or ends with `abort`.
+A snapshot does not carry what a runtime makes for itself or what the app gives it:
+
+- provider sessions, leases and a driver's work;
+- ports and credentials;
+- the documents and tasks of motoko-pi's [app extensions](/docs/pi/app-extensions);
+- deleted sessions.
+
+Work a session has not finished does not move either. It settles before the move, or ends with `abort`.

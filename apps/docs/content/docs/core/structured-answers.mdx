@@ -1,7 +1,10 @@
 ---
 title: "Structured answers"
-description: "An agent's output: the schema its answer takes, the answer tool it gives it with, how a run with one ends, and the data wait hands back."
+description: "How an agent with an output schema answers through its answer tool, how its run ends, and the data wait hands back."
 ---
+
+Give an agent an `output` schema when a program reads its answer. Such an agent extracts data, runs a step of a
+workflow, or works as a sub-agent whose parent reads its answer.
 
 ```ts
 const extractor = defineAgent({
@@ -19,50 +22,68 @@ if (outcome.status === "answered" && outcome.data !== undefined) {
 }
 ```
 
-An agent's `output` is the schema of its answer, an object schema (`z.object(...)`); another schema throws a
-`TypeError`. The agent then answers by calling a tool of its own, `answer`, whose parameters are the output, and
-`wait` hands back the answer as `data`. It suits an agent whose answer a program reads: one that extracts data, a step
-of a workflow, or a sub-agent whose answer its parent reads.
+The `output` must be an object schema, made with `z.object(...)`. `defineAgent` throws a `TypeError` for any other
+schema. The agent then answers by calling a tool of its own, `answer`, whose parameters are the output. `wait` hands
+back the answer as `data`.
 
 ## The answer tool
 
-The definition holds the tool as `answer`, beside its `tools`, which may then hold no tool named `answer`. The runtime
-offers it in every model request of the agent's sessions:
+The definition holds the tool as `answer`, beside its `tools`. `defineAgent` throws a `TypeError` for an agent with an
+`output` whose `tools` also hold a tool named `answer`. The runtime offers the tool in every model request of the
+agent's sessions:
 
-- **Always offered.** A session's `tools` choose among the agent's own tools, so no selection removes it, and its
-  settings list it among none.
-- **Never gated.** No approval rule or policy makes a call of it wait, whatever its tier (`answer`).
-- **Told.** The system prompt asks the agent, after its instructions, to give its final answer by calling `answer`
-  alone, never as text.
-- **Checked.** Its arguments are checked as any tool's are ([Definitions](/docs/core/definitions#tools)): against the
-  output's JSON Schema, then the output's own parse. A call they fail ends with an error result that says why, and the
-  model reads it and may call `answer` again, as long as the run's `maxTurns` lets it.
-- **Seen.** Clients see its call as any other: `tool:start` with the answer as `args`, then `tool:end`.
+- **Always offered.** A session's `tools` choose only among the agent's own tools, so no selection removes `answer`.
+  The session's `settings()` never lists it, even when the selection leaves none of the agent's tools.
+- **Never gated.** Its tier is `answer`. No approval rule or policy makes a call of it wait, whatever tiers they name.
+- **Told.** The system prompt adds a line after the agent's instructions:
+  ``Give your final answer by calling the `answer` tool, alone, with the answer as its arguments, never as text. The run ends with it.``
+- **Checked.** The runtime checks its arguments as it checks any tool's ([Definitions](/docs/core/definitions#tools)).
+  It checks them against the output's JSON Schema first, then with the output's own parse. A call that fails the
+  check ends with an error result that says why. The model reads that result and may call `answer` again, while the
+  run's `maxTurns` allows another round.
+- **Answered.** A call that passes the check returns `Answered.`, which the model reads as its result.
+- **Seen.** Clients see a call of `answer` as they see any call. The stream shows `tool:start` with the answer as
+  `args`, then `tool:end`.
 
 ## How the run ends
 
-A round whose calls are all calls of `answer`, each of which ends `ok`, ends the run at once, with no request after
-it: its `run:end` is `done`, as a run that answers in text. A round that calls `answer` beside another tool goes on,
-and the run's answer is what the agent gives after it.
+A round in which every call is a call of `answer`, and every call ends `ok`, ends the run at once. The runtime sends no
+request after it. The run's `run:end` is `done`, as for a run that answers in text. A round that calls `answer` beside
+another tool goes on, and the run's answer is what the agent gives after that round.
 
-Such a round answers the session as a reply does, so a `continue` after it has nothing to answer: its run ends at once
-as `nothing_to_answer`, with no request and no tool call ([Continuing a run](/docs/core/continuing-a-run)). motoko-pi
-places the answer after the round as a reply of the agent's model, which every later request reads, since pi-durable
-owes an answer to a context that ends in tool results; an instance [moved](/docs/core/moving-an-instance) to another
-runtime carries it, so the model reads it there too.
+A round of `answer` calls answers the session as a reply does. A `continue` after it has nothing to answer, however many
+calls the round made. Its run ends at once as `nothing_to_answer`, with no model request and no tool call
+([Continuing a run](/docs/core/continuing-a-run)).
+
+motoko-pi places the answer after the round as a reply of the agent's model, and every later request reads it there.
+pi-durable needs this because it owes an answer to a context that ends in tool results. An instance
+[moved](/docs/core/moving-an-instance) to another runtime carries that reply, so the model reads it there too.
 
 ## The answer
 
-`wait` resolves `{ status: "answered", text, data }` for a run that answered:
+`wait` resolves `{ status: "answered", text, data }` for a run that answered.
 
-- `data` is the answer as JSON: the arguments of the last call of `answer` in the run's last reply that the output
-  takes, without the `null`s the model sent for optional fields. When the reply called no `answer`, it is the reply's
-  text if that is JSON the output takes, in a fenced block or not, so a model that answered in JSON text answers too.
-  The output's `parse` turns it into the schema's type, its transforms applied. `defineAgent` keeps the output's type
-  when it infers its generics, or when a call names both, `defineAgent<Ports, typeof schema>`; one that names `Ports`
-  alone takes no output, since the output's type would be lost, so name the ports in the tools (`ToolContext<Ports>`).
-  An input an app builds itself, such as in a factory of agents, is an `AgentDefinitionInput<Ports, typeof schema>`,
-  which holds the output, or an `AgentDefinitionInput<Ports>`, which holds none.
-- `text` is then that JSON's text. A reply that gives no such answer is answered with its text alone, without `data`.
-- The answer a delegate hands its parent's model, and an ask's reply to its asker, are that `text`: the JSON, for a
-  sub-agent or an asked agent with an output.
+`data` is the answer as JSON. The runtime takes it from the run's last reply:
+
+- It is the arguments of the last call of `answer` in that reply that the output takes. The runtime drops the `null`s
+  the model sent for optional fields.
+- When the reply called no `answer`, it is the reply's text, if that text is JSON the output takes. The JSON may sit in
+  a fenced block or stand alone. So a model that answered in JSON text answers too.
+- When the reply gives no such answer, `wait` gives the reply's text alone, without `data`. This includes a reply
+  whose every `answer` call the output refuses.
+
+`text` is the JSON text of `data` when there is `data`. The output's `parse` turns `data` into the schema's type, with
+its transforms applied.
+
+A delegate hands its parent's model this `text`, and an ask's answer to its asker is this `text` too. For a sub-agent
+or an asked agent with an output, that text is the JSON.
+
+### Typing the output
+
+`defineAgent` keeps the output's type when it infers its generics. It keeps it too when a call names both generics, as
+in `defineAgent<Ports, typeof schema>`. A call that names `Ports` alone takes no output, since the output's type would
+be lost. For such an agent, name the ports in its tools with `ToolContext<Ports>`, and let `defineAgent` infer the
+rest.
+
+An app that builds an agent's input itself, such as in a factory of agents, types it as
+`AgentDefinitionInput<Ports, typeof schema>`, which holds the output. `AgentDefinitionInput<Ports>` holds none.

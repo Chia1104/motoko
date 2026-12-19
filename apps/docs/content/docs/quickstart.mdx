@@ -1,11 +1,11 @@
 ---
 title: Quickstart
-description: An agent answering a script, then on a Node server with one SQLite file per user, and a browser page that follows its sessions over HTTP.
+description: How to ask an agent from a script, serve it from Node with a SQLite file per user, and follow its sessions from a browser.
 ---
 
-This page starts with a script that asks an agent once and prints its answer. It then puts the pieces together for
-the simplest server: one Node process that keeps each user's instance in a SQLite file of its own and answers the
-browser over HTTP and server-sent events. For other hosts, see [Choosing packages](/docs/choosing-packages).
+This page starts with a script that asks an agent once and prints the answer. It then builds the simplest server. One
+Node process keeps each user's instance in a SQLite file of its own, and answers the browser over HTTP and server-sent
+events. For other hosts, read [Choosing packages](/docs/choosing-packages).
 
 <Steps>
 <Step>
@@ -13,7 +13,7 @@ browser over HTTP and server-sent events. For other hosts, see [Choosing package
 ### Install
 
 The server needs Node 22.19 or later, for `node:sqlite`. pi is a peer dependency, so the app installs it beside
-Motoko, and `zod` for its tools' parameters:
+Motoko. The server's tool also takes `zod` for its parameters.
 
 ```npm
 npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1 zod
@@ -28,20 +28,20 @@ One file defines an agent, makes the runtime on SQLite, submits a message and wa
 
 <include meta='title="packages/node/examples/script.ts"'>../../../../packages/node/examples/script.ts</include>
 
-- [`defineAgent`](/docs/core/definitions) holds no ports or credentials, and
-  [`createPiRuntime`](/docs/pi/the-runtime) on `processHost(sqliteStore(...))` keeps the instance `alice` in
-  `./data/assistant/alice.sqlite` ([SQLite storage](/docs/node/sqlite-storage)), so its sessions outlive the
-  process.
-- [`session.wait`](/docs/core/waiting-for-an-answer) resolves once the run that took the message ends: with its answer,
-  or with why it has none.
+- [`defineAgent`](/docs/core/definitions) declares the agent's kind, instructions, tools and model.
+- [`createPiRuntime`](/docs/pi/the-runtime) on `processHost(sqliteStore(...))` keeps the instance `alice` in
+  `./data/assistant/alice.sqlite`, so its sessions outlive the process ([SQLite storage](/docs/node/sqlite-storage)).
+- [`session.wait`](/docs/core/waiting-for-an-answer) resolves once the run that took the message ends. It gives the
+  run's answer, or the reason the run has none.
 
-The provider reads `OPENAI_API_KEY`. In this repository, run it from `packages/node` with
-`node --conditions=@chia1104/motoko-source examples/script.ts`.
+The provider reads its key from `OPENAI_API_KEY`. To run the example in a clone of the Motoko repository, run
+`node --conditions=@chia1104/motoko-source examples/script.ts` from `packages/node`. The condition makes Node read the
+workspace's sources, so nothing needs building first.
 
 </Step>
 <Step>
 
-### Define the agent and serve it
+### Serve the agent
 
 One file defines a tool and an agent, makes the runtime on SQLite, and mounts `motokoHandler` on Node's `http`:
 
@@ -50,25 +50,20 @@ One file defines a tool and an agent, makes the runtime on SQLite, and mounts `m
 - [`defineTool` and `defineAgent`](/docs/core/definitions) hold no ports or credentials, so a client can import the
   definition too.
 - [`createPiRuntime`](/docs/pi/the-runtime) on `processHost(sqliteStore(...))` keeps each instance in its own file
-  under `./data` ([SQLite storage](/docs/node/sqlite-storage)), and `runtime.recover()` carries on what the previous
-  process left.
-- `resolve` picks the instance for each request, one per user, and `authorize` decides each call
+  under `./data` ([SQLite storage](/docs/node/sqlite-storage)). `runtime.recover()` carries on the work the previous
+  process left unfinished.
+- `resolve` picks the instance for each request, one per user. `authorize` decides each call
   ([Who may do what](/docs/node/calls-and-session-events-over-http#who-may-do-what)).
 
-</Step>
-<Step>
-
-### Run it
-
-The provider reads `OPENAI_API_KEY`. In this repository, run the example from `packages/node` with
-`node --conditions=@chia1104/motoko-source examples/server.ts`, which reads the workspace's sources.
+Run it as you ran the script, with `examples/server.ts` in place of `examples/script.ts`. The server answers at
+`http://localhost:3000/motoko`.
 
 </Step>
 <Step>
 
 ### Follow a session from the browser
 
-[`@chia1104/motoko-client`](/docs/client) creates a session, submits to it and folds its events into a view:
+[`@chia1104/motoko-client`](/docs/client) creates a session, submits to it and folds its events into a view.
 
 ```npm
 npm i @chia1104/motoko-client
@@ -87,8 +82,9 @@ npm i @chia1104/motoko-client
 </Tab>
 </Tabs>
 
-The server above signs a user in with a `token` cookie, which the browser sends on its own to the same origin. The
-`headers` option is for an app whose sign-in hands out a bearer token instead.
+The server above reads the user from a `token` cookie. The browser sends that cookie by itself to the same origin, so a
+page served from the server's origin needs no `headers` option. The example sets `headers` for an app whose sign-in
+hands out a bearer token instead.
 
 </Step>
 </Steps>

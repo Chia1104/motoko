@@ -1,12 +1,12 @@
 ---
 title: "Asks between objects"
-description: "A deferred tool's call in one Durable Object asking another object's agent over RPC, with ask and reply methods of the app's and deliverReply as the way back."
+description: "How a deferred tool's call in one Durable Object asks another object's agent over RPC, with the app's ask and reply methods and deliverReply as the way back."
 ---
 
-A deferred tool's call in one object can ask another object's agent (core's
-[Deferred tools](/docs/core/deferred-tools)). The two objects reach each other over RPC, with two methods of the app's
-on its object class: `ask`, which submits with the caller's reply address, and `reply`, which hands a reply to the
-instance. `deliverReply` is the asked object's way back to the asker:
+A deferred tool's call in one object can ask another object's agent, as core's
+[Deferred tools](/docs/core/deferred-tools) describes. The two objects reach each other over RPC. The app puts two
+methods on its object class. `ask` submits with the asker's reply address. `reply` hands a reply to the instance. The
+asked object returns the answer through `deliverReply`:
 
 ```ts
 export class NotesAgent extends Agent<Env> {
@@ -35,12 +35,14 @@ export class NotesAgent extends Agent<Env> {
 }
 ```
 
-The asking tool's `start` calls `env.NOTES.getByName(user).ask(sessionId, question, requestId, replyTo)` with its
-context's `requestId` and `replyTo`.
+The asking tool's `start` calls `env.NOTES.getByName(user).ask(sessionId, question, requestId, replyTo)` with the
+`requestId` and `replyTo` of its context.
 
-The asking object maps the refusals itself, so the asked object needs no error class to cross RPC: a rejection of
-`reply` means "try again later". A failed delivery sleeps until its retry, so the asked object's alarm brings it back
-after an eviction, and the asking object reopens for the reply as it does for any call.
+The asking object maps the refusals itself, so no error class has to cross RPC. Its `reply` method resolves with
+`"refused"` on `ReplyNotPendingError` or `SessionNotFoundError`, which refuse the reply for good, so the asked object
+stops trying. A rejection of `reply` tells the asked object to try again later. A failed delivery sleeps until
+its retry, so the asked object's alarm brings the delivery back after an eviction. The asking object reopens for the
+reply as it does for any call.
 
-A browser may send `reply` over the socket too, but only the work the call started holds its token; `authorize` can
-refuse it outright ([Authorization](/docs/cloudflare/authorization)).
+A browser may send `reply` over the socket too. Only the work that the call started holds the call's token, and
+`authorize` can refuse `reply` outright, as [Authorization](/docs/cloudflare/authorization) describes.

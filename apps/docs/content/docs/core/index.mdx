@@ -1,39 +1,44 @@
 ---
 title: "@chia1104/motoko-core"
-description: "Motoko's contract: agent definitions, the session contract, runCall and the errors, with no runtime."
+description: "Motoko's contract of agent definitions, the session API, runCall and the errors, with no runtime."
 ---
 
-Motoko's contract, free of any runtime: agent definitions (`defineAgent`, `defineTool`, `defineDelegate`
-and `defineDeferredTool`), the [session contract](/docs/core/the-session-contract) a runtime implements,
-`runCall`, which runs a wire call on an instance, with `callErrorOf`, which maps the runtime's errors to
-the call protocol's codes, and the error classes. It holds no runtime and never imports pi-durable, so
-code that defines agents or drives sessions depends on it alone. It uses no Node built-ins, so it runs
-in a browser, Electron or a Durable Object.
+An app defines its agents with this package and drives their sessions through the contract it declares. The package
+holds Motoko's contract and no runtime. Its entries are:
 
-Its one pi peer is `@earendil-works/pi-ai` at `1.9.1`, for types:
+- the agent definitions: `defineAgent`, `defineTool`, `defineDelegate` and `defineDeferredTool`.
+- the [session contract](/docs/core/the-session-contract), which every runtime implements.
+- `runCall`, which runs a wire call on an instance, and `callErrorOf`, which maps the runtime's errors to the call
+  protocol's codes.
+- the error classes.
+
+The package never imports pi-durable, so code that defines agents or drives sessions depends on this package alone.
+It uses no Node built-ins, so it runs in a browser, in Electron or in a Durable Object.
+
+Its one pi peer is `@earendil-works/pi-ai` at `1.9.1`, which it takes for types:
 
 ```npm
 npm i @chia1104/motoko-core @earendil-works/pi-ai@1.9.1
 ```
 
-A runtime runs the definitions: [`@chia1104/motoko-pi`](/docs/pi) is Motoko's runtime on pi-durable, and
-[`@chia1104/motoko-durable`](/docs/durable) the runtime on a server's own durable engine.
+A runtime runs the definitions. [`@chia1104/motoko-pi`](/docs/pi) is Motoko's runtime on pi-durable.
+[`@chia1104/motoko-durable`](/docs/durable) is the runtime on a server's own durable engine.
 
 <Cards>
   <Card title="Definitions" href="/docs/core/definitions">
     Tools, delegates, deferred tools and agents.
   </Card>
   <Card title="The session contract" href="/docs/core/the-session-contract">
-    What every runtime implements, and the suite that checks it.
+    Every call of a runtime, an instance and a session.
   </Card>
   <Card title="Calls" href="/docs/core/calls">
-    The call protocol mapped onto an instance, free of any transport.
+    The call protocol run on an instance, with no transport.
   </Card>
   <Card title="What a session runs with" href="/docs/core/what-a-session-runs-with">
     Its model, thinking level, turn limit, tools and approval rule.
   </Card>
   <Card title="Creating a session again" href="/docs/core/creating-a-session-again">
-    `createSession` made idempotent by its request ID.
+    How a request ID makes `createSession` safe to retry.
   </Card>
   <Card title="Listing and naming sessions" href="/docs/core/listing-and-naming-sessions">
     What a list of sessions shows, and how a session gets its title.
@@ -41,16 +46,34 @@ A runtime runs the definitions: [`@chia1104/motoko-pi`](/docs/pi) is Motoko's ru
   <Card title="Continuing a run" href="/docs/core/continuing-a-run">
     Carrying on a run that ended without an answer.
   </Card>
+  <Card title="Waiting for an answer" href="/docs/core/waiting-for-an-answer">
+    The answer of the run that took an input, or the reason it has none.
+  </Card>
+  <Card title="Images" href="/docs/core/images">
+    Images in a message and in a tool's result, and the image store that keeps them.
+  </Card>
+  <Card title="Structured answers" href="/docs/core/structured-answers">
+    An agent that answers with JSON of a schema.
+  </Card>
+  <Card title="Usage and budgets" href="/docs/core/usage-and-budgets">
+    What sessions spent on model requests, and the limit a session stops at.
+  </Card>
   <Card title="Compacting a session" href="/docs/core/compacting-a-session">
     Summarizing older messages into what the model reads.
   </Card>
   <Card title="Deleting a session" href="/docs/core/deleting-a-session">
     Hiding a session at once, and erasing its data at the next close.
   </Card>
+  <Card title="Moving an instance" href="/docs/core/moving-an-instance">
+    Exporting an instance as a snapshot and importing it into any runtime.
+  </Card>
   <Card title="Delegates" href="/docs/core/delegates">
     A sub-agent in a child session, whose answer is the tool's result.
   </Card>
   <Card title="Deferred tools" href="/docs/core/deferred-tools">
     A call that starts work elsewhere and parks until its reply, and asks between instances.
+  </Card>
+  <Card title="Writing a runtime" href="/docs/core/writing-a-runtime">
+    The conformance suites a runtime package passes.
   </Card>
 </Cards>

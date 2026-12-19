@@ -3,6 +3,9 @@ title: "The runtime"
 description: "createDurableRuntime's options, the failures it reports to onReport, and the usage of each model request it reports to onUsage."
 ---
 
+The app makes the runtime with `createDurableRuntime`. It returns a `DurableRuntime`, which is the session contract's
+`MotokoRuntime` with [`advance(ref)`](/docs/durable/advance-and-the-driver) added.
+
 ```ts
 createDurableRuntime(options): DurableRuntime  // the session contract's MotokoRuntime, plus advance(ref)
 ```
@@ -14,8 +17,9 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
       type: "AgentDefinition[]",
       description: (
         <>
-          The agents it serves. One with a tool of another runtime, such as motoko-pi's <code>definePiTool</code>, makes
-          it throw a <code>TypeError</code>.
+          The agents it serves, with the sub-agents of their delegates. Two definitions of one kind make it throw a{" "}
+          <code>TypeError</code>, and so does an agent with a tool of another runtime, such as motoko-pi's{" "}
+          <code>definePiTool</code>.
         </>
       ),
       required: true,
@@ -30,25 +34,33 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
       type: "ModelsSource",
       description: (
         <>
-          pi-ai model access. Exactly one of <code>models</code> and <code>modelsFor</code>.
+          pi-ai model access for every instance. Exactly one of <code>models</code> and <code>modelsFor</code>.
         </>
       ),
     },
-    modelsFor: { type: "(scope) => Models", description: "Model access as a function of the scope, resolved per request." },
+    modelsFor: {
+      type: "(scope) => Models",
+      typeDescription: "(scope) => ModelsSource | Promise<ModelsSource>",
+      description: "Model access as a function of the scope, resolved for each model request.",
+    },
     ports: {
       type: "Ports",
       description: (
         <>
-          What tools get. Exactly one of <code>ports</code> and <code>portsFor</code>.
+          What tools get, one object for every call. Exactly one of <code>ports</code> and <code>portsFor</code>.
         </>
       ),
     },
-    portsFor: { type: "(call) => Ports", description: "What tools get as a function of the call, resolved right before it runs." },
+    portsFor: {
+      type: "(call) => Ports",
+      typeDescription: "({ scope, sessionId, toolCallId, toolName, signal }) => Ports | Promise<Ports>",
+      description: "What tools get as a function of the call, resolved right before it runs.",
+    },
     defaultModel: { type: "ModelRef", description: "A new session's model when neither it nor its agent names one." },
     thinkingLevel: { type: "ModelThinkingLevel", description: "How hard the model thinks in a session that does not say.", default: '"off"' },
     retry: {
       type: "{ maxRetries?, baseDelayMs? }",
-      description: "How often a model request that failed for a passing reason is sent again.",
+      description: "How often the runtime sends a model request again after it failed for a passing reason, such as an overloaded provider.",
       default: "3 times, from 2000 ms, doubling up to 60 s",
     },
     images: {
@@ -79,14 +91,14 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
       type: "(reply, signal) => Promise<void>",
       description: (
         <>
-          Delivers an ask's answer; without it, <code>submit</code> refuses <code>replyTo</code>.
+          Delivers an ask's answer. Without it, <code>submit</code> refuses <code>replyTo</code>.
         </>
       ),
       typeDescriptionLink: "/docs/durable/what-it-runs#asks",
     },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
-      description: "How an ask's answer that failed to be delivered is tried again.",
+      description: "How the runtime tries again to deliver an ask's answer after a delivery failed.",
       default: "REPLY_RETRY: from 1 s up to 5 min, for a day",
       typeDescriptionLink: "/docs/durable/what-it-runs#asks",
     },
@@ -114,11 +126,12 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 
 ## Reports
 
-`onReport` gets `{ scope, sessionId, kind, error, ... }` for the failures that fail no call of the app's:
+`onReport` gets a report for each failure that fails no call of the app's. A report is
+`{ scope, sessionId, kind, error, ... }`, and its `kind` says what failed:
 
 | `kind`              | What failed                                                                                                              |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `advance_failed`    | a throw of `advance` that `memoryDriver` calls again                                                                     |
+| `advance_failed`    | a throw of `advance` that the runtime's own `memoryDriver` calls again, when the app gives no `start`                    |
 | `live_failed`       | a notice the live channel refused, or an unsubscribe of it that threw or rejected                                        |
 | `models_failed`     | a `modelsFor` that threw, which ends the run as `model_error`                                                            |
 | `ports_failed`      | a `portsFor` that threw, which ends that call with an error result                                                       |
@@ -129,15 +142,27 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 | `image_missing`     | an image the image store no longer holds, named by `ref`, which the model read as text                                   |
 | `image_read_failed` | an image, named by `ref`, the image store failed to give after the tries its `retry` gives, which the model read as text |
 
+Some kinds carry more fields:
+
+- `ports_failed` and `cancel_failed` name the call by its `toolCallId`.
+- `image_missing` names the image by `ref` and has no `error`. A runtime with no image store reports each image that
+  the log holds by reference this way.
+- `reply_failed` carries the ask's `requestId`, its address `to` without the token, its `attempt` from 1, and
+  `gaveUp`, which says whether it was the last delivery.
+
+A `portsFor` that the time limit or an abort stopped is not reported. A throw of `onReport` itself reports nothing
+more.
+
 ## Usage
 
-`onUsage` gets each model request the runtime sends for a session, once the request returns, to meter it, as
-`{ scope, sessionId, purpose, model, usage }`:
+`onUsage` gets each model request the runtime sends for a session, once the request returns, so the app can meter it.
+The runtime calls it with `{ scope, sessionId, purpose, model, usage }`:
 
-- `purpose` is `reply` for a run's request and `compaction` for a summary's;
-- `model` names the provider and model that answered;
+- `purpose` is `reply` for a run's request and `compaction` for a summary's.
+- `model` names the provider and model that answered.
 - `usage` is what wire's `assistant:end` carries.
 
-A request that failed, was stopped, or whose step another worker committed first is reported too, since its provider
-may have billed it, so the reports add up to what was sent. A child session's requests name the child. A throw of
-`onUsage` changes nothing of the session's and is reported as `usage_failed`.
+The runtime also reports a request that failed, a request that was stopped, and a request whose step another worker
+committed first. Its provider may have billed each of them, so the reports add up to what was sent. A child session's
+requests name the child. A throw of `onUsage` changes nothing of the session's, and the runtime reports it as
+`usage_failed`.

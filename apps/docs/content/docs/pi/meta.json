@@ -3,16 +3,17 @@
   "pages": [
     "index",
     "the-runtime",
-    "the-host-contract",
     "models-and-ports-per-caller",
-    "---Lifecycle---",
-    "closing-idle-instances",
-    "recovering-after-a-restart",
     "---Behaviour---",
     "durable-approval",
     "app-extensions",
     "context",
     "tools-for-pi",
-    "events-from-committed-state"
+    "events-from-committed-state",
+    "---Lifecycle---",
+    "closing-idle-instances",
+    "recovering-after-a-restart",
+    "---Host and store authors---",
+    "the-host-contract"
   ]
 }

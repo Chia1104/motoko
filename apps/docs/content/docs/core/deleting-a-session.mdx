@@ -1,40 +1,72 @@
 ---
 title: "Deleting a session"
-description: "session.delete hides a session at once; its data goes at the instance's next close, through the host's erase."
+description: "How session.delete hides a session and its child sessions at once, and when each runtime erases their data."
 ---
 
-`session.delete()` stops the session's run (and background work it owns), ends its readers, and hides
-it at once: `listSessions()` leaves it out, and every call of it rejects with `SessionNotFoundError`.
-Its data goes once the instance's storage is closed, since pi-durable cannot delete a conversation
-under an open Harness: when the instance next closes (an idle close, `close()`, or the next close
-after a crash) the runtime hands the deleted sessions to the host's
-[`erase()`](/docs/pi/the-host-contract), with the lease held.
-A failure is reported as `erase_failed` and tried again at the next close. A host without `erase()`
-only hides the session. Its images in an [image store](/docs/core/images#who-deletes-an-image) stay, for the app to
-delete.
+Call `session.delete()` to delete a session and its child sessions. The call stops the session's run and the background
+work the session owns. It ends their readers and hides them at once. `listSessions()` leaves them out, and every call
+of them rejects with `SessionNotFoundError`. A child session refuses `delete` with `SessionOwnedError`, since it goes
+with its parent.
+
+When the data leaves storage depends on the runtime. motoko-durable deletes each session from its store in the call,
+children first. Its session store's `delete` takes the session's log with it
+([The session store](/docs/durable/the-session-store)). motoko-pi erases the data later, as the rest of this page
+describes.
+
+On either runtime, the session's images stay in the [image store](/docs/core/images#who-deletes-an-image), for the
+app to delete.
+
+## On motoko-pi
+
+pi-durable cannot delete a conversation under an open Harness. So motoko-pi erases a deleted session's data once the
+instance's storage is closed. When the instance next closes, the runtime hands the deleted sessions to the host's
+[`erase()`](/docs/pi/the-host-contract#optional-capabilities), with the lease held. The close can be an idle close,
+`close()`, or the next close after a crash.
+
+The runtime reports a failed erase as `erase_failed`, and tries again at the next close. A host without `erase()` only
+hides the session.
 
 ## The sessions record
 
-The runtime keeps its sessions in one document (`runtime.sessions`): each session's creation and update
-times, title, first message's start, metadata, approval rule and request ID, a child session's sub-agent
-and parent, and the deleted sessions still to erase. `listSessions()` is one read of it, and a
-conversation is a session only while it lists it. The commit that deletes a session stores the document
-whole, and pi-durable drops its earlier revisions with it: the deleted session's title, first message
-and metadata leave storage then, before its conversation is erased.
+motoko-pi keeps its sessions in one document, `runtime.sessions`. For each session it holds:
+
+- its creation and update times;
+- its title and the start of its first message;
+- its metadata;
+- its approval rule, tool selection and budget;
+- the request ID that created it;
+- for a child session, its sub-agent and its parent;
+- for a session an [import](/docs/core/moving-an-instance) made, its ID in the snapshot and the snapshot's digest.
+
+The document also lists the conversations still to erase. Those are the deleted sessions' conversations, and those of
+an import that has yet to land its sessions.
+
+`listSessions()` is one read of this document. A conversation is a session only while the document lists it. The
+commit that deletes a session stores the document whole, and pi-durable drops the document's earlier revisions with
+it. So the deleted session's title, first message and metadata leave storage in that commit, before the host erases
+its conversation.
 
 ## Erasing on SQLite
 
-A store on pi-durable's SQLite schema erases with `@chia1104/motoko-pi/sqlite`, the statements every
-such store shares:
+A store on pi-durable's SQLite schema erases with `eraseConversations` from `@chia1104/motoko-pi/sqlite`. It holds the
+statements every such store shares.
 
 ```ts
 eraseConversations(database, conversations, { prefix?, label? }): Promise<void>
 ```
 
-`database` is chord's `SqliteDatabase` (`@earendil-works/chord/sqlite`), over a file in Node or a
-Durable Object's database. In one transaction it erases each conversation, the conversations its tasks
-made, and their entries, tasks, submissions and documents; it skips a conversation that still has
-unfinished work or that another conversation forks from. pi-durable has no way to delete a
-conversation, so it writes pi-durable's tables directly, against its SQLite schema version 3
-(pi-durable 1.8 and later), and refuses a database in any other version, changing nothing. It deletes rows;
-overwriting their bytes (`PRAGMA secure_delete`) is the store's to arrange where its database allows it.
+- `database` is chord's `SqliteDatabase` from `@earendil-works/chord/sqlite`, over a file in Node or over a Durable
+  Object's database.
+- `prefix` is the table prefix pi-durable's storage was opened with. It defaults to no prefix.
+- `label` names the database in the error for a wrong schema version. It defaults to `the database`.
+
+In one transaction, `eraseConversations` erases each conversation and the conversations it owns, which its tasks made.
+It erases their entries, tasks, submissions and documents with them. It skips a conversation that still has unfinished
+work, one that another conversation forks from, and one the database does not hold.
+
+pi-durable has no way to delete a conversation, so `eraseConversations` writes pi-durable's tables directly. It is
+written against pi-durable's SQLite schema version 3, which pi-durable 1.8 and later use. It refuses a database in any
+other version, and changes nothing.
+
+`eraseConversations` deletes rows. Overwriting their bytes, with `PRAGMA secure_delete`, is the store's to arrange where
+its database allows it.

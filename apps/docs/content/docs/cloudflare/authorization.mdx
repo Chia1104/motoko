@@ -1,43 +1,49 @@
 ---
 title: "Authorization"
-description: "The two gates of a Durable Object's socket: who reaches which object, and authorize for each call; readonly connections, and what a session runs with."
+description: "The two gates of a Durable Object's socket, which decide who reaches which object and what each call may do, with readonly connections and the options a session runs with."
 ---
 
-Two gates, both the app's.
+The app keeps two gates. The first decides who reaches which object. The second, `authorize`, decides each call.
 
-Who reaches which object is decided before the request gets there, as the [Usage example](/docs/cloudflare#usage)
-does with `routeAgentRequest`'s `onBeforeConnect` (and `onBeforeRequest` for HTTP): each user reaches the object
-named after them alone. A Worker that routes requests itself checks the same before `getByName(...).fetch(request)`.
-Browsers cannot set headers on a WebSocket upgrade, so the sign-in travels in a cookie or in `useAgent`'s `query`.
+The app decides who reaches which object before the request gets there. The [Usage example](/docs/cloudflare#usage)
+does it with `routeAgentRequest`'s `onBeforeConnect`, and with `onBeforeRequest` for HTTP. Each user reaches only the
+object named after them. A Worker that routes requests itself makes the same check before
+`getByName(...).fetch(request)`. Browsers cannot set headers on a WebSocket upgrade, so the sign-in travels in a cookie
+or in `useAgent`'s `query`.
 
-Each call on a connection that got through is decided by `authorize`, when the app passes one. It runs before every
-call, after its params parse, with the connection and the call as `{ method, params }` (`MotokoCall`, typed from the
-protocol's schemas). `false` answers the call `forbidden` and runs nothing; a throw is reported as a
-`motoko:socket_error` and answered `internal`. It may be async: the reply still goes out when the call has run, and
-`subscribe`'s still before its first event. Without `authorize`, every connection may make every call on its
-instance's sessions, and an object serves one instance.
+On a connection that got through, the app's `authorize` decides each call, when the app passes one. It runs before
+every call, after the call's params parse. It receives the connection and the call as `{ method, params }`, typed as
+`MotokoCall` from the protocol's schemas. On `false`, the capability answers the call `forbidden` and runs nothing. A
+throw is reported as a `motoko:socket_error`, and the call is answered `internal`. `authorize` may be async. The reply
+still goes out once the call has run, and `subscribe`'s result still comes before its first event. When the connection
+closes before an async `authorize` resolves, the call does not run. Without `authorize`, every connection may make
+every call on its instance's sessions, and an object serves one instance.
 
 ## Readonly connections
 
-A connection the SDK marks readonly only follows: `subscribe`, `unsubscribe` and `listSessions` run, and
-`createSession`, `submit`, `continue`, `approve`, `reply`, `abort`, `withdraw`, `compact`, `renameSession` and
-`deleteSession` are answered `forbidden` before `authorize` is asked.
+A connection the SDK marks readonly only reads. `subscribe`, `unsubscribe`, `listSessions`, `usage` and `image` run on
+it. The capability answers `forbidden` to `createSession`, `submit`, `continue`, `approve`, `reply`, `abort`,
+`withdraw`, `compact`, `renameSession` and `deleteSession`, before it asks `authorize`.
 
-Motoko reads the mark off `connections`: an `Agent`'s `isConnectionReadonly` (set with `shouldConnectionBeReadonly` or
-`setConnectionReadonly`), or the `WebSockets` capability's `isReadonly` (its `readonly` option or `setReadonly`), so
-`connections: this` and `connections: this.webSockets` need nothing more.
+Motoko reads the mark off `connections`. On an `Agent`, it calls `isConnectionReadonly`, which the app sets with
+`shouldConnectionBeReadonly` or `setConnectionReadonly`. On the `WebSockets` capability, it calls `isReadonly`, which
+the app sets with the `readonly` option or `setReadonly`. So `connections: this` and `connections: this.webSockets`
+need nothing more.
 
 ## What a session runs with
 
-What a session runs with is the object's to choose: a `createSession` call carries only its request ID.
-`sessionOptions(connection)` answers the options of each session a `createSession` on the socket makes, as core's
-`createSession` takes them without `requestId` (`model`, `thinkingLevel`, `maxTurns`, `tools`, `requiresApproval`,
-`metadata`), such as a turn limit by the user's plan, which the app keeps in the connection's state or its own
-storage. It is asked for each such call, a retry's too, whose first session stands as it was made. A throw is reported
-and answered `internal`, and makes no session. Without it, a session runs with the agent's defaults. An RPC method of
-the app's that calls `instance.createSession` passes its options itself.
+The object chooses what a session runs with. A `createSession` call carries only its request ID. The app's
+`sessionOptions(connection)` returns the options of each session that a `createSession` on the socket makes. They are
+the options core's `createSession` takes, without `requestId`: `model`, `thinkingLevel`, `maxTurns`, `tools`,
+`requiresApproval`, `budget` and `metadata`. A turn limit by the user's plan is one example. The app keeps the plan in
+the connection's state or in its own storage.
+
+The capability asks `sessionOptions` for each such call, a retry's too. A retry's session stays as the first call made
+it. When `sessionOptions` throws, the capability reports the error, answers the call `internal` and makes no session.
+Without `sessionOptions`, a session runs with the agent's and the runtime's defaults. An RPC method of the app's that
+calls `instance.createSession` passes its options itself.
 
 ## Objects shared by several users
 
-An object shared by several users would need checks per session: `authorize` sees each call's `sessionId`, and which
-sessions a connection's user may touch is the app's to keep. Simpler still, give each principal an object of its own.
+An object that several users share needs checks per session. `authorize` sees each call's `sessionId`, and the app
+keeps which sessions a connection's user may touch. A simpler design gives each principal an object of its own.

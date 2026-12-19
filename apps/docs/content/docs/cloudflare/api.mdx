@@ -16,6 +16,8 @@ WAKE_TIMING                                    // what wake defaults to: { waitB
 type MotokoConnections = { getConnections(): Iterable<Connection> }
   & ({ isConnectionReadonly(connection): boolean } | { isReadonly(connection): boolean })  // Agent's | WebSockets'
 type MotokoCall = { method: "subscribe", params: { sessionId, from? } } | { method: "submit", params: ... } | ...
+type MotokoAuthorize = (connection, call: MotokoCall) => boolean | Promise<boolean>
+type MotokoSessionOptions = (connection) => Omit<SessionOptions, "requestId"> | Promise<Omit<SessionOptions, "requestId">>
 MAX_SUBSCRIPTIONS                              // 8: the sessions one connection may follow
 ```
 
@@ -26,54 +28,54 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
   type={{
     agent: {
       type: "AgentDefinition<Ports>",
-      description: "The one agent definition the object runs.",
+      description: "The one agent definition the object runs. Its instance is the one named after the object.",
       required: true,
     },
     models: {
       type: "ModelsSource",
-      description: <>Exactly one of <code>models</code> and <code>modelsFor</code>, as <code>createPiRuntime</code> takes them.</>,
+      description: <>Give exactly one of <code>models</code> and <code>modelsFor</code>, as <code>createPiRuntime</code> takes them.</>,
     },
     modelsFor: {
       type: "ModelsResolver",
-      description: <>Exactly one of <code>models</code> and <code>modelsFor</code>, as <code>createPiRuntime</code> takes them.</>,
+      description: <>Give exactly one of <code>models</code> and <code>modelsFor</code>, as <code>createPiRuntime</code> takes them.</>,
     },
     ports: {
       type: "Ports",
-      description: <>Exactly one of <code>ports</code> and <code>portsFor</code>, as <code>createPiRuntime</code> takes them.</>,
+      description: <>Give exactly one of <code>ports</code> and <code>portsFor</code>, as <code>createPiRuntime</code> takes them.</>,
     },
     portsFor: {
       type: "PortsResolver<Ports>",
-      description: <>Exactly one of <code>ports</code> and <code>portsFor</code>, as <code>createPiRuntime</code> takes them.</>,
+      description: <>Give exactly one of <code>ports</code> and <code>portsFor</code>, as <code>createPiRuntime</code> takes them.</>,
     },
     closeIdleAfterMs: {
       type: "number",
-      description: <><code>createPiRuntime</code>'s: close the instance once it has been idle this long.</>,
+      description: <>As <code>createPiRuntime</code> takes it. The runtime closes the instance once it has been idle this long.</>,
       default: "never",
     },
     defaultModel: {
       type: "ModelRef",
-      description: <><code>createPiRuntime</code>'s: the model of a new session that names none and whose agent names none.</>,
+      description: <>As <code>createPiRuntime</code> takes it. The model of a new session that names none and whose agent names none.</>,
     },
     onReport: {
       type: "(report: InstanceReport) => void",
-      description: <><code>createPiRuntime</code>'s: failures that fail no call of the app's.</>,
+      description: <>As <code>createPiRuntime</code> takes it. It receives the failures that fail no call of the app's.</>,
     },
     settings: {
       type: 'HarnessOptions["settings"]',
-      description: <><code>createPiRuntime</code>'s; the runtime sets <code>extensions</code>.</>,
+      description: <>As <code>createPiRuntime</code> takes it. The runtime sets <code>extensions</code> itself.</>,
     },
     deliverReply: {
       type: "DeliverReply",
-      description: <><code>createPiRuntime</code>'s: how an ask's answer reaches its asker.</>,
+      description: <>As <code>createPiRuntime</code> takes it. It carries an ask's answer to its asker.</>,
     },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
-      description: <><code>createPiRuntime</code>'s: how an ask's answer that failed to be delivered is tried again.</>,
+      description: <>As <code>createPiRuntime</code> takes it. It says how the runtime tries again to deliver an ask's answer that failed to arrive.</>,
       default: "from 1 s up to 5 min, for a day",
     },
     store: {
       type: "MotokoStore",
-      description: "The store; the object's alarm stays the wake-up.",
+      description: "The store. The object's alarm stays the wake-up.",
       default: "durableObjectStore(the object's storage, scope)",
     },
     images: {
@@ -81,51 +83,55 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
       typeDescription: "{ store, cacheBytes?, retry? }",
       description: (
         <>
-          <code>createPiRuntime</code>'s: keeps the bytes of messages' and tool results' images in <code>store</code>,
-          outside the object's database. <code>cacheBytes</code> defaults to 16 MiB here, an eighth of the
-          isolate's 128 MB.
+          As <code>createPiRuntime</code> takes it. The runtime keeps the bytes of messages' and tool results' images in
+          <code>store</code>, outside the object's database. <code>cacheBytes</code> defaults to 16 MiB here, an eighth
+          of the isolate's 128 MB.
         </>
       ),
-      default: "none: the object's database holds the images",
+      default: "none, so the object's database holds the images",
       typeDescriptionLink: "/docs/cloudflare/the-store#images-in-r2",
     },
     connections: {
       type: "MotokoConnections",
-      description: "The Agent itself, or a plain object's WebSockets, to serve the socket protocol on.",
+      description: "The Agent itself, or a plain object's WebSockets capability, to serve the socket protocol on. Without it, the capability claims no frame.",
     },
     authorize: {
-      type: "(connection, call: MotokoCall) => boolean | Promise<boolean>",
-      description: <>Decides each call on a connection; <code>false</code> answers it <code>forbidden</code>.</>,
+      type: "MotokoAuthorize",
+      typeDescription: "(connection, call: MotokoCall) => boolean | Promise<boolean>",
+      description: <>Decides each call on a connection. On <code>false</code>, the capability answers the call <code>forbidden</code>.</>,
       default: "every call allowed",
     },
     sessionOptions: {
-      type: "(connection) => what a session createSession makes runs with",
-      description: <>What each session a <code>createSession</code> on the socket makes runs with.</>,
-      default: "the agent's defaults",
+      type: "MotokoSessionOptions",
+      typeDescription: '(connection) => Omit<SessionOptions, "requestId">, or a promise of it',
+      description: <>The options of each session that a <code>createSession</code> on the socket makes.</>,
+      default: "the agent's and the runtime's defaults",
     },
     wake: {
       type: "{ waitBudgetMs?, heartbeatMs?, maxBackoffMs? }",
       description: "How the wake job waits on the instance's work, and on failures.",
-      default: "WAKE_TIMING: 10 minutes, 30 s, 10 minutes",
+      default: "WAKE_TIMING, which is 10 minutes, 30 s and 10 minutes",
       typeDescriptionLink: "/docs/cloudflare/the-wake#when-the-job-runs",
     },
   }}
 />
 
-The options are `createPiRuntime`'s for one agent, typed by `@chia1104/motoko-pi` (`PiModelsOption`,
-`PiPortsOption`), so `modelsFor(scope)` and `portsFor({ scope, sessionId, ... })` work as
-[there](/docs/pi/the-runtime), with this object's scope. `authorize` and `sessionOptions` are in
-[Authorization](/docs/cloudflare/authorization).
+The options are those of `createPiRuntime` for one agent. `@chia1104/motoko-pi` types them as `PiModelsOption` and
+`PiPortsOption`. So `modelsFor(scope)` and `portsFor({ scope, sessionId, ... })` work as
+[the runtime page](/docs/pi/the-runtime) describes, with this object's scope.
+[Authorization](/docs/cloudflare/authorization) covers `authorize` and `sessionOptions`.
 
-`instance()` resolves to motoko-pi's `PiInstance`: `createSession`, `listSessions`, `session(id)` with `submit`,
-`events`, `approve`, `reply`, `abort`, `configure`, `rename` and `delete`, as
-[the session contract](/docs/core/the-session-contract) describes them.
+`instance()` resolves to motoko-pi's `PiInstance`. It has `createSession`, `listSessions`, `usage`, `export`, `import`
+and `session(id)`, as [the session contract](/docs/core/the-session-contract) describes them. A session has `submit`,
+`continue`, `withdraw`, `wait`, `events`, `approve`, `reply`, `abort`, `compact`, `configure`, `settings`, `usage`,
+`image`, `rename` and `delete`. `PiInstance` adds motoko-pi's `state`, `open`, `resume`, `refreshModels`,
+`refreshExtensions` and `close`.
 
 ## Installing it
 
-Install it on an `Agent` in the constructor, after `super()`: `this.lifecycle.use(this.motoko)`, with
-`connections: this`. On a plain Durable Object, declare it before the `lifecycle` field, with the `WebSockets`
-capability as its connections:
+On an `Agent`, the app installs the capability in the constructor, after `super()`, with
+`this.lifecycle.use(this.motoko)`, and passes `connections: this`. On a plain Durable Object, the app declares the
+capability before the `lifecycle` field and passes the `WebSockets` capability as its connections:
 
 ```ts
 readonly webSockets = new WebSockets({ handlers: { onMessage: (connection, message) => { /* the app's */ } } });
@@ -133,14 +139,18 @@ readonly motoko = new MotokoCapability({ agent, models, ports, connections: this
 readonly lifecycle = Lifecycle.install(this).use(this.motoko).use(this.webSockets);
 ```
 
-`instance()` waits for the Lifecycle's startup itself, so it may be called from an RPC method of either.
+`instance()` waits for the Lifecycle's startup itself. So an RPC method of either kind of object may call it.
 
-Its capability id is `motoko` and its job `motoko-wake`, in the SDK's `cf_agents_jobs` table; neither changes, so a
-pending wake-up outlives a deploy.
+The capability's id is `motoko`, and its job is `motoko-wake` in the SDK's `cf_agents_jobs` table. Neither name
+changes, so a pending wake-up outlives a deploy.
+
+`dispose()` closes the runtime, with its instance's Harness, its lease and the wake job's wait on its work. The stored
+data and the wake job stay. A later call, or the job, opens a new runtime.
 
 ## The browser's side
 
-The client and the hook are [`@chia1104/motoko-client`](/docs/client)'s: `motokoClient(webSocketTransport(socket))`
-over the SDK's socket, and `useMotokoSession(client, sessionId)`. [Its API](/docs/client/api) lists them, and
+The client and the hook come from [`@chia1104/motoko-client`](/docs/client). The browser makes the client with
+`motokoClient(webSocketTransport(socket))` over the SDK's socket, and follows a session with
+`useMotokoSession(client, sessionId)`. [The client's API](/docs/client/api) lists them.
 [Over a WebSocket](/docs/client/the-client-and-its-transports#over-a-websocket) says how the socket transport queues
-calls, fails the ones a close cut off, and follows again on every `open`.
+calls, fails the calls a close cut off, and follows again on every `open`.

@@ -1,12 +1,13 @@
 ---
 title: "What a session runs with"
-description: "A session's model, thinking level, turn limit, tools and approval rule: chosen per session, stored with it, and changed with configure."
+description: "A session's model, thinking level, turn limit, tools and approval rule, which the app chooses per session and changes with configure."
 ---
 
-A session's model, thinking level and turn limit, and which of the agent's tools it may use and which
-of its calls wait for approval, are chosen per session and stored with it, so they hold after a
-restart. `createSession()` sets them, `session.configure()` changes any of them in one commit (a field
-left out keeps its value, `null` puts back the agent's), and `session.settings()` reads them back:
+The app chooses a session's settings when it calls `createSession()`. The settings are the model, the thinking level,
+the turn limit, which of the agent's tools the session may use, and which of its calls wait for approval.
+`session.configure()` changes any of them in one commit, and `session.settings()` reads them back. In a `configure`
+call, a field left out keeps its value, and `null` puts back the agent's. The runtime stores the settings with the
+session, so they hold after a restart.
 
 ```ts
 // A session that may only read, asks before every call of it, and takes at most five tool rounds a run.
@@ -30,23 +31,28 @@ await instance.session(id).configure({
     },
     thinkingLevel: {
       type: "ModelThinkingLevel",
-      description: "How hard the model thinks: pi-ai's level.",
+      description: "How hard the model thinks, as pi-ai's level.",
       default: "the runtime's",
     },
     maxTurns: {
       type: "number",
-      description: "The most tool rounds one run takes: an integer, 1 or more.",
+      description: "The most tool rounds one run takes, an integer of 1 or more.",
       default: "no limit",
     },
     tools: {
       type: "string[] | { remove: string[] }",
-      description: "The agent's tools the session may use: exactly these, or every one but those.",
+      description: "The agent's tools the session may use, as exactly these or as every one but those.",
       default: "all of the agent's tools",
     },
     requiresApproval: {
       type: "string[] | { add?: string[]; remove?: string[] }",
       description: "The tiers whose calls wait for approval, or the agent's policy with tiers added and removed.",
       default: "the agent's policy",
+    },
+    budget: {
+      type: "{ maxCost?: number; maxTokens?: number }",
+      description: "How much the session may spend before it takes no more input.",
+      default: "no limit",
     },
     metadata: {
       type: "JsonObject",
@@ -57,40 +63,49 @@ await instance.session(id).configure({
 
 ## Each setting
 
-- `model` is pi's `ModelRef`; `null` puts back the model a new session gets, the agent's, else the
-  runtime's `defaultModel`, and rejects with a `TypeError` when there is neither. `thinkingLevel` is
-  pi-ai's `ModelThinkingLevel`; `null` puts back the runtime's level. A session that sets none runs
-  at the runtime's level as it is then: motoko-durable's `thinkingLevel` option, so a deploy that
-  changes it reaches the session, or else pi-durable's default. A change to either applies from the
-  run's next model request.
-- `maxTurns` bounds the tool rounds of one run: the round that reaches it runs its tools, then the run
-  ends without an answer (`run:end` with `reason: "error"`, `code: "turn_limit"` and `error: "1 turn"`
-  or `"N turns"`), and [`continue`](/docs/core/continuing-a-run) carries it on. It is an integer, 1 or more;
-  anything else rejects with pi-durable's `RangeError` and changes nothing, the other fields of the
-  call included. `null` takes the limit away.
-- `tools` is a list of the agent's tool names, exactly those, or `{ remove }`: every one but those. The
-  model is offered only the session's tools, and a call of another one ends with an error result
-  without running, a call the model made before the change included. It chooses among the agent's own
-  tools: the tools of [app extensions](/docs/pi/app-extensions) stay on whatever it says, and
-  `settings().tools` never lists them, so it is not the whole of what the session may call. The
-  session keeps the selection in the form it was given, so it keeps its meaning when the agent is
-  deployed with other tools: a list leaves out a tool the agent gains, and `{ remove }` offers it. A
-  name the agent no longer has selects nothing. The offer changes from the run's next model request.
-- `requiresApproval` is a list of tiers, exactly the calls of those wait, or `{ add, remove }`: the
-  agent's policy with `add` tiers gated as well and `remove` tiers not. It applies to every call that
-  reaches the gate after the change. The policy is the agent's as it is then, so when the agent is
-  deployed with another, a session with no rule or with `{ add, remove }` follows it, and a list keeps
-  its tiers. A call already waiting keeps waiting, and its decision decides
-  it whatever the rule says by then: a declined call never runs, and its question stays visible.
+- `model` is pi's `ModelRef`. With `null`, the session gets back the model a new session gets. That is the agent's
+  model, or else the runtime's `defaultModel`. When there is neither, `null` rejects with a `TypeError`, and so does a
+  `createSession` that names no model.
+- `thinkingLevel` is pi-ai's `ModelThinkingLevel`. `null` puts back the runtime's level. A session that sets no level
+  runs at the runtime's level as it is at each request. On motoko-durable, that level is the runtime's `thinkingLevel`
+  option, which defaults to `"off"`, so a deploy that changes the option reaches the session. On motoko-pi, it is
+  pi-durable's default.
+- A change to `model` or `thinkingLevel` applies from the run's next model request.
+- `maxTurns` bounds the tool rounds of one run. The round that reaches the limit runs its tools. The run then ends
+  without an answer, as a `run:end` with `reason: "error"`, `code: "turn_limit"` and `error: "1 turn"` or `"N turns"`.
+  [`continue`](/docs/core/continuing-a-run) carries the run on. `maxTurns` is an integer of 1 or more. Any other value
+  rejects with a `RangeError` and changes nothing, the call's other fields included. On motoko-pi, the `RangeError`
+  comes from pi-durable. `null` takes the limit away.
+- `tools` is either a list of the agent's tool names, which selects exactly those, or `{ remove }`, which selects every
+  tool but those. The model is offered only the session's tools. A call of any other tool ends with an error result
+  and does not run. This holds for a call the model made before the change, too.
+- `tools` chooses only among the agent's own tools. The tools of motoko-pi's [app extensions](/docs/pi/app-extensions)
+  stay available whatever `tools` says, and `settings().tools` never lists them. So `settings().tools` is not
+  everything the session may call.
+- The session keeps its selection in the form the app gave it, so the selection keeps its meaning after a deploy that
+  changes the agent's tools. A list leaves out a tool the agent gains, and `{ remove }` offers it. A name the agent no
+  longer has selects nothing. The offer changes from the run's next model request.
+- `requiresApproval` is either a list of tiers, whose calls alone wait, or `{ add, remove }`. With `{ add, remove }`,
+  the agent's policy decides, with the `add` tiers gated as well and the `remove` tiers not gated. The rule applies to
+  every call that reaches the gate after the change.
+- The policy that `requiresApproval` builds on is the agent's as it is at each call. After a deploy that gives the
+  agent another policy, a session with no rule or with `{ add, remove }` follows the new policy. A session with a list
+  keeps its tiers.
+- A call that is already waiting keeps waiting, and its decision decides it, whatever the rule says by then. A declined
+  call never runs, and its question stays visible.
 - `budget` is how much the session may spend before it takes no more input
-  ([Usage and budgets](/docs/core/usage-and-budgets)): `configure({ budget })` replaces it whole, and `null` takes it
+  ([Usage and budgets](/docs/core/usage-and-budgets)). `configure({ budget })` replaces it whole, and `null` takes it
   away.
-- `metadata` is the app's (see [Listing and naming sessions](/docs/core/listing-and-naming-sessions)):
+- `metadata` belongs to the app ([Listing and naming sessions](/docs/core/listing-and-naming-sessions)).
   `configure({ metadata })` replaces it whole, and `null` takes it away.
 
 ## What is refused
 
-`tools` rejects with a `TypeError` for a tool the agent does not have, and `requiresApproval` for a
-tier no tool of the session carries, the app extensions' included, and neither changes anything.
-`configure` on a child session rejects with `SessionOwnedError`: its delegate chose what it runs with.
-The wire's `createSession` call takes none of these: what a session runs with is the app's to choose.
+These calls reject and change nothing:
+
+- `tools` that names a tool the agent does not have rejects with a `TypeError`.
+- `requiresApproval` that names a tier none of the agent's tools carries rejects with a `TypeError`. On motoko-pi, the
+  tiers of the app extensions' tools count too.
+- `configure` on a child session rejects with `SessionOwnedError`, because its delegate chose what it runs with.
+
+The wire's `createSession` call takes none of these settings, because the app chooses what a session runs with.

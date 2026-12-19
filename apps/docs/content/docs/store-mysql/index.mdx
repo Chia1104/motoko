@@ -1,36 +1,45 @@
 ---
 title: "@chia1104/motoko-store-mysql"
-description: "Motoko's MySQL storage and lease on Drizzle: many agent instances in one database, on pi-durable's Storage contract."
+description: "Motoko's MySQL store on Drizzle, which keeps the pi-durable storage and the lease of many agent instances in one database."
 ---
 
-Motoko's store on MySQL 8.0.24 or later: storage and a single-writer lease, built on Drizzle. Many agent instances
-share one fixed set of `motoko_*` tables in the database the app's pool connects to; each instance (a scope of
-`{ kind, name }`) gets its own pi-durable `Storage`, and opening a new one is a row, never DDL.
+`@chia1104/motoko-store-mysql` is Motoko's store on MySQL 8.0.24 or later. It gives each instance a pi-durable
+`Storage` and a single-writer lease, built on Drizzle. Many instances share one fixed set of `motoko_*` tables in the
+database the app's pool connects to. Each instance is a scope of `{ kind, name }`, and opening a new one inserts a row.
+The store never runs DDL.
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-mysql mysql2
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-mysql mysql2 @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
 ```
 
-`drizzle-orm` is this package's own dependency, so it works whatever Drizzle version the app uses. The app hands over
-a mysql2 pool (`mysql2/promise`'s, or a callback pool's `.promise()`) created for Motoko alone with
-`multipleStatements: true` (see [A pool of its own](/docs/store-mysql/a-pool-of-its-own)), with a `utf8mb4` connection
-character set, mysql2's default.
+The app passes the store a mysql2 pool. The store does not own the pool, so the app ends it. The pool is
+`mysql2/promise`'s, or a callback pool's `.promise()`. The app creates it for Motoko alone, with
+`multipleStatements: true`, and `createMysqlStore` throws a `TypeError` for a pool without it.
+[A pool of its own](/docs/store-mysql/a-pool-of-its-own) explains why. The pool's connection character set is
+`utf8mb4`, which is mysql2's default. `drizzle-orm` is this package's own dependency, so the store works whatever
+Drizzle version the app uses.
 
-It is a shared-database store of
-[`@chia1104/motoko-pi/store`](/docs/pi/the-host-contract#shared-database-stores), like
-[`@chia1104/motoko-store-postgres`](/docs/store-postgres): the lease, the commit protocol and the store's rules are
-motoko-pi's, and this package writes their MySQL statements, the storage's reads, the schema and the migrations. Its
-error classes are motoko-pi's, so `instanceof` holds across every such store.
+The store is a shared-database store of
+[`@chia1104/motoko-pi/store`](/docs/pi/the-host-contract#shared-database-stores), as
+[`@chia1104/motoko-store-postgres`](/docs/store-postgres) is. The lease, the commit protocol and the store's rules come
+from motoko-pi. This package writes their MySQL statements, the storage's reads, the schema and the migrations. Its
+error classes are motoko-pi's, so `instanceof` holds across every such store. The root entry re-exports them:
+`LeaseHeldError`, `LeaseLostError`, `ConcurrentCommitError` and `ScopeDeletedError`.
 
 ## Entries
 
-| Entry                                  | What                                                                                                               |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `@chia1104/motoko-store-mysql`         | The store, `createMysqlStore`, and its [migrations](/docs/store-mysql/migrations)                                  |
-| `@chia1104/motoko-store-mysql/schema`  | The Drizzle tables, for reading the runtime's data with the app's own Drizzle instance                             |
-| `@chia1104/motoko-store-mysql/durable` | The `SessionStore` of `@chia1104/motoko-durable`'s runtime: [Durable sessions](/docs/store-mysql/durable-sessions) |
+| Entry                                  | What                                                                                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `@chia1104/motoko-store-mysql`         | The store, `createMysqlStore`, its [migrations](/docs/store-mysql/migrations), its error classes and `INDEXED_LENGTHS`          |
+| `@chia1104/motoko-store-mysql/schema`  | The Drizzle tables, for reading the runtime's data with the app's own Drizzle instance                                          |
+| `@chia1104/motoko-store-mysql/durable` | The `SessionStore` of `@chia1104/motoko-durable`'s runtime, which [Durable sessions](/docs/store-mysql/durable-sessions) covers |
 
-`/schema` loads no driver. Only the runtime writes these tables.
+`/schema` loads no driver. The package has no counterpart of the Postgres store's `/pglite` entry. Only the runtime
+writes these tables. An app that writes them bypasses the storage's checks and its lease.
+[Schema](/docs/store-mysql/schema) says how the tables' columns hold the runtime's data.
+
+The root entry also exports `isTransientError`. It is true for a failure of the connection rather than of the
+statement, after which an idempotent statement may be sent again.
 
 ## Use
 
@@ -39,76 +48,88 @@ import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import { createMysqlStore } from "@chia1104/motoko-store-mysql";
 import mysql from "mysql2/promise";
 
-// Motoko's own pool: see "A pool of its own".
+// Motoko's own pool. See "A pool of its own".
 const pool = mysql.createPool({ uri: process.env.DATABASE_URL, multipleStatements: true });
 const store = createMysqlStore(pool);
 
 const runtime = createPiRuntime({ agents, host: processHost(store), models, ports, closeIdleAfterMs: 60_000 });
-// Take over what a previous process left; again every lease TTL or so, for one that crashed.
+// Take over what a previous process left. Call it again every lease TTL or so, for a process that crashed.
 await runtime.recover();
 ```
 
+`store` is a Motoko store. `processHost(store)` of `@chia1104/motoko-pi` makes it the host of a long-lived process in
+Node, Bun or Deno, whose `wake` is `{ kind: "process" }`. To answer a browser, the app mounts `motokoHandler` of
+[`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) in its framework.
 [`examples/server.ts`](https://github.com/Chia1104/motoko/blob/main/packages/store-mysql/examples/server.ts) is a whole
 server.
 
+The store's lease and storage come only as a pair, as on Postgres. Code that splits the pair, such as
+`processHost({ storage: store.storage })`, does not type-check. In JavaScript it throws a `TypeError` at the first open.
+
+## Options
+
+`createMysqlStore(pool, options)` takes the same options as `createPostgresStore`, which
+[Options](/docs/store-postgres#options) lists: `ttlMs`, `renewIntervalMs`, `holder` and `attempts`.
+
 ## What differs on MySQL
 
-`store` behaves as the Postgres store does, whose
-[lease and storage](/docs/store-postgres#the-lease-and-the-storage) describe `lease`, `storage`, `release(wake)`,
-`unfinished`, `erase` and `deleteScope`. What differs on MySQL:
+`store` behaves as the Postgres store does. [The lease and the storage](/docs/store-postgres#the-lease-and-the-storage)
+describes its `lease`, `storage`, `release(wake)`, `unfinished`, `erase` and `deleteScope`. These parts differ on
+MySQL:
 
-- MySQL has no `RETURNING` and no data-modifying CTEs, so a commit's write is a transaction rather than one statement,
-  sent as one multi-statement query: one round trip, as on Postgres. Its first statement is the guard: an `UPDATE` of
-  the scope's row that advances its counters only while the lease's token is current and unexpired by the database
-  clock and `next_seq` is unchanged, and stamps a fresh nonce on the row. The plan's rows follow, one multi-row
-  statement per table, each writing only where the row holds that nonce, then a read of the row that says how the
-  write ended. So a refused guard writes nothing, even when another storage under the same lease moved `next_seq` to
-  the value this write would have left, and a held one locks the scope's row until `COMMIT`.
-- A statement that fails in the middle of a transaction leaves it open on its connection, so that connection is
-  destroyed, never returned to the pool: the server rolls the transaction back, and the failure is the commit's as any
-  statement's is, an unknown outcome when it is transient.
-- Acquiring a lease is one transaction: an upsert that inserts the scope's row with the lease, or takes the free lease
-  of the row that exists, stamping a nonce of its own on it, then a read of the row, which holds that nonce exactly
-  when the lease is the acquirer's.
-- A writer stalled in the middle of its commit's transaction holds the scope's row, so another holder's takeover waits
-  for that transaction to end (or for `innodb_lock_wait_timeout`) instead of overtaking it.
-- `store.erase()` reads what each conversation owns, then deletes it in one transaction, fenced as a commit is and only
-  if no commit changed the scope since the read (its `next_seq`); after one, it reads again. It takes two round trips,
-  not one: MySQL refuses a `DELETE` whose subqueries read the table it deletes from, so the deletes cannot find the
-  conversations by themselves.
+- MySQL has no `RETURNING` and no data-modifying CTEs. So a commit's write is a transaction rather than one statement.
+  The store sends the transaction as one multi-statement query, which is one round trip, as on Postgres. The
+  transaction's first statement is the guard. It is an `UPDATE` of the scope's row that advances the row's counters
+  only while the lease's token is current and unexpired by the database clock and `next_seq` is unchanged. The guard
+  also stamps a fresh nonce on the row. The plan's rows follow, one multi-row statement per table. Each statement
+  writes only where the row holds that nonce. A read of the row comes last and says how the write ended. So a refused
+  guard writes nothing, even when another storage under the same lease moved `next_seq` to the value this write would
+  have left. A guard that holds locks the scope's row until `COMMIT`.
+- When a statement fails in the middle of a transaction, the transaction stays open on its connection. So the store
+  destroys that connection and never returns it to the pool, and the server rolls the transaction back. The failure is
+  the commit's, as any statement's failure is. When the failure is transient, the commit's outcome is unknown.
+- Acquiring a lease is one transaction. An upsert inserts the scope's row with the lease, or takes the free lease of
+  the row that exists, and stamps a nonce of its own on the row. A read of the row follows. The row holds that nonce
+  exactly when the lease is the acquirer's.
+- A writer stalled in the middle of its commit's transaction holds the scope's row. So another holder's takeover waits
+  for that transaction to end, or for `innodb_lock_wait_timeout`, instead of overtaking it.
+- `store.erase()` reads what each conversation owns, then deletes it in one transaction. The transaction is fenced as a
+  commit is. It deletes only if no commit changed the scope's `next_seq` since the read, and after such a commit erase
+  reads again. Erase takes two round trips per conversation, not one. MySQL refuses a `DELETE` whose subqueries read
+  the table it deletes from, so the deletes cannot find the conversations by themselves.
 
 ## Round trips
 
-Round trips are what a database across a network charges for, as the tests count them:
+Each round trip to a database across a network adds its latency. The tests count these round trips:
 
-| Operation                                            | Round trips                                                                                             |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `store.lease()`                                      | 1, held or not: the upsert and the read (with the schema check), as one transaction                     |
-| `store.storage()`                                    | 1                                                                                                       |
-| `release(wake)`                                      | 1, recording the wake                                                                                   |
-| `store.unfinished()`                                 | 1 schema check, then 1 per 500 scopes listed                                                            |
-| `store.erase()`                                      | per conversation, 2: the read, then the fence and up to 4 deletes as one transaction (1 when it skips)  |
-| `store.deleteScope()`                                | 1 schema check, then 1: the delete and a read that names the holder, as one transaction                 |
-| a commit                                             | 2: the read, then the write: the guard, 1 statement per table written and the outcome, as a transaction |
-| a commit whose guard refuses                         | the same 2: the write's last statement says why                                                         |
-| loading a document (`findDocument`, then `document`) | 1: the find reads the content too                                                                       |
-| lease renewal                                        | 1 per store per `renewIntervalMs`; 2 when a lease was not extended, to learn why                        |
+| Operation                                          | Round trips                                                                                                                 |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `store.lease()`                                    | 1, held or not, for the upsert and the read with the schema check, as one transaction                                       |
+| `store.storage()`                                  | 1                                                                                                                           |
+| `release(wake)`                                    | 1, which records the wake                                                                                                   |
+| `store.unfinished()`                               | 1 schema check, then 1 per 500 scopes listed                                                                                |
+| `store.erase()`                                    | 2 per conversation, the read and then one transaction of the fence and up to 4 deletes, or 1 when it skips the conversation |
+| `store.deleteScope()`                              | 1 schema check, then 1 for the delete and a read that names the holder, as one transaction                                  |
+| a commit                                           | 2, the read and then the write, which is the guard, 1 statement per table written and the outcome, as one transaction       |
+| a commit whose guard refuses                       | the same 2, and the write's last statement says why                                                                         |
+| loading a document, `findDocument` then `document` | 1, because the find reads the content too                                                                                   |
+| lease renewal                                      | 1 per store per `renewIntervalMs`, or 2 when a lease was not extended, to learn why                                         |
 
-A group of batches costs two round trips, however many batches and tables it holds: a streamed chunk (a document delta
-and the task's checkpoint) is the read, then a write of the guard, two inserts and the outcome. A document copy adds
-two, since the copy's source is read after the batches before it are written. One question and answer through
-pi-durable's Harness takes 5 commits and 10 round trips here, as on Postgres.
+A group of batches costs two round trips, however many batches and tables it holds. A streamed chunk, which is a
+document delta and the task's checkpoint, costs the read and then one write of the guard, two inserts and the outcome.
+A document copy adds two round trips, because the store reads the copy's source after it writes the batches before it.
+One question and answer through pi-durable's Harness takes 5 commits and 10 round trips here, as on Postgres.
 
-A renewal reads the leases' rows only when it extended fewer than all of them: reading them in every renewal would
-cost that read at every interval, to save a round trip only when a lease is lost.
+A renewal reads the leases' rows only when it extended fewer than all of them. Reading them in every renewal would add
+that read at every interval, to save a round trip only when a lease is lost.
 
 ## What it assumes of the server
 
-- MySQL 8.0.24 or later: [Schema](/docs/store-mysql/schema) lists what needs which version.
-- A `sql_mode` without `NO_BACKSLASH_ESCAPES` (see [A pool of its own](/docs/store-mysql/a-pool-of-its-own)).
-- When it writes a binary log, `binlog_format` `ROW` (the default) or `MIXED`. The rows of a commit and the lease's
-  upsert are `INSERT ... SELECT ... ON DUPLICATE KEY UPDATE`, which MySQL marks unsafe for statement-based logging
-  (note 1592) and `MIXED` logs as rows.
+- MySQL 8.0.24 or later. [Schema](/docs/store-mysql/schema) lists which feature needs which version.
+- A `sql_mode` without `NO_BACKSLASH_ESCAPES`, as [A pool of its own](/docs/store-mysql/a-pool-of-its-own) explains.
+- `binlog_format` `ROW`, the default, or `MIXED`, when the server writes a binary log. The rows of a commit and the
+  lease's upsert are `INSERT ... SELECT ... ON DUPLICATE KEY UPDATE`. MySQL marks that statement unsafe for
+  statement-based logging with note 1592, and `MIXED` logs it as rows.
 
 <Cards>
   <Card title="A pool of its own" href="/docs/store-mysql/a-pool-of-its-own">
@@ -121,6 +142,6 @@ cost that read at every interval, to save a round trip only when a lease is lost
     The SQL files that create and upgrade the tables, and the schema check every open makes.
   </Card>
   <Card title="Durable sessions" href="/docs/store-mysql/durable-sessions">
-    The `/durable` entry: `@chia1104/motoko-durable`'s `SessionStore` in this package's tables.
+    The `/durable` entry, which keeps `@chia1104/motoko-durable`'s sessions in this package's tables.
   </Card>
 </Cards>

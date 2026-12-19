@@ -1,46 +1,48 @@
 ---
 title: "@chia1104/motoko-cloudflare"
-description: "Motoko in a Cloudflare Durable Object: an Agents SDK capability on the object's SQLite and alarm, serving its WebSockets."
+description: "How to run Motoko in a Cloudflare Durable Object as an Agents SDK capability that uses the object's SQLite database and alarm and serves its WebSockets."
 ---
 
-Motoko in a Cloudflare Durable Object, as an Agents SDK capability. `MotokoCapability` runs one instance, the one
-whose scope is the object (`{ kind: agent.kind, name: <the object's name> }`), on a host made of the object's SQLite
-database ([the store](/docs/cloudflare/the-store)) and its alarm ([the wake-up](/docs/cloudflare/the-wake)), through
-the Lifecycle's job queue. It installs on an `Agent` or on a plain Durable Object with the `Lifecycle`, beside the
-SDK's own capabilities: the scheduler, state and WebSockets share the one alarm with it, and none overwrites another's.
+The app installs `MotokoCapability` on a Durable Object to run Motoko there as an Agents SDK capability. The capability
+runs one instance. Its scope is `{ kind: agent.kind, name: <the object's name> }`. The instance runs on a host made of
+the object's SQLite database, which is [the store](/docs/cloudflare/the-store), and the object's alarm, which is
+[the wake-up](/docs/cloudflare/the-wake). The alarm reaches the capability through the Lifecycle's job queue.
+
+The capability installs on an `Agent`, or on a plain Durable Object with the `Lifecycle`. It sits beside the SDK's own
+capabilities. The scheduler, state and WebSockets share the one alarm with it, and none of them overwrites another's.
 
 Browsers reach the instance over the object's WebSockets, on the socket the Agents SDK's client already opens. The
-capability serves Motoko's socket protocol there beside the app's own frames, and
-[`@chia1104/motoko-client`](/docs/client)'s `webSocketTransport` speaks it: its client follows a session's wire events
-by cursor, folds them into a session view and makes the calls an app needs, and its `/react` puts a hook on top. The
-same client runs over HTTP to a Node server, so the browser code does not change with the host.
+capability serves Motoko's socket protocol on that socket, beside the app's own frames.
+[`@chia1104/motoko-client`](/docs/client)'s `webSocketTransport` speaks the protocol. Its client follows a session's
+wire events by cursor, folds them into a session view and makes the calls an app needs. Its `/react` entry adds a hook
+on top. The same client runs over HTTP to a Node server, so the browser code stays the same when the host changes.
 
 ## Install
 
-The Agents SDK and pi are peers: `agents` within one minor, `>=0.36.0 <0.37.0` (each minor supports one pi minor, and
-0.36 supports pi 1.9), and the `@earendil-works/*` packages at exactly `1.9.1`.
+The Agents SDK and pi are peers. `agents` must be within one minor, `>=0.36.0 <0.37.0`. Each minor of the SDK supports
+one pi minor, and 0.36 supports pi 1.9. The `@earendil-works/*` packages must be exactly `1.9.1`.
 
 ```npm
 npm i @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.36.0 @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
 ```
 
-The browser's side:
+The browser installs the client:
 
 ```npm
 npm i @chia1104/motoko-client
 ```
 
-The object's class is SQLite-backed (`new_sqlite_classes` in its Wrangler migration) and addressed by name
-(`getByName`, `idFromName`), since the name is half of its instance's scope.
+The object's class must be SQLite-backed, which its Wrangler migration declares with `new_sqlite_classes`. The app
+addresses the object by name with `getByName` or `idFromName`, because the name is half of its instance's scope.
 
 ## Usage
 
-The object, and the Worker that routes each user to their own:
+The object, and the Worker that routes each user to their own object:
 
 <include meta='title="examples/notes-agent.ts"'>../../../../../packages/cloudflare/examples/notes-agent.ts</include>
 
-The browser, with React or without, over the SDK's `AgentClient`. The browser examples are typechecked with the DOM's
-globals by their own `tsconfig.json`.
+The browser, with React or without, over the SDK's `AgentClient`. The browser examples have their own
+`tsconfig.json`, which typechecks them with the DOM's globals.
 
 <Tabs items={["With React", "Without React"]}>
 <Tab value="With React">

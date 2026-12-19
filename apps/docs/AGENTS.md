@@ -11,6 +11,12 @@ Chia1104 design system's ruled sheet and hobby mode's ASCII glyphs, in the palet
 - The top of the tree is a reader's way in, and holds no spec of its own: the introduction, a quickstart, a page on
   choosing packages and one on upgrading pi, each pointing into the packages' pages. `content/docs/meta.json` groups the packages under
   separators: the contract, the runtimes, hosts and stores, the browser.
+- The pages are written for the developer of an app that uses Motoko. A page leads with what the app calls and
+  does, then the behaviour behind it. What only the author of a runtime, a host or a store needs, such as a
+  conformance suite, goes on its own page after a separator in the package's `meta.json`, as core's "Writing a
+  runtime" and pi's "The host contract" do.
+- Prose keeps one idea to a sentence, names the actor, and calls one thing by one name. A colon comes only before a
+  list or an example, never between two clauses, and nothing stands in for a dash.
 - A package's index page says what the package is, installs it, lists its entries and shows its usage. Every page has
   a `description`, one plain sentence of what it covers. Pages refer to each other by link, never by "see the README"
   or "below" for another page.

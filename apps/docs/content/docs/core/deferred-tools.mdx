@@ -1,11 +1,11 @@
 ---
 title: "Deferred tools"
-description: "A deferred tool's call starts work elsewhere and parks until its reply comes; an ask is the submission on the other side, whose answer goes back as that reply."
+description: "How a deferred tool's call starts work elsewhere and parks until its reply comes, and how an ask answers it from the other side."
 ---
 
-A deferred tool's call starts work elsewhere, typically another instance's run, and waits for its
-reply. It holds no process while it waits: it parks, so an idle close, a restart or an evicted
-Durable Object loses nothing.
+Declare a deferred tool with `defineDeferredTool` when a call starts work elsewhere and waits for a reply. The work is
+often another instance's run. The call holds no process while it waits. It parks, so an idle close, a restart or an
+evicted Durable Object loses nothing.
 
 ```ts
 import { defineDeferredTool } from "@chia1104/motoko-core";
@@ -24,85 +24,109 @@ const askTeammate = defineDeferredTool({
 });
 ```
 
+`timeoutMs` is how long a call waits for its reply. It defaults to 24 hours. `defineDeferredTool` throws a `TypeError`
+for a `timeoutMs` that is not a positive, finite number of milliseconds.
+
 ## The call
 
 The call runs in this order:
 
-1. It passes the approval gate like any call: a gated tier asks before `start` ever runs.
-2. It memoizes a token and its deadline, and records both in `runtime.calls` in one commit. From then
-   on its sleep is its own, not the gate's: it raises no question, and `approve()` refuses it.
-3. It resolves its ports, as an app tool's call does, and runs `start` with a `DeferredContext`:
-   `ports`, `signal`, `scope`, `sessionId`, `toolCallId`, `requestId` and `replyTo`. `replyTo` is the
-   reply address, `{ scope, sessionId, toolCallId, token }`. A `start` that throws ends the call with
-   its message as an error result.
-4. It parks until a reply arrives or the deadline passes. The stream shows `reply:wait` with the
-   deadline, and the view shows the call `awaiting_reply` until it runs again and ends.
-5. Woken, it returns the reply's `text` as its result, an error result if the reply says `isError`,
-   or `No reply came in time.` once the deadline passed.
+1. It passes the approval gate like any call. For a gated tier, the operator decides before `start` ever runs.
+2. It memoizes a token and its deadline, and records both in `runtime.calls` in one commit. From then on the call's
+   sleep is its own, not the gate's. It raises no question, and `approve()` refuses it.
+3. It resolves its ports, as an app tool's call does, and runs `start` with a `DeferredContext`. The context holds
+   `ports`, `signal`, `scope`, `sessionId`, `toolCallId`, `requestId` and `replyTo`. `replyTo` is the reply address,
+   `{ scope, sessionId, toolCallId, token }`. A `start` that throws ends the call with the error's message as an error
+   result.
+4. It parks until a reply arrives or the deadline passes. The stream shows `reply:wait` with the deadline. The view
+   shows the call as `awaiting_reply` until the call runs again and ends.
+5. Woken, it returns the reply's `text` as its result. The result is an error result if the reply says `isError`. Once
+   the deadline has passed, the result is `No reply came in time.` and no reply lands after that.
 
-The records above are motoko-pi's. [The durable runtime](/docs/durable/what-it-runs#deferred-tools) keeps them,
-in the same order, in the session's log.
+These records are motoko-pi's. [The durable runtime](/docs/durable/what-it-runs#deferred-tools) keeps them in the same
+order, in the session's log. A call that has passed the gate is never gated again, even when the session's rule gates
+its tier by then.
 
 <Callout type="warn" title="start may run again">
   A crash before the park reruns the call, with the same `requestId` and the same reply address. So the work `start`
   starts must be idempotent by `requestId`, as `submit` is.
 </Callout>
 
-The `requestId` is made of the scope, the session and the call, so it is unique across instances.
-`cancel(args, context)`, when the tool has one, runs with the same context when the call is stopped
-while it waits (its session is aborted), and may run more than once.
+The runtime makes the `requestId` from the scope, the session and the call, so it is unique across instances.
+
+`signal` aborts when this run of the call is stopped, because the session is aborted or the instance closes. When the
+tool has a `cancel(args, context)`, the runtime runs it with the same context when the call is stopped while it waits,
+because its session is aborted. `cancel` may run more than once. No reply lands on a call that was stopped.
 
 ## Replying
 
-`session.reply({ toolCallId, token, text, isError? })` answers the call. It reopens a closed instance,
-and takes a child session's call too, since a sub-agent may make a deferred call. In one commit it
-checks the token, in constant time, delivers the reply and records it.
+Call `session.reply({ toolCallId, token, text, isError? })` to answer the call. `reply` reopens a closed instance. It
+takes a child session's call too, since a sub-agent may make a deferred call. In one commit, it checks the token in
+constant time, delivers the reply and records it.
 
-- A reply may come before the park, while `start` still runs: it is kept, and the park wakes at once.
-- A second reply, also after the call ended, is `already_replied`, so a delivery may be retried.
-- Everything else is `ReplyNotPendingError` (`reply_not_pending`): a wrong token, a call with no reply record, one
-  that ended without a reply, or passed its deadline. Nothing tells these apart, so a guess learns nothing.
+- **Early.** A reply may come before the park, while `start` still runs. The runtime keeps it, and the park wakes at
+  once.
+- **Twice.** A second reply is `already_replied`, also after the call ended. So a delivery may be retried.
+- **Refused.** Everything else rejects with `ReplyNotPendingError`, code `reply_not_pending`, and changes nothing. That
+  covers a wrong token, a call with no reply record, a call that ended without a reply, and a call that passed its
+  deadline. Nothing tells these cases apart, so a guess learns nothing.
 
 ## Asks
 
-An ask is a submission with `replyTo`: the asked instance delivers the answer of the run it starts to
-that address. `submit` refuses `replyTo` with `InvalidRequestError` (`invalid_request`) on a runtime
-without `deliverReply`, or with `whenBusy: "reject"` or `"steer"`, since an ask always queues: its
-answer is the answer of a run of its own. It refuses an ask with `metadata` the same way. Its asker
-waits for that answer, so `withdraw` refuses an ask's submission the same way.
+An ask is a submission with `replyTo`. The asked instance delivers the answer of the run the ask starts to that
+address.
+
+`submit` refuses an ask with `InvalidRequestError`, code `invalid_request`, in these cases:
+
+- the runtime has no `deliverReply`;
+- the ask sets `whenBusy: "reject"` or `"steer"`, since an ask always queues, because its answer is the answer of a
+  run of its own;
+- the ask carries `metadata` or `images`;
+- `replyTo` is not a reply address.
+
+The asker waits for the ask's answer, so `withdraw` refuses an ask's submission with `InvalidRequestError` too.
 
 ### The courier
 
-The asked side keeps a courier for each ask. On motoko-pi it is a background task of the asked
-session:
+The asked side keeps a courier for each ask. On motoko-pi, the courier is a background task of the asked session:
 
-- `submit` creates the courier in one commit, and records it in the session's `runtime.asks` document
-  by request ID. Then it submits, notifying the courier when the submission settles. A retry with the
-  same request ID finds the courier and returns the first submission.
-- The courier submits the same ask itself, in the commit that parks it on the settlement. So a crash
-  between the two commits of `submit` loses nothing: the courier makes the submission.
-- Once the run ends, the courier reads its answer as a delegate's call does (the last reply's text,
-  or why there is none, as `unansweredAnswer` words it, such as `aborted`), and calls
-  `deliverReply({ to, text, isError }, signal)`. An abort, or a [budget's](/docs/core/usage-and-budgets)
-  stop, that drops the ask's input before its run settles the submission with no run, and the courier
-  delivers `The asked agent never answered.` as an error.
-- `deliverReply` resolving means done: the reply was delivered, or refused for good. Map
-  `reply_not_pending` and `session_not_found` to resolving. A rejection is reported as
-  `reply_failed`, and the courier sleeps before it tries again, as the runtime's `replyRetry` option
-  says: `firstMs`, doubling, at most `maxMs`, by default 1 second up to 5 minutes; `firstMs` is at
-  least 1. It gives up, with a last report, once its next try would come later than `giveUpMs`
-  after its first, a day by default; `Infinity` never gives up. A try that runs later than that,
-  after a late wake or a restart, is not made: its last report's error is `REPLY_DEADLINE_PASSED`.
-  Each field left out takes `REPLY_RETRY`'s.
-- Deleting the asked session aborts its courier, which sends nothing: the asker's deadline ends its
-  call. Aborting the asker stops its call, not the asked run; the reply that comes later is refused,
-  and the courier ends.
+- **Admitting.** `submit` creates the courier in one commit, and records it by request ID in the session's
+  `runtime.asks` document. Then it submits the ask, with a notice to the courier when the submission settles. A retry
+  with the same request ID finds the courier and returns the first submission.
+- **Across a crash.** The courier submits the same ask itself, in the commit that parks it on the settlement. So a
+  crash between the two commits of `submit` loses nothing, because the courier makes the submission. If the same
+  request ID was first submitted without `replyTo`, the courier sends nothing, and reports a last `reply_failed`.
+- **Reading the answer.** Once the run ends, the courier reads its answer as a delegate's call does. The answer is the
+  last reply's text, or why there is none in the words of `unansweredAnswer`, such as
+  `The asked agent ended without an answer (aborted).` The courier then calls
+  `deliverReply({ to, text, isError }, signal)`.
+- **A dropped ask.** An abort, or a [budget's](/docs/core/usage-and-budgets) stop, can drop the ask's input before a
+  run takes it. That settles the submission with no run, and the courier delivers `The asked agent never answered.` as
+  an error.
+- **Delivering.** When `deliverReply` resolves, the delivery is done, because the reply was delivered or refused for
+  good. Map `reply_not_pending` and `session_not_found` to resolving. The runtime reports a rejection as
+  `reply_failed`, and the courier sleeps before it tries again.
+- **Deleting and aborting.** Deleting the asked session aborts its courier, which sends nothing. The asker's deadline
+  then ends its call. Aborting the asker stops its call, not the asked run. The reply that comes later is refused, and
+  the courier ends.
 
-[The durable runtime](/docs/durable/what-it-runs#asks) keeps the same rules for the answer, the retries, giving up
-and deletion, with the answer pending in the session's document and its delivery as a step of `advance`.
+The runtime's `replyRetry` option says how the courier retries:
+
+- `firstMs` is the first wait, by default 1 second, and at least 1. Each wait after it is twice as long.
+- `maxMs` is the longest wait, by default 5 minutes, and at least `firstMs`. Both waits are at most `MAX_TIMEOUT_MS`.
+- `giveUpMs` is how long after its first try the courier gives up, by default a day. It is a number of 0 or more, or
+  `Infinity`, which never gives up. The courier gives up, with a last report, once its next try would come later than
+  `giveUpMs` after its first.
+
+A try that would run later than `giveUpMs` after the first, after a late wake or a restart, is not made. Its last
+report's error is `REPLY_DEADLINE_PASSED`. Each field left out takes the value of core's `REPLY_RETRY`. A value out of
+range throws a `TypeError` as the runtime is made.
+
+[The durable runtime](/docs/durable/what-it-runs#asks) keeps the same rules for the answer, the retries, giving up and
+deletion. It keeps the answer pending in the session's document, and delivers it as a step of `advance`.
 
 ### Reaching the asker
 
-`deliverReply` is the app's way to reach the asker's home: `session.reply` of the same runtime, a
-client of the cluster ([forwarding](/docs/node/forwarding-experimental) takes the call to the home), or a
-Durable Object's stub ([asks between objects](/docs/cloudflare/asks-between-objects)).
+`deliverReply` is the app's way to reach the asker's home. It can call `session.reply` of the same runtime, a client of
+the cluster, or a Durable Object's stub. For the cluster, [forwarding](/docs/node/forwarding-experimental) takes the
+call to the home. For Durable Objects, see [asks between objects](/docs/cloudflare/asks-between-objects).

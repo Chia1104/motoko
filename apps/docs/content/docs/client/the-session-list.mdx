@@ -3,41 +3,43 @@ title: "The session list"
 description: "How watchSessions and useMotokoSessions keep an instance's sessions for a sidebar, what changes the list, how sessions are titled, and how startSession begins a new chat."
 ---
 
-`watchSessions` keeps the instance's sessions for a sidebar, and `useMotokoSessions` reads them in React (their
-signatures are in the [API](/docs/client/api)). The first watcher lists them, as does the first after all have left, so
-a remounted list shows the sessions it knew while it lists them again. `listSessions`, from anywhere, lists them again
-too.
+`watchSessions` keeps the instance's sessions for a sidebar, and `useMotokoSessions` reads them in React. The
+[API](/docs/client/api) gives their signatures. The first watcher lists the sessions, unless a listing is already under
+way. So does the first watcher after all watchers have left, so a remounted list shows the sessions it knew while it
+lists them again. A `listSessions` call from anywhere lists them again too. The list is oldest first.
 
 ## What changes the list
 
 - The client's own `createSession`, `startSession`, `renameSession` and `deleteSession` change the list as their calls
   answer, so nothing lists again after one. A created session takes its place oldest first, whatever order the creates
   answer in.
-- The client's `submit` to a session with no title yet titles it with the title the server answers it with, whatever
-  order its submits answer in.
+- The client's `submit` to a session that has no title yet gives the session the title the server answered the submit
+  with. That holds whatever order the submits answer in.
 
-Both hold while a listing sent before the call is under way: its answer may not show the call yet, so the client
-applies the call to it again. The answer or failure of a listing sent before the one shown is dropped.
+Both rules hold while a listing sent before the call is under way. That listing's answer may not show the call yet, so
+the client applies the call to the answer again. The client drops the answer or failure of a listing sent before the
+one it shows.
 
-Another client's changes, such as another tab's, show at the next listing, and so do a name the server gave and each
-session's `updatedAt`: nothing pushes them. A listing that fails keeps the sessions known and sets `error` until one
-answers.
+Another client's changes, such as another tab's, show at the next listing. So do a name the server gave and each
+session's `updatedAt`, because nothing pushes them. A listing that fails keeps the sessions the client knows, and sets
+`error` until a listing answers.
 
 ## Titles and metadata
 
-A session's `title` is the name `renameSession` gave it, or else the start of its first message; a session with
-neither has none, so a list shows something else for it, such as when it was made. `renameSession` refuses a title
-that is blank or longer than 100 characters on one line (`invalid_request`), and `null` puts back the first message's.
-The server may name sessions too (see core's
-[Listing and naming sessions](/docs/core/listing-and-naming-sessions)).
+A session's `title` is the name `renameSession` gave it, or else the start of its first message. A session with
+neither has no title, so a list shows something else for it, such as when it was made. The server puts a title on one
+line. `renameSession` refuses a blank title with `invalid_request`, and also a title longer than 100 characters once
+it is on one line. `renameSession` with `null` puts back the title from the first message. The server may name
+sessions too, as core's [Listing and naming sessions](/docs/core/listing-and-naming-sessions) describes.
 
-`metadata` is the server's, as it filed the session; the list hands it back as it is.
+`metadata` is the server's, as the server filed the session. The list hands it back as it is.
 
 ## A new chat's first message
 
-`startSession({ text })` creates the session, then submits `text` to it, with one `requestId` for both, since a
-session's submissions are keyed apart from the instance's sessions. After `connection_closed` at either step, starting
-again with the same `requestId` gets the session the first call made and its one submission:
+`startSession({ text })` creates the session, then submits `text` to it. It uses one `requestId` for both calls,
+because a session's submissions are keyed apart from the instance's sessions. After `connection_closed` at either
+step, the app starts again with the same `requestId`. It then gets the session the first call made, and that session's
+one submission:
 
 ```tsx
 function Sidebar({ client, open }: { readonly client: MotokoClient; readonly open: (id: string) => void }) {

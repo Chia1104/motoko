@@ -1,6 +1,6 @@
 ---
 title: "Definitions"
-description: "defineTool, defineDelegate, defineDeferredTool and defineAgent: what each takes, and the three kinds of tool."
+description: "What defineTool, defineDelegate, defineDeferredTool and defineAgent take, and the three kinds of tool."
 ---
 
 ## Tools
@@ -9,21 +9,45 @@ description: "defineTool, defineDelegate, defineDeferredTool and defineAgent: wh
 defineTool({ name, description, label?, tier, replay?, executionMode?, parameters, execute })
 ```
 
-`parameters` is a zod schema. `execute(args, context)` gets the arguments parsed with it and a `ToolContext`
-(`ports`, `signal`, `scope`, `sessionId`, `toolCallId`, `output()`, `update()`), and returns
-`{ text, images?, details? }`: the text and [images](/docs/core/images) the model reads, and JSON for clients.
+An app declares a tool with `defineTool`. `parameters` is a zod object schema. The runtime calls
+`execute(args, context)` with the arguments parsed by that schema. `execute` returns `{ text, images?, details? }`.
+The model reads `text` and the [images](/docs/core/images). Clients read `details`, which is JSON. When `execute`
+throws, the model reads an error result with the thrown message.
 
-`replay` and `executionMode` are pi-durable's, passed through: `replay: "safe"` lets a call a crash cut off run again
-on reopen; the default `unsafe` tells the model it was interrupted.
+`context` is a `ToolContext`, which holds these fields:
 
-A round's calls are `parallel` by default: they may run beside each other, as far as the runtime runs calls at once.
-motoko-pi runs them together, and motoko-durable one at a time. One call whose tool is `executionMode: "sequential"`
-makes its whole round run in call order, each call after the one before it ends, so no call runs ahead of an earlier
-call that waits for an operator's decision. Every runtime keeps this order, and fixes it as the round starts from the
-tools the model was offered, so a later change to the session's `tools` leaves it alone.
+- `ports`, the app's ports for the call.
+- `signal`, which aborts when the call is stopped because the session is aborted or the instance closes.
+- `scope`, the instance the call runs in, and `sessionId`.
+- `toolCallId`, the model's ID for the call. A replay after a restart keeps the same ID.
+- `output(text)`, which appends running output. Clients see it as `tool:update` while the call runs. The runtime
+  commits it at most every 100 ms, and a crash may lose it.
+- `update(details)`, which replaces the running details that clients see as `tool:update`. The result's `details`
+  replace them at the end.
 
-The zod schema is converted once to the JSON Schema pi validates and coerces against. An optional parameter is
-offered to the model as nullable, and a `null` it sends is dropped before validation, as chia's `pi/tools.ts` does.
+`defineTool` throws a `TypeError` in each of these cases:
+
+- `name` does not match `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`.
+- `tier` is empty.
+- `parameters` is not an object schema, made with `z.object(...)`.
+
+`label` is what clients show, and it defaults to `name`.
+
+`replay` and `executionMode` are pi-durable's options. motoko-pi passes them through to pi-durable, and motoko-durable
+follows them the same way. `replay` says whether a call that a crash cut off runs again when the instance reopens.
+With `replay: "safe"`, the call runs again. With the default, `unsafe`, the runtime tells the model that the call was
+interrupted. Declare `safe` only for a tool whose second run cannot repeat an effect.
+
+`executionMode` defaults to `parallel`. The calls of a `parallel` round may run beside each other, as far as the
+runtime runs calls at once. motoko-pi runs them together. motoko-durable runs them one at a time. When one call of a
+round is of a tool with `executionMode: "sequential"`, the whole round runs in call order, and each call starts after
+the one before it ends. No call then runs ahead of an earlier call that waits for an operator's decision. Every
+runtime keeps this order. The runtime fixes the order as the round starts, from the tools the model was offered, so a
+later change to the session's `tools` does not change it.
+
+The runtime converts the zod schema once into the JSON Schema that pi validates and coerces the arguments against.
+The model is offered each optional parameter as nullable. When the model sends `null` for one, the runtime drops it
+before validation. A parameter that is nullable in the schema keeps its `null`.
 
 ## Delegates
 
@@ -31,8 +55,8 @@ offered to the model as nullable, and a `null` it sends is dropped before valida
 defineDelegate({ name, description, label?, tier, executionMode?, agent })
 ```
 
-A tool whose call runs the sub-agent `agent` in a child session and returns its answer (see
-[Delegates](/docs/core/delegates)). It takes `{ task: string }` and is `replay: "safe"`.
+A delegate is a tool whose call runs the sub-agent `agent` in a child session and returns the sub-agent's answer
+([Delegates](/docs/core/delegates)). It takes `{ task: string }` and is always `replay: "safe"`.
 
 ## Deferred tools
 
@@ -40,12 +64,16 @@ A tool whose call runs the sub-agent `agent` in a child session and returns its 
 defineDeferredTool({ name, description, label?, tier, executionMode?, parameters, timeoutMs?, start, cancel? })
 ```
 
-A tool whose call starts work elsewhere with `start`, then parks until a reply reaches it or `timeoutMs` (default 24
-hours) passes, and returns the reply (see [Deferred tools](/docs/core/deferred-tools)). It is `replay: "safe"`.
+A deferred tool's call starts work elsewhere with `start`. The call then parks until a reply reaches it or `timeoutMs`
+passes, and returns the reply ([Deferred tools](/docs/core/deferred-tools)). `timeoutMs` defaults to 24 hours, and
+`defineDeferredTool` throws a `TypeError` for a value that is not a positive number of milliseconds. A deferred tool is
+always `replay: "safe"`.
+
+`defineDelegate` and `defineDeferredTool` check `name` and `tier` as `defineTool` does.
 
 ## The three kinds
 
-A tool is one of three kinds, by `kind`:
+Each tool has a `kind`, which is one of three:
 
 | `kind`     | Made by              | Run by            |
 | ---------- | -------------------- | ----------------- |
@@ -53,12 +81,12 @@ A tool is one of three kinds, by `kind`:
 | `delegate` | `defineDelegate`     | the runtime       |
 | `deferred` | `defineDeferredTool` | the runtime       |
 
-All three carry `name`, `description`, `label` and `tier`, so the approval gate, a session's tool selection and its
+All three carry `name`, `description`, `label` and `tier`. The approval gate, a session's tool selection and its
 approval rule treat them alike.
 
 A runtime package may declare app tools with options of its own, such as motoko-pi's
-[`definePiTool`](/docs/pi/tools-for-pi). Such a tool names its runtime in `runtime`, and any other runtime refuses an
-agent that has one with a `TypeError`.
+[`definePiTool`](/docs/pi/tools-for-pi). Such a tool names its runtime in `runtime`. Any other runtime refuses an
+agent that has such a tool with a `TypeError`.
 
 ## Agents
 
@@ -66,15 +94,24 @@ agent that has one with a `TypeError`.
 defineAgent({ kind, instructions, tools, policy?, model?, output? })
 ```
 
-An agent definition holds no ports or credentials, so a client or a capability listing can import it.
+An app declares an agent with `defineAgent`. The definition holds no ports or credentials, so a client or a capability
+listing can import it.
 
-A runtime reads the definition as it is now, so a deploy that changes it reaches the sessions an instance already
-holds: their next model request tells the model the new `instructions` and tools, and their next call meets the new
-`policy`, unless the session set rules of its own ([What a session runs with](/docs/core/what-a-session-runs-with)).
+- `kind` names the agent. With an instance's name, it forms the instance's scope. `kind` follows the scope rule that
+  `assertScope` checks ([the host contract](/docs/pi/the-host-contract)), and `defineAgent` throws a `TypeError` for a
+  kind that breaks it.
+- `instructions` is the system prompt, which the runtime renders before every request.
+- `tools` lists the agent's tools. `defineAgent` throws a `TypeError` when two of them share a name.
+- `policy.requiresApproval` is a list of tiers, or a function of `(tier, toolName)`. It decides which calls wait for an
+  operator's approval. Without a `policy`, no tier needs approval.
+- `model` is a pi-durable `ModelRef` of the form `{ provider, modelId }`, never a key. A new session uses it unless
+  the session names its own.
+- `output` is the schema of the agent's answer, and it must be an object schema. The agent gives its answer with a
+  tool of its own, `answer` ([Structured answers](/docs/core/structured-answers)). `defineAgent` throws a `TypeError`
+  for an `output` that is not an object schema, and for an agent with an `output` that also declares a tool named
+  `answer`.
 
-- `policy.requiresApproval` is a list of tiers or a function of `(tier, toolName)`.
-- `model` is a pi-durable `ModelRef` (`{ provider, modelId }`), never a key.
-- `output` is the schema of the agent's answer, an object schema, which it gives with a tool of its own, `answer`
-  ([Structured answers](/docs/core/structured-answers)).
-- `kind` is held to the scope rule that `assertScope` checks ([the host contract](/docs/pi/the-host-contract)):
-  `defineAgent` throws a `TypeError` for a kind that breaks it.
+A runtime reads the definition as it is now. A deploy that changes the definition therefore reaches the sessions that
+an instance already holds. Their next model request tells the model the new `instructions` and tools. Their next call
+meets the new `policy`, unless the session set an approval rule of its own
+([What a session runs with](/docs/core/what-a-session-runs-with)).

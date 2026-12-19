@@ -3,6 +3,11 @@ title: "The session store and the live channel"
 description: "The SessionStore a durable runtime keeps each session's document and log in, the suite a store passes, the live channel that carries streamed events between processes, and cursors."
 ---
 
+The app gives `createDurableRuntime` a `store`, and a `live` channel when its readers and steps run in more than one
+process. `memorySessionStore` keeps its sessions in memory, for tests and for a process that keeps nothing across a
+restart. [store-postgres's](/docs/store-postgres/durable-sessions) and
+[store-mysql's](/docs/store-mysql/durable-sessions) `/durable` entries keep them in Postgres and MySQL.
+
 ```ts
 interface SessionStore {
   create(scope, { id, doc, requestId? }): Promise<StoredSession>  // version 1; a known requestId returns its session
@@ -28,40 +33,40 @@ crashableDurable(store): (setup) => RecoveringRuntime        // from @chia1104/m
 
 A session is one JSON document and one append-only log of entries, numbered from 1.
 
-- The document holds the session's settings, its [provider session](/docs/durable/what-it-runs#the-provider-session)
-  id, its waiting inputs, the idempotency keys of `submit` and `continue` with where each one's input went, the log's
-  head, the open run, the first entry the model reads after the newest compaction, the asks whose answers wait and the
-  entry each one's input became, an abort, a retry's wait, and `active`, which says whether a driver steps it.
-  A child session's document also names its sub-agent and the delegate's call that owns it. A session an
+- The document holds the session's settings, its title, what it spent, and its
+  [provider session](/docs/durable/what-it-runs#the-provider-session) id. It holds the waiting inputs, and the
+  idempotency keys of `submit` and `continue` with where each one's input went. It holds the log's head, the open run,
+  the time the run has worked, and the first entry the model reads after the newest compaction. It holds the asks
+  whose answers wait, with the entry each one's input became. It holds an abort, a retry's wait, a compaction that
+  waits for its summary, and `active`, which says whether a driver steps the session. A child session's document also
+  names its sub-agent and the delegate's call that owns it. A session that an
   [import](/docs/core/moving-an-instance) made names its id in the snapshot and the snapshot's digest.
-- The entries record what happened: inputs, a `continue`, what the model is told of the agent's instructions and
-  tools ([What the model is told](/docs/durable/what-it-runs#what-the-model-is-told)), replies, approval questions
+- The entries record what happened. They hold inputs, a `continue`, what the model is told of the agent's instructions
+  and tools ([What the model is told](/docs/durable/what-it-runs#what-the-model-is-told)), replies, approval questions
   and decisions, claims, a delegate's child, results, and the end of each run.
 
-What the model reads and what the stream sends both derive from the log. A reader that replays it and a reader that
-followed it live fold the same view.
+What the model reads and what the stream sends both derive from the log. A reader that replays the log and a reader
+that followed it live fold the same view.
 
 A step reads the log from the start of the open run, or from the input of an ask whose answer waits for its first
-delivery, whichever comes first, and reads nothing when neither is there. Only a step that asks the model or compacts reads further back, from
-the first entry the newest compaction kept, or from the log's start before the first compaction. So a step's read
-grows with the session's context, not with its whole log, and `entries` reads a range that starts at `after`.
+delivery, whichever comes first. It reads nothing when neither is there. Only a step that asks the model or compacts
+reads further back. It reads from the first entry the newest compaction kept, or from the log's start before the first
+compaction. So a step's read grows with the session's context, not with its whole log, and `entries` reads a range
+that starts at `after`.
 
-The store saves the document and the entries as JSON and returns them unchanged. It never reads into
-them. Every write to a session is a `commit`, which replaces the document and appends the entries in
-one atomic write while the session is still at `version`. So the store needs no lock and no lease.
-A commit with a `child`, `{ id, doc }`, also makes that session in the same write, at version 1 with
-an empty log: the commit of a [delegate's](/docs/durable/what-it-runs#delegates) entry makes the child
-session the entry names, so a child exists only with the entry of the call that owns it.
-An [import](/docs/core/moving-an-instance) makes its sessions with one `import`, which writes them
-with their logs in one atomic write while the scope holds no session, or nothing when it holds one.
-Of imports that race into an empty scope, the store lets one write. A `create` that races an
-import may land beside its sessions, so the app keeps an instance from being written while it
-imports. The runtime gives each session it imports a new ID, so a call that still names a deleted
-session never reaches one an import made.
-`memorySessionStore` keeps its sessions in memory, for tests and for a process that keeps nothing
-across a restart. [store-postgres's](/docs/store-postgres/durable-sessions) and
-[store-mysql's](/docs/store-mysql/durable-sessions) `/durable` entries keep them in Postgres and
-MySQL.
+The store saves the document and the entries as JSON and returns them unchanged. It never reads into them. Every write
+to a session is a `commit`. A commit replaces the document and appends the entries in one atomic write, while the
+session is still at `version`. So the store needs no lock and no lease.
+
+A commit can carry a `child`, `{ id, doc }`. The same write then makes that session, at version 1 with an empty log.
+The commit of a [delegate's](/docs/durable/what-it-runs#delegates) entry makes the child session that the entry names.
+So a child exists only with the entry of the call that owns it.
+
+An [import](/docs/core/moving-an-instance) makes its sessions with one `import`. The store writes them with their logs
+in one atomic write while the scope holds no session, and writes nothing when the scope holds one. Of imports that race
+into an empty scope, the store lets one write. A `create` that races an import may land beside its sessions, so the
+app keeps an instance from being written while it imports. The runtime gives each session it imports a new ID. So a
+call that still names a deleted session never reaches one that an import made.
 
 ## Testing a store
 
@@ -69,69 +74,71 @@ MySQL.
 
 The suite checks what the runtime relies on:
 
-- A `create` with a `requestId` the scope already knows returns that session as it is now. Of
-  creates that race with one `requestId`, all return one session. Two `requestId`s that differ in
-  any code unit, a lone surrogate or a NUL included, are two requests. `create`, `list` and `read`
-  return the `requestId` a session was created with.
-- An `import` makes its sessions, each at version 1 with its document and log, in a scope that
-  holds no session, and once that session is deleted, again. It writes nothing when the scope holds
-  a session, not even an entry for one with an ID it names, and of imports that race into an empty
-  scope, exactly one writes. One import makes many sessions with long logs.
-- A `commit` lands only while the session is at the version it read, and a new version never
-  repeats an earlier one. Of commits that race at one version, exactly one lands. A refused commit
-  writes neither its document nor its entries.
-- A commit that lands makes its `child` at version 1 with an empty log, after the scope's other
-  sessions. A refused commit makes none, and of commits that race at one version, only the one that
-  lands makes its child.
-- `list` returns a scope's sessions oldest first. Two scopes are kept apart, even for one session
-  id.
-- `delete` takes the session's log with it, and a commit to a deleted session is refused.
-- A session id the store never created, whatever its code units, reads as no session instead of an
-  error.
-- Documents and entries come back as the JSON they were: strings with NUL, lone surrogates and
+- A `create` with a `requestId` the scope already knows returns that session as it is now. Of creates that race with
+  one `requestId`, all return one session. Two `requestId`s that differ in any code unit are two requests, a lone
+  surrogate or a NUL included. `create`, `list` and `read` return the `requestId` a session was created with.
+- An `import` makes its sessions in a scope that holds no session, each at version 1 with its document and log. It
+  makes them again once that session is deleted. It writes nothing when the scope holds a session, not even an entry
+  for one with an ID it names. Of imports that race into an empty scope, exactly one writes. One import makes many
+  sessions with long logs.
+- A `commit` lands only while the session is at the version it read, and a new version never repeats an earlier one.
+  Of commits that race at one version, exactly one lands. A refused commit writes neither its document nor its
+  entries.
+- A commit that lands makes its `child` at version 1 with an empty log, after the scope's other sessions. A refused
+  commit makes none. Of commits that race at one version, only the one that lands makes its child.
+- `list` returns a scope's sessions oldest first. Two scopes are kept apart, even for one session id.
+- A scope whose kind and name are as long as a scope allows keeps its sessions. Its kind and name are 1,024 random
+  ideographs each, about 6 KB that do not compress, which is more than an index entry holds on some databases.
+- `delete` takes the session's log with it, and the store refuses a commit to a deleted session.
+- A session id the store never created reads as no session instead of an error, whatever its code units.
+- Documents and entries come back as the JSON they were. The suite checks strings with NUL, lone surrogates and
   astral characters, numbers, and a string of 100,000 characters.
 
-Each case makes its own scopes, so the store may hold other sessions. `memorySessionStore` passes
-it in the package's tests.
+Each case makes its own scopes, so the store may hold other sessions. `memorySessionStore` passes the suite in the
+package's tests.
 
 ### Across a crash
 
 <include meta='title="examples/recovery-conformance.ts"'>../../../../../packages/durable/examples/recovery-conformance.ts</include>
 
-A store runs core's [recovery suite](/docs/core/the-session-contract#testing-recovery) on the runtime over it with
-`crashableDurable(store)`, which makes each of the suite's runtimes a process of one app. A process reaches the store
-through a connection that its crash cuts, so nothing it still runs reaches the data, and drives its sessions on a
-`memoryDriver`. Recovery starts again every session a process of the app was given to drive, as the app's durable
-engine, which outlives a process, does. store-postgres and store-mysql run it on their session stores.
+A store runs core's [recovery suite](/docs/core/writing-a-runtime#testing-recovery) on the runtime over it with
+`crashableDurable(store)`. It makes each of the suite's runtimes a process of one app. A process reaches the store
+through a connection that its crash cuts, so nothing it still runs reaches the data. Each process drives its sessions
+on a `memoryDriver`. Recovery starts again every session that a process of the app was given to drive, as the app's
+durable engine does, since the engine outlives a process. store-postgres and store-mysql run the suite on their
+session stores.
 
 ## The live channel
 
-A step publishes `changed` after each commit, and `live` for what streams before the step commits: a
-reply's text and thinking, and a tool call's progress. A reader reads the store again on `changed`.
-It shows a `live` event only while it has read exactly up to the head the event names, and drops one
-whose commit it has read already.
+A step publishes `changed` after each commit. It publishes `live` for what streams before the step commits, which is a
+reply's text and thinking, and a tool call's progress. A reader reads the store again on `changed`. It shows a `live`
+event only while it has read exactly up to the head the event names. It drops a `live` event whose commit it has read
+already.
 
-The channel carries notices from the worker whose step streams to every reader of the session.
-`memoryLiveChannel` reaches only the readers in its own process. Across processes, back it with the
-app's own pub/sub, such as Redis or Postgres `LISTEN`. A lost notice costs a reader at most a reply's
-streamed text, because the next commit publishes `changed`, and so does a step that returns `park` or
-`done`. A `wait` reads the session again every `waitRecheckMs` without a notice, 10 seconds by default, so a lost
-notice delays it at most that long: shorten it for a channel that loses notices, or lengthen it to read the store less
+The channel carries notices from the worker whose step streams to every reader of the session. `memoryLiveChannel`
+reaches only the readers in its own process. Across processes, the app backs the channel with its own pub/sub, such as
+Redis or Postgres `LISTEN`. A lost notice costs a reader at most a reply's streamed text, because the next commit
+publishes `changed`. A step that returns `park` or `done` publishes `changed` too.
+
+A `wait` reads the session again every `waitRecheckMs` without a notice, 10 seconds by default. So a lost notice
+delays a `wait` at most that long. Shorten it for a channel that loses notices. Lengthen it to read the store less
 while many waits are open.
 
 The unsubscribe that `subscribe` returns may be asynchronous, as a Redis or Postgres client's is. The runtime stops
-listening before it unsubscribes, so a step's work or a reader that has ended hears no more notices even when the
-unsubscribe fails. A `publish` or an unsubscribe that throws or rejects fails no step or reader: the runtime reports it
-to `onReport` as `live_failed` ([Reports](/docs/durable/the-runtime#reports)), and the step commits what it did. A
-`subscribe` that throws fails the step, which its driver calls again, or the `wait` or `events` that called it, and a
-listener the channel kept as it threw hears nothing. A step fails that way before it claims an unsafe tool's call, so
-the call runs when the step is called again
+listening before it unsubscribes. So a step's work or a reader that has ended hears no more notices, even when the
+unsubscribe fails.
+
+A `publish` or an unsubscribe that throws or rejects fails no step or reader. The runtime reports it to `onReport` as
+`live_failed` ([Reports](/docs/durable/the-runtime#reports)), and the step commits what it did. A `subscribe` that
+throws fails the step, which its driver calls again. It also fails the `wait` or `events` that called it. A listener
+that the channel kept as it threw hears nothing. A step fails this way before it claims an unsafe tool's call, so the
+call runs when the step is called again
 ([Calling it again is safe](/docs/durable/advance-and-the-driver#calling-it-again-is-safe)).
 
 ## Cursors
 
 A cursor names the session, the newest entry the reader has folded, and the run it is in, as
-[wire's cursor](/docs/wire/events#cursors) does, without a log position. Resuming from a cursor sends the
-waiting inputs and a retry's wait as they are now, then the events of the entries after it. A cursor
-past the log's head, as after a restore from an older backup, gets `stream:reset` and a replay from
-the start.
+[wire's cursor](/docs/wire/events#cursors) does. It holds no log position. Resuming from a cursor sends the events of
+the entries after it. It then sends the waiting inputs, a retry's wait and a compaction's state as they are now. A
+cursor past the log's head, as after a restore from an older backup, gets `stream:reset` and a replay
+from the start.

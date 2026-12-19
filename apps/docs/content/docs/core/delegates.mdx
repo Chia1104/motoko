@@ -1,11 +1,11 @@
 ---
 title: "Delegates"
-description: "A delegate hands a task to a sub-agent in a child session of the caller's, and returns its answer as the tool's result."
+description: "How a delegate hands a task to a sub-agent in a child session of the caller's, and returns the sub-agent's answer as the tool's result."
 ---
 
-A delegate hands a task to a sub-agent, which runs in a child session of the caller's, in the same
-instance. The call holds no process while it waits: it parks until the child's run ends, then
-returns the sub-agent's answer as its result.
+Declare a delegate with `defineDelegate` to let an agent hand a task to a sub-agent. The sub-agent runs in a child
+session of the caller's session, in the same instance. The delegate's call holds no process while it waits. It parks
+until the child's run ends, then returns the sub-agent's answer as its result.
 
 ```ts
 import { defineAgent, defineDelegate } from "@chia1104/motoko-core";
@@ -31,52 +31,55 @@ export const notesAgent = defineAgent<NotesPorts>({
 });
 ```
 
-The model calls `research` with `{ task }`. In one commit the call creates the child session, owned
-by the call, and configures it to run `researcher` alone: its tools, its instructions, and its model
-when it names one. The call then submits the task and parks. A rerun after a crash finds the same
-child and the same submission, so no crash makes a second of either, and each call makes a child of
-its own, also a call of a later round that the model gave an earlier call's id. The result is the sub-agent's
-answer. A child whose run ends without an answer (aborted, failed) gives an error result that says
-why, and the parent's run goes on.
+The model calls `research` with `{ task }`. In one commit, the call creates the child session, which the call owns.
+The same commit configures the child to run `researcher` alone, with the sub-agent's tools, its instructions, and its
+model when it names one. The call then submits the task to the child and parks.
 
-- A delegate is a tool like any other: the agent's policy and the session's rule judge its tier. A
-  call that started is never gated again, whatever the rule says by then.
-- Each session sees only its own agent's tools and instructions. The runtime sets pi-durable's default
-  extension selection (`settings.extensions`) to the instance's agent, after the app extensions that
-  select it, so a top-level session, also one made before its agent had delegates, never sees a
-  sub-agent's. A child session selects the app extensions that name its sub-agent's kind, then the
-  sub-agent's own: by default none of the app's ([App extensions](/docs/pi/app-extensions)).
-- Sub-agents have no instances of their own. `createPiRuntime` throws a `TypeError` for two
-  definitions of one kind among its agents and the sub-agents their delegates reach. A definition is
-  frozen once made, so delegates never loop.
+A rerun after a crash finds the same child and the same submission, so no crash makes a second of either. Each call
+makes a child of its own. This holds too for a call of a later round that the model gave an earlier call's id.
+
+The call's result is the sub-agent's answer. A child whose run ends without an answer, because it was aborted or it
+failed, gives an error result that says why, such as `The sub-agent ended without an answer (aborted).` The parent's
+run goes on.
+
+- **A tool like any other.** The agent's policy and the session's rule judge a delegate's tier. A call that started is
+  never gated again, whatever the rule says by then.
+- **Each session sees its own agent.** A session sees only its own agent's tools and instructions. motoko-pi sets
+  pi-durable's default extension selection, `settings.extensions`, to the instance's agent, after the app extensions
+  that select it. So a top-level session never sees a sub-agent's tools, even one made before its agent had delegates.
+  A child session selects the app extensions that name its sub-agent's kind, then the sub-agent's own. By default it
+  selects none of the app's ([App extensions](/docs/pi/app-extensions)).
+- **No instances of their own.** A sub-agent has no instances of its own. `createPiRuntime` and `createDurableRuntime`
+  throw a `TypeError` for two definitions of one kind among their agents and the sub-agents their delegates reach. A
+  definition is frozen once made, so delegates never loop.
 
 ## Child sessions
 
-A child session is followed, decided in and aborted like any session, under its sub-agent:
+An app follows a child session, decides in it and aborts it like any session, under its sub-agent:
 
-- From its start, the delegate's call carries `{ sessionId, agent }` in its details. Wire's
-  `delegateOf(item)` reads them, so a UI follows the child with `instance.session(sessionId).events()`.
-  The parent's call stays `running` in its view while the child works.
-- A call the sub-agent's policy gates waits in the child: approve it with the child session's
-  `approve()`. The parent shows no question, and its `approve()` refuses the delegate's call. The
-  child's `settings()` lists the sub-agent's tools.
-- Only its delegate submits to it: the child's `submit()`, `continue()`, `withdraw()`, `configure()`,
-  `compact()`, `rename()` and `delete()` reject with `SessionOwnedError` (`session_owned`).
-  `listSessions()` leaves it out.
-- Aborting the parent aborts the child, through pi-durable's ownership, and the call ends as `aborted`
-  with its details as they were, so a reader that comes later still finds the child. Aborting the
-  child ends its run, and the parent's call returns an error result.
-- Deleting the parent deletes its child sessions in the same commit: their readers end, their calls
+- **Following it.** From its start, the delegate's call carries `{ sessionId, agent }` in its details. Wire's
+  `delegateOf(item)` reads them, so a UI follows the child with `instance.session(sessionId).events()`. The parent's
+  call stays `running` in its view while the child works.
+- **Deciding in it.** A call that the sub-agent's policy gates waits in the child. Approve it with the child session's
+  `approve()`. The parent shows no question, and the parent's `approve()` refuses the delegate's call. The child's
+  `settings()` lists the sub-agent's tools.
+- **Owned by the call.** Only its delegate submits to a child session. The child's `submit()`, `continue()`,
+  `withdraw()`, `configure()`, `compact()`, `rename()` and `delete()` reject with `SessionOwnedError`, whose code is
+  `session_owned`. `listSessions()` leaves the child out.
+- **Aborting.** Aborting the parent aborts the child, through pi-durable's ownership. The delegate's call ends as
+  `aborted`, with its details as they were, so a reader that comes later still finds the child. Aborting the child ends
+  the child's run, and the parent's call returns an error result.
+- **Deleting.** Deleting the parent deletes its child sessions in the same commit. Their readers end, their calls
   reject with `SessionNotFoundError`, and the host erases them with the parent.
 
 ## What the runtime records
 
-The sessions record names a child's sub-agent (`agent`) and its parent (`parent`: the session and the
-call). A conversation document, `runtime.calls`, records each delegate's call in the commit that makes
-its child: a call listed there has started, so when it sleeps, it waits on its child, not at the gate.
+motoko-pi's sessions record names a child's sub-agent, `agent`, and its parent, `parent`, which is the parent session
+and the call. A conversation document, `runtime.calls`, records each delegate's call in the commit that makes its
+child. A call listed there has started. So when it sleeps, it waits on its child, not at the gate.
 
 ## On the durable runtime
 
-[The durable runtime](/docs/durable/what-it-runs#delegates) keeps the same rules for the child, its answer,
-ownership, abort and deletion. It makes the child and submits the task in two steps of `advance`, and deletes the
-children before the parent rather than in one commit.
+[The durable runtime](/docs/durable/what-it-runs#delegates) keeps the same rules for the child, its answer, ownership,
+abort and deletion. It makes the child and submits the task in two steps of `advance`. It deletes the children before
+the parent, rather than in one commit.

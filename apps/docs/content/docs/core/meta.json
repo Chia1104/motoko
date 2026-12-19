@@ -19,6 +19,8 @@
     "moving-an-instance",
     "---Agents working together---",
     "delegates",
-    "deferred-tools"
+    "deferred-tools",
+    "---Runtime authors---",
+    "writing-a-runtime"
   ]
 }

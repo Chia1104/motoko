@@ -1,20 +1,27 @@
 ---
 title: "@chia1104/motoko-wire"
-description: "Motoko's client contract: wire events, cursors, the session view reducer, the call protocol and the socket protocol's frames."
+description: "The contract between a Motoko server and its clients: wire events, cursors, the session view reducer, the call protocol and the socket protocol's frames."
 ---
 
-The client contract of Motoko: one domain-free event vocabulary (`MotokoEvent`), its zod
-schemas, the `Cursor` a client resumes a stream from, `applyEvent`, the pure reducer that folds
-events into a session view, and the call protocol every transport carries to an instance. It
-imports nothing but zod: no pi, no provider SDK, no Node, so a browser bundle can use it.
+A client of Motoko reads a session's events, folds them into a view, and makes calls of an instance. This package
+defines all three. It holds the event vocabulary `MotokoEvent` and its zod schemas, which name no app's domain. It
+holds the `Cursor` a client resumes a stream from, and `applyEvent`, the pure reducer that folds events into a
+session view. It also holds the call protocol that every transport carries to an instance, and the socket protocol's
+frames. The package imports only zod. It imports no pi, no provider SDK and no Node module, so a browser bundle can
+use it.
 
-The server derives every event from committed conversation state. Live events, replayed history and
-a resumed stream fold through the same reducer, so a client that attaches late, reconnects, or
-follows a restarted process ends with the view a client connected all along has.
+The server derives every event from committed conversation state. Live events, replayed history and a resumed stream
+fold through the same reducer. So a client that attaches late, reconnects or follows a restarted process ends with the
+same view as a client that was connected all along.
 
 ```npm
 npm i @chia1104/motoko-wire
 ```
+
+It has two entries:
+
+- `@chia1104/motoko-wire`: the events, cursors, the view and its reducer, and the call protocol.
+- `@chia1104/motoko-wire/socket`: the socket protocol's frames.
 
 ## Usage
 

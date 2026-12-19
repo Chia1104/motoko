@@ -1,6 +1,6 @@
 ---
 title: "Tools for pi"
-description: "definePiTool: an app's tool with pi-durable's own options, loaded on demand, kept for scripts, in a code mode namespace, with output limits or output for programs, and how tool search and code mode put them together."
+description: "How definePiTool gives an app's tool pi-durable's own options, such as loading on demand, being only for scripts, a code mode namespace, output limits and output for programs, and how tool search and code mode use them."
 ---
 
 ```ts
@@ -9,17 +9,17 @@ import { definePiTool } from "@chia1104/motoko-pi/tools";
 definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?, structuredOutput? })
 ```
 
-`definePiTool` declares an app's tool as [`defineTool`](/docs/core/definitions#tools) does, with pi-durable's own tool
-options on top. It holds no ports or credentials either, and `@chia1104/motoko-pi/tools` loads nothing of pi at
-runtime, so a client may import an agent that has one. Its `execute` gets the same `ToolContext` and returns
-`{ text, details?, structuredOutput? }`.
+`definePiTool` declares an app's tool as [`defineTool`](/docs/core/definitions#tools) does, and adds pi-durable's own
+tool options. Like a `defineTool` tool, it holds no ports or credentials. `@chia1104/motoko-pi/tools` loads nothing
+of pi at runtime, so a client may import an agent that has a pi tool. The tool's `execute` gets the same
+`ToolContext` and returns `{ text, details?, structuredOutput? }`.
 
 <TypeTable
   id="options"
   type={{
     lazy: {
       type: "boolean",
-      description: "Offered to the model only once a tool such as tool_search loads it; other tools may call it any time.",
+      description: "Offered to the model only once a tool such as tool_search loads it. Other tools may call it at any time.",
       default: "false",
     },
     callers: {
@@ -33,51 +33,64 @@ runtime, so a client may import an agent that has one. Its `execute` gets the sa
     },
     outputLimits: {
       type: '{ maxBytes?, maxLines?, retain?: "head" | "tail" }',
-      description: "How much of its output the model reads.",
+      description: "How much of its output the model reads, and which end of a longer output.",
       default: "pi-durable's",
     },
     structuredOutput: {
       type: "zod schema",
-      description: "The schema of the structuredOutput every call that succeeds returns, which programs get.",
+      description: "The schema of the structuredOutput that every successful call returns, which programs get.",
     },
   }}
 />
 
-- `lazy` is pi-durable's `deferred`. A lazy tool is offered to the model from the request after a tool such as
-  pi-durable's `tool_search` loads it, also in a run already under way. It has nothing to do with a
+- `lazy` is pi-durable's `deferred`. The model is offered a lazy tool from the request after a tool such as
+  pi-durable's `tool_search` loads it, also in a run already under way. A lazy tool has nothing to do with a
   [deferred tool](/docs/core/deferred-tools), whose call waits for a reply.
-- `callers: ["tools"]` keeps a tool from the model: only a tool that calls it through pi-durable's `executeTool()`,
-  such as a code mode script, can. `callers: ["model"]` keeps it from scripts.
-- `structuredOutput` is a zod schema, converted once to the JSON Schema pi-durable checks the call's
-  `structuredOutput` against. A tool has one or none, never one that may be absent, such as
-  `enabled ? schema : undefined`. With one, `execute` is typed to return a `structuredOutput` of it other than
-  `undefined` from every call, also for a schema such as `z.unknown()`; without one, to return none. The tool
-  `definePiTool` returns keeps that type, and so does a `PiToolSpec`, which holds the schema it names. A tool with a
-  schema names its ports in `execute`'s context (`ToolContext<Ports>`): a call that names only `Ports`, as
-  `definePiTool<Ports>`, takes no schema. A script that calls the tool gets its `structuredOutput`; the model reads
-  `text`. Without a schema, a script gets the tool's text.
-- A pi tool is one of its agent's tools like any other: a session's [`tools`](/docs/core/what-a-session-runs-with)
-  choose it, its `tier` goes through the agent's policy, and the [gate](/docs/pi/durable-approval#nested-calls) asks
-  before a script's call of it as it asks before the model's. A session's settings list it while the session may use
-  it, also while the model is not offered it, so a lazy tool before it loads and a tool only other tools call stay
-  enabled when an app writes the settings' `tools` back.
+- `callers: ["tools"]` keeps a tool from the model. Only a tool that calls it through pi-durable's `executeTool()`,
+  such as a code mode script, can call it. `callers: ["model"]` keeps a tool from scripts. `definePiTool` throws a
+  `TypeError` for a `callers` that is empty or names anything other than `"model"` and `"tools"`.
+- `structuredOutput` is a zod schema. `definePiTool` converts it once to the JSON Schema that pi-durable checks each
+  call's `structuredOutput` against.
+- A script that calls a tool with a schema gets the tool's `structuredOutput`, and the model reads `text`. A script
+  that calls a tool without a schema gets the tool's text.
+- A pi tool is one of its agent's tools like any other. A session's [`tools`](/docs/core/what-a-session-runs-with)
+  choose it, and its `tier` goes through the agent's policy. The [gate](/docs/pi/durable-approval#nested-calls) asks
+  before a script's call of it as it asks before the model's.
+- A session's settings list a pi tool while the session may use it, also while the model is not offered the tool. A
+  lazy tool before it loads, and a tool that only other tools call, therefore stay enabled when an app writes the
+  settings' `tools` back.
+
+## Types of a tool with a schema
+
+A tool has one schema or none. It never has a schema that may be absent, such as `enabled ? schema : undefined`.
+
+- With a schema, `execute` is typed to return a `structuredOutput` of the schema from every call, and never
+  `undefined`. This holds also for a schema such as `z.unknown()`.
+- Without a schema, `execute` is typed to return no `structuredOutput`.
+
+The tool that `definePiTool` returns keeps that type. So does a `PiToolSpec`, which holds the schema it names.
+
+A tool with a schema names its ports in `execute`'s context, as `ToolContext<Ports>`. A call that names only `Ports`,
+as `definePiTool<Ports>`, takes no schema.
+
+## Runtimes
 
 Only motoko-pi runs a pi tool. The definition carries `runtime: "pi"`, and
-[motoko-durable](/docs/durable/the-runtime) refuses an agent that has one with a `TypeError`. motoko-pi likewise
-refuses an agent, or any of its sub-agents, with a tool that names another runtime.
+[motoko-durable](/docs/durable/the-runtime) refuses an agent that has a pi tool with a `TypeError`. motoko-pi likewise
+refuses an agent with a tool that names another runtime, also when the tool belongs to one of its sub-agents.
 
 ## Tool search and code mode
 
-pi-durable's `tool_search` and code mode are app extensions ([App extensions](/docs/pi/app-extensions)), and pi tools
-give them something to work on: a tool `tool_search` loads when a request needs it, and tools only scripts call, which
-the code mode section lists by namespace. Code mode's `codemode` tool needs `@earendil-works/pi-codemode` at `1.9.1`
-for its sandbox.
+pi-durable's `tool_search` and code mode are app extensions ([App extensions](/docs/pi/app-extensions)). Pi tools give
+them something to work on. `tool_search` loads a lazy tool when a request needs it. Code mode's section lists, by
+namespace, the tools that only scripts call. Code mode's `codemode` tool needs `@earendil-works/pi-codemode` at
+`1.9.1` for its sandbox.
 
 <include meta='title="examples/tool-search-and-code-mode.ts"'>../../../../../packages/pi/examples/tool-search-and-code-mode.ts</include>
 
-- The first request does not offer `search_issues`: `tool_search` finds it by its description, and the request after
-  that offers it. A script may call it at once, and gets its issues as data.
-- `close_issue` is never offered to the model. A script that closes many issues calls it once per issue, and each call
-  waits for its own decision under the script's call (`approval:request` with `parentToolCallId`).
-- An app's MCP tools fit the same way: an extension per server, with the server's namespace, whose tools are lazy or
-  only for scripts.
+- The first request does not offer `search_issues`. `tool_search` finds it by its description, and the request after
+  that offers it. A script may call `search_issues` at once, and gets its issues as data.
+- The model is never offered `close_issue`. A script that closes many issues calls it once per issue. Each call waits
+  for its own decision under the script's call, as an `approval:request` with `parentToolCallId`.
+- An app's MCP tools fit the same way. The app gives an extension per server, with the server's namespace, and the
+  server's tools are lazy or only for scripts.

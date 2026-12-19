@@ -1,35 +1,52 @@
 ---
 title: "@chia1104/motoko-store-postgres"
-description: "Motoko's Postgres storage and lease on Drizzle: many agent instances in one database, on pi-durable's Storage contract."
+description: "Motoko's Postgres store on Drizzle, which keeps the pi-durable storage and the lease of many agent instances in one database."
 ---
 
-Motoko's store on Postgres: storage and a single-writer lease, built on Drizzle. Many agent instances share one fixed
-set of tables in the `motoko` schema; each instance (a scope of `{ kind, name }`) gets its own pi-durable
-`Storage`, and opening a new one is a row, never DDL.
+`@chia1104/motoko-store-postgres` is Motoko's store on Postgres. It gives each instance a pi-durable `Storage` and a
+single-writer lease, built on Drizzle. Many instances share one fixed set of tables in the `motoko` schema. Each
+instance is a scope of `{ kind, name }`, and opening a new one inserts a row. The store never runs DDL.
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-postgres pg
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-postgres pg @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
 ```
 
-`drizzle-orm` is this package's own dependency, so it works whatever Drizzle version the app uses. The app hands over
-the `pg` `Pool` it already has.
+The app passes the store the `pg` `Pool` it already has. The store does not own the pool, so the app ends it.
+`drizzle-orm` is this package's own dependency, so the store works whatever Drizzle version the app uses.
 
-It is a shared-database store of
-[`@chia1104/motoko-pi/store`](/docs/pi/the-host-contract#shared-database-stores): the lease, the commit protocol and
-the store's rules are motoko-pi's, and this package writes their Postgres statements, the storage's reads, the schema
-and the migrations. Its error classes are motoko-pi's, so `instanceof` holds across every such store.
+The store is a shared-database store of
+[`@chia1104/motoko-pi/store`](/docs/pi/the-host-contract#shared-database-stores). The lease, the commit protocol and
+the store's rules come from motoko-pi. This package writes their Postgres statements, the storage's reads, the schema
+and the migrations. Its error classes are motoko-pi's, so `instanceof` holds across every such store. The root entry
+re-exports them: `LeaseHeldError`, `LeaseLostError`, `ConcurrentCommitError` and `ScopeDeletedError`.
 
 ## Entries
 
-| Entry                                     | What                                                                                                                  |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `@chia1104/motoko-store-postgres`         | The store, `createPostgresStore`, and its [migrations](/docs/store-postgres/migrations)                               |
-| `@chia1104/motoko-store-postgres/schema`  | The Drizzle tables, for reading the runtime's data with the app's own Drizzle instance                                |
-| `@chia1104/motoko-store-postgres/pglite`  | The same store over a PGlite instance, for tests and local development                                                |
-| `@chia1104/motoko-store-postgres/durable` | The `SessionStore` of `@chia1104/motoko-durable`'s runtime: [Durable sessions](/docs/store-postgres/durable-sessions) |
+| Entry                                     | What                                                                                                                               |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `@chia1104/motoko-store-postgres`         | The store, `createPostgresStore`, its [migrations](/docs/store-postgres/migrations) and its error classes                          |
+| `@chia1104/motoko-store-postgres/schema`  | The Drizzle tables, for reading the runtime's data with the app's own Drizzle instance                                             |
+| `@chia1104/motoko-store-postgres/pglite`  | The same store, `migrate` and `checkSchema` over a PGlite instance, for tests and local development                                |
+| `@chia1104/motoko-store-postgres/durable` | The `SessionStore` of `@chia1104/motoko-durable`'s runtime, which [Durable sessions](/docs/store-postgres/durable-sessions) covers |
 
-Records are JSON in `text` columns, not `jsonb`, because pi-durable stores strings jsonb rejects. Only the runtime
-writes these tables. The root entry never loads PGlite.
+`/schema` loads no driver. The root entry never loads PGlite. `/pglite` needs `@electric-sql/pglite` 0.3 or later,
+which is an optional peer dependency. Only the runtime writes these tables. An app that writes them bypasses the
+storage's checks and its lease.
+
+The root entry also exports `isTransientError`. It is true for a failure of the connection rather than of the
+statement, after which an idempotent statement may be sent again.
+
+## Columns
+
+- Records are JSON in `text` columns, not `jsonb`. jsonb rejects the `\u0000` and lone-surrogate escapes that
+  pi-durable stores.
+- Indexed strings hold the JSON encoding of the string, so a lone surrogate survives. Their columns are
+  `COLLATE "C"`, which compares and orders by bytes, as pi-durable's SQLite storage does.
+- A scope's kind and name are the scopes table's unique key.
+- The lease's expiry and every other time are `timestamp with time zone` by the database clock, `clock_timestamp()`.
+- Integers are `bigint`, and every stored integer is at most 2^53.
+- Two partial indexes serve the reads that need them. `scopes_unfinished` holds the scopes `store.unfinished()` lists,
+  and `entry_heads_by_conversation` holds the entries that are head markers.
 
 ## Use
 
@@ -42,66 +59,106 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const store = createPostgresStore(pool);
 
 const runtime = createPiRuntime({ agents, host: processHost(store), models, ports, closeIdleAfterMs: 60_000 });
-// Take over what a previous process left; again every lease TTL or so, for one that crashed.
+// Take over what a previous process left. Call it again every lease TTL or so, for a process that crashed.
 await runtime.recover();
 ```
 
-`store` is a Motoko store, and `processHost(store)` of `@chia1104/motoko-pi` makes it the host of a long-lived process
-(`wake: { kind: "process" }`), in Node, Bun or Deno. To answer a browser, mount `motokoHandler` of
-[`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) in the app's framework.
+`store` is a Motoko store. `processHost(store)` of `@chia1104/motoko-pi` makes it the host of a long-lived process in
+Node, Bun or Deno, whose `wake` is `{ kind: "process" }`. To answer a browser, the app mounts `motokoHandler` of
+[`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) in its framework.
 
-Its lease and storage come only as a pair: the storage fences every commit with the lease's row, so a lease from
-anywhere else would fence nothing, and the storage refuses one. Splitting the pair, such as
-`processHost({ storage: store.storage })`, does not type-check, and throws a `TypeError` at the first open.
+The store's lease and storage come only as a pair. The storage fences every commit with the lease's row, so a lease
+from anywhere else would fence nothing, and the storage refuses one. Code that splits the pair, such as
+`processHost({ storage: store.storage })`, does not type-check. In JavaScript it throws a `TypeError` at the first open.
+
+## Options
+
+`createPostgresStore(pool, options)` takes these options:
+
+<TypeTable
+  id="options"
+  type={{
+    ttlMs: {
+      type: "number",
+      default: "30_000",
+      description: "How long a lease lasts without a renewal, so how long a crashed holder blocks its scope. At least 100.",
+    },
+    renewIntervalMs: {
+      type: "number",
+      default: "ttlMs / 3",
+      description: "How often the store renews its leases. Positive and shorter than ttlMs.",
+    },
+    holder: {
+      type: "string",
+      default: "hostname:pid",
+      description: "The label the lease row names, which LeaseHeldError.holder reports.",
+    },
+    attempts: {
+      type: "number",
+      default: "3",
+      description: "How many times the storage sends an idempotent statement, such as a read, when the connection fails.",
+    },
+  }}
+/>
+
+A value out of range throws a `RangeError` when the app creates the store.
 
 ## The lease and the storage
 
-- `store.lease(scope)` acquires the scope's lease row and rejects with `LeaseHeldError` (a subclass of the runtime's)
-  while another holder's lease is unexpired. The lease renews itself and is lost when a renewal shows it taken or
-  expired, or when nothing was confirmed within its TTL (default 30 s, which is also how long a crashed holder blocks
-  its scope). A store renews all the leases it holds in one statement per `renewIntervalMs` (default TTL / 3), however
-  many instances are open. The lease row names its `holder` (default `hostname:pid`). A cluster of Node servers that
-  forward calls to each other sets it to the node's URL: see
-  [Forwarding (experimental)](/docs/node/forwarding-experimental) in `@chia1104/motoko-node`.
-- `store.storage(scope, lease)` opens the storage under that lease. Every commit is one guarded statement that also
-  checks the lease's token and expiry by the database clock, so a writer that lost the lease writes nothing.
-- `release(wake)` of a lease records, in the same statement that frees the scope, what the instance left
-  (`wake_active`, `wake_at`: work that can run, and its earliest sleep).
-- `store.unfinished()` lists the scopes `runtime.recover()` opens: those released with work that can run or a sleep,
-  and those whose holder never released them (it crashed or lost its lease), once their lease has expired. A scope held
-  now is its holder's to carry on. One statement per 500 scopes, on a partial index.
+- `store.lease(scope)` acquires the scope's lease row. It rejects with `LeaseHeldError` while another holder's lease is
+  unexpired. `LeaseHeldError` is a subclass of the runtime's. The lease renews itself. It is lost when a renewal shows it
+  taken or expired, or when no renewal was confirmed within its TTL. A store renews all the leases it holds in one
+  statement per `renewIntervalMs`, however many instances are open. The lease row names its `holder`. A cluster of Node
+  servers that forward calls to each other sets `holder` to the node's URL, as
+  [Forwarding (experimental)](/docs/node/forwarding-experimental) in `@chia1104/motoko-node` describes.
+- `store.storage(scope, lease)` opens the storage under that lease. Every commit is one guarded statement. The
+  statement also checks the lease's token and expiry by the database clock, so a writer that lost the lease writes
+  nothing.
+- A lease's `release(wake)` frees the scope. The same statement records what the instance left in `wake_active` and
+  `wake_at`, which are the work that can run and its earliest sleep. A release without `wake` records the scope as
+  having work that can run.
+- `store.unfinished()` lists the scopes that `runtime.recover()` opens. Those are the scopes released with work that
+  can run or a sleep, and the scopes whose holder never released them because it crashed or lost its lease, once their
+  lease has expired. A scope held now is its holder's to carry on. The store reads them in one statement per 500
+  scopes, on a partial index.
 - `store.erase(scope, lease, conversations)` erases the sessions the runtime deleted, once the instance's storage is
-  closed: each conversation, the conversations its tasks made, and their entries, tasks, submissions, documents and
-  revisions, in one statement each. The statement is fenced as a commit is (it locks the scope's row and requires the
-  lease's token, unexpired), and it leaves a conversation that still has unfinished work or that another forks from.
-  Record IDs stay claimed, so none is handed out twice.
-- `store.deleteScope(scope)` removes everything a scope owns. To delete a scope you hold, pass its lease from
-  `store.lease()`. A scope used again afterwards numbers its sessions afresh, so the app deletes the scope's images
-  with it and starts afresh the runtimes that served it ([Who deletes an image](/docs/core/images#who-deletes-an-image)).
+  closed. For each conversation, one statement erases the conversation, the conversations its tasks made, and their
+  entries, tasks, submissions, documents and revisions. The statement is fenced as a commit is. It locks the scope's
+  row and requires the lease's token, unexpired. When the lease no longer holds, `erase` rejects with
+  `LeaseLostError`. The statement leaves a conversation that still has unfinished work or that another conversation
+  forks from. Record IDs stay claimed, so the store never hands out an ID twice.
+- `store.deleteScope(scope)` removes everything a scope owns. It resolves `false` when there was no such scope. It
+  rejects with `LeaseHeldError` while another holder's lease is unexpired. To delete a scope it holds, the app passes
+  the scope's lease from `store.lease()`, and that lease is then lost as `deleted`. A scope used again afterwards
+  numbers its sessions afresh. So the app deletes the scope's images with it and starts afresh the runtimes that served
+  it ([Who deletes an image](/docs/core/images#who-deletes-an-image)).
 
 ## Round trips
 
-Round trips are what a database across a network charges for:
+Each round trip to a database across a network adds its latency. Each operation costs these:
 
-| Operation                                            | Statements                                                  |
-| ---------------------------------------------------- | ----------------------------------------------------------- |
-| `store.lease()`                                      | 1 (2 when the lease is held, to name the holder)            |
-| `store.storage()`                                    | 1                                                           |
-| `release(wake)`                                      | 1, recording the wake                                       |
-| `store.unfinished()`                                 | 1 per 500 scopes listed                                     |
-| `store.erase()`                                      | 1 per conversation                                          |
-| a commit, whatever it holds                          | 2: one read, one guarded write (one more per document copy) |
-| loading a document (`findDocument`, then `document`) | 1: the find reads the content too                           |
-| lease renewal                                        | 1 per store per `renewIntervalMs`                           |
+| Operation                                          | Statements                                                               |
+| -------------------------------------------------- | ------------------------------------------------------------------------ |
+| `store.lease()`                                    | 1 with the schema check, or 2 when the lease is held, to name the holder |
+| `store.storage()`                                  | 1                                                                        |
+| `release(wake)`                                    | 1, which records the wake                                                |
+| `store.unfinished()`                               | 1 schema check, then 1 per 500 scopes listed                             |
+| `store.erase()`                                    | 1 per conversation                                                       |
+| `store.deleteScope()`                              | 1 schema check, then 1 that also names the holder                        |
+| a commit, whatever it holds                        | 2, one read and one guarded write, plus 1 per document copy              |
+| loading a document, `findDocument` then `document` | 1, because the find reads the content too                                |
+| lease renewal                                      | 1 per store per `renewIntervalMs`                                        |
+
+One question and answer through pi-durable's Harness takes 5 commits and 10 round trips.
 
 [`bench/`](https://github.com/Chia1104/motoko/blob/main/packages/store-postgres/bench/README.md) measures the runtime
-on this storage at 0 to 40 ms round trips and recommends settings for a remote database (`pnpm bench`).
+on this storage at round trips of 0 to 40 ms, and recommends settings for a remote database. `pnpm bench` runs it.
 
 <Cards>
   <Card title="Migrations" href="/docs/store-postgres/migrations">
     The SQL files that create and upgrade the tables, and the schema check every open makes.
   </Card>
   <Card title="Durable sessions" href="/docs/store-postgres/durable-sessions">
-    The `/durable` entry: `@chia1104/motoko-durable`'s `SessionStore` in this package's tables.
+    The `/durable` entry, which keeps `@chia1104/motoko-durable`'s sessions in this package's tables.
   </Card>
 </Cards>
