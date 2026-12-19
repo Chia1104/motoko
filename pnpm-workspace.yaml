@@ -46,7 +46,7 @@ catalogs:
     i18next: 27.2.15
     lucide-react: 1.94.0
     react-i18next: 18.0.3
-    shaders: 4.0.7
+    shaders: 5.1.2
     takumi-js: 2.23.2
     tailwindcss: 4.3.5
     void: 1.18.1
