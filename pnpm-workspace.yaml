@@ -34,23 +34,23 @@ catalogs:
   # the plain npm package is its Radix build.
   docs:
     # The display face, self-hosted so the site loads nothing from another origin.
-    "@fontsource-variable/geist-pixel": 5.3.1
+    "@fontsource-variable/geist-pixel": 5.3.2
     "@tailwindcss/vite": 4.3.5
-    "@tanstack/react-router": 1.170.46
+    "@tanstack/react-router": 1.171.0
     # react-start pins the router exactly; upgrade the two together.
-    "@tanstack/react-start": 1.169.5
+    "@tanstack/react-start": 1.170.1
     "@types/mdx": 2.0.14
-    "@vitejs/plugin-react": ^6.3.0
+    "@vitejs/plugin-react": ^6.3.1
     fumadocs-core: 16.18.4
     fumadocs-mdx: 15.5.3
     fumadocs-ui: npm:@fumadocs/base-ui@16.18.4
-    i18next: 27.1.1
-    lucide-react: 1.72.0
-    react-i18next: 18.0.1
+    i18next: 27.2.15
+    lucide-react: 1.94.0
+    react-i18next: 18.0.3
     shaders: 4.0.7
-    takumi-js: 2.20.0
+    takumi-js: 2.23.2
     tailwindcss: 4.3.5
-    void: 1.12.2
+    void: 1.18.1
   # @chia1104/motoko-client/react's. pi and the Agents SDK take React as an optional peer, so the root installs it
   # too: every package then resolves the one instance of them that resolved it, not a second one beside it.
   react:
