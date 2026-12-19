@@ -1,0 +1,114 @@
+---
+title: "@chia1104/motoko-store-postgres"
+description: "Motoko 以 Drizzle 實作的 Postgres store，把許多 agent instance 的 pi-durable storage 和 lease 存在同一個資料庫裡。"
+---
+
+`@chia1104/motoko-store-postgres` 是 Motoko 在 Postgres 上的 store。它以 Drizzle 實作，給每個 instance 一個 pi-durable `Storage` 和一個單一寫入者的 lease。許多 instance 共用 `motoko` schema 裡一組固定的資料表。每個 instance 以 `{ kind, name }` 為 scope，開啟新的 instance 會插入一列。store 從不執行 DDL。
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-postgres pg @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+```
+
+app 把它已有的 `pg` `Pool` 傳給 store。store 不擁有這個連線池，所以由 app 結束它。`drizzle-orm` 是這個套件自己的依賴，所以不論 app 用哪個 Drizzle 版本，store 都能運作。
+
+這個 store 是 [`@chia1104/motoko-pi/store`](/docs/pi/the-host-contract#shared-database-stores) 的共享資料庫 store。lease、commit 協定和 store 的規則來自 motoko-pi。這個套件負責寫它們的 Postgres 陳述式、storage 的讀取、schema 和 migration。它的錯誤類別就是 motoko-pi 的，所以 `instanceof` 在每個這類 store 之間都成立。根 entry 會重新匯出這些類別：`LeaseHeldError`、`LeaseLostError`、`ConcurrentCommitError` 和 `ScopeDeletedError`。
+
+## Entry [#entries]
+
+| Entry                                     | 內容                                                                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `@chia1104/motoko-store-postgres`         | store、`createPostgresStore`、它的 [migration](/docs/store-postgres/migrations) 和錯誤類別                            |
+| `@chia1104/motoko-store-postgres/schema`  | Drizzle 資料表，讓 app 用自己的 Drizzle 實例讀取 runtime 的資料                                                       |
+| `@chia1104/motoko-store-postgres/pglite`  | 建在 PGlite 實例上的同一個 store、`migrate` 和 `checkSchema`，供測試和本機開發使用                                    |
+| `@chia1104/motoko-store-postgres/durable` | `@chia1104/motoko-durable` runtime 的 `SessionStore`，[Durable session](/docs/store-postgres/durable-sessions) 說明它 |
+
+`/schema` 不載入任何驅動程式。根 entry 從不載入 PGlite。`/pglite` 需要 `@electric-sql/pglite` 0.3 以上版本，這是選用的 peer dependency。只有 runtime 會寫入這些資料表。app 若自己寫入，就會繞過 storage 的檢查和它的 lease。
+
+根 entry 也匯出 `isTransientError`。失敗出在連線而不是陳述式本身時，它為 true，這時冪等的陳述式可以再送一次。
+
+## 欄位 [#columns]
+
+- 紀錄以 JSON 存在 `text` 欄位裡，而不是 `jsonb`。jsonb 會拒絕 pi-durable 存入的 `\u0000` 和孤立代理字元（lone surrogate）跳脫序列。
+- 有索引的字串欄位存的是字串的 JSON 編碼，所以孤立代理字元得以保留。這些欄位使用 `COLLATE "C"`，依位元組比較和排序，和 pi-durable 的 SQLite storage 一樣。
+- scope 的 kind 和 name 是 scopes 資料表的唯一鍵。
+- lease 的到期時間和其他所有時間都是 `timestamp with time zone`，依資料庫時鐘 `clock_timestamp()` 計時。
+- 整數是 `bigint`，每個存入的整數最大為 2^53。
+- 兩個部分索引服務需要它們的讀取。`scopes_unfinished` 收錄 `store.unfinished()` 列出的 scope，`entry_heads_by_conversation` 收錄屬於 head 標記的 entry。
+
+## 用法 [#use]
+
+<include meta='title="examples/server.ts"'>../../../../../packages/store-postgres/examples/server.ts</include>
+
+`createPostgresStore(pool)` 建立一個 Motoko store。`@chia1104/motoko-pi` 的 `processHost(store)` 把它變成 Node、Bun 或 Deno 裡長駐行程的 host，這個 host 的 `wake` 是 `{ kind: "process" }`。範例在啟動時呼叫 `runtime.recover()`，接續已停止或當機的行程留下的工作。它每隔一個 lease TTL 再呼叫一次，所以之後才當機的行程，它的工作會在它的 lease 到期後接續下去。另一個伺服器行程持有 instance 時，`instance.open()` 會以 `LeaseHeldError` reject。app 這時把請求轉給那個行程，或等它的 lease 到期後重試。要回應瀏覽器時，app 在它的框架裡掛上 [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) 的 `motokoHandler`。
+
+store 的 lease 和 storage 只能成對使用。storage 用 lease 的那一列為每次 commit 把關，所以來自其他地方的 lease 什麼都把關不了，storage 也會拒絕它。拆開這一對的程式碼，例如 `processHost({ storage: store.storage })`，無法通過型別檢查。在 JavaScript 裡，它會在第一次開啟時拋出 `TypeError`。
+
+## 選項 [#options]
+
+`createPostgresStore(pool, options)` 接受這些選項：
+
+<TypeTable
+  id="options"
+  type={{
+    ttlMs: {
+      type: "number",
+      default: "30_000",
+      description: "lease 沒有續約時能維持多久，也就是當機的持有者會擋住它的 scope 多久。至少為 100。",
+    },
+    renewIntervalMs: {
+      type: "number",
+      default: "ttlMs / 3",
+      description: "store 多久續約一次它的 lease。必須是正數，且短於 ttlMs。",
+    },
+    holder: {
+      type: "string",
+      default: "hostname:pid",
+      description: "lease 列記載的標籤，LeaseHeldError.holder 會回報它。",
+    },
+    attempts: {
+      type: "number",
+      default: "3",
+      description: "連線失敗時，storage 送出冪等陳述式（例如讀取）的次數上限。",
+    },
+  }}
+/>
+
+超出範圍的值會在 app 建立 store 時拋出 `RangeError`。
+
+## lease 和 storage [#the-lease-and-the-storage]
+
+- `store.lease(scope)` 取得 scope 的 lease 列。另一個持有者的 lease 尚未到期時，它會以 `LeaseHeldError` reject。`LeaseHeldError` 是 runtime 那個錯誤類別的子類別。lease 會自行續約。續約時發現 lease 已被拿走或已到期，或在 TTL 內沒有一次續約得到確認，lease 就會失去。不論開啟了多少 instance，store 每個 `renewIntervalMs` 都只用一個陳述式續約它持有的所有 lease。lease 列記載它的 `holder`。互相轉送呼叫的 Node 伺服器叢集會把 `holder` 設為節點的 URL，如 `@chia1104/motoko-node` 的[轉送（實驗性）](/docs/node/forwarding-experimental)所述。
+- `store.storage(scope, lease)` 在這個 lease 下開啟 storage。每次 commit 都是一個帶守衛的陳述式。這個陳述式也會依資料庫時鐘檢查 lease 的 token 和到期時間，所以失去 lease 的寫入者什麼都寫不進去。
+- lease 的 `release(wake)` 釋放 scope。同一個陳述式會把 instance 留下的東西記在 `wake_active` 和 `wake_at`，也就是可以執行的工作和它最早的睡眠。不帶 `wake` 的 release 會把 scope 記為有可執行的工作。
+- `store.unfinished()` 列出 `runtime.recover()` 會開啟的 scope。它們是釋放時留有可執行工作或睡眠的 scope，以及持有者因當機或失去 lease 而從未釋放、且 lease 已到期的 scope。目前有人持有的 scope 由它的持有者接續。store 在一個部分索引上讀取它們，每 500 個 scope 用一個陳述式。
+- `store.erase(scope, lease, conversations)` 在 instance 的 storage 關閉後，抹除 runtime 刪除的 session。每個對話由一個陳述式抹除，範圍包括這個對話、它的任務產生的對話，以及它們的 entry、任務、submission、文件和修訂版本。這個陳述式和 commit 一樣受到把關。它鎖住 scope 的列，並要求 lease 的 token 相符且未到期。lease 不再成立時，`erase` 會以 `LeaseLostError` reject。陳述式會留下仍有未完成工作的對話，以及有其他對話從它 fork 出去的對話。紀錄 ID 仍維持已佔用，所以 store 絕不會把同一個 ID 發出兩次。
+- `store.deleteScope(scope)` 移除 scope 擁有的一切。沒有這個 scope 時，它 resolve 為 `false`。另一個持有者的 lease 尚未到期時，它會以 `LeaseHeldError` reject。要刪除自己持有的 scope，app 傳入從 `store.lease()` 取得的那個 scope 的 lease，這個 lease 隨後以 `deleted` 失去。之後再次使用的 scope 會從頭編號它的 session。所以 app 會一併刪除 scope 的圖片，並重新建立服務過它的 runtime（[誰刪除圖片](/docs/core/images#who-deletes-an-image)）。
+
+## 往返 [#round-trips]
+
+透過網路連到資料庫時，每一次往返都會加上一次延遲。每項操作的成本如下：
+
+| 操作                                      | 陳述式                                                      |
+| ----------------------------------------- | ----------------------------------------------------------- |
+| `store.lease()`                           | 1 個，含 schema 檢查；lease 已被持有時為 2 個，以指出持有者 |
+| `store.storage()`                         | 1 個                                                        |
+| `release(wake)`                           | 1 個，會記錄 wake                                           |
+| `store.unfinished()`                      | 1 個 schema 檢查，接著每列出 500 個 scope 1 個              |
+| `store.erase()`                           | 每個對話 1 個                                               |
+| `store.deleteScope()`                     | 1 個 schema 檢查，接著 1 個，同時指出持有者                 |
+| 一次 commit，不論內容為何                 | 2 個，一個讀取和一個帶守衛的寫入，每複製一份文件再加 1 個   |
+| 載入文件，先 `findDocument` 再 `document` | 1 個，因為 find 也會讀取內容                                |
+| lease 續約                                | 每個 store 每個 `renewIntervalMs` 1 個                      |
+
+經由 pi-durable 的 Harness 完成一次問答，需要 5 次 commit、10 次往返。
+
+[`bench/`](https://github.com/Chia1104/motoko/blob/main/packages/store-postgres/bench/README.md) 在 0 到 40 ms 的往返時間下測量這個 storage 上的 runtime，並建議遠端資料庫的設定。用 `pnpm bench` 執行它。
+
+<Cards>
+  <Card title="Migration" href="/docs/store-postgres/migrations">
+    建立和升級資料表的 SQL 檔案，以及每次開啟時做的 schema 檢查。
+  </Card>
+  <Card title="Durable session" href="/docs/store-postgres/durable-sessions">
+    `/durable` entry，把 `@chia1104/motoko-durable` 的 session 存在這個套件的資料表裡。
+  </Card>
+</Cards>

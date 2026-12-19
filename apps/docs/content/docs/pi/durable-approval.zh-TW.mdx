@@ -1,0 +1,46 @@
+---
+title: "持久核准"
+description: "核准關卡如何把呼叫暫停在已 commit 的狀態裡、approve() 如何在一次 commit 裡決定一整批呼叫、操作者看到的是哪些參數，以及巢狀呼叫如何被把關。"
+---
+
+agent 的 policy 把關某個呼叫的 tier 時，核准關卡會暫停這個呼叫，直到 app 用 `approve()` 決定它。session 有自己的規則時，由規則取代 policy。關卡是一個 `beforeTool` hook，回傳 `{ sleep: { signals: [ApprovalSignal.key(callId)] } }`，也就是 pi-durable 的關卡。暫停就是這個呼叫的工具任務已 commit 的狀態，記憶體裡沒有任何東西在等待。關卡會審查 session 的每個呼叫，包括 app extension 的工具呼叫。
+
+有些呼叫會因為自己的原因休眠。delegate 的呼叫開始之後就會休眠，等它的 child 工作。deferred 呼叫在等待回覆時休眠。app 工具的呼叫可能為了自己的工作而暫停。runtime 把這些暫停逐一記在 `runtime.calls`，所以它們都不會提出問題。
+
+## 決定 [#deciding]
+
+`approve()` 在一次 commit 裡，用 `tx.signal()` 送出這一批的每個決定。同一次 commit 也把這些決定記在對話文件 `runtime.approvals` 裡。只要這批裡有任何一個呼叫不在等待，runtime 就捨棄這次 commit，什麼都不決定，`approve()` 則以 `ApprovalNotPendingError` reject，錯誤會指出那個呼叫。同一批對同一個呼叫決定兩次時，會以 `TypeError` reject，什麼都不決定。如果另一個決定先送到等待中的呼叫，這個呼叫的結果就是 `already_decided`，runtime 只保留第一個決定。
+
+instance 重啟、registry 重新安裝，以及決定送達時，關卡都會再執行一次。它先讀取訊號。它讓核准的呼叫通過，擋下被拒絕的呼叫，不管那時 session 的規則怎麼說。接著一個 `afterTool` hook 把 `The operator declined this call: <comment>` 當作被拒絕呼叫的結果交給模型。沒有 comment，或 comment 是空白時，結果是 `The operator declined this call.`。
+
+## 詢問呼叫時用的參數 [#the-arguments-a-call-is-asked-about]
+
+詢問操作者時，用的是呼叫實際執行時的參數。關卡是最後一個 `beforeTool` hook，排在 app 的 hook 之後。呼叫第一次暫停時，關卡會把它看到的參數 memoize 在這個呼叫的工具任務上，名為 `motoko.gate.args`。`approval:request.args` 就是這些參數。任務結束時這份 memo 就會消失，所以 `approve()` 會把參數和決定一起記錄下來。
+
+因此，即時 stream、補讀和重播詢問時用的參數都相同。有決定的參數就用決定的，否則用 memo 的。關卡從沒看到它暫停的呼叫，用模型的參數。這種呼叫在暫停前就已決定，或是由較早版本的 Motoko 決定的。沒有任何 app hook 改寫過的呼叫，詢問時用模型的參數。核准的呼叫用 memo 的參數執行，不管決定喚醒它時 app 的 hook 給出什麼。實際執行的，就是操作者被問到的內容。
+
+## 暫停前就決定的呼叫 [#a-call-decided-before-it-parks]
+
+關卡將會把關、但還沒走到關卡的呼叫，只要它的任務已經存在，`approve()` 也能決定。例如依序執行的一輪裡，app hook 還在執行時的下一個呼叫。這種呼叫詢問操作者時用的是模型的參數，所以它只能用這些參數執行。
+
+第一個改寫呼叫的 app hook，會把 pi 交給它的參數 memoize 成 `motoko.model.args`。這些是工具修補並轉型之後的模型參數，還沒有任何 app hook 動過。核准的呼叫沒有自己的關卡 memo 時，關卡會拿這些參數來比對。如果呼叫會用其他參數執行，關卡就以 `The call's arguments changed after the operator was asked about it.` 擋下它。
+
+pi 的轉型不算改寫。沒有 app hook 改寫的呼叫照樣執行，即使模型在數字欄位寫了 `"42"`，或在選填屬性寫了 `null`。
+
+## 巢狀呼叫 [#nested-calls]
+
+巢狀呼叫是工具用 pi-durable 的 `executeTool()` 發出的呼叫。例如 code mode 腳本裡的 `tools.remove({ key: "a" })`。巢狀呼叫和模型的呼叫一樣要通過關卡。`approve()` 也用同樣的方式決定它，依據的是 `pi.live.nestedTools` 顯示的 id `<callId>/<key>`。
+
+巢狀呼叫的 `approval:request` 帶有 `parentToolCallId`。它指向巢狀呼叫所屬的那個模型呼叫，不論巢狀呼叫是直接發出，還是經過其他巢狀呼叫。它的 `args` 取用順序和模型呼叫相同。先取決定的參數，沒有就取 memo 的，再沒有就取工具發出呼叫時用的參數。它離開關卡往下走時，就送出它的 `approval:resolved`。因此不論 client 從哪裡恢復，折疊出的 view 都和一直連線的 client 相同。
+
+巢狀呼叫沒有自己的 `tool:start` 或 `tool:end`。它的問題隨所屬的呼叫一起結束。那個呼叫結束之後的重播，既不顯示它的 `approval:request`，也不顯示它的 `approval:resolved`。
+
+巢狀呼叫被拒絕時，發出它的工具會收到失敗。錯誤是 `The operator declined this call: <comment>`，一個錯誤碼為 `declined` 的錯誤診斷。code mode 腳本的呼叫會以這個錯誤 reject。
+
+### 巢狀呼叫等多久 [#how-long-a-nested-call-waits]
+
+和模型的呼叫不同，等待決定的巢狀呼叫會占住一個行程。發出它的工具會 await 它，所以那個工具的這次執行會一直進行。這段期間 instance 不會因閒置而關閉，在 Cloudflare 上它的 Durable Object 也一直保持喚醒。所以巢狀呼叫最多等 `nestedApprovalTimeoutMs`，從它第一次暫停時起算。預設值是一小時。重啟不會改變這個期限。`nestedApprovalTimeoutMs` 不是正的毫秒數時，`createPiRuntime` 會拋出 `TypeError`。
+
+期限之前沒有決定送達時，發出巢狀呼叫的工具會收到失敗。錯誤是 `No decision arrived in time.`，一個錯誤碼為 `no_decision` 的錯誤診斷。它的問題結束的方式和被拒絕呼叫的問題相同，會送出一個帶 `approved: false` 的 `approval:resolved`，`comment` 就是這句話。`approve()` 會以 `ApprovalNotPendingError` 拒絕這個呼叫。模型的呼叫沒有這種期限。
+
+重啟會中斷工具的這次執行。可以安全重播的工具，例如 code mode，會在重啟後重新執行，並發現它的巢狀呼叫仍在等待，所以問題和它的決定都會延續下去。code mode 腳本也可以替自己設上限，包括等待決定的時間。腳本 `// @options` 那一行的 `timeout_ms`，就是 code mode 對這個腳本的 `timeoutMs`。腳本預設沒有逾時。

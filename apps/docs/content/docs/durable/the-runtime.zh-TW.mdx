@@ -1,0 +1,156 @@
+---
+title: "Runtime"
+description: "createDurableRuntime 的選項、它回報給 onReport 的失敗，以及它回報給 onUsage 的每次模型請求用量。"
+---
+
+app 用 `createDurableRuntime` 建立 runtime。它回傳 `DurableRuntime`，也就是 session 契約的 `MotokoRuntime` 再加上 [`advance(ref)`](/docs/durable/advance-and-the-driver)。
+
+```ts
+createDurableRuntime(options): DurableRuntime  // session 契約的 MotokoRuntime，加上 advance(ref)
+```
+
+<TypeTable
+  id="options"
+  type={{
+    agents: {
+      type: "AgentDefinition[]",
+      description: (
+        <>
+          它服務的 agent，以及這些 agent 的 delegate 所用的 sub-agent。同一個 kind 有兩份定義時，它會丟出 <code>TypeError</code>；agent 帶有其他 runtime 的工具時也一樣，例如 motoko-pi 的 <code>definePiTool</code>。
+        </>
+      ),
+      required: true,
+    },
+    store: {
+      type: "SessionStore",
+      description: "每個 session 的文件和日誌存放的地方。",
+      typeDescriptionLink: "/docs/durable/the-session-store",
+      required: true,
+    },
+    models: {
+      type: "ModelsSource",
+      description: (
+        <>
+          給每個 instance 的 pi-ai 模型存取。<code>models</code> 和 <code>modelsFor</code> 必須剛好給一個。
+        </>
+      ),
+    },
+    modelsFor: {
+      type: "(scope) => Models",
+      typeDescription: "(scope) => ModelsSource | Promise<ModelsSource>",
+      description: "依 scope 決定的模型存取，每次模型請求時解析。",
+    },
+    ports: {
+      type: "Ports",
+      description: (
+        <>
+          工具拿到的東西，每次呼叫都是同一個物件。<code>ports</code> 和 <code>portsFor</code> 必須剛好給一個。
+        </>
+      ),
+    },
+    portsFor: {
+      type: "(call) => Ports",
+      typeDescription: "({ scope, sessionId, toolCallId, toolName, signal }) => Ports | Promise<Ports>",
+      description: "工具拿到的東西，依呼叫而定，在呼叫執行前一刻解析。",
+    },
+    defaultModel: { type: "ModelRef", description: "新 session 本身和它的 agent 都沒有指定模型時，使用的模型。" },
+    thinkingLevel: { type: "ModelThinkingLevel", description: "session 沒有指定時，模型思考的程度。", default: '"off"' },
+    retry: {
+      type: "{ maxRetries?, baseDelayMs? }",
+      description: "模型請求因暫時性原因失敗時，例如 provider 過載，runtime 重送它的次數和間隔。",
+      default: "3 times, from 2000 ms, doubling up to 60 s",
+    },
+    images: {
+      type: "ImageStoreOptions",
+      typeDescription: "{ store, cacheBytes?, retry?: { tries?, firstMs?, maxMs? } }",
+      description: (
+        <>
+          把訊息和工具結果裡圖片的位元組存進 <code>store</code>，日誌改以參照保存這些圖片。
+        </>
+      ),
+      default: "none: the log holds the images",
+      typeDescriptionLink: "/docs/core/images#an-image-store",
+    },
+    live: {
+      type: "LiveChannel",
+      description: "在服務同一個 session 的各個行程之間，傳送即時 event 和變更。",
+      default: "memoryLiveChannel()",
+      typeDescriptionLink: "/docs/durable/the-session-store#the-live-channel",
+    },
+    start: {
+      type: "(ref) => void | Promise<void>",
+      description: "app 的 driver。",
+      default: "memoryDriver in this process",
+      typeDescriptionLink: "/docs/durable/advance-and-the-driver",
+    },
+    deliverReply: {
+      type: "(reply, signal) => Promise<void>",
+      description: (
+        <>
+          送出 ask 的回答。沒有它時，<code>submit</code> 會拒絕 <code>replyTo</code>。
+        </>
+      ),
+      typeDescriptionLink: "/docs/durable/what-it-runs#asks",
+    },
+    replyRetry: {
+      type: "{ firstMs?, maxMs?, giveUpMs? }",
+      description: "送出 ask 的回答失敗後，runtime 再次嘗試送出的方式。",
+      default: "REPLY_RETRY: from 1 s up to 5 min, for a day",
+      typeDescriptionLink: "/docs/durable/what-it-runs#asks",
+    },
+    onReport: { type: "(report: DurableReport) => void", description: "不會讓 app 任何呼叫失敗的那些失敗。" },
+    onUsage: { type: "(usage: DurableUsage) => void", description: "每次模型請求的用量，供計量使用。" },
+    maxRunMs: {
+      type: "({ scope, agent }) => number | undefined",
+      description: "一次 run 可以工作多久，undefined 表示沒有上限。",
+      typeDescriptionLink: "/docs/durable/what-it-runs#time-limit",
+    },
+    compaction: {
+      type: "{ enabled?, reserveTokens?, keepRecentTokens? }",
+      description: "run 何時對它的 context 做 compaction，以及摘要保留多少 context。",
+      default: "COMPACTION_POLICY: enabled, 16,384 and 20,000 tokens",
+      typeDescriptionLink: "/docs/durable/what-it-runs#compaction",
+    },
+    waitRecheckMs: {
+      type: "number",
+      description: "沒有通知傳來時，等待要隔多久才重新讀取 session。",
+      default: "10000",
+      typeDescriptionLink: "/docs/durable/the-session-store#the-live-channel",
+    },
+  }}
+/>
+
+## 報告 [#reports]
+
+每個不會讓 app 呼叫失敗的失敗，都會讓 `onReport` 收到一份報告。報告的形式是 `{ scope, sessionId, kind, error, ... }`，它的 `kind` 說明失敗的是什麼：
+
+| `kind`              | 失敗的是什麼                                                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `advance_failed`    | app 沒有給 `start` 時，`advance` 丟出錯誤，由 runtime 自己的 `memoryDriver` 重新呼叫                        |
+| `live_failed`       | 即時通道拒絕的通知，或丟出錯誤、reject 的取消訂閱                                                           |
+| `models_failed`     | 丟出錯誤的 `modelsFor`，這會讓 run 以 `model_error` 結束                                                    |
+| `ports_failed`      | 丟出錯誤的 `portsFor`，這會讓該次呼叫以錯誤結果結束                                                         |
+| `cancel_failed`     | deferred tool 的 `cancel` 丟出錯誤，之後呼叫照樣結束                                                        |
+| `usage_failed`      | 丟出錯誤的 `onUsage`，該次請求因此沒有計量                                                                  |
+| `cleanup_failed`    | 丟出錯誤的 `cleanupSessionResources`（[Provider session](/docs/durable/what-it-runs#the-provider-session)） |
+| `reply_failed`      | 送出 ask 的回答失敗（[Ask](/docs/durable/what-it-runs#asks)）                                               |
+| `image_missing`     | 圖片 store 已經沒有的圖片，以 `ref` 指名，模型把它讀成文字                                                  |
+| `image_read_failed` | 以 `ref` 指名的圖片，圖片 store 用完它的 `retry` 給的嘗試次數後仍無法提供，模型把它讀成文字                 |
+
+有些 kind 帶有更多欄位：
+
+- `ports_failed` 和 `cancel_failed` 以 `toolCallId` 指名呼叫。
+- `image_missing` 以 `ref` 指名圖片，沒有 `error`。沒有圖片 store 的 runtime，會用這種方式回報日誌以參照保存的每張圖片。
+- `reply_failed` 帶有 ask 的 `requestId`、不含 token 的位址 `to`、從 1 起算的 `attempt`，以及 `gaveUp`，表示這是不是最後一次送出。
+
+時間上限或 abort 停下的 `portsFor` 不會回報。`onReport` 本身丟出錯誤時，不會再回報任何東西。
+
+## 用量 [#usage]
+
+runtime 為 session 送出的每個模型請求，在請求回傳後都會交給 `onUsage`，讓 app 能計量。runtime 呼叫它時傳入 `{ scope, sessionId, purpose, model, usage }`：
+
+- `purpose` 對 run 的請求是 `reply`，對摘要的請求是 `compaction`。
+- `model` 指名回答的 provider 和模型。
+- `usage` 是 wire 的 `assistant:end` 帶的內容。
+
+runtime 也會回報失敗的請求、中途停下的請求，以及另一個 worker 先 commit 了同一步的請求。它們的 provider 可能每一筆都計費了，所以這些報告加總起來就是送出的總量。child session 的請求指名的是 child。`onUsage` 丟出錯誤不會改變 session 的任何東西，runtime 把它回報為 `usage_failed`。

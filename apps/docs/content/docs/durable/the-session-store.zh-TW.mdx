@@ -1,0 +1,60 @@
+---
+title: "session store 與即時通道"
+description: "durable runtime 存放每個 session 文件和日誌的 SessionStore、在行程之間傳送串流 event 的即時通道，以及 cursor。"
+---
+
+app 交給 `createDurableRuntime` 一個 `store`。讀取端和步驟在多個行程中執行時，app 再交給它一個 `live` 通道。`memorySessionStore` 把 session 存在記憶體裡，供測試使用，也供重啟後不需要保留任何東西的行程使用。[store-postgres](/docs/store-postgres/durable-sessions) 和 [store-mysql](/docs/store-mysql/durable-sessions) 的 `/durable` entry 把它們存進 Postgres 和 MySQL。
+
+```ts
+interface SessionStore {
+  create(scope, { id, doc, requestId? }): Promise<StoredSession>  // 版本 1；已知的 requestId 回傳它的 session
+  import(scope, [{ id, doc, requestId?, entries }]): Promise<boolean> // 一次全部寫入；scope 已有 session 時為 false
+  list(scope): Promise<StoredSession[]>                           // 最舊的在前
+  read(scope, id): Promise<StoredSession | undefined>
+  entries(scope, id, after): Promise<LoggedEntry[]>               // seq `after` 之後的日誌，依序排列
+  commit(scope, id, { version, doc, entries, child? }): Promise<boolean> // 原子寫入；版本已經前進時為 false
+  delete(scope, id): Promise<void>
+}
+interface StoredSession { id: string; version: number; doc: SessionDoc; requestId?: string }
+interface LiveChannel {
+  publish(topic, notice: LiveNotice): void | Promise<void>
+  subscribe(topic, listener): () => void | Promise<void>         // 回傳取消訂閱的函式
+}
+type LiveNotice = { type: "changed" } | { type: "live"; head: number; event: MotokoEvent }
+memorySessionStore(): SessionStore
+memoryLiveChannel(): LiveChannel
+topicOf(scope, sessionId): string
+```
+
+session 是一份 JSON 文件，加上一份只能附加的 entry 日誌，entry 從 1 開始編號。
+
+- 文件保存 session 的設定、標題、花費，以及它的 [provider session](/docs/durable/what-it-runs#the-provider-session) id。它保存等待中的 input，以及 `submit` 和 `continue` 的冪等鍵，連同每個鍵的 input 去了哪裡。它保存日誌的 head、進行中的 run、run 已經工作的時間，以及最新一次 compaction 之後模型讀取的第一個 entry。它保存回答還在等待的 ask，連同每個 ask 的 input 成為哪個 entry。它保存 abort、重試的等待、等待摘要的 compaction，以及 `active`，表示是否有 driver 在推進這個 session。child session 的文件還會指名它的 sub-agent，以及擁有它的 delegate 呼叫。由[匯入](/docs/core/moving-an-instance)建立的 session，會指名它在 snapshot 中的 id，以及 snapshot 的雜湊值。
+- entry 記錄發生過的事。它們保存 input、`continue`、告訴模型的 agent 指示和工具（[告訴模型的內容](/docs/durable/what-it-runs#what-the-model-is-told)）、回覆、核准問題和決定、認領、delegate 的 child、結果，以及每次 run 的結束。
+
+模型讀到的內容和 stream 送出的內容，都從日誌推導而來。重播日誌的讀取端，和即時 follow 日誌的讀取端，會歸併出相同的 view。
+
+步驟從進行中 run 的開頭讀取日誌，或從回答還在等第一次送出的 ask 的 input 讀起，取兩者中較早的那個。兩者都沒有時，它什麼都不讀。只有詢問模型或做 compaction 的步驟會讀得更前面。它從最新一次 compaction 保留的第一個 entry 讀起；在第一次 compaction 之前，則從日誌開頭讀起。所以步驟讀取的量隨 session 的 context 增長，而不是隨整份日誌增長，`entries` 讀取的範圍從 `after` 開始。
+
+store 把文件和 entry 存成 JSON，並原樣還回來。它從不讀取其中的內容。對 session 的每次寫入都是一次 `commit`。commit 在 session 仍處於 `version` 時，以一次原子寫入取代文件並附加 entry。所以 store 不需要鎖，也不需要 lease。
+
+commit 可以帶一個 `child`，也就是 `{ id, doc }`。同一次寫入會建立那個 session，版本為 1，日誌為空。[delegate](/docs/durable/what-it-runs#delegates) entry 的 commit 會建立該 entry 指名的 child session。所以 child 只會和擁有它的呼叫的 entry 一起存在。
+
+[匯入](/docs/core/moving-an-instance)以一次 `import` 建立它的 session。scope 沒有任何 session 時，store 以一次原子寫入寫入這些 session 和它們的日誌；scope 已有 session 時，store 什麼都不寫。多個匯入競相寫入空的 scope 時，store 只讓其中一個寫入。和匯入競爭的 `create` 可能落在匯入的 session 旁邊，所以 app 匯入 instance 時，要確保沒有其他寫入。runtime 為每個匯入的 session 指定新的 ID。所以仍指名已刪除 session 的呼叫，永遠不會碰到匯入建立的 session。
+
+store 的作者用[撰寫 session store](/docs/durable/writing-a-session-store) 上的 suite 檢查它。
+
+## 即時通道 [#the-live-channel]
+
+步驟在每次 commit 後發布 `changed`。對於步驟 commit 之前就串流出去的內容，也就是回覆的文字和思考，以及工具呼叫的進度，它發布 `live`。讀取端收到 `changed` 時重新讀取 store。只有當它剛好讀到 event 指名的 head 時，才顯示這個 `live` event。如果 event 的 commit 它已經讀過，它就丟棄這個 `live` event。
+
+通道把通知從串流步驟所在的 worker，傳給 session 的每個讀取端。`memoryLiveChannel` 只傳得到它自己行程中的讀取端。跨行程時，app 用自己的 pub/sub 支撐通道，例如 Redis 或 Postgres 的 `LISTEN`。遺失一則通知，讀取端最多損失一個回覆的串流文字，因為下一次 commit 會發布 `changed`。回傳 `park` 或 `done` 的步驟也會發布 `changed`。
+
+沒有通知時，`wait` 每隔 `waitRecheckMs` 重新讀取 session，預設 10 秒。所以遺失的通知最多讓 `wait` 延遲這麼久。通道會遺失通知時，把它調短。同時開著很多等待時，把它調長，以減少讀取 store 的次數。
+
+`subscribe` 回傳的取消訂閱可以是非同步的，Redis 或 Postgres client 的就是如此。runtime 先停止聆聽，再取消訂閱。所以已經結束的步驟工作或讀取端不會再收到通知，即使取消訂閱失敗也一樣。
+
+丟出錯誤或 reject 的 `publish` 或取消訂閱，不會讓任何步驟或讀取端失敗。runtime 把它以 `live_failed` 回報給 `onReport`（[報告](/docs/durable/the-runtime#reports)），步驟照樣 commit 它做的事。丟出錯誤的 `subscribe` 會讓步驟失敗，由它的 driver 再次呼叫。它也會讓呼叫它的 `wait` 或 `events` 失敗。`subscribe` 丟出錯誤時，通道仍保留下來的 listener 不會收到任何東西。步驟在認領 unsafe 工具的呼叫之前就會這樣失敗，所以再次呼叫這一步時，呼叫會執行（[再次呼叫是安全的](/docs/durable/advance-and-the-driver#calling-it-again-is-safe)）。
+
+## Cursor [#cursors]
+
+cursor 指名 session、讀取端已經歸併的最新 entry，以及它所在的 run，和 [wire 的 cursor](/docs/wire/events#cursors) 一樣。它不保存日誌位置。從 cursor 接續時，會送出它之後各個 entry 的 event，接著依目前的狀態送出等待中的 input、重試的等待和 compaction 的狀態。超過日誌 head 的 cursor，例如從較舊的備份還原之後，會收到 `stream:reset`，並從頭重播。

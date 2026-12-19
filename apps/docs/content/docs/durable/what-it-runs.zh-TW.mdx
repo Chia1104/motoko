@@ -1,0 +1,155 @@
+---
+title: "它執行的工作"
+description: "durable runtime 如何執行一個 session，涵蓋 input、工具呼叫、核准、重試、每次請求告訴模型的內容、它指定的 provider session 和時間上限，以及 deferred tool、delegate、ask 和 compaction，每一步都記錄在 session 的日誌裡。"
+---
+
+app 用 `submit`、`continue`、核准、回覆和 `abort` 交給 session 工作。durable runtime 把這些工作化為一個個步驟，並把每一步記錄在 session 的日誌裡。本頁依序說明它做的事：
+
+- [Input 與 run](#inputs-and-runs)：input 如何開始、加入和結束一次 run。
+- [工具呼叫](#tool-calls)：一輪呼叫的順序、關卡、圖片，以及 agent 的 `answer`。
+- [告訴模型的內容](#what-the-model-is-told)：每次請求送出的指示和工具。
+- [Provider session](#the-provider-session)：每次請求交給 pi-ai 的 id，以及 runtime 何時釋放它。
+- [時間上限](#time-limit)：`maxRunMs` 計算什麼，以及 run 如何在上限時結束。
+- [Deferred tool](#deferred-tools)、[delegate](#delegates) 和 [ask](#asks)。
+- [Compaction](#compaction)：runtime 何時摘要 session 的 context。
+
+session 的 stream 送出 [wire 的 event](/docs/wire/events)。不論讀取端即時 follow、重播還是接續這些 event，它們都會歸併成同一個 view。
+
+## Input 與 run [#inputs-and-runs]
+
+app 用 `submit` 交給 session 一個 input。它的 `whenBusy` 決定把 input 排入佇列、當作 steer，或拒絕它，和 [pi](/docs/pi/the-runtime#inputs-to-a-busy-session) 一樣。`continue` 讓 run 繼續下去。runtime 在 `maxTurns` 停下 run，錯誤碼是 `turn_limit`。模型請求因暫時性原因失敗時，runtime 會在退避後重送，如 [`retry` 選項](/docs/durable/the-runtime)所述。`abort` 停下 run，並丟棄等待中的 input。
+
+失敗的 run 會把等待中的 input 留給下一次 `submit` 或 `continue`，和 pi-durable 的 `afterFailedRun: "keep"` 一樣。[budget](/docs/core/usage-and-budgets) 停下的 run 是例外，它會丟棄這些 input。
+
+`continue` 在它的 run 開始處放一個自己的 entry，等待中的 input 加入這次 run。所以 [`wait`](/docs/core/waiting-for-an-answer) 能在日誌裡找到這次 continue。stream 顯示這次 run 的方式和其他 run 相同，先是 `run:start`，再是它的 input。
+
+## 工具呼叫 [#tool-calls]
+
+runtime 一次執行一輪中的一個工具呼叫。要過關卡的呼叫，runtime 會把它擱著，直到操作者做出決定。一輪的呼叫全是平行呼叫時，runtime 先執行不需要決定的呼叫。一輪中有[循序](/docs/core/definitions#tools)呼叫時，runtime 依呼叫順序執行，和 pi-durable 一樣，所以一個呼叫會等前面呼叫的決定。這一輪的 reply entry 記錄了順序，所以之後變更 session 的 `tools` 不會影響它。
+
+訊息的[圖片](/docs/core/images)和工具結果的圖片都存在各自的日誌 entry 裡。有[圖片 store](/docs/core/images#an-image-store) 時，entry 以參照保存它們。之後每次請求都會讀取它們，compaction 也會計入它們的估計 token 數。結果依模型讀取的順序保留它的文字和圖片。
+
+一輪只有 agent 的 [`answer`](/docs/core/structured-answers)，而且每個呼叫都以 `ok` 結束時，run 以 `done` 結束。這一輪之後不再送出請求。
+
+## 告訴模型的內容 [#what-the-model-is-told]
+
+請求只在 agent 的指示和 session 的工具有變更時，才把它們告訴模型，和 pi-durable 一樣。第一次請求會告訴模型全部內容，即使沒有指示也沒有工具。之後的請求只送出變更的部分，接在模型先前讀過的內容後面。指示不同時，它送出指示。工具則送出新增、移除或重新定義的部分，由 pi-ai 的 `getToolStateChanges` 找出。重新定義的工具會先移除再加入。同樣的工具只是換了順序，不會送出任何東西。模型把指示讀成 system prompt 的 `runtime:agent` 區段，和 motoko-pi 一樣，所以變更讀起來就是這個區段的更新。
+
+所以每次請求的對話紀錄，都以前一次請求的紀錄開頭。變更 session 的 `tools`，或部署帶有新指示的 agent，都不會改寫模型讀過的任何內容。但這還不保證 provider 的 prompt 快取會命中。是否命中取決於 pi-ai 如何把變更送給模型：
+
+- 接受對話中途變更工具的模型，會保留前綴。
+- 只接受新增工具的模型，會在請求的工具清單裡送出移除。
+- 不接受對話中途 system 訊息的模型，會把每個變更併入開頭的那則訊息來讀。
+
+session 一開始的工具也有影響。以 pi-ai 的 Anthropic adapter 為例，開始時沒有工具的 session，它會把第一個工具放在請求的工具清單裡送出。即使模型接受對話中途變更工具，它也這樣做。
+
+變更以 `system` entry 寫進日誌，和送出它的那次請求的回覆一起 commit。請求失敗重送時，會再送一次這個變更。第一個 `system` entry 位於每次請求的最前面，排在日誌中比它早的 input 之前，因為 provider 只把開頭的 system 訊息當作 prompt 和工具。
+
+[compaction](#compaction) 之後，下一次請求會再告訴模型全部內容。模型不再讀取 compaction 保留下來的 `system` entry。compaction 會計入模型讀取的 `system` entry 的估計 token 數，和 pi-durable 一樣。所以工具一直在變的 session，compaction 的方式和其他 session 相同。
+
+entry 以 JSON 文字保存每個工具的參數 schema。有些 JSON 欄位型別會重排物件的鍵，例如 MySQL 的 `JSON` 和 Postgres 的 `jsonb`。把 entry 存在這種欄位的 store，仍然會把工具依送出時的樣子還回來。store-postgres 和 store-mysql 把 entry 存成文字。
+
+## Provider session [#the-provider-session]
+
+session 的每個模型請求都交給 pi-ai 同一個 `sessionId`，也就是 session 的 provider session id。它是一個隨機 id，session 的文件從建立時就保存它，和 pi-durable 的 `pi.provider` 文件一樣。pi-ai 的 provider 以它為鍵，保存它們記住的對話內容，各依模型允許的方式：
+
+- prompt 快取鍵；
+- 把同一個 session 的請求送到同一個副本的標頭；
+- Anthropic 的訊息 thread；
+- session 重複使用的 Codex websocket。
+
+所以一個 session 在各輪工具、重送、重啟和各個 worker 之間，都使用同一個 id。每個 session 都有自己的 id，delegate 的 child session 也是，所以 provider 依這個 id 保存的內容只屬於單一 session。provider session id 不是 session 的 id。app 的 client 以 session 的 id 定址 session，沒有任何 provider 需要那個 id。runtime 開始保存 provider session id 之前建立的 session，會在下一次模型請求之前，以一次獨立的 commit 取得一個。後 commit 的 worker 沿用先 commit 的 worker 的 id。
+
+兩個 worker 執行同一步時，會以同一個 id 送出同一個請求，日誌只 commit 其中一個回覆。provider 保存的另一個回覆不會造成任何傷害。每次請求都依日誌 commit 的內容建立。只有請求以 thread 保存的訊息開頭時，pi-ai 才會接續 Anthropic 的 thread。所以下一次請求會開啟新的 thread，而不是接在日誌丟棄的回覆上。
+
+compaction 的摘要請求會給出 session 的 provider session id，並要求不快取，和 pi-durable 一樣。所以 provider 不會把摘要保存下來取代對話。這能做到什麼程度，取決於 pi-ai 給該 provider 的 adapter。以它的 Azure OpenAI Responses adapter 為例，它仍然把這個 id 當作摘要的 prompt 快取鍵送出。
+
+pi-ai 依 id 保存某些資源，整個送出請求的行程只保存一份，直到 `cleanupSessionResources` 釋放它們。這些資源是 Anthropic 的 thread 狀態、Codex websocket 和它們的閒置計時器，以及超過 provider strict 工具上限的 session。所以同一個行程的各個 runtime 共用一份依 id 記錄的紀錄，記下它們送過請求的 provider session。以下兩件事都成立時，它們才釋放一個 provider session：
+
+- 沒有任何 runtime 有它的請求正在進行。
+- 它的 session 已經刪除，或送過它請求的 runtime 都已經關閉。
+
+runtime 刪除 session 時會得知刪除，session 的 child session 也一起刪除。某一步發現 session 已經刪除時，runtime 也會得知，接著釋放它送出該 session 請求時使用的 provider session。
+
+runtime 的 `close` 會放掉它送過請求的 provider session。同一行程中另一個 runtime 也送過請求的 provider session，會留到那個 runtime 也關閉為止。所以不會有請求在中途失去連線。runtime 關閉後不再送出任何請求，即使是 `modelsFor` 比 close 還晚結束的請求也一樣。
+
+這份紀錄最多保存 10,000 個沒有請求正在進行的 provider session，和 pi-ai 保存 Anthropic thread 狀態的數量相同。超過時，它會在請求送出和回傳時釋放最久沒用的那些。所以 session 在別處刪除的長壽 worker，保存的數量有上限。已經釋放但仍在使用的 provider session，會在下一次請求時重新連線。
+
+cleanup 釋放什麼，由 pi-ai 的 provider 決定。以 pi-ai 1.9.1 的 Codex adapter 為例，它會保留 session 的 websocket 統計資料，以及它改用 server-sent events 的備援。丟出錯誤的 cleanup 不會改變任何 session。它會以 `cleanup_failed` 回報給送出該 provider session 最近一次請求的 runtime。那個 runtime 關閉後，報告改送給另一個送過它請求的 runtime。
+
+## 時間上限 [#time-limit]
+
+app 傳入 `maxRunMs`，限制 run 工作的時間。run 在模型請求和 app 的工具呼叫上可以花這麼多毫秒，以整次 run 加總，記在 session 的文件裡。child session 的 run 採用它的 sub-agent 的上限。
+
+模型請求的時間包括從[圖片 store](/docs/core/images#an-image-store) 讀取它的圖片，以及每次讀取重試之間的等待。工具呼叫的時間從它的認領之後開始計算，所以 commit 很慢的認領不會花掉任何時間。以下不計入：
+
+- 等待操作者的決定、deferred 呼叫的回覆、child session，或模型請求的重試；
+- compaction 的摘要請求；
+- deferred 呼叫的 `start`。
+
+時間用完時，runtime 會停下正在進行的請求或呼叫，或停下送出請求之前的圖片讀取。這一輪尚未結束的呼叫以 `aborted` 結束。delegate 的呼叫結束時，details 會指名它的 child。runtime 會中止這些 delegate 呼叫的 child session，並為每個持有回覆位址的 deferred 呼叫執行 `cancel`。run 以 `error` 結束，錯誤碼是 `time_limit`。
+
+忽略 signal、很晚才回傳的呼叫，會保留它的結果。run 接著在下一次請求或呼叫之前結束。它也會在 steer 加入之前結束，steer 會等下一次 run。run 的時間用完後，runtime 不再請求任何核准，原本要等核准的呼叫以 `aborted` 結束。
+
+## Deferred tool [#deferred-tools]
+
+[deferred tool](/docs/core/deferred-tools) 的呼叫遵循 core 的順序。先是關卡，然後是呼叫的回覆位址，接著是 `start`，最後是等待回覆或期限。每個部分都是 session 日誌中的一個 entry。
+
+關卡之後的那一步會 commit 呼叫的 token 和期限。所以每次執行 `start` 都交出同一個位址，以及和 motoko-pi 相同的 `requestId`。`start` 回傳後的那一步會 commit 等待，stream 顯示 `reply:wait`。在這次 commit 之前當機，會再執行一次 `start`。
+
+呼叫等待期間，它的步驟會回傳 `sleep`，直到期限。app 的 `reply` 會 commit 回覆並啟動 driver，提早結束 sleep。下一步以回覆的文字結束呼叫。`start` 還在執行時就送達的回覆會保留下來，呼叫直接以它結束，不必等待。期限過了還沒有回覆的呼叫，以錯誤結束。
+
+`abort` 會先執行工具的 `cancel`，再結束呼叫。那一步再次執行時，runtime 會再執行一次 `cancel`。已經通過關卡的呼叫不會再過一次關卡，不論 session 的規則屆時怎麼說。
+
+## Delegate [#delegates]
+
+[delegate](/docs/core/delegates) 的呼叫會在呼叫端 session 的 child session 裡執行它的 sub-agent，scope 相同。child 的 `agent` 和 `parent` 欄位分別指名 sub-agent，以及擁有 child 的 session 和呼叫。child 使用 sub-agent 的模型；sub-agent 沒有指定模型時，使用父 session 的模型。`get` 只服務 runtime 收到的 agent，所以 sub-agent 沒有自己的 instance。
+
+通過關卡後，呼叫會經歷三種步驟：
+
+1. 它 commit 一個帶有 child 的 ID 和 sub-agent 的 `delegate` entry，這次 commit 就建立了 child（[session store 與即時通道](/docs/durable/the-session-store)）。stream 把這個 entry 顯示為呼叫的 `tool:update`，details 裡帶有 `{ sessionId, agent }`。多個步驟可能同時執行這一步，例如當機之後，或在第二個 worker 上。只有一次 commit 會成功，所以呼叫只有一個 child，commit 失敗的步驟不會建立 child。因此 run 已經先由 `abort` 結束的步驟，不會留下 child。模型在之後某一輪給出相同 ID 的呼叫，會建立自己的 child。
+2. 它以請求 ID `delegate:<call>` 把任務送給 child，所以 child 只接收一次。
+3. 在 child 的 run 結束之前，它回傳 `park`，不 commit 任何東西。父 session 保持活躍，因為它的 driver 仍然要負責它。run 結束後，child 的下一步會在 child 轉為不活躍之前，啟動父 session 的 driver。兩者之間發生當機時，會再啟動一次。父 session 的下一步從 child 的日誌讀取回答，和 ask 一樣，並以這個回答結束呼叫。沒有回答就結束的 child 會產生錯誤結果，例如 `The sub-agent ended without an answer (aborted).`
+
+已經通過關卡的呼叫不會再過一次關卡，不論 session 的規則屆時怎麼說。
+
+中止父 session 時，abort 的那一步會中止它進行中呼叫的 child。那一步再次執行時，會再中止它們一次。刪除父 session 時，會先刪除它的 child 和 child 的 child，最後才刪除父 session。途中當機會留下父 session，所以再刪除一次就會刪除其餘的部分。
+
+child session 的 `submit`、`continue`、`withdraw`、`configure`、`compact`、`rename` 和 `delete` 都會以 `SessionOwnedError` reject。`listSessions` 不列出 child。
+
+## Ask [#asks]
+
+[ask](/docs/core/deferred-tools#asks) 是帶有 `replyTo` 的 `submit`，它和其他 input 一樣排入佇列。接受它的 commit 同時在 session 的文件中把它的回答記為待送，所以 `submit` 之後當機不會遺失任何東西。它的 input 和 submission 帶有 ask 的標記。`withdraw` 會拒絕它，[移動](/docs/core/moving-an-instance)之後也一樣。
+
+日誌顯示持有 ask input 的 run 已經結束後，下一步會帶著回答呼叫 `deliverReply`。回答是 run 的最後一則回覆，或它沒有回覆的原因，例如 `The asked agent ended without an answer (aborted).`。abort 或 budget 的停止，可能在 run 接下 ask 的 input 之前就丟棄它。這時那次 commit 會把回答定為錯誤 `The asked agent never answered.`，並啟動 driver 送出它。
+
+resolve 的送出會把回答從待送清單移除。reject 的送出會把回答留在 ask 上，所以之後每次送出都送同一個回答，不必再往回讀日誌到它的 run。runtime 把 reject 的送出回報為 `reply_failed`，帶有從 1 起算的嘗試次數。它依 runtime 的 `replyRetry` 選項再次嘗試。預設下一次嘗試在 1 秒後，之後每次等待都是前一次的兩倍，最多 5 分鐘。
+
+一次送出的下一次嘗試，如果會晚於第一次嘗試之後的 `giveUpMs`（預設一天），這次送出就是最後一次。它的報告這時會標示 `gaveUp`。比這更晚才執行的步驟，例如 driver 很慢或重啟之後，不再嘗試，直接放棄。它的報告錯誤是 `REPLY_DEADLINE_PASSED`。
+
+在下一次送出到期之前，`advance` 回傳 `sleep`，時間最多是剩下的時間。session 的 run 停在核准上或 sleep 得更久時，它也這樣做。閒置的 session 在這段期間保持活躍，所以 driver 仍然要負責它。這段期間開始 run 的 input，或 `continue`，照樣會啟動 driver，所以 run 不會等這次送出。
+
+<Callout type="warn" title="送出可能發生兩次">
+  送出和其他步驟一樣是一個步驟，session 的下一步會等它。送出之後當機，或兩個 worker 同時執行同一次送出，都可能送出兩次。所以 `deliverReply` 必須接受已經送達的回覆，就像 `reply` 以 `already_replied` 處理的那樣。
+</Callout>
+
+刪除 session 會經由 signal 停下正在進行的送出，runtime 不再送出任何東西。runtime 的 `close` 也會停下送出，下一步會再送一次。
+
+## Compaction [#compaction]
+
+app 用 `session.compact()` 對 session 做 compaction。除非 runtime 的 `compaction` 選項設為 `enabled: false`，runtime 也會自行做 compaction。不論設定如何，`session.compact()` 都會做 compaction。
+
+compaction 的做法和 pi-durable 的 harness 相同，所以 session 在兩種 runtime 上讀起來一樣。它保留 context 中最新的 `keepRecentTokens` 個估計 token，預設 20,000。它摘要在這之前的內容，並在不會把工具呼叫和它的結果分開的地方切開。context 小到無法切開時，compaction 不產生摘要就結束。
+
+摘要請求以 session 的思考程度送給 session 的模型，使用 pi-durable 的 prompt。它要求的 token 數最多是 `reserveTokens` 的 80%，至少 1 個 token。它要求的數量也不超過模型的 `maxTokens`。摘要成為一則使用者訊息，放在保留的訊息之前。日誌保留每個 entry。`compaction` entry 記錄摘要，以及模型仍會讀取的第一個 entry。
+
+session 的下一步會等待摘要，所以 run 在摘要送達或失敗後才繼續。因暫時性原因失敗的摘要請求，會在和模型請求相同的退避後重送。中止進行中的 run、刪除 session，以及 runtime 的 `close`，都會像停下模型請求一樣停下摘要請求。所以它們都不必等 provider。abort 也會結束擋住 run 的 compaction。
+
+runtime 在兩個時間點自行做 compaction：
+
+- 在 context 超過模型的 `contextWindow` 減去 `reserveTokens`（預設 16,384）的模型請求之前。compaction 的 `reason` 是 `"threshold"`。runtime 計算 context 的方式和 pi-durable 相同。它取 provider 為上次 compaction 以來最新回覆回報的數字，再加上之後每則訊息的估計值。
+- provider 以請求超出 context window 為由拒絕之後。`reason` 是 `"overflow"`，runtime 接著重送請求。它從不原樣重送遭拒的請求。
+
+在任一時間點做的 compaction 都會擋住它的 run。沒有摘要送達時，run 以 `model_error` 結束。如果是 threshold，run 的錯誤是 `Compaction failed: ` 加上 compaction 的錯誤。如果是 overflow，則是 provider 的錯誤。沒有啟用 compaction 時，overflow 會讓 run 以 provider 的錯誤結束，沒有東西可切的 overflow 也一樣。沒有東西可切的 threshold 會讓請求照原樣送出。compaction 一定會摘要前一次 compaction 保留的 entry，所以在沒有增長的日誌上不會重複。
+
+pi-durable 也會在距離 threshold 還有 32,768 個 token 時，於背景開始 compaction，同時 run 繼續進行。這個 runtime 不這樣做。它的步驟一次執行一個，所以這樣的 compaction 照樣會擋住 session。

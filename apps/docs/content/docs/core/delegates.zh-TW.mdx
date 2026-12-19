@@ -1,0 +1,36 @@
+---
+title: "Delegate"
+description: "delegate 如何在呼叫者的 child session 裡把任務交給 sub-agent，並把 sub-agent 的回答當作工具的結果回傳。"
+---
+
+用 `defineDelegate` 宣告 delegate，讓 agent 可以把任務交給 sub-agent。sub-agent 在呼叫者 session 的 child session 裡執行，位在同一個 instance。delegate 的呼叫等待時不占用任何行程。它會暫停，直到 child 的 run 結束，再把 sub-agent 的回答當作它的結果回傳。
+
+<include meta='title="examples/delegate.ts"'>../../../../../packages/core/examples/delegate.ts</include>
+
+模型以 `{ task }` 呼叫 `research`。這個呼叫在一個 commit 裡建立 child session，child session 歸這個呼叫所有。同一個 commit 把 child 設定成只執行 `researcher`，帶著 sub-agent 的工具、它的 instructions，以及它指定的模型（如果有的話）。沒有指定模型的 sub-agent，在上層 session 的模型上執行。接著呼叫把任務 submit 給 child，然後暫停。
+
+當機後重新執行時，會找到同一個 child 和同一個 submission，所以當機不會讓兩者多出第二個。每個呼叫都建立自己的 child。模型在之後某一輪的呼叫沿用先前呼叫的 id 時也是如此。
+
+呼叫的結果就是 sub-agent 的回答。child 的 run 沒有回答就結束時，例如被中止或失敗，呼叫會給出說明原因的錯誤結果，例如 `The sub-agent ended without an answer (aborted).`。上層的 run 會繼續。
+
+- **和其他工具一樣的工具。** agent 的 policy 和 session 的規則會判斷 delegate 的 tier。已經開始的呼叫不會再被把關，不論那時規則怎麼說。
+- **每個 session 只看到自己的 agent。** session 只看到它自己的 agent 的工具和 instructions。motoko-pi 把 pi-durable 的預設 extension 選擇 `settings.extensions` 設成 instance 的 agent，排在選擇它的 app extension 之後。所以頂層 session 從不會看到 sub-agent 的工具，即使是在它的 agent 有 delegate 之前就建立的 session 也一樣。child session 會選擇指定它 sub-agent kind 的 app extension，再加上 sub-agent 自己的。預設情況下，它不選擇 app 的任何 extension（[App extension](/docs/pi/app-extensions)）。
+- **沒有自己的 instance。** sub-agent 沒有自己的 instance。在它們的 agent 和它們的 delegate 能觸及的 sub-agent 之中，有兩個定義用了同一個 kind 時，`createPiRuntime` 和 `createDurableRuntime` 會丟出 `TypeError`。定義一建立就凍結，所以 delegate 永遠不會形成迴圈。
+
+## Child session [#child-sessions]
+
+app 跟隨 child session、在其中做決定和中止它的方式，和任何 session 一樣，只是在它的 sub-agent 之下：
+
+- **跟隨。** delegate 的呼叫從一開始就在 details 裡帶著 `{ sessionId, agent }`。wire 的 `delegateOf(item)` 會讀取它們，所以 UI 可以用 `instance.session(sessionId).events()` 跟隨 child。child 工作期間，上層的呼叫在它的 view 裡維持 `running`。
+- **在其中做決定。** 被 sub-agent 的 policy 把關的呼叫會在 child 裡等待。用 child session 的 `approve()` 核准它。上層不顯示任何問題，上層的 `approve()` 會拒絕 delegate 的呼叫。child 的 `settings()` 列出 sub-agent 的工具。
+- **歸呼叫所有。** 只有它的 delegate 會 submit 給 child session。child 的 `submit()`、`continue()`、`withdraw()`、`configure()`、`compact()`、`rename()` 和 `delete()` 都會以 `SessionOwnedError` reject，錯誤碼是 `session_owned`。`listSessions()` 不列出 child。
+- **中止。** 中止上層會透過 pi-durable 的擁有關係中止 child。delegate 的呼叫以 `aborted` 結束，details 維持原樣，所以之後才來的讀者仍找得到 child。中止 child 會結束 child 的 run，上層的呼叫則回傳錯誤結果。
+- **刪除。** 刪除上層會在同一個 commit 裡刪除它的 child session。它們的讀者會結束，對它們的呼叫會以 `SessionNotFoundError` reject，host 會連同上層一起清除它們。
+
+## runtime 記錄什麼 [#what-the-runtime-records]
+
+motoko-pi 的 sessions 紀錄會寫明 child 的 sub-agent `agent`，以及它的上層 `parent`，也就是上層 session 和那個呼叫。一份對話文件 `runtime.calls` 會在建立 child 的 commit 裡記錄每個 delegate 的呼叫。列在那裡的呼叫已經開始。所以它休眠時，是在等它的 child，而不是在關卡前等待。
+
+## 在 durable runtime 上 [#on-the-durable-runtime]
+
+[durable runtime](/docs/durable/what-it-runs#delegates) 對 child、它的回答、擁有關係、中止和刪除，維持相同的規則。它在 `advance` 的兩個步驟裡建立 child 和 submit 任務。它先刪除 child 再刪除上層，而不是在一個 commit 裡完成。

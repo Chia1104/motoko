@@ -1,0 +1,147 @@
+---
+title: "API"
+description: "client 的呼叫和 follow、它的兩種 transport、React hook，以及 client 如何共用 follow、回報錯誤，並把重試交給 app。"
+---
+
+```ts
+motokoClient(transport: MotokoTransport, { lingerMs?, imageCacheBytes? }?): MotokoClient  // 每個 transport 一個，所有呼叫方共用
+webSocketTransport(socket: MotokoSocket): MotokoTransport  // 每個 socket 一個
+httpTransport({ baseUrl, fetch?, headers?, paths?, reconnect?: { firstMs?, maxMs? } }): MotokoTransport
+LINGER_MS · CLIENT_IMAGE_CACHE_BYTES · HTTP_RECONNECT   // lingerMs、imageCacheBytes 和 reconnect 的預設值
+interface MotokoSocket {                                 // AgentClient、useAgent 的 socket，或 WebSocket
+  readyState: number; send(data: string): void;
+  addEventListener(type: "open" | "close" | "message", listener: (event: Event) => void): void;
+  removeEventListener(type: "open" | "close" | "message", listener: (event: Event) => void): void;
+}
+
+client.follow(sessionId, listener: (state: MotokoSessionState) => void): () => void  // 回傳取消 follow 的函式
+client.sessionState(sessionId): MotokoSessionState  // 改變之前都是同一個物件
+client.createSession({ requestId? }?): Promise<SessionInfo>  // requestId：預設產生新的
+client.startSession({ text, requestId? }): Promise<{ session, submissionId }>  // 兩個呼叫共用一個 requestId
+client.listSessions(): Promise<SessionInfo[]>       // { id, createdAt, updatedAt, title?, metadata? }，最舊的在前
+client.watchSessions(listener: (state: MotokoSessionsState) => void): () => void  // 為第一個 watcher 列出清單
+client.sessionsState(): MotokoSessionsState        // 改變之前都是同一個物件
+client.submit(sessionId, { text, images?, requestId, whenBusy?, replyTo? }): Promise<{ submissionId, title? }>  // whenBusy：queue · steer · reject
+client.continue(sessionId, { requestId? }?): Promise<{ submissionId }>  // 接續一次 run；requestId：預設產生新的
+client.withdraw(sessionId, submissionId): Promise<{ outcome }>  // withdrawn · already_placed · settled
+client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
+client.reply(sessionId, { toolCallId, token, text, isError? }): Promise<{ outcome }>  // applied · already_replied
+client.abort(sessionId): Promise<void>
+client.usage(sessionId): Promise<{ total, models }>  // session 的花費，含它的 child session
+client.image(sessionId, { mimeType, ref }): Promise<{ mimeType, data } | undefined>  // 以參照顯示的圖片
+client.compact(sessionId, instructions?): Promise<void>  // view.compaction：執行中，或失敗的原因
+client.renameSession(sessionId, title | null): Promise<SessionInfo>  // null 會恢復成第一則訊息的標題
+client.deleteSession(sessionId): Promise<void>
+client.close(): void                                // 待處理的呼叫會 reject；follow 會停止
+interface MotokoSessionState {
+  view: MotokoSessionView;                           // motoko-wire 的 view，用 applyEvent 折疊
+  cursor?: Cursor;                                  // 緊接在最後折疊的 event 之後
+  status: "connecting" | "live" | "ended";          // follow 的狀態；run 的狀態是 view.status
+  error?: MotokoError;                              // 結束的原因
+}
+interface MotokoSessionsState {
+  sessions?: readonly SessionInfo[];                // 最舊的在前；列表請求回答之前不存在
+  loading: boolean;                                 // 有列表請求正在進行
+  error?: MotokoError;                              // 最後一次列表請求失敗的原因，直到有列表請求回答為止
+}
+class MotokoError extends Error { code: MotokoErrorCode | "connection_closed" }
+isBusy(view) · canContinue(view) · delegateOf(item)  // wire 的函式，連同 view 的型別：MotokoSessionView、SessionViewItem、...
+
+// @chia1104/motoko-client/react
+useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & {
+  submit(text, { images?, requestId?, whenBusy? }?): Promise<{ submissionId, title? }>  // requestId：預設產生新的
+  continue({ requestId? }?): Promise<{ submissionId }>  // 接續一次沒有回答就結束的 run
+  withdraw(submissionId): Promise<{ outcome }>     // view.queued 中等待的 input
+  decide(decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
+  abort(): Promise<void>
+  compact(instructions?): Promise<void>
+}
+useMotokoSessions(client: MotokoClient): MotokoSessionsState & {
+  refresh(): Promise<void>                          // 重新列出
+  create({ requestId? }?): Promise<SessionInfo>
+  start(text, { requestId? }?): Promise<{ session, submissionId }>
+  rename(sessionId, title | null): Promise<SessionInfo>
+  remove(sessionId): Promise<void>
+}
+```
+
+## HTTP transport 的選項 [#http-transport-options]
+
+<TypeTable
+  id="http-transport-options"
+  type={{
+    baseUrl: {
+      type: "string",
+      required: true,
+      description: <><code>motokoHandler</code> 的路由所在的位置，也就是它的 <code>basePath</code>，例如 <code>"/motoko"</code> 或完整的 URL。</>,
+    },
+    fetch: {
+      type: "(input: string, init: RequestInit) => Promise<Response>",
+      default: "the global fetch",
+      description: "負責送出每個請求的函式。",
+    },
+    headers: {
+      type: "HttpHeaders | (() => HttpHeaders | Promise<HttpHeaders>)",
+      description: <>每個請求都會帶上，例如 <code>Authorization</code>。如果給的是函式，transport 每次請求都會再呼叫它一次。</>,
+    },
+    paths: {
+      type: "{ call?(call: { method, params }): string; events?(sessionId: string): string }",
+      default: '"/call" and "/sessions/:sessionId/events"',
+      description: <>每個請求在 <code>baseUrl</code> 底下的路徑，供 app 自己的路由使用。</>,
+    },
+    reconnect: {
+      type: "{ firstMs?, maxMs? }",
+      default: "HTTP_RECONNECT, which is 500 ms up to 30 s",
+      description: "follow 重新連線之前要等多久，從 firstMs 開始加倍，最多到 maxMs。",
+    },
+  }}
+/>
+
+[透過 HTTP](/docs/client/the-client-and-its-transports#over-http) 說明 `httpTransport` 如何送出呼叫和 follow、`reconnect` 如何等待，以及 `headers` 和 `paths` 可能拋出什麼。
+
+## Follow [#follows]
+
+同一個 session 的所有 follower 共用一個 follow。最後一個 follower 離開後，client 會把 follow 和它的狀態保留 `lingerMs` 這麼久，然後停止 follow。`lingerMs` 預設是五秒，由 `LINGER_MS` 存放。設定 `lingerMs: 0` 時，client 會立刻停止 follow。在這段期間回來的 follower 會從 follow 目前的位置接手，而不是從頭重播 session。重新掛載的元件會這樣，React 的 `StrictMode` 也會。client 不會保留伺服器已經結束的 follow。listener 拋出例外時，client 會把錯誤回報為未捕捉的例外，就像 `EventTarget` 對待它的 listener 一樣，其他 listener 仍然會收到狀態。
+
+對於正在 follow 的 session，或最後一個 follower 離開後仍保留著的 session，`sessionState` 回傳它的狀態。對於其他任何 session，它回傳一個空的 view，狀態是 `connecting`。
+
+## 圖片 [#images]
+
+`client.image` 讀取 session 的 event 以參照顯示的圖片。client 把最近讀取的圖片保留在記憶體中，最多 `imageCacheBytes` 的 base64，因為一個參照永遠指向相同的位元組。`imageCacheBytes` 預設為 32 MiB，由 `CLIENT_IMAGE_CACHE_BYTES` 存放，`imageCacheBytes: 0` 則完全不保留。client 不保留大於 `imageCacheBytes` 的圖片。同時進行的同一張圖片的讀取會共用一個呼叫。client 不保留失敗的讀取，也不保留伺服器找不到的圖片。`deleteSession` 會丟掉該 session 的圖片，`close` 會丟掉全部圖片。
+
+app 從[圖片 store](/docs/core/images#who-deletes-an-image) 刪除圖片的 object 之後，保留著的圖片仍然會顯示。所以必須停止顯示某張圖片的 app，要設定 `imageCacheBytes: 0`。已經在進行中的讀取，仍可能把圖片交給共用它的其他讀取。
+
+`lingerMs` 不在 0 到 2147483647 ms 之間，或 `imageCacheBytes` 不是 0 以上的整數時，`motokoClient` 會拋出 `TypeError`。
+
+## 錯誤和重試 [#errors-and-retries]
+
+client 用 wire 的 `callSchemas` 解析每個結果。所以呼叫會以它的 schema 描述的值 resolve，否則就 reject：
+
+- 伺服器拒絕的呼叫會以 `MotokoError` reject，它的 `code` 就是呼叫錯誤的錯誤碼。錯誤碼包括 `session_busy`、`session_owned`、`reply_not_pending`、`forbidden`，以及[呼叫協定](/docs/wire/the-call-protocol)的其他錯誤碼。
+- 不符合 schema 的結果會以 `internal` reject。
+- 收不到回覆的呼叫會以 `connection_closed` reject。呼叫已經送出，但沒有得到回答，所以它可能執行過，也可能沒有。用相同的 `requestId` 再次送出 `submit` 或 `createSession` 是安全的，再次送出 `reply` 也是。
+
+client 自己不重試任何呼叫。要不要重試、何時重試，由 app 決定。沒有指定 `requestId` 時，`createSession` 會送出新產生的 `requestId`，所以轉送的呼叫重試時，絕不會建立第二個 session。app 要自己重試時，要在第一次呼叫之前選好 ID：
+
+```ts
+const requestId = crypto.randomUUID();
+const create = () => motoko.createSession({ requestId });
+const session = await create().catch((error: unknown) => {
+  if (error instanceof MotokoError && error.code === "connection_closed") return create();
+  throw error;
+});
+```
+
+`createSession` 只接受請求 ID。session 用什麼執行由伺服器決定，所以任何 client 都無法放寬核准關卡。
+
+## Ask 和回覆 [#asks-and-replies]
+
+帶 `replyTo` 的 `submit` 會讓這次 submission 成為 ask，而 `reply` 回答一個 deferred 呼叫，如 core 的 [Deferred tools](/docs/core/deferred-tools) 所述。兩者都是給 app 的伺服器程式碼用的，由它把一個 instance 的回答送給另一個 instance。瀏覽器沒有可以提供的回覆位址，也沒有可以拿來回覆的 token。
+
+## 每個 transport 一個 client [#one-client-per-transport]
+
+`motokoClient` 為每個 transport 保留一個 client，`webSocketTransport` 為每個 socket 保留一個 transport。所以在元件的 render 裡呼叫 `motokoClient(webSocketTransport(agent))`，每次都會拿到同一個 client。選項用來建立 client，所以對同一個 transport 而言，只有第一次呼叫的選項有效。之後的呼叫拿到的是當初建立的那個 client。`close` 之後，對同一個 transport 的下一次 `motokoClient` 會建立新的 client。
+
+<Callout type="warn">
+  每次呼叫 `httpTransport` 都會建立新的 transport。請在 render 之外只建立一次。
+</Callout>

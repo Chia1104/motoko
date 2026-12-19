@@ -1,0 +1,108 @@
+---
+title: "圖片"
+description: "訊息和工具結果裡的圖片、模型和 client 看到的樣子，以及保存它們的圖片 store。"
+---
+
+app 透過 `submit` 隨訊息送出圖片，工具則在結果裡回傳圖片：
+
+```ts
+session.submit({ text, images?, requestId, ... })     // images：[{ mimeType, data }]，base64
+defineTool({ ..., async execute() { return { text, images?, details? }; } })
+```
+
+一張圖片是 `{ mimeType, data }`。`data` 以 base64 保存它的位元組，不可以是空的。`mimeType` 必須是每個 provider 都接受的類型，也就是 `image/png`、`image/jpeg`、`image/gif` 或 `image/webp`。wire 的 `imageSchema` 檢查圖片，它的型別是 `Image`。
+
+## 訊息的圖片 [#a-messages-images]
+
+`submit` 的 `images` 和它的 `text` 組成一則訊息。模型先依序讀圖片，再讀文字。訊息可以只有圖片，寫成 `text: ""`，這時模型不會讀到文字區塊。runtime 只把每張圖片存成 `{ mimeType, data }`，所以 app 放在圖片上的其他欄位，都不會到達模型、log 或 client。圖片和訊息存在一起，所以 session 之後的每次請求讀到的圖片，都和送出時一樣，重啟後也是。
+
+- **看得到的樣子。** 訊息的 `user` event 以 `images` 依序帶著這些圖片，view 的使用者訊息也持有它們（[Event](/docs/wire/events)）。runtime 有[圖片 store](#an-image-store) 時，它們以參照保存。session 的標題只取自文字，所以只有圖片的訊息不會給 session 標題。
+- **被拒絕的情況。** `images` 不是圖片清單、有圖片是其他類型，或圖片的 `data` 不是 base64 時，`submit` 會以 `InvalidRequestError` reject，什麼都不接受。ask 不接受圖片，所以同時帶有 `replyTo` 和 `images` 的 `submit` 也會這樣被拒絕。
+- **模型。** 不接受圖片的模型，會在每張圖片的位置讀到 pi-ai 的佔位文字。runtime 每次請求時才決定這件事，所以 session 換成接受圖片的模型後，圖片仍會送到那個模型。
+
+佇列只以文字顯示排隊中的 input（[Steering 和佇列](/docs/wire/events#steering-and-the-queue)）。app 的 [context](/docs/pi/context) 讀取訊息的文字。
+
+## 工具的圖片 [#a-tools-images]
+
+工具的結果可以帶有 `images`，例如一張截圖。模型在讀完結果的 `text` 後依序讀這些圖片。不接受圖片的模型會在它們的位置讀到佔位文字。client 看得到結果的 `details`，但永遠看不到它的圖片。工具要讓 client 顯示圖片時，就把 client 需要的東西放進 `details`，例如圖片的 URL。結果的 `images` 不是圖片清單時，呼叫會以錯誤結果結束，模型會讀到這個錯誤結果。
+
+## 大小 [#size]
+
+session 的每次請求都會再送一次訊息的圖片。在這則訊息之前就開始讀 session stream 的每個讀取者，都會收到帶著圖片的 `user` event。所以要在圖片進入 session 之前先調整好大小。pi-durable 的 `@earendil-works/pi-durable/images/fit` 會把圖片調整到符合模型的限制。在 `submit` 之前呼叫 `fitImage`。工具結果的圖片，則把 `createFitImagesExtension` 加為 motoko-pi 的一個 [app extension](/docs/pi/app-extensions)，它會在圖片保存前調整大小。
+
+訊息的圖片以 base64 隨 `submit` 呼叫傳送，base64 比原本的位元組大三分之一。透過 HTTP 時，`motokoHandler` 會拒絕 body 大於 `maxBodyBytes` 的呼叫，`maxBodyBytes` 的預設值是 1 MiB。app 要送出最大到 pi-durable 上限 4.5 MiB 的圖片時，把它設成大約 7 MiB（[透過 HTTP 處理呼叫和 session event](/docs/node/calls-and-session-events-over-http)）。
+
+## 圖片 store [#an-image-store]
+
+```ts
+interface ImageStore {
+  put(key, bytes, mimeType): Promise<void>  // 同一個 key 永遠對應同樣的位元組，所以重試無害
+  get(key): Promise<Uint8Array | undefined>  // 沒有這張圖片時是 undefined；讀取失敗則 reject
+}
+memoryImageStore(): ImageStore              // 存在這個行程的記憶體裡，用於測試
+imageKey(scope, ref) · imageOwnerPrefix(scope, sessionId) · imageScopePrefix(scope)
+registerImageStoreConformance(runner, name, (use) => ...)  // 來自 @chia1104/motoko-core/testing
+
+// runtime 的 `images` 選項
+{
+  store: ImageStore
+  cacheBytes?: number                        // 預設值 IMAGE_CACHE_BYTES，64 MiB；0 表示什麼都不保留
+  retry?: { tries?, firstMs?, maxMs? }       // 預設值 IMAGE_RETRY：4 次，從 200 ms 起，最多 2 s；firstMs ≥ 1
+}
+```
+
+app 把圖片 store 設為 runtime `images` 選項的 `store`，交給 runtime。S3、R2、GCS 和 Vercel Blob 都可以作為圖片 store 的後端。這時 runtime 會把訊息的圖片和工具結果的圖片存在圖片 store 裡。它的 session store 以參照保存每張圖片，形式是大約 130 個字元的 `{ mimeType, ref }`。沒有圖片 store 時，session store 保存圖片本身。之前保存的 session 保留它們原本持有的圖片，runtime 兩種都能讀。
+
+`memoryImageStore` 把圖片存在行程的記憶體裡。它適合測試，以及重啟後什麼都不保留的行程。
+
+`images` 選項超出範圍時，runtime 在建立時就拋出 `TypeError`。超出範圍是指：`store` 沒有 `put` 和 `get`、`cacheBytes` 不是 0 以上的整數、`retry.tries` 不是 1 以上的整數、`retry.firstMs` 小於 1，或 `retry.maxMs` 小於 `retry.firstMs`。
+
+runtime 啟動時如果沒有它的 session 當初用的圖片 store，就會把 session 以參照保存的每張圖片讀成 `IMAGE_UNAVAILABLE` 文字。它把這種圖片當成 store 已經沒有的圖片，回報為 `image_missing`。runtime 絕不會把參照送給模型。
+
+每個 key 都由 runtime 產生。key 是 `motoko/` 加上三個小寫十六進位的 SHA-256 雜湊，以 `/` 分隔：
+
+1. scope 的 key 的雜湊。
+2. 圖片送進的 session，或產生圖片的工具所在的 session 的雜湊。
+3. 圖片位元組的雜湊。
+
+所以 key 在前綴之後只有十六進位字元和 `/`。`ref` 是最後兩個雜湊。同一張圖片送進同一個 session 兩次，只會是一個物件，其他 session 或 scope 都不會共用它。
+
+- **送出時。** `submit` 在接受訊息之前，先把圖片 put 進 store。put 失敗時，`submit` 會依 `retry` 的設定重試。它總共嘗試 `tries` 次。第一次等待 `firstMs`，之後每次等待加倍，最多到 `maxMs`。預設是從 200 ms 起嘗試 4 次。最後一次失敗會讓 `submit` 以 `ImageStoreError` reject，`submit` 什麼都不接受。app 可以再發出同一個呼叫。
+- 失敗的 put 會等這則訊息的其他 put 結束後才 reject，所以 reject 之後不會再有 put 落地。其他 put 存進去的東西會留在 store 裡。
+- 請求已被接受後才重試的 `submit` 不會 put 任何東西。即使 store 停擺，它也會回傳第一次的 submission。
+- 對已刪除 session 的 `submit`，會在任何 put 之前就以 `SessionNotFoundError` 被拒絕。
+- **工具的圖片。** runtime 在 commit 工具結果之前，先把結果的圖片 put 進 store。put 嘗試完所有次數仍然失敗時，呼叫會以錯誤結果結束，模型會讀到它，因為工具已經執行過了。在 motoko-pi 上，巢狀呼叫的結果會交給發出呼叫的程式，它保留自己的圖片。
+- **讀取時。** 每次模型請求都從 store 讀取它要送出的圖片，模型讀到的位元組和沒有 store 時一樣。`get` 失敗時，runtime 會依 `retry` 的設定重試，和 put 一樣。
+- runtime 在記憶體裡保留它讀過的最新 `cacheBytes` 份 base64，預設是 64 MiB。同時進行中的對同一張圖片的讀取，共用一次 `get`。一個 key 永遠對應同樣的位元組，所以保留的圖片絕不會和 store 裡的不同。但保留的圖片確實會比 app 刪除的物件活得久。runtime 會一直讀取保留的圖片，直到它放掉這張圖片或重啟。
+- 設為 `cacheBytes: 0` 時，runtime 不保留任何圖片，每次請求都讀 store。必須停止提供某張圖片的 app 就這樣設定。app 刪除物件時正在進行的讀取，仍可能把圖片交給共用這次讀取的那些讀取。
+- compaction 的摘要不讀任何圖片。
+- run 可能在讀取圖片時停下。abort 會讓它停下，在 motoko-durable 上，刪除、runtime 關閉或 run 的時間上限也會。這時 run 立刻停止等待，不送出請求。即使 abort 正好在讀取結束前一刻返回，也是如此。`get` 本身的時間上限由 store 的 client 控制。永遠沒有結果的 `get`，會卡住每個讀取這張圖片的模型請求，直到請求的 run 停下，所以 client 要給每次請求設定逾時。
+- **顯示時。** `user` event 把每張圖片顯示為 `{ mimeType, ref }`，所以讀取者的 stream 不帶任何圖片位元組。`session.image(ref)`、`image` 呼叫和 client 的 `client.image(sessionId, image)` 會從 store 讀取圖片的 base64，只限保存它的 session。對其他參照、store 已經沒有的圖片，以及沒有圖片 store 的 runtime，它們給出 `undefined`，在 wire 上是 `null`。runtime 嘗試完所有次數，store 仍然失敗時，`session.image` 會以 `ImageStoreError` reject。
+- 已刪除 session 的 `image` 會立刻 reject，和它的其他呼叫一樣，不論 store 裡還有什麼。
+- 從自己的 bucket 提供圖片的 app，為 `imageKey(scope, ref)` 簽署 URL。
+- 工具結果的圖片只給模型讀。沒有任何呼叫會顯示它們。
+- **不見時。** 在 store 已經沒有的圖片的位置，模型會讀到 `IMAGE_UNAVAILABLE` 文字。這段文字請模型在需要時請使用者再送一次圖片。runtime 把這張圖片回報為 `image_missing`，session 繼續進行。
+- **失敗時。** 在 store 嘗試完 `retry` 設定的次數仍給不出的圖片的位置，模型會讀到 `IMAGE_UNREADABLE` 文字。runtime 把它回報為 `image_read_failed`，附上圖片的 `ref` 和錯誤。請求仍會送出，所以停擺的 store 不會卡住任何 run。下一次請求會再讀一次 store。
+
+[`@chia1104/motoko-cloudflare`](/docs/cloudflare/the-store#images-in-r2) 的 `r2ImageStore` 是建立在 R2 binding 上的圖片 store。要用 S3、GCS 或 Vercel Blob 時，app 在自己的 client 上寫兩個方法，以 key 對單一物件 `put` 和 `get`。app 用 `registerImageStoreConformance` 檢查這種 store（[測試圖片 store](/docs/core/writing-a-runtime#testing-an-image-store)）。
+
+### 誰刪除圖片 [#who-deletes-an-image]
+
+runtime 管理圖片的參照，並為模型請求讀取圖片。物件屬於 app，就像 app 保存的其他物件一樣。app 決定每個物件保留多久、還有誰可以讀，以及何時刪除。沒有任何 runtime 會從圖片 store 刪除物件。
+
+session 的 `delete` 會刪除 session store 裡這個 session 的資料，session 的圖片則留著。`submit` 或工具結果在它的另一個 put 失敗之前 put 進去的物件也會留著。這種物件不是該刪除的孤兒。在同一個 session 裡，一個 key 對應同樣的位元組，所以這個 session 較早的訊息如果有同一張圖片，也會參照它。
+
+app 依它的產品需要刪除圖片。它可以用下列任何一種方式：
+
+- bucket 的生命週期規則，讓物件在一段時間後過期。
+- 刪除 session 時，一併刪除 `imageOwnerPrefix(scope, sessionId)` 底下的 key，以及它的 delegate 建立的 child session 的 key。
+- 刪除 scope 時，一併刪除 `imageScopePrefix(scope)` 底下的 key。
+- 自己記錄每個物件的用途。
+
+每個 key 都在這些前綴底下，所以依前綴列出就能找到它們。
+
+scope 的 session store 可能被刪除，而 scope 又被再次使用，例如在 `deleteScope` 之後，或移除 SQLite 檔案之後。這時 app 要在 `imageScopePrefix(scope)` 底下，連同 scope 一起刪除它的圖片。它還要重啟曾經服務這個 scope 的 runtime，因為它們的記憶體可能仍保有這些圖片，也可能有對這些圖片的讀取正在進行。不然就改用另一個名稱繼續。motoko-pi 在新的 store 裡會重新為 scope 的 session 編號，所以新的 session 可能拿到舊 session 的 ID，也就連帶拿到舊 session 的 key。這時任何持有那些參照的人，都能用 `session.image` 拿到舊的圖片。
+
+<Callout type="warn" title="讓圖片過期">
+  被生命週期規則過期或被 app 刪除的物件，在 runtime 的快取放掉它之後，就從參照它的 session 的請求中消失。設為 `cacheBytes: 0` 時，它在進行中的讀取結束後就消失。這時模型會在它的位置讀到 `IMAGE_UNAVAILABLE`，`session.image` 給出 `undefined`。只有在顯示這張圖片的 session 都用完它之後，才讓它過期。
+</Callout>

@@ -1,0 +1,55 @@
+---
+title: "從已 commit 的狀態產生 event"
+description: "motoko-pi 如何從已 commit 的狀態推導出每個 session 的 stream、如何從 cursor 恢復讀取者，以及如何限制它在記憶體中保留的內容。"
+---
+
+`session.events()` 提供 session 的 stream。一個 transcriber 從已 commit 的狀態推導出 stream，歷史紀錄和每次新的 commit 都套用相同的規則。transcriber 讀取這些來源：
+
+- entry：pi-durable 的 `pi.user`、`pi.assistant`、`pi.tool-result` 和 `pi.compaction`，以及 runtime 的 `motoko.input`、`motoko.steer`、`motoko.continue`、`motoko.history` 和 `motoko.answered`；
+- `pi.live` 文件；
+- runtime 的核准紀錄；
+- 關卡為每個在關卡等待的呼叫 memoize 的參數。
+
+`motoko.steer` 存放 steer。`motoko.input` 存放其他帶有 metadata 或 app context 的 input，其餘的 input 都是 `pi.user` entry。`user` event 顯示 input 自己的文字和圖片，不含 app extension 加入的 context。`motoko.history` 存放匯入時帶進來的歷史紀錄中的一個 entry，transcriber 把它顯示成該歷史紀錄自己的 event。`motoko.answered` 不顯示任何 event。
+
+已儲存的事實來自 entry 和文件。這些事實包括訊息、工具呼叫、結果、決定和 run 的結束。有些狀態只有 `pi.live` 會顯示：串流中的回覆、草稿、執行中的輸出、重試等待、暫停中的問題、進行中的 compaction，或最新一次 compaction 的失敗。這類狀態之後出現的已儲存 event 會取代它。
+
+## Cursor [#cursors]
+
+cursor 指向已 commit 狀態中的一個位置。它包含 session、client 已把所有 event 都折疊進來的最新 entry，以及這個 entry 所在的 run。run 以開始它的 entry 來指稱，也就是它的 input；若是 continue，則是它的 `motoko.continue` entry。cursor 在重啟後仍然有效，在開啟同一份儲存的另一個行程裡也有效。從即時 log 發出的 cursor 還帶有它在該 log 中的位置，也就是 `epoch` 和 `seq`。
+
+以 `from` 傳入 cursor 的讀取者，會以下列三種方式之一恢復：
+
+1. **精確，從 log。** 只要 cursor 的位置還在這個行程的 log 裡，讀取者就會剛好拿到它之後的 event，包括即時 event。它不會收到重複的 event，也不會有缺漏。
+2. **從已 commit 的狀態，其他所有情況。** 這涵蓋重啟後的恢復、在另一個行程裡的恢復，以及 cursor 的 run 已經離開 log 之後的恢復。runtime 先讀取 client 所在 run 中直到 cursor 位置的 entry，但不送出它們。這會重建 client 已知的狀態，例如它尚未結束的呼叫，以及它是否在某個 run 裡。接著 runtime 送出該位置之後 commit 的 entry。最後，它把目前進行中的狀態以 event 送出，reducer 會以冪等的方式套用這些 event：
+   - 進行中的 run；
+   - 每個等待核准的呼叫各自的問題，以及每個離開等待的呼叫各自的決定；
+   - 每個 deferred 呼叫對回覆的等待；
+   - 執行中的輸出、重試等待、到目前為止串流的回覆（合成一個 delta），以及草擬中的呼叫；
+   - 進行中的 compaction，或最新一次 compaction 的失敗，以 `compaction:start` 或 `compaction:end` 表示；
+   - run 結束之後，它是否有正在進行的收尾，以 `wrapup:start` 或 `wrapup:end` 表示。
+
+   讀取者接著在 log 接續的地方加入 log。最後這一步在 session 的 commit 鏈中執行，所以補讀和 log 之間不會插進任何 commit。折疊出的 view 和一直連線的 client 的 view 相同，但兩者收到的 event 不一定一樣。
+
+3. **重設。** 只有在儲存無法兌現某個 cursor 時，runtime 才會送出 `stream:reset` 和完整的重播。這種 cursor 指向 session 沒有的 entry，例如從較舊的備份還原之後。
+
+傳入的字串不是這個 session 的 cursor 時，`events()` 會以 `InvalidCursorError` reject。cursor 在這個行程 log 中的位置超過 log 結尾時，它也會 reject。
+
+不帶 `from` 的 `events()` 會從 session 的開頭重播，一次一頁 entry。之後它以同樣的方式加入 log。
+
+從儲存讀出的歷史紀錄，透過 run 的 entry 顯示 run 是怎麼結束的。有一種 run 例外。沒有回答就結束的 run，可能不會留下任何說明原因的 entry，原因例如 `faulted`、`no_model` 或 `turn_limit`。`pi.live.runFailure` 只在下一個 run 開始之前描述這種 run。因此 runtime 改從 run 的 input 或 continue 的 settlement 取得 run 的結束。這個 settlement 是 `unanswered`，帶有相同的原因和細節，pi-durable 會保留它。pi-durable 只在 `Storage` 上掃描 submission，所以 runtime 為此讀取 instance 自己的 `Storage`。
+
+## 記憶體中保留什麼 [#what-is-held-in-memory]
+
+- session 的 stream 由它的 observer、transcriber 和 log 組成。它只在 session 需要時存在：
+  - 有讀取者正在迭代時；
+  - 有呼叫正在進行時，也就是 `submit`、`continue`、`approve`、`abort`、`withdraw` 或 `compact` 其中之一；
+  - session 有工作時，也就是有 run 或排隊中的 input。
+
+  沒有讀取者也沒有 run 的 session 不保留任何東西。它的 stream 會關閉，下一個讀取者或呼叫會從已 commit 的狀態重新開啟它。
+
+- stream 存在期間，它的 log 保留目前 run 的 `run:start` 以來的 event。它也保留上一個 run 的 event，但只在已連接的讀取者還沒讀完時才保留。transcriber 保留目前 run 尚未結束的呼叫和問題。限制 stream 保留多少的是 run，不是 session 的歷史紀錄。落後於 log 的讀取者會從已 commit 的狀態接續。
+- 補讀一次讀取一頁歷史紀錄，每頁 200 個 entry，並保留一頁的 event。重建某個 run 的狀態時，會讀取該 run 的 entry。runtime 會為恢復的 client，或在 run 中途開啟的 stream 重建它。
+- pi-durable 自己對對話的 view，是一個最多 32 個 entry 的視窗。
+
+讀取者會讓它 session 的 stream 保持開啟，直到讀取者結束。讀取者的迴圈 break 或 return，或它的 `signal` abort 時，讀取者就結束。

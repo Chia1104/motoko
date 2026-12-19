@@ -1,0 +1,42 @@
+---
+title: "Durable session"
+description: "/durable entry 把 durable runtime 的 session 存在 Postgres store 的資料表裡，這一頁說明它保留的兩個資料表，以及每次寫入的成本。"
+---
+
+`@chia1104/motoko-store-postgres/durable` 的 `createPostgresSessionStore(pool)` 在這個套件的資料表裡，建立 [`@chia1104/motoko-durable`](/docs/durable) runtime 的 [`SessionStore`](/docs/durable/the-session-store)。store 不擁有這個連線池。這個 entry 既不載入 motoko-pi，也不載入 pi-durable。
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-postgres pg @earendil-works/pi-ai@1.9.1
+```
+
+<include meta='title="examples/durable-sessions.ts"'>../../../../../packages/store-postgres/examples/durable-sessions.ts</include>
+
+服務這些 session 的每個行程，都在同一個資料庫上建立相同的 runtime。引擎會推進 session 的伺服器還要傳入 `start` 和 `live`。`start` 是[它的 driver](/docs/durable/advance-and-the-driver)，`live` 是能連到它其他行程的[通道](/docs/durable/the-session-store#the-live-channel)。
+
+這個 entry 也匯出根 entry 的 `migrate`、`checkSchema`、`SchemaVersionError`、`supportedMigrations`、`isTransientError`、`MIGRATIONS_SCHEMA` 和 `MIGRATIONS_TABLE`。所以使用 durable runtime 的伺服器，不必從這個套件匯入其他東西。[Migration](/docs/store-postgres/migrations) 在這裡的運作方式相同。同一份日誌建立並升級這個套件的每個資料表。
+
+## 資料表 [#tables]
+
+- `motoko.durable_sessions` 每個 session 一列。這一列存放 session 所屬 scope 的 kind 和 name 及兩者的 `scope_key`、session 的 ID、建立它的 `requestId`、它的版本，以及以 JSON 存放的文件。匯入建立的第一個 session 也存放這個 scope 的匯入認領，一個唯一索引確保每個 scope 只有一個認領。ID 和 `requestId` 以它們的 JSON 編碼存放，所以 NUL 或孤立代理字元會原樣保留，也原樣比較。唯一索引存放 scope 和 `requestId` 的 SHA-256，所以任何長度的 scope 或 `requestId` 都放得下。每次讀取也會比較 scope 本身，create 也會比較 `requestId` 本身。
+- `motoko.durable_entries` 存放 session 的日誌，每個 entry 以 JSON 存在它的 seq。刪除 session 會一併刪除它的日誌。
+
+這些資料表不在 `motoko.scopes` 裡留下任何列，所以 lease store 的 `unfinished()` 和 `deleteScope` 從不碰它們。
+
+## 寫入 [#writes]
+
+每次寫入都是一個陳述式，同時檢查 migration 日誌。資料表不存在、版本較舊，或由較新的發行版本 migrate 過時，寫入會以 `SchemaVersionError` reject。讀取從未 migrate 過的資料庫，也會以它 reject。
+
+- `create` 插入那一列，除非 scope 已經有用它的 `requestId` 建立的 session。這時它會用第二個陳述式讀取那個 session。多個帶同一個 `requestId` 的 create 競爭時，後來的會等第一個 commit，再讀取它的 session。
+- `import` 用一個陳述式插入每個 session 的列，以及它們日誌的每個 entry，但只在 scope 沒有任何 session 時才這麼做。它的第一列取得 scope 的匯入認領。多個 import 競爭寫入空的 scope 時，後來的會等第一個 commit，接著因認領的唯一索引而失敗，什麼都不寫入。
+- `commit` 以它讀到的版本更新那一列。同一個陳述式插入 entry，session 若有 child，也插入 child 的那一列。Postgres 會在它鎖住的列上再檢查一次版本。所以多個 commit 在同一個版本競爭時，只有一個成功，其餘什麼都不改變。
+- `delete` 移除 session 的列，連同它的日誌。
+
+| 操作                      | 陳述式                                            |
+| ------------------------- | ------------------------------------------------- |
+| `create`                  | 1 個；它的 `requestId` 已建立過 session 時為 2 個 |
+| `import`                  | 1 個，不論它建立多少                              |
+| `read`、`list`、`entries` | 1 個                                              |
+| `commit`                  | 1 個，不論它附加或建立什麼                        |
+| `delete`                  | 1 個                                              |
+
+這個套件的測試在 PGlite 和 Postgres 上，對這個 store 執行 [store conformance suite](/docs/durable/writing-a-session-store#testing-a-store)。測試也在建於這個 store 的 durable runtime 上執行 core 的三個 suite。這些 suite 檢查 [session 契約](/docs/core/writing-a-runtime#testing-a-runtime)、跨越當機的復原和 snapshot。

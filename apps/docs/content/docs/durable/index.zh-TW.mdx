@@ -1,0 +1,43 @@
+---
+title: "@chia1104/motoko-durable"
+description: "Motoko 給伺服器自有 durable 引擎使用的 runtime，在 SessionStore 上實作 session API，由 app 的 driver 一步步推進。"
+---
+
+Motoko 的這個 runtime 給已經有 durable 引擎的伺服器使用，例如 Vercel Workflow、Temporal、Inngest 或工作佇列。app 用 `createDurableRuntime` 建立它。它在 [`SessionStore`](/docs/durable/the-session-store) 上實作 [`@chia1104/motoko-core`](/docs/core) 的 [session 契約](/docs/core/the-session-contract)。runtime 在兩次呼叫之間不保存任何狀態。每次呼叫都讀取 store，每次變更都是對 store 的一次 compare-and-set。agent 的工作經由 [`advance`](/docs/durable/advance-and-the-driver) 一次走一步，app 的 driver 從它的引擎呼叫 `advance`。Motoko 不為任何引擎提供 adapter。driver 只是 app 自己的幾行程式碼。
+
+runtime 需要 pi-ai，不需要 pi-durable。它不使用任何 Node 內建模組，所以引擎的 worker 在哪裡執行，它就能在哪裡執行。由單一行程擁有 instance 狀態時，改用 [`@chia1104/motoko-pi`](/docs/pi) 比較合適，[該選哪個 runtime](/docs/choosing-packages#which-runtime) 有說明。
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-durable @earendil-works/pi-ai@1.9.1
+```
+
+## Entry [#entries]
+
+| Entry                              | 內容                                                                                                                              |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `@chia1104/motoko-durable`         | `createDurableRuntime`、`memoryDriver`、`memorySessionStore`、`memoryLiveChannel`、`topicOf`、`COMPACTION_POLICY`，以及它們的型別 |
+| `@chia1104/motoko-durable/testing` | `registerDriverConformance`、`registerSessionStoreConformance` 和 `crashableDurable`，也就是 driver 和 store 要通過的 suite       |
+
+## 用法 [#usage]
+
+沒有給 `start` 時，runtime 在同一個行程裡用 `memoryDriver` 自己推進每個 session。這個 driver 在重啟後什麼都不會保留。
+
+<include meta='title="examples/in-process.ts"'>../../../../../packages/durable/examples/in-process.ts</include>
+
+<Cards>
+  <Card title="Runtime" href="/docs/durable/the-runtime">
+    `createDurableRuntime` 的選項、它的報告，以及每次模型請求的用量。
+  </Card>
+  <Card title="它執行的工作" href="/docs/durable/what-it-runs">
+    run 和它的時間上限、deferred tool、delegate、ask 和 compaction。
+  </Card>
+  <Card title="advance 與 driver" href="/docs/durable/advance-and-the-driver">
+    app 的引擎呼叫的步驟，以及 driver 的承諾。
+  </Card>
+  <Card title="session store 與即時通道" href="/docs/durable/the-session-store">
+    session 的文件和日誌存放在哪裡，以及讀取端如何得知變更。
+  </Card>
+  <Card title="撰寫 session store" href="/docs/durable/writing-a-session-store">
+    session store 要通過的 suite，寫給 store 的作者。
+  </Card>
+</Cards>

@@ -1,0 +1,35 @@
+---
+title: "撰寫 session store"
+description: "session store 要通過的 suite，涵蓋 runtime 依賴的行為，以及當機打斷的工作。"
+---
+
+本頁寫給 [session store](/docs/durable/the-session-store) 的作者。只使用 store 的 app 完全不需要本頁內容。
+
+```ts
+registerSessionStoreConformance(runner, name, (use) => ...)  // 來自 @chia1104/motoko-durable/testing
+crashableDurable(store): (setup) => RecoveringRuntime        // 來自 @chia1104/motoko-durable/testing
+```
+
+## 測試 store [#testing-a-store]
+
+<include meta='title="examples/store-conformance.ts"'>../../../../../packages/durable/examples/store-conformance.ts</include>
+
+這個 suite 檢查 runtime 依賴的行為：
+
+- 帶有 scope 已知 `requestId` 的 `create`，會回傳那個 session 目前的樣子。以同一個 `requestId` 競相 create 時，全部回傳同一個 session。任何一個 code unit 不同的兩個 `requestId` 就是兩個請求，包括 lone surrogate 或 NUL 的差異。`create`、`list` 和 `read` 都回傳 session 建立時的 `requestId`。
+- `import` 在沒有任何 session 的 scope 中建立它的 session，每個都是版本 1，帶著它的文件和日誌。那個 session 刪除之後，它會再建立一次。scope 已有 session 時，它什麼都不寫，連它指名的 ID 的 entry 也不寫。多個 import 競相寫入空的 scope 時，剛好一個會寫入。一次 import 可以建立許多帶著長日誌的 session。
+- `commit` 只在 session 仍處於它讀到的版本時生效，新版本也絕不重複先前的版本。在同一個版本競相 commit 時，剛好一個會生效。遭拒的 commit 既不寫入文件，也不寫入 entry。
+- 生效的 commit 會建立它的 `child`，版本為 1、日誌為空，排在 scope 的其他 session 之後。遭拒的 commit 不建立任何 child。在同一個版本競相 commit 時，只有生效的那個會建立 child。
+- `list` 以最舊的在前回傳 scope 的 session。兩個 scope 彼此分開，即使 session id 相同也一樣。
+- kind 和 name 長度達到 scope 上限的 scope，仍能保存它的 session。它的 kind 和 name 各是 1,024 個隨機的表意文字，大約 6 KB 且無法壓縮，在某些資料庫上超過一個索引項目能容納的大小。
+- `delete` 會連同 session 的日誌一起刪除，store 會拒絕對已刪除 session 的 commit。
+- store 從未建立的 session id，不論它的 code unit 是什麼，都讀成沒有 session，而不是錯誤。
+- 文件和 entry 以原本的 JSON 還回來。suite 會檢查含有 NUL、lone surrogate 和 astral 字元的字串、數字，以及長度 100,000 字元的字串。
+
+每個案例都建立自己的 scope，所以 store 裡可以有其他 session。`memorySessionStore` 在套件的測試中通過這個 suite。
+
+### 跨越當機 [#across-a-crash]
+
+<include meta='title="examples/recovery-conformance.ts"'>../../../../../packages/durable/examples/recovery-conformance.ts</include>
+
+store 用 `crashableDurable(store)`，在架在它上面的 runtime 上執行 core 的[復原 suite](/docs/core/writing-a-runtime#testing-recovery)。它把 suite 的每個 runtime 變成同一個 app 的一個行程。行程經由一條連線存取 store，當機會切斷這條連線，所以行程仍在執行的東西都碰不到資料。每個行程用 `memoryDriver` 推進它的 session。復原會重新啟動 app 的任何行程受託推進的每個 session，就像 app 的 durable 引擎那樣，因為引擎比行程活得更久。store-postgres 和 store-mysql 在它們的 session store 上執行這個 suite。

@@ -1,0 +1,14 @@
+---
+title: "專用的連線池"
+description: "MySQL store 為什麼只接受以 multipleStatements 建立的連線池、為什麼不該有其他程式碼共用這個連線池，以及它依賴的 sql_mode。"
+---
+
+`createMysqlStore` 只接受以 `multipleStatements: true` 建立的連線池，其他連線池都會讓它拋出 `TypeError`。`/durable` entry 的 `createMysqlSessionStore` 也一樣。store 把每個交易當成一個多陳述式查詢送出，讓交易只花一次往返。沒有其他方法能在一次往返裡送出交易。
+
+<Callout type="warn" title="給 Motoko 一個沒有其他程式碼使用的連線池">
+  多陳述式會擴大 SQL injection 能做的事。沒有這個旗標時，查詢拼接進 SQL 的不受信任文字，只能改變那一個陳述式。有了這個旗標，這段文字可以結束陳述式，再執行它自己的陳述式。Motoko 不把任何值拼接進它的 SQL，因為它把每個值都當成參數綁定。共用連線池的其他程式碼可能會拼接值，而那些程式碼會帶著更大的影響範圍執行。
+</Callout>
+
+## 伺服器的 `sql_mode` [#the-servers-sql_mode]
+
+mysql2 會用反斜線跳脫綁定的參數，直接寫進查詢文字。只有伺服器的 `sql_mode` 不含 `NO_BACKSLASH_ESCAPES` 時，這樣做才安全。每個透過 mysql2 的 `query()` 傳送參數的 app，都依賴這個前提。在多陳述式下，`sql_mode` 含 `NO_BACKSLASH_ESCAPES` 的伺服器會讓一個值能執行陳述式。

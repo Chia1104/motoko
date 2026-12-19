@@ -1,0 +1,100 @@
+---
+title: "轉送（實驗性）"
+description: "nodeCluster 如何把每個呼叫或 follow 轉送到持有其 instance lease 的節點，讓多台 Node 伺服器共用一個 Postgres 或 MySQL store，以及它的成本、容錯移轉和信任。"
+---
+
+<Callout type="warn" title="實驗性">
+  `nodeCluster` 和 handler 的 `cluster` 選項都是實驗性的。
+</Callout>
+
+把 `nodeCluster({ self, peers })` 傳給 handler 的 `cluster` 選項，多台 Node 伺服器就能共用一個 [Postgres](/docs/store-postgres) 或 [MySQL](/docs/store-mysql) store。瀏覽器就可以呼叫其中任何一台。每個 instance 同一時間只在一個節點上執行，那個節點就是它的 home。home 是持有這個 instance lease 的節點。每個節點的 store 把它的 lease `holder` 設為該節點的內部 URL，所以 lease 那一列寫明了 home。節點因為另一個節點持有 lease 而無法開啟 instance 時，會把請求轉送給那個節點。它使用和瀏覽器相同的呼叫協定，並把 home 的回應傳回去。轉送不需要訊息佇列，因為 lease 那一列已經寫明每個 instance 的 home。
+
+```ts
+// 其他節點連到這個節點路由時用的位址，例如 http://10.0.0.7:3000/motoko。
+const self = process.env.MOTOKO_SELF!;
+// cluster 裡每個節點的這個 URL。
+const peers = process.env.MOTOKO_PEERS!.split(",");
+
+const store = createPostgresStore(pool, { holder: self, ttlMs: 5_000 }); // 或 createMysqlStore(pool, { ... })
+const runtime = createPiRuntime({ agents, host: processHost(store), models, ports });
+const cluster = nodeCluster({ self, peers });
+const handler = motokoHandler(runtime, { basePath: "/motoko", resolve, authorize, cluster });
+```
+
+handler 自己不建立任何連線。instance 由 peer 持有的請求，handler 都交給它的 `cluster`，也就是一個 `MotokoCluster`。cluster 回應 home 的 response，或回應 `undefined`，handler 會以 503 `lease_held` 回應後者。`nodeCluster(options)` 就是在 Node 的 `http` 和 `https` 上實作的這個函式。它會驗證自己的選項。`self` 不是 http 或 https URL，或 `connectTimeoutMs` 不是有限的正數時，它會拋出 `TypeError`。選項如下：
+
+- `self` 是這個節點路由的 base URL，包含 `basePath`，位址必須是 peer 連得到的。store 的 `holder` 必須是相同的字串。`createPostgresStore` 和 `createMysqlStore` 的選項都接受 `holder`。沒有設定時，holder 是 `hostname:pid`。那不是 URL，所以沒有節點會轉送給它。
+- `peers` 是每個節點的 `self` 列表，或一個判斷單一 holder 的 predicate。它是必填的，因為轉送會帶著呼叫者的憑證。節點只轉送給 `peers` 列出的 holder。
+- `connectTimeoutMs` 是轉送時等待連上 home 的時間。預設值是 2 000 毫秒。
+
+## 節點轉送什麼 [#what-a-node-forwards]
+
+節點開啟 instance 時遭 `LeaseHeldError` 拒絕，而且 holder 符合三個條件，節點就會轉送呼叫或 follow。這三個條件是 holder 是 peer、不是 `self`，而且是 http 或 https URL。其他任何拒絕，節點都回應 503 `lease_held`，和沒有 `cluster` 時一樣。轉送會送給 home 這樣的請求：
+
+- 相同的 method，送到 holder 的 URL，後面接著請求在 `basePath` 之下的路徑和它的查詢字串。
+- 請求的每個 header，包括憑證，但不含連線本身的 header。這些 header 是 `Host`、`Connection` 和 `Connection` 列出的 header、`Content-Length`、`Expect`、`Keep-Alive`、`Proxy-Authorization`、`Proxy-Authenticate`、`Proxy-Connection`、`TE`、`Trailer`、`Transfer-Encoding` 和 `Upgrade`。
+- handler 讀到的呼叫 body，在 `maxBodyBytes` 之內。
+- 再加一個 header，`motoko-forwarded-by: <self>`。
+
+每次轉送都開一條自己的連線。所以已經不在的 home，會在節點送出任何東西之前就連線失敗。
+
+節點永遠不會轉送已經帶有 `motoko-forwarded-by` 的請求。送出這個請求的節點把這個節點當成 home。這個節點不是 home，所以 lease 在這段期間移動了。節點回應 503 `lease_held`，client 會再試一次。
+
+轉送的節點在得知 instance 位於哪裡之前，就會執行 `resolve` 和 `authorize`。home 會對轉送來的請求再執行一次這兩者。
+
+ask 也以同樣方式傳遞。deferred 呼叫的 `start` 帶著 `replyTo` 向任一節點 submit，那個節點把它轉送到收到 ask 那個 instance 的 home。收到 ask 的 run 結束時，那個 home 的 `deliverReply` 會帶著發出 ask 那一方的憑證，把 `reply` 送到任一節點。那個節點再把它轉送到發出 ask 那個 instance 的 home。`deliverReply` 只要 post 到自己的節點就夠了：
+
+```ts
+deliverReply: async ({ to, text, isError }) => {
+  const asker = motokoClient(httpTransport({ baseUrl: self, headers: credentialsOf(to.scope) }));
+  try {
+    await asker.reply(to.sessionId, { toolCallId: to.toolCallId, token: to.token, text, isError });
+  } catch (error) {
+    // 永久拒絕：這個呼叫不再等待回覆，或它的 session 已經不在。其他情況都會再試一次。
+    if (!(error instanceof MotokoError && ["reply_not_pending", "session_not_found"].includes(error.code))) throw error;
+  }
+},
+```
+
+`credentialsOf` 是 app 自己的函式。它回傳 app 的 `resolve` 和 `authorize` 對發出 ask 那個 instance 接受的憑證。
+
+## client 收到什麼 [#what-the-client-gets]
+
+| home 的情況                          | 回應                                              |
+| ------------------------------------ | ------------------------------------------------- |
+| 有回應                               | home 的狀態碼、header 和 body，和 home 送出的一樣 |
+| 在 `connectTimeoutMs` 內沒有接受連線 | 503 `lease_held`，帶有 `Retry-After`              |
+| 收到請求後連線中斷                   | 在 home 的回應中斷之處跟著中斷的回應              |
+
+轉送的節點不論 home 的回應是什麼，都會傳回去。它可能是結果、呼叫錯誤，或 app 在 `resolve` 裡自己的拒絕，例如帶有自己 body 和 header 的 401。節點只會去掉連線的 header 和 `Content-Length`。home 回應之前連線就中斷時，節點回應 502，body 立刻中斷。`httpTransport` 會以 `connection_closed` reject 這樣的呼叫，因為呼叫可能已經執行了。這樣的 follow，它會重試。
+
+`Retry-After` 是到 lease 過期為止的整數秒數，依節點的時鐘計算，以 store 讀到的 lease 為準。設定 `cluster` 時，handler 對資料庫 store 拒絕的 lease 回應 503 `lease_held` 時，每次都會加上它。還活著的 holder 會在那之前續約 lease，所以在那個時間重試，仍可能再次遭拒。
+
+follow 會直接串流過去。每個 event、heartbeat 和 `ended` frame 都來自 home。client 離開時，轉送的節點會結束它對 home 的請求，home 就停止它的 reader。home 的 stream 沒有 `ended` 就結束時，轉送的 stream 也會結束。home 關機或失去 lease 時就會這樣。client 帶著 `Last-Event-ID` 重新連線，不論那時哪個節點是 home，[cursor 規則](/docs/pi/events-from-committed-state#cursors) 都會在那個節點上精確接續它。
+
+## 轉送的成本 [#what-a-forward-costs]
+
+轉送會多一次轉手。轉送的節點會先嘗試取得 lease。這需要兩個陳述式，其中一個用來寫明 holder。節點接著在新連線上把請求送到 home。[`packages/cluster-tests`](https://github.com/Chia1104/motoko/tree/main/packages/cluster-tests) 裡的 `bench/failover.ts` 在單一機器上測量這次轉手。由 home 回應時，`listSessions` 花了 0.15 ms，這是 300 次的中位數。經由 peer 時，在 PGlite 上花了 0.8 ms，在 Docker 裡的 Postgres 17 上兩次執行分別花了 1.3 ms 和 6.5 ms。跨機器時，還要再加上兩次資料庫往返、一次 TCP 交握和一個送到 home 的請求。依使用者分流的負載平衡器會把大多數呼叫送到 home，因此省下大多數轉送。
+
+## 容錯移轉 [#failover]
+
+關機的 home 會在 `runtime.close()` 裡釋出它的 lease。接著任一節點上的下一個呼叫，會立刻接手這個 instance。當機的 home 會一直持有它的 lease，直到 lease 過期，也就是最後一次續約後 `ttlMs`。在那之前，其他節點對該 instance 的呼叫都回應 503 `lease_held`。cluster 應該把 `ttlMs` 設得比預設的 30 秒短。
+
+`bench/failover.ts` 會測量容錯移轉。home 的 store 不再連得到資料庫，它的伺服器也關閉。另一個節點接著每 5 ms 呼叫一次，直到 instance 回應。在 `ttlMs: 1_000` 下，也就是每 333 ms 續約一次，PGlite 上 20 次當機和 Postgres 17 上 10 次當機，每次都花了 0.69 到 1.01 秒。改從 home 最後一次續約開始算，每次花了 0.97 到 1.03 秒。lease 過期後的第一個呼叫，就在新的 home 上開啟了 instance。在 `ttlMs: 3_000` 下，容錯移轉花了 2.1 到 3.0 秒。
+
+較短的 TTL 增加的流量很少。每個節點的 store 每 `ttlMs / 3` 用一個陳述式續約它所有的 lease，不論它持有多少 instance。風險在於連不上資料庫達 `ttlMs` 的 home 會失去它的 lease，那些 instance 也會關閉。`ttlMs: 5_000` 能把當機 home 的容錯移轉控制在大約 5 秒。
+
+`httpTransport` 在 503 之後會以自己的退避策略重試 follow，從半秒開始，每次加倍。所以 follow 的 client 可能在接手之後，最多再晚它當下的等待時間才重新連線。在每個節點上大約每 `ttlMs` 執行一次 [`runtime.recover()`](/docs/pi/recovering-after-a-restart)。這樣當機的 home 留下的工作，會在下一個呼叫之前就接著進行。
+
+## 安全性 [#security]
+
+- 轉送會把呼叫者的憑證送到另一台伺服器，所以節點只把它們送給 `peers` 列出的 holder。節點從不只憑從資料庫讀到的 holder 就信任它。過期的列，或別人寫入的列，什麼都拿不到。
+- home 會用自己的 `resolve` 和 `authorize`，對每個轉送來的請求重新驗證身分和授權。它的拒絕會原樣傳回。節點之間不簽署請求。`motoko-forwarded-by` 不授予任何權限，只用來阻止第二次轉送。送出這個 header 的 client 會得到 503，而不是轉送。
+- 轉送到 `http` peer 用的是明文 HTTP。請把 peer 放在私有網路上，或給它們 `https` URL，Node 會驗證這些 URL 的 TLS 憑證。
+- `lease_held` 錯誤的訊息會寫出 holder，所以 client 可以讀到節點的內部 URL。
+
+## 尚未實作的部分 [#what-is-not-built]
+
+- 以雜湊決定放置位置。instance 的 home，是 lease 空出後它的第一個呼叫抵達的那個節點。
+- 扇出。每個 follow 都是一條從 home 出發、經過一個節點的獨立 stream。
+- 重新平衡。instance 會留在它的 home 上，直到 home 因閒置或關機而關閉它，或失去它的 lease。

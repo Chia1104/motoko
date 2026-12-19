@@ -1,0 +1,83 @@
+---
+title: "Context"
+description: "defineContext 如何把 app 的 context，例如記憶、檢索到的文件或 session 所屬的專案，放進 session 的請求，可以在每次請求前放進 system prompt，也可以和每個 input 存在一起。"
+---
+
+```ts
+import { defineContext } from "@chia1104/motoko-pi";
+
+defineContext({ name, agents?, system?, input? }): AppExtension
+```
+
+`defineContext` 建立一個 [app extension](/docs/pi/app-extensions)，把 app 的 context 放進 session 的請求。context 是 agent 應該知道、但它的定義放不下的東西。例如使用者的記憶、為某則訊息檢索到的文件，以及 session 所屬的專案。app 從 `extensionsFor` 回傳這個 extension，所以它讀取的是對應 instance scope 的 app 資源。記憶或文件背後的儲存仍然屬於 app。
+
+<TypeTable
+  id="spec"
+  type={{
+    name: {
+      type: "string",
+      description: "app extension 的名稱，也用來把它加入的內容標記成 <name>…</name>。由小寫字母、數字、_ 和 - 組成，以字母開頭，而且不能是 instructions。",
+      required: true,
+    },
+    agents: {
+      type: "string[]",
+      description: "採用它的 session 所屬的 agent kind，和 app extension 的 agents 相同。",
+      default: "the instance's own agent",
+    },
+    system: {
+      type: "({ session, signal }) => string | undefined",
+      description: "system prompt 的一個區段，在每次模型請求前算繪。",
+    },
+    input: {
+      type: "({ session, text, metadata? }) => string | undefined",
+      description: "單一 input 的 context，在 input 被接受前解析一次，並和它存在一起。",
+    },
+  }}
+/>
+
+以下每種情況，`defineContext` 都會拋出 `TypeError`：
+
+- 它既沒有 `system`，也沒有 `input`。
+- 它的 `name` 不符合上述格式。
+- 它的 `name` 是 `instructions`。pi-durable 把這個區段保留給對話自己的 instructions。
+
+任何名稱都無法取代 agent 的 instructions，因為 instructions 算繪在一個任何標籤都不可能用到的 key 底下。
+
+`system` 和 `input` 都可以是 async。`session` 是 `{ id, metadata? }`。其中的 `metadata` 是 `createSession` 或 `configure` 設定的 session metadata。delegate 的 child session 沒有 metadata。回傳 `undefined` 或 `""` 時，不會加入任何東西。
+
+<include meta='title="examples/memory.ts"'>../../../../../packages/pi/examples/memory.ts</include>
+
+## `system` [#system]
+
+對採用這個 context 的 session，`system` 會在每次模型請求前算繪 system prompt 的一個區段。這也包括一輪工具呼叫之後的請求，和 pi-durable 算繪它自己區段的時機相同。runtime 用 `<name>…</name>` 標記這個區段。各區段依選用順序算繪，排在 agent 的 instructions 之前。`system` 在每次請求時才讀取它需要的東西，所以 session metadata 的變更，或它讀取的記憶的變更，都會反映在下一次請求。請求因為 run 被中止或 instance 關閉而停止時，它的 `signal` 會 abort。
+
+`system` 拋出錯誤時，runtime 會在那次請求裡略過這個區段，請求照常進行。這個錯誤會以 pi-durable 的 `extension_error` 回報給 `onReport`，附上 extension 的名稱。
+
+pi-durable 只在區段的文字改變時才重新送出它。穩定的文字能保住 provider 的 prefix cache。每次請求都會變的文字，例如當下時間，每次請求都會送出一次更新。隨訊息變化的 context 應該放在 `input`。
+
+## `input` [#input]
+
+對採用這個 context 的 session，`input` 會解析交給它的每個 input 的 context。這些 input 是：
+
+- `submit` 接受的訊息，包括 steer 和 ask；
+- delegate 交給 sub-agent 的任務，前提是 `agents` 列出該 sub-agent 的 kind。
+
+`continue` 沒有自己的 input。`input` 收到 input 的 `text`，以及 submit 時帶的 `metadata`。
+
+- **一次。** `input` 在 input 被接受前執行。runtime 把它的回傳值和 input 存在一起，接在 input 的文字之後，作為一個以 `<name>…</name>` 標記的文字區塊。每個 context 加入一個區塊，順序依 `extensionsFor` 列出的順序。以已被接受過的 `requestId` 重試 submit 時，會回傳第一次的 submission，什麼都不解析。ask 或 delegate 的 input 在當機後再次被接受時，可能會再解析一次，所以 `input` 只能讀取。
+- **保留。** 模型在之後的每次請求裡，都會在 input 的文字之後讀到這個 context，不論是同一個 run 還是之後的 run，就像它讀到文字一樣。重啟、閒置關閉或重新開啟時，都讀取已存的內容，不會再解析，所以 provider 的 prefix cache 不會失效。compaction 會把 context 和它的 input 一起摘要。[移到](/docs/core/moving-an-instance)另一個 runtime 的 instance 會帶著 context，移到 motoko-durable 也一樣，模型在那裡照樣讀得到。
+- **拒絕。** `input` 拋出錯誤或 reject 時，`submit` 會以那個錯誤 reject，什麼都不接受，所以 app 可以再 submit 一次。delegate 的呼叫會以這個錯誤作為結果結束，ask 的 submit 則會 reject。
+- **可見範圍。** client 只看得到 input 的文字。`user` event、佇列、session 的標題和它的第一則訊息都不包含 context。session 的 stream 不顯示任何 context。
+
+app 自己的 app extension 也可以不用 `defineContext`，自行加入 input 的 context。它的 `context` 欄位是一個接收同樣 input 的函式。它回傳的文字原封不動地接在 input 之後，不加標籤（[App extension](/docs/pi/app-extensions#context)）。
+
+## 放置位置與快取 [#placement-and-caching]
+
+| Context      | 位置                                 | 何時改變                          |
+| ------------ | ------------------------------------ | --------------------------------- |
+| agent 自己的 | 它的 `instructions`                  | 隨定義改變                        |
+| instance 的  | `system`，從 instance 的 scope 讀取  | 任何一次請求，隨 app 的儲存而改變 |
+| session 的   | `system`，來自 session 的 `metadata` | `configure` 之後的那次請求        |
+| 訊息的       | `input`                              | 永不改變，因為它和訊息存在一起    |
+
+[Input metadata](/docs/pi/app-extensions#input-metadata) 是另一種給訊息 context 的方式。app 在 submit 時算出 metadata，再由 app 自己的 hook 把它放進 run 的請求。只有在那個 run 進行期間，請求才會保留它。

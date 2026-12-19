@@ -1,0 +1,42 @@
+---
+title: "@chia1104/motoko-node"
+description: "在長時間執行的 Node 或 Electron 行程裡執行 Motoko 的套件，包含它的安裝方式、它的兩個 entry，以及一個使用它們的伺服器。"
+---
+
+這個套件在長時間執行的行程裡執行 Motoko，例如 Electron 的後端或 Node 伺服器。它需要 Node 22.19 或更新的版本，因為它用到 `node:sqlite`。它把每個 instance 各自存在一個 SQLite 檔案裡。它用 HTTP 回應瀏覽器的呼叫，並以 server-sent events 送出每個 session 的 event。
+
+把 SQLite store 傳給 `@chia1104/motoko-pi` 的 `processHost`，它就成為一個 host。之後由 pi-durable 自己的計時器喚醒休眠中的工作。app 開啟一個 instance 時，runtime 會接續前一個行程沒做完的事。它會重新執行 replay-safe 的工具呼叫。其他中斷的工具呼叫，它會告訴模型這些呼叫已中斷。停下來等待核准的呼叫，仍然可以核准或拒絕。
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+```
+
+## Entry [#entries]
+
+| Entry                        | 內容                                                                  | 執行環境           |
+| ---------------------------- | --------------------------------------------------------------------- | ------------------ |
+| `@chia1104/motoko-node/http` | `motokoHandler`：以 Fetch handler 處理呼叫和 session event            | 任何 Fetch runtime |
+| `@chia1104/motoko-node`      | `sqliteStore`、給 Node `http` 用的 `nodeListener`，以及 `nodeCluster` | Node ≥ 22.19       |
+
+`/http` entry 不使用任何 Node API。使用其他 store 的伺服器，例如 `@chia1104/motoko-store-postgres`，可以只 import 這個 entry，放在 app 自己的框架後面，在 Node、Bun 或 Deno 上執行。根 entry 只在開啟 SQLite 檔案時才載入 `node:sqlite`。只從根 entry import `nodeListener` 或 `nodeCluster` 的伺服器，永遠不會載入 SQLite。
+
+## 用法 [#usage]
+
+<include meta='title="examples/server.ts"'>../../../../../packages/node/examples/server.ts</include>
+
+要在這個套件裡針對 workspace 的原始碼執行它，請用 `node --conditions=@chia1104/motoko-source examples/server.ts`。
+
+<Cards>
+  <Card title="API" href="/docs/node/api">
+    handler、listener、cluster 和 SQLite store 的簽章與選項。
+  </Card>
+  <Card title="透過 HTTP 處理呼叫和 session event" href="/docs/node/calls-and-session-events-over-http">
+    兩個路由、它們的狀態碼、follow 一個 session，以及誰可以做什麼。
+  </Card>
+  <Card title="轉送（實驗性）" href="/docs/node/forwarding-experimental">
+    多台 Node 伺服器共用一個資料庫，每個呼叫都會送到它的 instance 的 home。
+  </Card>
+  <Card title="SQLite 儲存" href="/docs/node/sqlite-storage">
+    每個 scope 一個檔案、lease、閒置的 instance、復原和抹除。
+  </Card>
+</Cards>

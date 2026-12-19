@@ -1,0 +1,90 @@
+---
+title: "@chia1104/motoko-store-mysql"
+description: "Motoko 以 Drizzle 實作的 MySQL store，把許多 agent instance 的 pi-durable storage 和 lease 存在同一個資料庫裡。"
+---
+
+`@chia1104/motoko-store-mysql` 是 Motoko 在 MySQL 8.0.24 以上版本的 store。它以 Drizzle 實作，給每個 instance 一個 pi-durable `Storage` 和一個單一寫入者的 lease。許多 instance 共用一組固定的 `motoko_*` 資料表，這些資料表位在 app 的連線池所連的資料庫裡。每個 instance 以 `{ kind, name }` 為 scope，開啟新的 instance 會插入一列。store 從不執行 DDL。
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-mysql mysql2 @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+```
+
+app 把一個 mysql2 連線池傳給 store。store 不擁有這個連線池，所以由 app 結束它。連線池是 `mysql2/promise` 的連線池，或 callback 連線池的 `.promise()`。app 專為 Motoko 建立這個連線池，並設定 `multipleStatements: true`。連線池沒有這個設定時，`createMysqlStore` 會拋出 `TypeError`。[專用的連線池](/docs/store-mysql/a-pool-of-its-own)說明原因。連線池的連線字元集是 `utf8mb4`，這是 mysql2 的預設值。`drizzle-orm` 是這個套件自己的依賴，所以不論 app 用哪個 Drizzle 版本，store 都能運作。
+
+這個 store 和 [`@chia1104/motoko-store-postgres`](/docs/store-postgres) 一樣，是 [`@chia1104/motoko-pi/store`](/docs/pi/the-host-contract#shared-database-stores) 的共享資料庫 store。lease、commit 協定和 store 的規則來自 motoko-pi。這個套件負責寫它們的 MySQL 陳述式、storage 的讀取、schema 和 migration。它的錯誤類別就是 motoko-pi 的，所以 `instanceof` 在每個這類 store 之間都成立。根 entry 會重新匯出這些類別：`LeaseHeldError`、`LeaseLostError`、`ConcurrentCommitError` 和 `ScopeDeletedError`。
+
+## Entry [#entries]
+
+| Entry                                  | 內容                                                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `@chia1104/motoko-store-mysql`         | store、`createMysqlStore`、它的 [migration](/docs/store-mysql/migrations)、錯誤類別和 `INDEXED_LENGTHS`            |
+| `@chia1104/motoko-store-mysql/schema`  | Drizzle 資料表，讓 app 用自己的 Drizzle 實例讀取 runtime 的資料                                                    |
+| `@chia1104/motoko-store-mysql/durable` | `@chia1104/motoko-durable` runtime 的 `SessionStore`，[Durable session](/docs/store-mysql/durable-sessions) 說明它 |
+
+`/schema` 不載入任何驅動程式。這個套件沒有對應 Postgres store `/pglite` entry 的東西。只有 runtime 會寫入這些資料表。app 若自己寫入，就會繞過 storage 的檢查和它的 lease。[Schema](/docs/store-mysql/schema) 說明資料表的欄位如何存放 runtime 的資料。
+
+根 entry 也匯出 `isTransientError`。失敗出在連線而不是陳述式本身時，它為 true，這時冪等的陳述式可以再送一次。
+
+## 用法 [#use]
+
+<include meta='title="examples/server.ts"'>../../../../../packages/store-mysql/examples/server.ts</include>
+
+`createMysqlStore(pool)` 建立一個 Motoko store。`@chia1104/motoko-pi` 的 `processHost(store)` 把它變成 Node、Bun 或 Deno 裡長駐行程的 host，這個 host 的 `wake` 是 `{ kind: "process" }`。範例在啟動時呼叫 `runtime.recover()`，接續已停止或當機的行程留下的工作。它每隔一個 lease TTL 再呼叫一次，所以之後才當機的行程，它的工作會在它的 lease 到期後接續下去。另一個伺服器行程持有 instance 時，`instance.open()` 會以 `LeaseHeldError` reject。app 這時把請求轉給那個行程，或等它的 lease 到期後重試。要回應瀏覽器時，app 在它的框架裡掛上 [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) 的 `motokoHandler`。
+
+store 的 lease 和 storage 只能成對使用，和 Postgres 上一樣。拆開這一對的程式碼，例如 `processHost({ storage: store.storage })`，無法通過型別檢查。在 JavaScript 裡，它會在第一次開啟時拋出 `TypeError`。
+
+## 選項 [#options]
+
+`createMysqlStore(pool, options)` 接受和 `createPostgresStore` 相同的選項，[選項](/docs/store-postgres#options)列出了它們：`ttlMs`、`renewIntervalMs`、`holder` 和 `attempts`。
+
+## MySQL 上的差異 [#what-differs-on-mysql]
+
+`store` 的行為和 Postgres store 相同。[lease 和 storage](/docs/store-postgres#the-lease-and-the-storage) 說明它的 `lease`、`storage`、`release(wake)`、`unfinished`、`erase` 和 `deleteScope`。以下部分在 MySQL 上不同：
+
+- MySQL 沒有 `RETURNING`，也沒有會修改資料的 CTE。所以 commit 的寫入是一個交易，而不是一個陳述式。store 把交易當成一個多陳述式查詢送出，這只算一次往返，和 Postgres 上一樣。交易的第一個陳述式是守衛。它是對 scope 那一列的 `UPDATE`，只在 lease 的 token 仍有效、依資料庫時鐘尚未到期，而且 `next_seq` 沒有改變時，才推進那一列的計數器。守衛也會在那一列蓋上一個新的 nonce。接著是這次寫入計畫的各列，每個資料表一個多列陳述式。每個陳述式只在那一列帶著這個 nonce 時才寫入。最後一個陳述式讀取那一列，說明寫入的結果。所以被拒絕的守衛什麼都不寫入，即使同一個 lease 下的另一個 storage 已把 `next_seq` 推到這次寫入原本會留下的值也一樣。成立的守衛會鎖住 scope 那一列，直到 `COMMIT`。
+- 陳述式在交易中途失敗時，交易會在它的連線上保持開啟。所以 store 會銷毀那條連線，絕不把它還給連線池，由伺服器回滾交易。這個失敗算是 commit 的失敗，和任何陳述式的失敗一樣。失敗是暫時性的時候，commit 的結果未知。
+- 取得 lease 是一個交易。一個 upsert 會插入帶有 lease 的 scope 列，或取得已存在那一列的空閒 lease，並在那一列蓋上它自己的 nonce。接著讀取那一列。那一列帶著這個 nonce 時，lease 就屬於取得者，沒帶著時就不屬於。
+- 在 commit 交易中途停頓的寫入者會持有 scope 那一列。所以另一個持有者要接手時，會等那個交易結束或等到 `innodb_lock_wait_timeout`，而不會搶在它前面。
+- `store.erase()` 先讀取每個對話擁有的東西，再用一個交易刪除。這個交易和 commit 一樣受到把關。只有在讀取之後沒有 commit 改變 scope 的 `next_seq` 時，它才會刪除。遇到這樣的 commit 時，erase 會重新讀取。每個對話的 erase 要兩次往返，而不是一次。MySQL 拒絕子查詢讀取被刪除資料表本身的 `DELETE`，所以刪除陳述式無法自己找出那些對話。
+
+## 往返 [#round-trips]
+
+透過網路連到資料庫時，每一次往返都會加上一次延遲。測試計算的往返次數如下：
+
+| 操作                                      | 往返                                                                                |
+| ----------------------------------------- | ----------------------------------------------------------------------------------- |
+| `store.lease()`                           | 1 次，不論是否已被持有，upsert 和含 schema 檢查的讀取在同一個交易裡                 |
+| `store.storage()`                         | 1 次                                                                                |
+| `release(wake)`                           | 1 次，會記錄 wake                                                                   |
+| `store.unfinished()`                      | 1 次 schema 檢查，接著每列出 500 個 scope 1 次                                      |
+| `store.erase()`                           | 每個對話 2 次，先讀取，再用一個交易執行把關和最多 4 個刪除；略過該對話時為 1 次     |
+| `store.deleteScope()`                     | 1 次 schema 檢查，接著 1 次，刪除和指出持有者的讀取在同一個交易裡                   |
+| 一次 commit                               | 2 次，先讀取再寫入，寫入包含守衛、每個寫入的資料表 1 個陳述式和結果，在同一個交易裡 |
+| 守衛拒絕的 commit                         | 同樣 2 次，寫入的最後一個陳述式會說明原因                                           |
+| 載入文件，先 `findDocument` 再 `document` | 1 次，因為 find 也會讀取內容                                                        |
+| lease 續約                                | 每個 store 每個 `renewIntervalMs` 1 次；有 lease 沒有延長時為 2 次，以查明原因      |
+
+一組批次花兩次往返，不論它包含多少批次和資料表。一個串流片段，也就是一個文件 delta 加上任務的 checkpoint，花一次讀取，再加一次寫入，寫入包含守衛、兩個插入和結果。一次文件複製會多兩次往返，因為 store 要先寫入複製之前的批次，才讀取複製的來源。經由 pi-durable 的 Harness 完成一次問答，在這裡同樣需要 5 次 commit、10 次往返，和 Postgres 上一樣。
+
+只有在續約延長的 lease 少於全部時，續約才會讀取這些 lease 的列。若每次續約都讀取，每個間隔都會多一次讀取，只為了在失去 lease 時省下一次往返。
+
+## 對伺服器的假設 [#what-it-assumes-of-the-server]
+
+- MySQL 8.0.24 以上版本。[Schema](/docs/store-mysql/schema) 列出哪個功能需要哪個版本。
+- `sql_mode` 不含 `NO_BACKSLASH_ESCAPES`，[專用的連線池](/docs/store-mysql/a-pool-of-its-own)說明原因。
+- 伺服器寫入二進位日誌時，`binlog_format` 為預設值 `ROW` 或 `MIXED`。commit 的各列和 lease 的 upsert 都是 `INSERT ... SELECT ... ON DUPLICATE KEY UPDATE`。MySQL 以 note 1592 把這種陳述式標為對以陳述式為基礎的記錄不安全，而 `MIXED` 會把它記錄成列。
+
+<Cards>
+  <Card title="專用的連線池" href="/docs/store-mysql/a-pool-of-its-own">
+    store 為什麼接受一個設定 `multipleStatements: true`、沒有其他程式碼使用的連線池。
+  </Card>
+  <Card title="Schema" href="/docs/store-mysql/schema">
+    紀錄、有索引的字串、scope 和時間如何存放，以及哪個功能需要哪個 MySQL 版本。
+  </Card>
+  <Card title="Migration" href="/docs/store-mysql/migrations">
+    建立和升級資料表的 SQL 檔案，以及每次開啟時做的 schema 檢查。
+  </Card>
+  <Card title="Durable session" href="/docs/store-mysql/durable-sessions">
+    `/durable` entry，把 `@chia1104/motoko-durable` 的 session 存在這個套件的資料表裡。
+  </Card>
+</Cards>

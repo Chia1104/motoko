@@ -1,0 +1,68 @@
+---
+title: "@chia1104/motoko-cloudflare"
+description: "如何在 Cloudflare Durable Object 裡以 Agents SDK capability 的形式執行 Motoko，使用 object 的 SQLite 資料庫和 alarm，並在它的 WebSocket 上提供服務。"
+---
+
+app 在 Durable Object 上安裝 `MotokoCapability`，讓 Motoko 以 Agents SDK capability 的形式在那裡執行。這個 capability 執行一個 instance。它的 scope 是 `{ kind: agent.kind, name: <the object's name> }`。instance 執行在一個 host 上，這個 host 由 object 的 SQLite 資料庫和 object 的 alarm 組成，前者是 [store](/docs/cloudflare/the-store)，後者是 [wake-up](/docs/cloudflare/the-wake)。alarm 經由 Lifecycle 的 job 佇列抵達 capability。
+
+capability 可以安裝在 `Agent` 上，也可以搭配 `Lifecycle` 安裝在一般的 Durable Object 上。它和 SDK 自己的 capability 並列。scheduler、state 和 WebSockets 和它共用同一個 alarm，彼此都不會覆寫別人的設定。
+
+瀏覽器透過 object 的 WebSocket 連到 instance，用的就是 Agents SDK 的 client 原本會開啟的 socket。capability 在這個 socket 上提供 Motoko 的 socket 協定，和 app 自己的 frame 並存。[`@chia1104/motoko-client`](/docs/client) 的 `webSocketTransport` 使用這個協定。它的 client 依 cursor follow 一個 session 的 wire event，把它們折疊成 session view，並發出 app 需要的呼叫。它的 `/react` entry 在上面再加一個 hook。同一個 client 也能透過 HTTP 連到 Node 伺服器，所以換 host 時，瀏覽器的程式碼不必改。
+
+## 安裝 [#install]
+
+Agents SDK 和 pi 是 peer dependency。`agents` 必須在同一個 minor 版本內，也就是 `>=0.36.0 <0.37.0`。SDK 的每個 minor 版本支援一個 pi 的 minor 版本，0.36 支援 pi 1.9。`@earendil-works/*` 套件必須剛好是 `1.9.1`。
+
+```npm
+npm i @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.36.0 @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+```
+
+瀏覽器安裝 client：
+
+```npm
+npm i @chia1104/motoko-client
+```
+
+object 的類別必須以 SQLite 為後端，由它的 Wrangler migration 用 `new_sqlite_classes` 宣告。app 用 `getByName` 或 `idFromName` 依名稱定址 object，因為 instance 的 scope 有一半就是這個名稱。
+
+## 用法 [#usage]
+
+object，以及把每個使用者導向他自己 object 的 Worker：
+
+<include meta='title="examples/notes-agent.ts"'>../../../../../packages/cloudflare/examples/notes-agent.ts</include>
+
+瀏覽器端，使用或不使用 React，都透過 SDK 的 `AgentClient`。瀏覽器範例有自己的 `tsconfig.json`，型別檢查時會帶入 DOM 的全域變數。
+
+<Tabs items={["使用 React", "不使用 React"]}>
+<Tab value="使用 React">
+
+<include meta='title="examples/browser/notes-session.tsx"'>../../../../../packages/cloudflare/examples/browser/notes-session.tsx</include>
+
+</Tab>
+<Tab value="不使用 React">
+
+<include meta='title="examples/browser/notes-client.ts"'>../../../../../packages/cloudflare/examples/browser/notes-client.ts</include>
+
+</Tab>
+</Tabs>
+
+<Cards>
+  <Card title="API" href="/docs/cloudflare/api">
+    `MotokoCapability` 的選項，以及它如何安裝在 `Agent` 或一般的 Durable Object 上。
+  </Card>
+  <Card title="提供 socket 服務" href="/docs/cloudflare/serving-the-socket">
+    跨越重新連線和休眠持續 follow session，並和 app 自己的 frame 並存。
+  </Card>
+  <Card title="授權" href="/docs/cloudflare/authorization">
+    誰能連到哪個 object，以及每個連線可以發出哪些呼叫。
+  </Card>
+  <Card title="object 之間的 ask" href="/docs/cloudflare/asks-between-objects">
+    一個 object 裡的 deferred tool 透過 RPC 向另一個 object 的 agent 發出 ask。
+  </Card>
+  <Card title="Wake" href="/docs/cloudflare/the-wake">
+    在逐出的 object 裡讓工作繼續進行的 Lifecycle job。
+  </Card>
+  <Card title="Store" href="/docs/cloudflare/the-store">
+    建在 object 自己資料庫上的 pi-durable SQLite 儲存層。
+  </Card>
+</Cards>

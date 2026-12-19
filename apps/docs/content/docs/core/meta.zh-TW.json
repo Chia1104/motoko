@@ -1,0 +1,26 @@
+{
+  "title": "Core",
+  "pages": [
+    "index",
+    "definitions",
+    "the-session-contract",
+    "calls",
+    "---Session---",
+    "what-a-session-runs-with",
+    "creating-a-session-again",
+    "listing-and-naming-sessions",
+    "continuing-a-run",
+    "waiting-for-an-answer",
+    "images",
+    "structured-answers",
+    "usage-and-budgets",
+    "compacting-a-session",
+    "deleting-a-session",
+    "moving-an-instance",
+    "---協同運作的 agent---",
+    "delegates",
+    "deferred-tools",
+    "---給 runtime 作者---",
+    "writing-a-runtime"
+  ]
+}

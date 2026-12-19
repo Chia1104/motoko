@@ -1,0 +1,26 @@
+---
+title: "授權"
+description: "Durable Object 的 socket 有兩道關卡，分別決定誰能連到哪個 object 和每個呼叫能做什麼，另外說明唯讀連線和 session 執行時使用的選項。"
+---
+
+app 設有兩道關卡。第一道決定誰能連到哪個 object。第二道是 `authorize`，負責判斷每個呼叫。
+
+app 在請求抵達 object 之前，就決定誰能連到哪個 object。[用法範例](/docs/cloudflare#usage)用 `routeAgentRequest` 的 `onBeforeConnect` 做這件事，HTTP 則用 `onBeforeRequest`。每個使用者只能連到以自己命名的 object。自己路由請求的 Worker，會在 `getByName(...).fetch(request)` 之前做同樣的檢查。瀏覽器無法在 WebSocket upgrade 上設定 header，所以登入資訊要放在 cookie 裡，或放在 `useAgent` 的 `query` 裡傳送。
+
+連線通過第一道關卡後，如果 app 有傳入 `authorize`，就由它判斷每個呼叫。它在每個呼叫之前執行，時間點在呼叫的 params 解析之後。它接收連線，以及形式為 `{ method, params }` 的呼叫，型別是取自協定 schema 的 `MotokoCall`。回傳 `false` 時，capability 以 `forbidden` 回答呼叫，什麼都不執行。拋出例外時，capability 會回報一個 `motoko:socket_error`，並以 `internal` 回答呼叫。`authorize` 可以是非同步的。回覆仍然在呼叫執行完之後才送出，`subscribe` 的結果也仍然在它的第一個 event 之前送達。非同步的 `authorize` 還沒 resolve 連線就關閉時，呼叫不會執行。沒有 `authorize` 時，每個連線都能對它 instance 的 session 發出所有呼叫，而一個 object 只服務一個 instance。
+
+## 唯讀連線 [#readonly-connections]
+
+SDK 標記為唯讀的連線只能讀取。`subscribe`、`unsubscribe`、`listSessions`、`usage` 和 `image` 可以在上面執行。對於 `createSession`、`submit`、`continue`、`approve`、`reply`、`abort`、`withdraw`、`compact`、`renameSession` 和 `deleteSession`，capability 在詢問 `authorize` 之前就回答 `forbidden`。
+
+Motoko 從 `connections` 讀取這個標記。在 `Agent` 上，它呼叫 `isConnectionReadonly`，app 用 `shouldConnectionBeReadonly` 或 `setConnectionReadonly` 設定標記。在 `WebSockets` capability 上，它呼叫 `isReadonly`，app 用 `readonly` 選項或 `setReadonly` 設定標記。所以 `connections: this` 和 `connections: this.webSockets` 都不需要額外設定。
+
+## session 執行時使用的選項 [#what-a-session-runs-with]
+
+session 用什麼選項執行，由 object 決定。`createSession` 呼叫只帶著它的請求 ID。app 的 `sessionOptions(connection)` 回傳 socket 上每個 `createSession` 所建立 session 的選項。這些選項就是 core 的 `createSession` 接受的選項，但不含 `requestId`，也就是 `model`、`thinkingLevel`、`maxTurns`、`tools`、`requiresApproval`、`budget` 和 `metadata`。依使用者的方案設定回合上限就是一個例子。app 把方案存在連線的 state 裡，或存在自己的儲存空間。
+
+capability 對每個這樣的呼叫都會詢問 `sessionOptions`，重試也一樣。重試的 session 維持第一次呼叫建立時的樣子。`sessionOptions` 拋出例外時，capability 會回報錯誤，以 `internal` 回答呼叫，而且不建立 session。沒有 `sessionOptions` 時，session 使用 agent 和 runtime 的預設值執行。app 自己的 RPC 方法呼叫 `instance.createSession` 時，要自己傳入選項。
+
+## 多位使用者共用的 object [#objects-shared-by-several-users]
+
+多位使用者共用的 object 需要逐一檢查每個 session。`authorize` 看得到每個呼叫的 `sessionId`，app 則記錄連線的使用者可以存取哪些 session。比較簡單的設計是讓每個 principal 擁有自己的 object。

@@ -1,0 +1,29 @@
+---
+title: "接續一次 run"
+description: "session.continue 依 session 目前的 context 開始一次 run，用來接續一次沒有回答就結束的 run。"
+---
+
+一次 run 沒有回答就結束時，app 用 `session.continue({ requestId })` 接續它。到達回合上限的 run 就是這種 run。結束的 run 會保留它做過的事、它的回覆和它的呼叫結果。`continue` 不送新訊息，直接依 session 目前的 context 開始一次新的 run。模型從 run 停下的地方，也就是最後一輪的結果，接著做下去：
+
+```ts
+const { id } = await instance.createSession({ maxTurns: 3 });
+// ……一次 run 以 `run:end` 和 `code: "turn_limit"` 結束，使用者同意讓它繼續。
+await instance.session(id).configure({ maxTurns: 10 });
+await instance.session(id).continue({ requestId: crypto.randomUUID() });
+```
+
+- `continue` 只在沒有 run 進行時開始一次 run。session 忙碌時，它會以 `SessionBusyError` reject，錯誤碼是 `session_busy`，runtime 什麼都不寫入。在 motoko-pi 上，它就是 pi-durable 的 continue。
+- 失敗的 run 留下來等待的 input，會加入 `continue` 開始的 run。在 motoko-pi 上，失敗的 run 依 pi-durable 的 `afterFailedRun: "keep"` 把它們留著等待，這是它的預設值。
+- context 是空的，或以一個回答結尾時，就沒有東西可回答。這樣的 context 會立刻結束 run，不送模型請求。run 以 `reason: "error"` 和 `code: "nothing_to_answer"` 的 `run:end` 結束。
+- `continue` 和 `submit` 一樣，對 `requestId` 是冪等的。重試會回傳第一次 continue 的 `submissionId`，什麼都不開始，同時送出的重試也一樣。
+- 花完 [budget](/docs/core/usage-and-budgets) 的 session 會以 `BudgetExceededError` 拒絕 `continue`，和它拒絕 `submit` 一樣。
+- run 會先解析 scope 的 models，和 `submit` 一樣。
+- child session 會以 `SessionOwnedError` 拒絕 `continue`。
+
+## 在 stream 裡 [#in-the-stream]
+
+stream 把接續的 run 顯示為 `run:start`，接著是它的回覆和呼叫，最後是它的 `run:end`。即時顯示和歷史紀錄裡的樣子相同。
+
+在 motoko-pi 上，pi-durable 的 continue 不放任何 entry。只看歷史紀錄，分不出失敗的 run 在哪裡結束、接續的 run 從哪裡開始。所以 continue 的 run 沒有接下任何等待中的 input 時，motoko-pi 會在接受這次 continue 的 commit 裡寫入一個 `motoko.continue` entry，寫明這次 continue 的 submission。模型完全不會讀到這個 entry。stream 在這個 entry 的位置顯示 `run:start`。cursor 的 `run` 會指向這個 entry，就像由 input 開始的 run，cursor 的 `run` 指向它的 user entry（[Cursors](/docs/pi/events-from-committed-state#cursors)）。接下等待中 input 的 run，和其他 run 一樣從其中第一個 input 開始。
+
+motoko-durable 每次 continue 都寫入一個 `continue` entry，run 從這個 entry 開始。加入這次 run 的等待中 input 排在它後面。

@@ -1,0 +1,107 @@
+---
+title: "呼叫協定"
+description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的定義列出它的 params、result、是否寫入，以及它可能回應的錯誤。"
+---
+
+用戶端經由呼叫操作 instance。`callSchemas` 用 zod 把每個呼叫定義一次。一個呼叫有它的 `params`、它的 `result`，以及 `writes`，`writes` 說明這個呼叫會不會改變 instance 的 session。每種 transport 都承載同樣的呼叫。`@chia1104/motoko-cloudflare` 經由 WebSocket 把它們送到 Durable Object，`@chia1104/motoko-node` 經由 HTTP 承載它們，`@chia1104/motoko-client` 則可以經由其中任一種發出它們。transport 用自己的信封包裝呼叫。它只加上它獨有的東西，例如在一條 socket 上 follow 多個 session。
+
+| `method`        | `params`                                                             | `result`                    | `writes` |
+| --------------- | -------------------------------------------------------------------- | --------------------------- | -------- |
+| `createSession` | `requestId?`                                                         | 一個 session                | 是       |
+| `listSessions`  | `{}`                                                                 | `[session]`，最舊的在前     | 否       |
+| `submit`        | `sessionId`, `text`, `images?`, `requestId`, `whenBusy?`, `replyTo?` | `{ submissionId, title? }`  | 是       |
+| `continue`      | `sessionId`, `requestId`                                             | `{ submissionId }`          | 是       |
+| `approve`       | `sessionId`, `decisions: [{ toolCallId, approved, comment? }]`       | `[{ toolCallId, outcome }]` | 是       |
+| `reply`         | `sessionId`, `toolCallId`, `token`, `text`, `isError?`               | `{ outcome }`               | 是       |
+| `abort`         | `sessionId`                                                          | `null`                      | 是       |
+| `usage`         | `sessionId`                                                          | `{ total, models }`         | 否       |
+| `image`         | `sessionId`, `ref`                                                   | `{ data }` 或 `null`        | 否       |
+| `compact`       | `sessionId`, `instructions?`                                         | `null`                      | 是       |
+| `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome }`               | 是       |
+| `renameSession` | `sessionId`, `title: string \| null`                                 | 一個 session                | 是       |
+| `deleteSession` | `sessionId`                                                          | `null`                      | 是       |
+
+## Session [#sessions]
+
+`createSession`、`listSessions` 和 `renameSession` 回應的 session，和 session 清單顯示的樣子相同：
+
+```ts
+{ id, createdAt, updatedAt, title?, metadata? }
+```
+
+`createdAt` 和 `updatedAt` 是 epoch 毫秒。`updatedAt` 是 session 建立的時間，或它最後接受的 `submit` 或 `continue` 的時間。ask 不會改動 `updatedAt`。`createSession` 的 `requestId` 和 `submit` 的一樣，讓重試回傳第一次呼叫建立的 session。
+
+`title` 是 `renameSession` 給 session 取的名字，沒有的話就是提交給它的第一則訊息的開頭。兩者都還沒有時，`title` 不存在。`titleOf(text)` 從文字產生標題。它把每段連續空白換成一個空格，修剪結果，再截到 `MAX_TITLE_LENGTH` 個字元，也就是 100。`renameSession` 也讓標題經過 `titleOf`，所以標題只有一行。標題是空白或超過 100 個字元時，`renameSession` 以 `invalid_request` 拒絕。`title: null` 的 `renameSession` 會把標題改回第一則訊息的開頭。
+
+`metadata` 是伺服器給 session 的 JSON 物件，例如 session 歸檔的專案。用戶端沒有任何呼叫可以設定它。
+
+`deleteSession` 刪除 session 和它的 child session，並停止它的 run。之後對它們的呼叫會以 `session_not_found` 失敗。
+
+## Input [#inputs]
+
+`submit` 把文字送到 session。它的 `images` 是模型和文字一起讀取的圖片，依序排列（[圖片](/docs/core/images)）。它的 `whenBusy` 是預設值 `queue`、`steer` 或 `reject`（[Steer 和佇列](/docs/wire/events#steering-and-the-queue)）。只有在 run 或收尾進行中時，`whenBusy` 才有作用。其他時候，每個 input 都會開始一次 run。結果的 `submissionId` 是 `withdraw` 在 input 等待期間收回它時要用的值。結果的 `title` 是伺服器接受這個 input 當下 session 的標題，和 `listSessions` 那時列出的相同。ask 的結果沒有 `title`，還沒有標題的 session 也沒有。
+
+`withdraw` 收回仍在等待 run 的 input。它的 `outcome` 是以下三個值之一：
+
+- `withdrawn`：input 原本在等待，它永遠不會送到 agent。
+- `already_placed`：run 先取走了 input。
+- `settled`：input 已經回答、收回或丟棄。所以用戶端可以再送一次同樣的 `withdraw`。
+
+`abort` 停止 run，也丟棄所有等待中的 input。run 目前為止產生的內容會保留，run 以 `aborted` 結束。
+
+`compact` 要求一次 compaction，`instructions` 說明摘要應該保留什麼。伺服器接受這次 compaction 後就回應，stream 會顯示 compaction 的進行（[Compaction](/docs/wire/events#compactions)）。
+
+`image` 讀取 `user` event 以參照顯示的圖片的位元組，並以 base64 的 `data` 回應。session 沒有儲存這張圖片、[圖片 store](/docs/core/images#an-image-store) 已經不再保有它，或 runtime 沒有圖片 store 時，它回應 `null`。不是參照的 `ref` 屬於 `invalid_request`。
+
+## 核准 [#approvals]
+
+`approve` 在一個 commit 裡決定所有等待核准的呼叫。每個決定指名一個 `toolCallId`，說明呼叫是否 `approved`，並可以帶一則 `comment`。拒絕的呼叫會結束，模型讀到的結果就是它的 comment。一批決定至少包含一個決定。批次裡只要有任何呼叫不在等待，就一個決定都不套用，`approve` 以 `approval_not_pending` 失敗。每個結果的 `outcome` 是 `applied`，或是 `already_decided`，代表另一個決定先處理了這個呼叫。
+
+## 用量 [#usage]
+
+`usage` 回應 session 在模型請求上花了多少，包括它的 child session。`total` 和 `models` 的每一筆都包含 `input`、`output`、`cacheRead`、`cacheWrite` 和 `cost`，`models` 以 `provider/modelId` 為 key。`cost` 以 provider 的貨幣單位計算。哪些請求會計入，請看 [Usage and budgets](/docs/core/usage-and-budgets)。
+
+## 接續一次 run [#continuing-a-run]
+
+`continue` 不送新訊息，直接依 session 目前的 context 開始一次 run。它從沒有回答就結束的 run 停下的地方接續下去。其中一個例子是到達回合上限的 run，它以 `run:end` 和 `code: "turn_limit"` 結束。另一個例子是模型請求找不到憑證的 run，帶有 `code: "no_credentials"`，等 app 重新拿到金鑰後就可以接續。
+
+失敗的 run 留下來等待的 input 會加入新的 run，所以新 run 的第一個 `user` event 屬於它們。沒有這種 input 時，run 只顯示 `run:start` 和模型的回覆，沒有 `user` event。run 進行中時，`continue` 會以 `session_busy` 遭到拒絕。沒有東西可回答的 context 會立刻結束它的 run，帶有 `run:end` 和 `code: "nothing_to_answer"`。`continue` 的 `requestId` 和 `submit` 的一樣，讓重試回傳第一次的 continue。
+
+## Ask 和回覆 [#asks-and-replies]
+
+`submit` 的 `replyTo` 讓這次提交成為一個 ask。受詢問的 instance 會把 ask 開始的那次 run 的回答，以 `reply` 呼叫送到這個回覆位址，交給提問者。`replyAddressSchema` 解析這個位址：
+
+```ts
+{ scope, sessionId, toolCallId, token }
+```
+
+`scope` 是提問 instance 的 `{ kind, name }`。`token` 是一個字串，只有提問的呼叫所開始的工作知道它。ask 一律排入佇列。它不接受 `whenBusy: "reject"` 或 `"steer"`，也不接受圖片。ask 無法收回，因為它的提問者在等它的回答。
+
+`reply` 用回覆位址的 token 回答一個 deferred 呼叫。這個 session 可以是 child session。呼叫會把 `text` 當成它的結果回傳，帶有 `isError` 時則當成錯誤結果。`outcome` 是 `applied`，或是 `already_replied`，代表這個呼叫已經有回覆，所以同一次傳遞可以再送一次。
+
+## 型別 [#types]
+
+`CallParams<M>` 是傳送端為 method `M` 寫的內容，`CallResult<M>` 是接收端讀到的內容。`Call<M>` 是 method `M` 的一個呼叫，params 已經解析，也就是 `{ method, params }`，和伺服器執行它時的樣子相同。單獨的 `Call` 是任何 method 的呼叫。`CallMethod` 列出每個 method。`CallSchema` 是一個呼叫的 schema，加上自有呼叫的 transport 就用它來撰寫這些呼叫。readonly 呼叫者只能發出 `writes` 為 false 的呼叫。`@chia1104/motoko-core` 的 `runCall` 在 instance 上執行一個 `Call`，它的 `callErrorOf` 把 instance 丟出的東西對應到一個 code。
+
+## 錯誤 [#errors]
+
+失敗的呼叫會回應一個 `CallError`，也就是 `{ code, message }`，由 `callErrorSchema` 解析。用戶端依 `code` 分支處理。`message` 是給人看的。
+
+| `code`                 | 時機                                                                                                                                                                                               |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_request`      | 無法解析的呼叫，例如 method 不明或缺少欄位的呼叫。也用於 core 的 `InvalidRequestError`，對應遭到拒絕的 `replyTo` 或標題，或是對 ask 的 input、對 session 沒有的 input 發出的 `withdraw`。          |
+| `session_not_found`    | core 的 `SessionNotFoundError`。session 刪除時，它也會結束對該 session 的 follow。                                                                                                                 |
+| `session_busy`         | core 的 `SessionBusyError`，對應 run 進行中，或 `wrapup:start` 之後還在收尾時，`whenBusy: "reject"` 的 `submit` 或 `continue`。                                                                    |
+| `session_owned`        | core 的 `SessionOwnedError`，對應對 child session 發出的 `submit`、`continue`、`withdraw`、`compact`、`renameSession` 或 `deleteSession`。只有它的 delegate 會提交給它，而且它隨 parent 一起刪除。 |
+| `approval_not_pending` | core 的 `ApprovalNotPendingError`。批次裡沒有任何決定套用。                                                                                                                                        |
+| `reply_not_pending`    | core 的 `ReplyNotPendingError`。沒有這樣的呼叫在等這個回覆，原因是呼叫沒有在等回覆、已經結束或已經過了期限，或 token 是別的。                                                                      |
+| `budget_exceeded`      | core 的 `BudgetExceededError`，對應對已經花完 [budget](/docs/core/usage-and-budgets) 的 session 發出的 `submit` 或 `continue`。什麼都沒有接受。                                                    |
+| `invalid_cursor`       | 另一個 session 的 cursor，或 core 的 `InvalidCursorError`。                                                                                                                                        |
+| `instance_closed`      | core 的 `InstanceClosedError`。instance 失去了它的 lease，或它的儲存空間發生故障。                                                                                                                 |
+| `lease_held`           | core 的 `LeaseHeldError`。另一個寫入者持有這個 instance。                                                                                                                                          |
+| `forbidden`            | readonly 呼叫者發出的寫入呼叫，或 app 的 `authorize` 拒絕的呼叫。它的任何部分都沒有執行。                                                                                                          |
+| `internal`             | 其他所有情況。訊息不透露任何內容，由伺服器回報這個錯誤。                                                                                                                                           |
+
+## Follow 一個 session [#following-a-session]
+
+follow 一個 session 的用戶端，會以 `{ sessionId, cursor, event }` 收到每個 event，由 `followedEventSchema` 解析。伺服器停止 follow 這個 session 時，用戶端會收到 `{ sessionId, error }`，由 `followEndedSchema` 解析。session 已經刪除或無法讀取時，伺服器就會停止。`sessionIdSchema` 解析每個呼叫和 frame 都帶有的 session id，它是 1 到 64 個字元的字串。

@@ -1,0 +1,83 @@
+---
+title: "session 的執行設定"
+description: "session 的模型、思考層級、回合上限、工具和核准規則，app 為每個 session 選擇它們，並用 configure 修改。"
+---
+
+app 呼叫 `createSession()` 時選擇 session 的設定。設定包括模型、思考層級、回合上限、session 可以用 agent 的哪些工具，以及它的哪些呼叫要等核准。`session.configure()` 在一次 commit 裡修改其中任何一項，`session.settings()` 把它們讀回來。在 `configure` 呼叫裡，省略的欄位保留原值，`null` 換回 agent 的設定。runtime 把設定和 session 存在一起，所以重啟後設定仍然有效。
+
+```ts
+// 一個只能讀取的 session，每次讀取呼叫前都先詢問，每次 run 最多跑五個工具回合。
+const { id } = await instance.createSession({ tools: ["read_note"], requiresApproval: ["read"], maxTurns: 5 });
+// 之後：換成想得更深的大模型，可用 delete_note 以外的所有工具，write tier 的呼叫不必詢問就執行。
+await instance.session(id).configure({
+  model: { provider: "anthropic", modelId: "claude-opus-5" },
+  thinkingLevel: "high",
+  tools: { remove: ["delete_note"] },
+  requiresApproval: { remove: ["write"] },
+});
+```
+
+<TypeTable
+  id="options"
+  type={{
+    model: {
+      type: "ModelRef",
+      description: "pi 的模型參照，絕不是金鑰。",
+      default: "the agent's model, else the runtime's defaultModel",
+    },
+    thinkingLevel: {
+      type: "ModelThinkingLevel",
+      description: "模型思考的深度，使用 pi-ai 的層級。",
+      default: "the runtime's",
+    },
+    maxTurns: {
+      type: "number",
+      description: "一次 run 最多跑幾個工具回合，是 1 以上的整數。",
+      default: "no limit",
+    },
+    tools: {
+      type: "string[] | { remove: string[] }",
+      description: "session 可以用的 agent 工具，寫成「正好這些」或「除了這些以外全部」。",
+      default: "all of the agent's tools",
+    },
+    requiresApproval: {
+      type: "string[] | { add?: string[]; remove?: string[] }",
+      description: "呼叫要等核准的 tier，或在 agent 的 policy 上加入和移除 tier。",
+      default: "the agent's policy",
+    },
+    budget: {
+      type: "{ maxCost?: number; maxTokens?: number }",
+      description: "session 在不再接受 input 之前可以花多少。",
+      default: "no limit",
+    },
+    metadata: {
+      type: "JsonObject",
+      description: "app 的 JSON 物件，每次列出 session 時都會原樣交回。",
+    },
+  }}
+/>
+
+## 每項設定 [#each-setting]
+
+- `model` 是 pi 的 `ModelRef`。設為 `null` 時，session 換回新 session 會拿到的模型，也就是 agent 的模型，沒有的話就是 runtime 的 `defaultModel`。兩者都沒有時，`null` 會以 `TypeError` reject，沒有指定模型的 `createSession` 也一樣。
+- `thinkingLevel` 是 pi-ai 的 `ModelThinkingLevel`。`null` 換回 runtime 的層級。沒有設定層級的 session，每次請求都以 runtime 當下的層級執行。在 motoko-durable 上，這個層級是 runtime 的 `thinkingLevel` 選項，預設值是 `"off"`，所以改變這個選項的部署會影響這個 session。在 motoko-pi 上，它是 pi-durable 的預設值。
+- 修改 `model` 或 `thinkingLevel`，會從 run 的下一次模型請求開始生效。
+- `maxTurns` 限制一次 run 的工具回合數。到達上限的那個回合仍會執行它的工具。接著 run 沒有回答就結束，產生一個 `run:end`，帶有 `reason: "error"`、`code: "turn_limit"` 和 `error: "1 turn"` 或 `"N turns"`。[`continue`](/docs/core/continuing-a-run) 可以接續這次 run。`maxTurns` 是 1 以上的整數。其他值都會以 `RangeError` reject，而且什麼都不改，連同這次呼叫的其他欄位。在 motoko-pi 上，`RangeError` 來自 pi-durable。`null` 會拿掉上限。
+- `tools` 可以是 agent 工具名稱的清單，選擇正好這些工具；也可以是 `{ remove }`，選擇除了這些以外的所有工具。模型只會看到 session 的工具。呼叫其他工具時，呼叫會以錯誤結果結束，不會執行。模型在修改之前發出的呼叫也一樣。
+- `tools` 只在 agent 自己的工具之間選擇。不論 `tools` 怎麼設，motoko-pi [app extension](/docs/pi/app-extensions) 的工具都仍然可用，而 `settings().tools` 從不列出它們。所以 `settings().tools` 並不是 session 能呼叫的全部工具。
+- session 以 app 給的形式保存它的選擇，所以部署改變 agent 的工具後，選擇的意思不變。清單不會包含 agent 新增的工具，`{ remove }` 則會提供它。agent 已經沒有的名稱什麼都選不到。提供給模型的工具從 run 的下一次模型請求開始改變。
+- `requiresApproval` 可以是 tier 清單，只有這些 tier 的呼叫要等；也可以是 `{ add, remove }`。用 `{ add, remove }` 時由 agent 的 policy 決定，另外再把 `add` 的 tier 加入關卡，把 `remove` 的 tier 排除在關卡外。修改之後，規則適用於每個抵達關卡的呼叫。
+- `requiresApproval` 所依據的 policy，是每次呼叫當下 agent 的 policy。部署給 agent 換了另一個 policy 後，沒有規則或使用 `{ add, remove }` 的 session 會遵循新的 policy。使用清單的 session 保留它的 tier。
+- 已經在等待的呼叫會繼續等待，並由它得到的決定處置，不論那時規則怎麼說。被拒絕的呼叫永遠不會執行，它的問題仍然看得到。
+- `budget` 是 session 在不再接受 input 之前可以花多少（[用量與 budget](/docs/core/usage-and-budgets)）。`configure({ budget })` 會整個取代它，`null` 會拿掉它。
+- `metadata` 屬於 app（[列出與命名 session](/docs/core/listing-and-naming-sessions)）。`configure({ metadata })` 會整個取代它，`null` 會拿掉它。
+
+## 會被拒絕的情況 [#what-is-refused]
+
+下列呼叫會 reject，而且什麼都不改：
+
+- `tools` 指定了 agent 沒有的工具時，以 `TypeError` reject。
+- `requiresApproval` 指定了 agent 的工具都沒有的 tier 時，以 `TypeError` reject。在 motoko-pi 上，app extension 工具的 tier 也算在內。
+- 對 child session 呼叫 `configure` 時，以 `SessionOwnedError` reject，因為它的執行設定是由它的 delegate 選的。
+
+wire 的 `createSession` 呼叫不接受這些設定，因為 session 的執行設定由 app 選擇。

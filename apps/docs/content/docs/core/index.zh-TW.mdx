@@ -1,0 +1,75 @@
+---
+title: "@chia1104/motoko-core"
+description: "Motoko 的契約，包含 agent 定義、session API、runCall 和錯誤類別，不含 runtime。"
+---
+
+app 用這個套件定義它的 agent，並透過套件宣告的契約驅動 agent 的 session。這個套件只有 Motoko 的契約，沒有 runtime。它的 entry 如下：
+
+- agent 定義：`defineAgent`、`defineTool`、`defineDelegate` 和 `defineDeferredTool`。
+- 每個 runtime 都實作的 [session 契約](/docs/core/the-session-contract)。
+- `runCall` 在 instance 上執行一個 wire 呼叫，`callErrorOf` 把 runtime 的錯誤對應到呼叫協定的錯誤碼。
+- 錯誤類別。
+
+這個套件從不 import pi-durable，所以定義 agent 或驅動 session 的程式碼只依賴這個套件。它不用任何 Node 內建模組，所以能在瀏覽器、Electron 或 Durable Object 裡執行。
+
+它唯一的 pi peer 是 `1.9.1` 版的 `@earendil-works/pi-ai`，只用來取得型別：
+
+```npm
+npm i @chia1104/motoko-core @earendil-works/pi-ai@1.9.1
+```
+
+執行這些定義的是 runtime。[`@chia1104/motoko-pi`](/docs/pi) 是 Motoko 在 pi-durable 上的 runtime。[`@chia1104/motoko-durable`](/docs/durable) 是在伺服器自己的 durable 引擎上的 runtime。
+
+<Cards>
+  <Card title="定義" href="/docs/core/definitions">
+    工具、delegate、deferred tool 和 agent。
+  </Card>
+  <Card title="session 契約" href="/docs/core/the-session-contract">
+    runtime、instance 和 session 的每個呼叫。
+  </Card>
+  <Card title="呼叫" href="/docs/core/calls">
+    在 instance 上執行的呼叫協定，不需要 transport。
+  </Card>
+  <Card title="session 的執行設定" href="/docs/core/what-a-session-runs-with">
+    它的模型、思考層級、回合上限、工具和核准規則。
+  </Card>
+  <Card title="再次建立 session" href="/docs/core/creating-a-session-again">
+    request ID 怎麼讓 `createSession` 可以安全重試。
+  </Card>
+  <Card title="列出與命名 session" href="/docs/core/listing-and-naming-sessions">
+    session 列表顯示什麼，以及 session 怎麼取得標題。
+  </Card>
+  <Card title="接續一次 run" href="/docs/core/continuing-a-run">
+    接續一次沒有回答就結束的 run。
+  </Card>
+  <Card title="等待回答" href="/docs/core/waiting-for-an-answer">
+    接下 input 的 run 給出的回答，或它沒有回答的原因。
+  </Card>
+  <Card title="圖片" href="/docs/core/images">
+    訊息裡和工具結果裡的圖片，以及保存它們的圖片 store。
+  </Card>
+  <Card title="結構化回答" href="/docs/core/structured-answers">
+    以符合 schema 的 JSON 回答的 agent。
+  </Card>
+  <Card title="用量與 budget" href="/docs/core/usage-and-budgets">
+    session 在模型請求上花了多少，以及 session 停下來的上限。
+  </Card>
+  <Card title="壓縮 session" href="/docs/core/compacting-a-session">
+    把較早的訊息摘要成模型讀取的內容。
+  </Card>
+  <Card title="刪除 session" href="/docs/core/deleting-a-session">
+    立刻隱藏 session，並在下次關閉時清除它的資料。
+  </Card>
+  <Card title="搬移 instance" href="/docs/core/moving-an-instance">
+    把 instance 匯出成 snapshot，再匯入任何 runtime。
+  </Card>
+  <Card title="Delegate" href="/docs/core/delegates">
+    在 child session 裡執行的 sub-agent，它的回答就是工具的結果。
+  </Card>
+  <Card title="Deferred tool" href="/docs/core/deferred-tools">
+    在別處開始工作、停下來等回覆的呼叫，以及 instance 之間的 ask。
+  </Card>
+  <Card title="撰寫 runtime" href="/docs/core/writing-a-runtime">
+    runtime 套件要通過的 conformance suite。
+  </Card>
+</Cards>

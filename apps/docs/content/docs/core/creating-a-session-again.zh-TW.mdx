@@ -1,0 +1,20 @@
+---
+title: "再次建立 session"
+description: "request ID 怎麼讓重試的 createSession 回傳第一次呼叫建立的 session。"
+---
+
+app 傳 `requestId` 給 `createSession` 時，可以安全地再送一次這個呼叫。用同一個 request ID 重試，會回傳第一次呼叫建立的 session，和重試 `submit` 一樣。所以呼叫者即使遺失了回覆，也絕不會建立第二個 session。例如連線中斷，或轉送的呼叫被再試一次時，回覆就會遺失。
+
+```ts
+const requestId = crypto.randomUUID();
+const first = await instance.createSession({ requestId, tools: ["read_note"] });
+// 同一個請求再送一次：得到同一個 session，而且是它建立時的樣子。
+const again = await instance.createSession({ requestId });
+// again.id === first.id
+```
+
+runtime 在建立 session 的那次寫入裡，把 ID 和 session 存在一起，也在同一次寫入裡查找這個 ID。在 motoko-pi 上，ID 放在 sessions 紀錄裡這個 session 的 entry 上，位於建立 session 的 commit 裡。在 motoko-durable 上，session store 的 `create` 在一次呼叫裡檢查 ID 並建立 session。所以同時發出的呼叫、閒置關閉、重啟，以及同一份儲存空間上的另一個行程，都不會讓 ID 失效。任何當機都不會留下沒有 ID 的 session。
+
+- 不論重試的其他選項怎麼寫，重試都拿到第一個 session 現在的樣子。即使選項是 runtime 現在會拒絕的，例如部署移除了的工具，也是如此。同樣地，重試 `submit` 不論文字是什麼，都拿到第一次的 submission。
+- 只要 session 還在列表裡，runtime 就記得它的 ID。刪除 session 會忘掉這個 ID，所以紀錄只隨 session 的數量增長。之後帶著這個 ID 的呼叫會建立新的 session，已刪除的 session 不會回來。
+- 沒有 `requestId` 時，每次呼叫都會建立新的 session。

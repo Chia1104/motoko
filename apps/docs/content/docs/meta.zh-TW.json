@@ -1,0 +1,20 @@
+{
+  "pages": [
+    "index",
+    "quickstart",
+    "choosing-packages",
+    "---契約---",
+    "core",
+    "wire",
+    "---Runtime---",
+    "pi",
+    "durable",
+    "---Host 與 store---",
+    "node",
+    "cloudflare",
+    "store-postgres",
+    "store-mysql",
+    "---瀏覽器---",
+    "client"
+  ]
+}

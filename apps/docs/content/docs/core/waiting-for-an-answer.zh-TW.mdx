@@ -1,0 +1,37 @@
+---
+title: "等待回答"
+description: "session.wait 怎麼給出 input 的結果，也就是接下它的 run 的回答，或沒有回答的原因。"
+---
+
+runtime 接受 input 後，`submit` 就 resolve，run 的進展則以 event 送達。只需要回答的程式碼，例如 API 路由、背景工作或 CLI，呼叫 `session.wait(submissionId)`：
+
+```ts
+const session = instance.session(id);
+const { submissionId } = await session.submit({ text: "Sum up today's notes", requestId: crypto.randomUUID() });
+const outcome = await session.wait(submissionId, { signal: AbortSignal.timeout(60_000) });
+if (outcome.status === "answered") console.log(outcome.text);
+else console.error(`No answer: ${outcome.reason}${outcome.code === undefined ? "" : ` (${outcome.code})`}`);
+```
+
+input 有了結果時，`session.wait` 以一個 `SubmissionOutcome` resolve：
+
+| `status`     | 欄位                        | 時機                                                                                                                                      |
+| ------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `answered`   | `text`, `data?`             | 接下 input 的 run 給出了回答。`text` 是這次 run 最後一則回覆的文字。`data` 是有 [output](/docs/core/structured-answers) 的 agent 的回答。 |
+| `unanswered` | `reason`, `code?`, `error?` | run 沒有回答就結束了。這些欄位就是它的 `run:end` 的 `reason`、`code` 和 `error`。                                                         |
+| `unanswered` | `reason: "withdrawn"`       | input 在被 run 接下之前就撤回了，或隨著被 abort、被 [budget](/docs/core/usage-and-budgets) 停下的 run 一起被丟棄。                        |
+
+- `wait` 接受 `submit` 的 `submissionId`，包括 ask 的，也接受 `continue` 的。
+- input 隨它加入的 run 一起 settle，不論它是以 steer 加入，還是和 run 開始時的 input 一起加入。`continue` 隨它開始的 run 一起 settle。
+- 失敗的 run 留下來等待的 input，會隨之後接下它的 run 一起 settle，例如 `continue` 的 run（[接續一次 run](/docs/core/continuing-a-run)）。
+- `wait` 讀取已 commit 的狀態。所以重啟後它仍能處理 submission，而對很久以前就 settle 的 submission，它會立刻 resolve。submission 只會有一次結果，所以第二次 wait 會 resolve 同樣的結果。
+- `signal` 會結束等待。這時即使還在讀取儲存空間，wait 也會立刻以 signal 的 reason reject。input 會繼續進行。要停下它，就 abort 這個 session。
+- submission 屬於另一個 session 時，`wait` 會以 `InvalidRequestError` reject。
+- session 不在這個 instance 裡時，以及等待期間 session 被刪除時，`wait` 會以 `SessionNotFoundError` reject。如果 input 的 run 在 session 被刪除前就結束了，input 在那時就有了結果。先讀到那個結束的 wait 會以它 resolve。
+- runtime 一關閉，`wait` 就會以 `InstanceClosedError` reject，即使它還在讀取儲存空間。
+
+## 各 runtime 怎麼等待 [#how-each-runtime-waits]
+
+motoko-pi 在 instance 的 home 上，等待 pi-durable 自己對這個 submission 的紀錄，也就是 `Submission.wait()`。
+
+motoko-durable 把每個 input 的去向和 session 的 submission 存在一起。去向是 input 變成的 entry，或它被撤回、被丟棄的事實。wait 從那個 entry 開始讀 log，一次讀一個 commit，直到它的 run 結束。每收到一個 `changed` 通知就再讀一次，沒有通知時則每隔 `waitRecheckMs` 讀一次，預設是 10 秒。所以即時通道遺失的通知，最多讓 wait 延遲這麼久。wait 被它的 signal 或 runtime 的關閉結束後，就不再開始新的讀取，即使有一次讀取在同一輪回來也一樣。

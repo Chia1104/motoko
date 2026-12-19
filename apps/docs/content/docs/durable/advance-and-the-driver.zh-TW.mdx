@@ -1,0 +1,89 @@
+---
+title: "advance 與 driver"
+description: "advance 是 driver 一直呼叫到 session 停住或完成為止的步驟，本頁說明再次呼叫它為何安全、driver 遵守的三項承諾，以及檢查 driver 的 suite。"
+---
+
+app 的 driver 對一個 session 呼叫 `runtime.advance(ref)`，直到它回傳 `park` 或 `done`。session 一有工作，runtime 就呼叫 driver 的 `start(ref)`。
+
+```ts
+runtime.advance({ scope, sessionId }): Promise<AdvanceResult>
+type AdvanceResult = { kind: "continue" } | { kind: "sleep"; ms: number } | { kind: "park" } | { kind: "done" }
+memoryDriver(advance, failed?): { start(ref), close() }  // 在這個行程中，每個 session 一個迴圈
+registerDriverConformance(runner, name, (advance, use) => ...)  // 來自 @chia1104/motoko-durable/testing
+```
+
+`advance` 執行 session 的下一步並 commit 它。一步會做以下其中一件事：
+
+- 詢問模型一次，或請模型產生 compaction 的摘要；
+- 結束一個工具呼叫，或開始 deferred 呼叫的工作；
+- 建立 delegate 的 child session，或把任務送給它；
+- 在一輪工具之後接下 steer；
+- 送出 ask 的回答；
+- 讓 run 停在要過關卡的呼叫或 delegate 的呼叫上；
+- 結束 run，或把 session 標為不活躍。
+
+結果告訴 driver 接下來要做什麼：
+
+- `continue`：立刻再呼叫一次 `advance`。
+- `sleep`：等 `ms` 之後再呼叫。模型請求因暫時性原因失敗後、deferred 呼叫等待回覆時，以及再次送出 ask 的回答之前，步驟會 sleep。
+- `park`：停止。run 在等操作者的決定，或等 delegate 的 child session 回答。child 結束時會再次啟動 driver。
+- `done`：停止。session 沒有剩下要做的事。
+
+`memoryDriver` 是 app 沒有給 `start` 時，runtime 在自己的行程裡執行的 driver。它為每個 session 維持一個迴圈。`advance` 丟出錯誤後，它把錯誤交給 `failed`，並在退避後再呼叫 `advance`。退避從 10 ms 開始，每次加倍，最多 5 s。runtime 自己的 `memoryDriver` 把這個錯誤回報為 `advance_failed`（[報告](/docs/durable/the-runtime#reports)）。
+
+## 再次呼叫是安全的 [#calling-it-again-is-safe]
+
+`advance` 從已經 commit 的日誌推導每一步，而不是依據先前的呼叫打算做什麼。它以 session 版本上的 compare-and-set 來 commit。所以以下情況都會收斂：
+
+- 丟出錯誤後的呼叫；
+- 重複的呼叫；
+- 兩個 worker 同時推進同一個 session。
+
+一步若已由另一次呼叫先 commit，它的 compare-and-set 會失敗，這次呼叫回傳 `continue`。因此引擎只需要做到至少送達一次，不需要剛好一次。
+
+當機打斷模型請求時，runtime 會重送它。`replay` 為 `"safe"` 的工具，它的呼叫也會再執行一次。工具的 `replay` 預設為 `"unsafe"`。unsafe 呼叫執行之前，步驟會先 commit 一個認領，再讀一次 session。認領之後沒有結果時，呼叫以 `aborted` 結束，模型接著會讀到這個呼叫可能生效了，也可能沒有。兩個 worker 同時推進同一個 session 時，unsafe 呼叫可能在執行之後以這種方式結束。
+
+在認領之前丟出錯誤的步驟不會認領任何東西，所以再次呼叫這一步時，呼叫會執行。即時通道的 `subscribe` 丟出錯誤時，步驟就以這種方式失敗。認領之後的讀取如果發現呼叫的 run 已經中止、session 已經刪除，或另一個 worker 已經結束這個呼叫，呼叫就不會執行。即使沒有任何相關通知送達這一步，也是如此。
+
+## driver 的承諾 [#what-the-driver-promises]
+
+session 有工作時，runtime 呼叫 driver 的 `start(ref)`。工作是指開始 run 的 input、決定、回覆、abort、compaction 或 `continue`。driver 正在推進 session 時收到 start 也無妨。driver 承諾三件事：
+
+1. `start` 之後，很快會有東西再呼叫 `advance(ref)`，而且這次呼叫發生在 start 之後，直到它回傳 `park` 或 `done`。進行中的 sleep 不會延後這次呼叫，因為 abort 不能等重試的退避結束。
+2. `advance` 丟出錯誤後，會有東西再呼叫它。
+3. `sleep` 之後，過了 `ms` 會有東西再呼叫它。提早呼叫也無妨。它會回傳剩餘時間的 `sleep`，所以計時器有最長延遲的 driver 可以分段等待。`memoryDriver` 每次最多等 `setTimeout` 的最長延遲，大約 24.8 天。
+
+session 呼叫可能在 commit 成功後才丟出錯誤，例如 `start` 失敗的 `submit`。app 用相同的 `requestId` 或相同的決定再呼叫一次，或再呼叫一次 `abort`，這次呼叫就會再次啟動 driver。
+
+## 工作佇列上的 driver [#a-driver-on-a-job-queue]
+
+<include meta='title="examples/queue-driver.ts"'>../../../../../packages/durable/examples/queue-driver.ts</include>
+
+在 Vercel Workflow 上，迴圈是一個 workflow 函式，它的 step 呼叫 `advance`，並用 `workflow` 的 `sleep` 等過一次 `sleep`。舊的 workflow run 還在 sleep 時，開始新 workflow run 的 `start` 仍然遵守承諾 1，因為推進同一個 session 的兩個 workflow run 會收斂。Temporal、Inngest 和 Cloudflare Workflows 也只需要同樣幾行。每次引擎的 run 只持續到下一次暫停，而不是整段對話。所以變更 workflow 的部署，永遠不必重播一個持續整段對話的 run。
+
+## 中止 [#aborting]
+
+app 呼叫 `abort`，runtime 就在 store 裡標記這次 run。為這次 run 執行模型或工具的步驟，會經由即時通道得知這個標記並停下。通知會讓步驟去讀取 session。讀取失敗時，它會在 100 ms 後重試，每次加倍，最多 5 s，直到有一次成功，或這一步的工作結束。所以遺失的讀取不會讓工作繼續執行。
+
+下一步以 `aborted` 結束 run，它進行中的呼叫也以 `aborted` 結束。讀取發現 run 已經結束時，步驟的工作也會停下。這發生在另一個 worker 先結束了已中止的 run 時，結束 run 會一併清除標記。
+
+讀取了請求圖片的步驟，在送出請求之前會再讀一次 session。只有 run 仍在進行時，它才送出請求。這次讀取失敗會讓步驟丟出錯誤，由它的 driver 再次呼叫。
+
+在 abort 生效後才 commit run 結束的步驟，同樣以 `aborted` 結束 run。所以在 abort 之前讀取 session 的步驟，不會讓任何 abort 遺失。引擎永遠不必取消正在執行的步驟。
+
+## 測試 driver [#testing-a-driver]
+
+<include meta='title="examples/driver-conformance.ts"'>../../../../../packages/durable/examples/driver-conformance.ts</include>
+
+套件的測試會執行這個檔案。
+
+這個 suite 在 pi-ai 的 faux provider 上執行一個 session。這個 session 有一個失敗一次、sleep 後重送的模型請求，一個工具呼叫，以及一個要過關卡、停住直到核准的呼叫。suite 以四種方式執行這個 session：
+
+1. 正常執行；
+2. 每次 commit 在生效前丟出一次錯誤；
+3. 每次 commit 在生效後丟出一次錯誤；
+4. 每次 start 同時執行兩次。
+
+每次執行都必須歸併成和正常執行相同的 view，時間和回覆的用量除外。再次執行的步驟會在 session 的 [provider session id](/docs/durable/what-it-runs#the-provider-session) 下重送請求，provider 會從快取讀取重送請求中更多的內容。最後一個案例會中止一個重試要 sleep 一小時的 session，run 必須在 suite 的逾時內結束。`memoryDriver` 和上面的佇列 driver 都在套件的測試中通過這個 suite。
+
+driver 如果在迴圈結束時丟掉剛送達的 start，就違反了承諾 1，但它仍可能通過 suite。發生這種情況的時間窗只有幾個 microtask 寬。

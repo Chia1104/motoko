@@ -1,0 +1,93 @@
+---
+title: 快速開始
+description: 如何從腳本向 agent 提問、用 Node 為每個使用者各配一個 SQLite 檔案來提供 agent，以及從瀏覽器 follow 它的 session。
+---
+
+本頁先用一個腳本向 agent 提問一次，並印出回答。接著建立最簡單的伺服器。一個 Node 行程把每個使用者的 instance 各存在自己的 SQLite 檔案裡，並透過 HTTP 和 server-sent events 回應瀏覽器。其他 host 的做法，請看[選擇套件](/docs/choosing-packages)。
+
+<Steps>
+<Step>
+
+### 安裝 [#install]
+
+伺服器需要 Node 22.19 或更新版本，因為它用到 `node:sqlite`。pi 是 peer dependency，所以 app 要在 Motoko 旁邊一起安裝它。伺服器的工具還需要 `zod` 來定義參數。
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1 zod
+```
+
+</Step>
+<Step>
+
+### 從腳本向 agent 提問 [#ask-an-agent-from-a-script]
+
+一個檔案定義 agent、在 SQLite 上建立 runtime、送出一則訊息，然後等待回答：
+
+<include meta='title="packages/node/examples/script.ts"'>../../../../packages/node/examples/script.ts</include>
+
+- [`defineAgent`](/docs/core/definitions) 宣告 agent 的 kind、指示、工具和模型。
+- 建在 `processHost(sqliteStore(...))` 上的 [`createPiRuntime`](/docs/pi/the-runtime) 會把 instance `fuchikoma` 存在 `./data/assistant/fuchikoma.sqlite`，所以它的 session 在行程結束後依然存在（[SQLite 儲存](/docs/node/sqlite-storage)）。
+- 接下這則訊息的 run 一結束，[`session.wait`](/docs/core/waiting-for-an-answer) 就會 resolve。它給出 run 的回答，或 run 沒有回答的原因。
+
+provider 從 `OPENAI_API_KEY` 讀取金鑰。要在 Motoko repository 的 clone 裡執行這個範例，請在 `packages/node` 底下執行 `node --conditions=@chia1104/motoko-source examples/script.ts`。這個 condition 讓 Node 讀取 workspace 的原始碼，所以不必先建置任何東西。
+
+</Step>
+<Step>
+
+### 對外提供 agent [#serve-the-agent]
+
+一個檔案定義一個工具和一個 agent、在 SQLite 上建立 runtime，並把 `motokoHandler` 掛到 Node 的 `http` 上：
+
+<include meta='title="packages/node/examples/server.ts"'>../../../../packages/node/examples/server.ts</include>
+
+- [`defineTool` 和 `defineAgent`](/docs/core/definitions) 不含任何 ports 或憑證，所以 client 也可以匯入這份定義。
+- 建在 `processHost(sqliteStore(...))` 上的 [`createPiRuntime`](/docs/pi/the-runtime) 會把每個 instance 存在 `./data` 底下各自的檔案裡（[SQLite 儲存](/docs/node/sqlite-storage)）。`runtime.recover()` 會接續上一個行程沒做完的工作。
+- `resolve` 為每個請求挑出 instance，每個使用者一個。`authorize` 決定每個呼叫是否允許（[誰可以做什麼](/docs/node/calls-and-session-events-over-http#who-may-do-what)）。
+
+照執行腳本的方式執行它，只要把 `examples/script.ts` 換成 `examples/server.ts`。伺服器會在 `http://localhost:3000/motoko` 回應。
+
+</Step>
+<Step>
+
+### 從瀏覽器 follow session [#follow-a-session-from-the-browser]
+
+[`@chia1104/motoko-client`](/docs/client) 會建立 session、對它送出訊息，並把它的 event 逐一套用到一個 view 上。
+
+```npm
+npm i @chia1104/motoko-client
+```
+
+<Tabs items={["不用 React", "使用 React"]}>
+<Tab value="不用 React">
+
+<include meta='title="packages/client/examples/http.ts"'>../../../../packages/client/examples/http.ts</include>
+
+</Tab>
+<Tab value="使用 React">
+
+<include meta='title="packages/client/examples/session.tsx"'>../../../../packages/client/examples/session.tsx</include>
+
+</Tab>
+</Tabs>
+
+上面的伺服器從 `token` cookie 讀取使用者。瀏覽器會自動把這個 cookie 送往同一個 origin，所以從伺服器 origin 提供的頁面不需要 `headers` 選項。範例設定 `headers`，是為了登入流程改發 bearer token 的 app。
+
+</Step>
+</Steps>
+
+## 下一步 [#next]
+
+<Cards>
+  <Card title="session 契約" href="/docs/core/the-session-contract">
+    runtime、instance 和 session 的每個呼叫。
+  </Card>
+  <Card title="每個呼叫者的模型與 ports" href="/docs/pi/models-and-ports-per-caller">
+    讓每個使用者的金鑰和能力只留在他自己的 instance 裡。
+  </Card>
+  <Card title="持久核准" href="/docs/pi/durable-approval">
+    等待操作者決定的呼叫，重啟後依然有效。
+  </Card>
+  <Card title="client 和它的 transport" href="/docs/client/the-client-and-its-transports">
+    client 保存什麼，以及 HTTP 和 WebSocket 各自多提供什麼。
+  </Card>
+</Cards>

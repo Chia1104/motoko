@@ -1,0 +1,139 @@
+---
+title: "API"
+description: "MotokoCapability 的選項和成員、durableObjectStore、r2ImageStore，以及 capability 如何安裝在 Agent 或一般的 Durable Object 上。"
+---
+
+```ts
+new MotokoCapability<Ports>(options)
+capability.instance(): Promise<PiInstance>  // 等 object 啟動完成；motoko-pi 的 PiInstance
+capability.scope: StorageScope                 // { kind: agent.kind, name: <object 的名稱> }
+capability.host: MotokoHost                     // store 加上 wake: { kind: "alarm", arm }
+capability.dispose(): Promise<void>            // Lifecycle 的拆除步驟：關閉 runtime，保留資料
+durableObjectStore(storage, scope, { prefix? }): MotokoStore
+r2ImageStore(bucket: R2Bucket): ImageStore     // 建在 R2 binding 上的圖片 store
+OBJECT_IMAGE_CACHE_BYTES                       // 16 MiB：這裡 images.cacheBytes 的預設值
+WAKE_TIMING                                    // wake 的預設值：{ waitBudgetMs, heartbeatMs, maxBackoffMs }
+type MotokoConnections = { getConnections(): Iterable<Connection> }
+  & ({ isConnectionReadonly(connection): boolean } | { isReadonly(connection): boolean })  // Agent 的 | WebSockets 的
+type MotokoCall = { method: "subscribe", params: { sessionId, from? } } | { method: "submit", params: ... } | ...
+type MotokoAuthorize = (connection, call: MotokoCall) => boolean | Promise<boolean>
+type MotokoSessionOptions = (connection) => Omit<SessionOptions, "requestId"> | Promise<Omit<SessionOptions, "requestId">>
+MAX_SUBSCRIPTIONS                              // 8：一個連線最多可以 follow 的 session 數
+```
+
+## 選項 [#options]
+
+<TypeTable
+  id="options"
+  type={{
+    agent: {
+      type: "AgentDefinition<Ports>",
+      description: "object 執行的唯一一個 agent 定義。它的 instance 就是以 object 命名的那一個。",
+      required: true,
+    },
+    models: {
+      type: "ModelsSource",
+      description: <><code>models</code> 和 <code>modelsFor</code> 只能給其中一個，方式和 <code>createPiRuntime</code> 接受的相同。</>,
+    },
+    modelsFor: {
+      type: "ModelsResolver",
+      description: <><code>models</code> 和 <code>modelsFor</code> 只能給其中一個，方式和 <code>createPiRuntime</code> 接受的相同。</>,
+    },
+    ports: {
+      type: "Ports",
+      description: <><code>ports</code> 和 <code>portsFor</code> 只能給其中一個，方式和 <code>createPiRuntime</code> 接受的相同。</>,
+    },
+    portsFor: {
+      type: "PortsResolver<Ports>",
+      description: <><code>ports</code> 和 <code>portsFor</code> 只能給其中一個，方式和 <code>createPiRuntime</code> 接受的相同。</>,
+    },
+    closeIdleAfterMs: {
+      type: "number",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。instance 閒置這麼久之後，runtime 會關閉它。</>,
+      default: "never",
+    },
+    defaultModel: {
+      type: "ModelRef",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。新 session 沒有指定模型、它的 agent 也沒有指定時使用的模型。</>,
+    },
+    onReport: {
+      type: "(report: InstanceReport) => void",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。有些失敗不會讓 app 的任何呼叫失敗，它負責接收這些失敗。</>,
+    },
+    settings: {
+      type: 'HarnessOptions["settings"]',
+      description: <>和 <code>createPiRuntime</code> 接受的相同。runtime 會自己設定 <code>extensions</code>。</>,
+    },
+    deliverReply: {
+      type: "DeliverReply",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。它把 ask 的回答送回給發問方。</>,
+    },
+    replyRetry: {
+      type: "{ firstMs?, maxMs?, giveUpMs? }",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。它決定 runtime 如何重試投遞沒有送達的 ask 回答。</>,
+      default: "from 1 s up to 5 min, for a day",
+    },
+    store: {
+      type: "MotokoStore",
+      description: "store。object 的 alarm 仍然是 wake-up。",
+      default: "durableObjectStore(the object's storage, scope)",
+    },
+    images: {
+      type: "ImageStoreOptions",
+      typeDescription: "{ store, cacheBytes?, retry? }",
+      description: (
+        <>
+          和 <code>createPiRuntime</code> 接受的相同。runtime 把訊息和工具結果裡圖片的位元組存在 <code>store</code>，放在 object 的資料庫之外。<code>cacheBytes</code> 在這裡預設為 16 MiB，也就是 isolate 128 MB 的八分之一。
+        </>
+      ),
+      default: "none, so the object's database holds the images",
+      typeDescriptionLink: "/docs/cloudflare/the-store#images-in-r2",
+    },
+    connections: {
+      type: "MotokoConnections",
+      description: "要在哪裡提供 socket 協定，可以是 Agent 本身，或一般 object 的 WebSockets capability。沒有設定時，capability 不認領任何 frame。",
+    },
+    authorize: {
+      type: "MotokoAuthorize",
+      typeDescription: "(connection, call: MotokoCall) => boolean | Promise<boolean>",
+      description: <>決定連線上的每個呼叫。回傳 <code>false</code> 時，capability 以 <code>forbidden</code> 回答這個呼叫。</>,
+      default: "every call allowed",
+    },
+    sessionOptions: {
+      type: "MotokoSessionOptions",
+      typeDescription: '(connection) => Omit<SessionOptions, "requestId">, or a promise of it',
+      description: <>socket 上每個 <code>createSession</code> 建立的 session 所使用的選項。</>,
+      default: "the agent's and the runtime's defaults",
+    },
+    wake: {
+      type: "{ waitBudgetMs?, heartbeatMs?, maxBackoffMs? }",
+      description: "wake job 如何等待 instance 的工作，以及如何處理失敗。",
+      default: "WAKE_TIMING, which is 10 minutes, 30 s and 10 minutes",
+      typeDescriptionLink: "/docs/cloudflare/the-wake#when-the-job-runs",
+    },
+  }}
+/>
+
+這些選項就是 `createPiRuntime` 針對單一 agent 的選項。`@chia1104/motoko-pi` 把它們的型別定為 `PiModelsOption` 和 `PiPortsOption`。所以 `modelsFor(scope)` 和 `portsFor({ scope, sessionId, ... })` 的運作方式和 [runtime 頁面](/docs/pi/the-runtime)描述的相同，只是用的是這個 object 的 scope。[授權](/docs/cloudflare/authorization)說明 `authorize` 和 `sessionOptions`。
+
+`instance()` resolve 為 motoko-pi 的 `PiInstance`。它有 `createSession`、`listSessions`、`usage`、`export`、`import` 和 `session(id)`，如 [session 契約](/docs/core/the-session-contract)所述。session 有 `submit`、`continue`、`withdraw`、`wait`、`events`、`approve`、`reply`、`abort`、`compact`、`configure`、`settings`、`usage`、`image`、`rename` 和 `delete`。`PiInstance` 另外加上 motoko-pi 的 `state`、`open`、`resume`、`refreshModels`、`refreshExtensions` 和 `close`。
+
+## 安裝方式 [#installing-it]
+
+在 `Agent` 上，app 在 constructor 裡、`super()` 之後，用 `this.lifecycle.use(this.motoko)` 安裝 capability，並傳入 `connections: this`。在一般的 Durable Object 上，app 在 `lifecycle` 欄位之前宣告 capability，並把 `WebSockets` capability 當成它的 connections 傳入：
+
+```ts
+readonly webSockets = new WebSockets({ handlers: { onMessage: (connection, message) => { /* the app's */ } } });
+readonly motoko = new MotokoCapability({ agent, models, ports, connections: this.webSockets });
+readonly lifecycle = Lifecycle.install(this).use(this.motoko).use(this.webSockets);
+```
+
+`instance()` 自己會等 Lifecycle 啟動完成。所以兩種 object 的 RPC 方法都可以呼叫它。
+
+capability 的 id 是 `motoko`，它的 job 是 SDK `cf_agents_jobs` 表格裡的 `motoko-wake`。這兩個名稱都不會改變，所以待處理的 wake-up 在部署之後仍然存在。
+
+`dispose()` 會關閉 runtime，一併關閉 instance 的 Harness 和 lease，並結束 wake job 對工作的等待。儲存的資料和 wake job 都會留下。之後的呼叫或 job 會開啟新的 runtime。
+
+## 瀏覽器端 [#the-browsers-side]
+
+client 和 hook 來自 [`@chia1104/motoko-client`](/docs/client)。瀏覽器在 SDK 的 socket 上用 `motokoClient(webSocketTransport(socket))` 建立 client，並用 `useMotokoSession(client, sessionId)` follow 一個 session。[client 的 API](/docs/client/api) 列出它們。[透過 WebSocket](/docs/client/the-client-and-its-transports#over-a-websocket) 說明 socket transport 如何把呼叫排入佇列、讓連線關閉時中斷的呼叫失敗，以及在每次 `open` 時重新 follow。

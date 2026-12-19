@@ -1,0 +1,36 @@
+---
+title: "壓縮 session"
+description: "compaction 如何把 session 較舊的訊息摘要成模型讀取的內容，可以由 runtime 自行觸發，也可以由 session.compact 要求。"
+---
+
+呼叫 `session.compact({ instructions? })` 立刻壓縮一個 session。runtime 接受這次 compaction 後，它就會 resolve。
+
+```ts
+await session.compact({ instructions: "Keep every decision the user made." });
+```
+
+compaction 會摘要 session 較舊的訊息，最新的訊息則原樣保留。從此以後，模型讀的是摘要，不再讀那些較舊的訊息。對話串仍保留每一則訊息。session 閒置時，摘要立刻生效，否則在 run 的下一個邊界生效。
+
+`instructions` 說明摘要應該保留什麼。runtime 會把它加在摘要請求裡、摘要 prompt 之後，形式是 `Additional focus: <instructions>`。
+
+session 的 context 接近或超出模型的視窗時，runtime 也會自行壓縮 session。沒有任何夠舊、可以摘要的內容時，compaction 不送摘要請求，也不放置摘要。
+
+## 在 stream 裡 [#in-the-stream]
+
+stream 會隨著進度顯示 compaction：
+
+1. `compaction:start`，`compact` 觸發的是 `reason: "manual"`，runtime 自行觸發的是 `threshold` 或 `overflow`。
+2. `session:compacted`，帶有摘要。
+3. `compaction:end`。
+
+讀者只有在事件發生當下讀取時，才會看到 `compaction:start` 和 `compaction:end`。重播只顯示 `session:compacted`。
+
+摘要可能在 runtime 重試之後，仍以模型的錯誤失敗。這時 compaction 以帶有 `error` 的 `compaction:end` 結束，不放置摘要。模型照原樣讀那些訊息。view 會保留這次失敗，直到之後有一次 compaction 成功。
+
+compaction 和 run 一樣，在 scope 的 models 上執行。child session 會以 `SessionOwnedError` 拒絕 `compact`，因為它的 sub-agent 讀什麼，由它的 delegate 的呼叫決定。
+
+## 在各個 runtime 上 [#on-each-runtime]
+
+[motoko-pi](/docs/pi) 依 pi-durable 的 `compaction` 設定壓縮，app 在 runtime 的 `settings` 裡設定它。它在 `compact` 之前會重新解析 scope 的 models，和在 `submit` 之前一樣。它的摘要請求執行時，session 會繼續工作。
+
+[motoko-durable](/docs/durable/what-it-runs#compaction) 依它的 `compaction` 選項，用相同的 prompt 和相同的切分點壓縮。session 的下一個步驟會等待摘要。

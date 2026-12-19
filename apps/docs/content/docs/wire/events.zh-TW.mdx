@@ -1,0 +1,101 @@
+---
+title: "Event"
+description: "每個 wire event、steer、compaction 和收尾各自送出什麼、stream 恢復時用的 cursor，以及 UI 如何 follow delegate 的 child。"
+---
+
+用戶端把 session 讀成一串 `StreamItem`，每個是 `{ cursor, event }`，並用 `applyEvent` 把每個 event 折疊進 [session view](/docs/wire/the-session-view)。`cursor` 是緊接在 `event` 之後的位置。event 有以下這些：
+
+| Event                      | 欄位                                                                              | 意義                                                                                                                                                                                                                                               |
+| -------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run:start`                |                                                                                   | agent 開始處理一個 input，或在 `continue` 之後接續一次 run。                                                                                                                                                                                       |
+| `user`                     | `messageId`, `text`, `images?`, `at?`, `steer?`                                   | 儲存下來的使用者訊息，不含 app 放在它後面的 context。`images` 是它的[圖片](/docs/core/images)，每張是 `{ mimeType, data }`，有[圖片 store](/docs/core/images#an-image-store) 時則是 `{ mimeType, ref }`。`steer: true` 標示加入進行中 run 的訊息。 |
+| `assistant:start`          | `messageId`                                                                       | 一則回覆開始串流。它的 `messageId` 是 stream id。                                                                                                                                                                                                  |
+| `assistant:delta`          | `messageId`, `channel` (`text`/`thinking`), `delta`                               | 串流中回覆的後續內容。                                                                                                                                                                                                                             |
+| `assistant:end`            | `messageId`, `text`, `thinking?`, `stopReason`, `error?`, `usage?`, `at?`         | 儲存下來的回覆，使用它的 entry id。它取代串流過的回覆。失敗或中途截斷的回覆也會結束，並帶著它的 `stopReason`。失敗的回覆由 `error` 存放 provider 的訊息。                                                                                          |
+| `tool:draft`               | `toolCallId`, `toolName`                                                          | 串流中的回覆開始了一個呼叫，模型還在寫它的參數。                                                                                                                                                                                                   |
+| `tool:start`               | `toolCallId`, `toolName`, `label`, `tier`, `args`                                 | 模型呼叫了一個工具。這個 event 來自儲存下來的回覆，所以重播和即時的結果一致。                                                                                                                                                                      |
+| `tool:update`              | `toolCallId`, `output?`, `details?`                                               | 執行中的呼叫發布了進度。這個 event 只帶有變動的欄位。                                                                                                                                                                                              |
+| `tool:end`                 | `toolCallId`, `toolName`, `status` (`ok`/`error`/`aborted`), `error?`, `details?` | 呼叫結束。失敗的呼叫，`error` 是模型讀到的內容，經過裁切。`details` 是工具自己給用戶端的 view model。                                                                                                                                              |
+| `approval:request`         | `toolCallId`, `toolName`, `tier`, `args`, `parentToolCallId?`                     | 呼叫在等待操作者的決定。`args` 是它執行時使用的參數。                                                                                                                                                                                              |
+| `approval:resolved`        | `toolCallId`, `approved`, `comment?`                                              | 決定結果。拒絕的呼叫接著結束，模型讀到的結果就是它的 comment。                                                                                                                                                                                     |
+| `reply:wait`               | `toolCallId`, `until?`                                                            | deferred 呼叫暫停等待，直到它的回覆送達，或它的期限 `until` 過去。                                                                                                                                                                                 |
+| `retry:wait` / `retry:end` | `error`, `at` /                                                                   | 模型請求失敗，等到 `at` 再送一次。/ 等待結束，因為請求已經重送，或 run 已經結束。                                                                                                                                                                  |
+| `compaction:start`         | `reason` (`manual`/`threshold`/`overflow`)                                        | 一次 compaction 正在摘要較舊的訊息。                                                                                                                                                                                                               |
+| `compaction:end`           | `error?`                                                                          | 已經沒有 compaction 在進行。帶有 `error` 時，表示最新的一次失敗了。                                                                                                                                                                                |
+| `session:compacted`        | `messageId`, `summary`, `at?`                                                     | 在模型讀取的內容裡，一份摘要取代了較舊的訊息。                                                                                                                                                                                                     |
+| `queue`                    | `items: [{ submissionId, text, whenBusy }]`                                       | 所有等待 run 的 input，每當這份清單改變就送出。                                                                                                                                                                                                    |
+| `run:end`                  | `reason` (`done`/`aborted`/`error`/`interrupted`), `code?`, `error?`              | run 結束。`code` 是引擎給的原因。                                                                                                                                                                                                                  |
+| `wrapup:start`             |                                                                                   | run 已經回答。session 還在執行它的 `afterRun` 任務，暫時不接受 input。                                                                                                                                                                             |
+| `wrapup:end`               |                                                                                   | `afterRun` 任務結束。session 可以接受新的 input。                                                                                                                                                                                                  |
+| `stream:reset`             |                                                                                   | transport 無法依用戶端的 cursor 接續。用戶端丟棄它的 view，接著會有一次完整重播。                                                                                                                                                                  |
+
+每個 `at` 都是 epoch 毫秒。`assistant:end` 的 `usage` 存放 provider 回報的 token 數。它的欄位是 `input`、`output`、`cacheRead?` 和 `cacheWrite?`，`cost?` 以 provider 的貨幣單位計算。
+
+`reason: "interrupted"` 的 `run:end` 表示行程停止了這次 run，而且這次 run 無法接續。pi-durable 把這種情況回報為 `interrupted` 或 `restart_limit`，這個值就成為 `code`。重播的對話紀錄若沒有說明原因就提早中止，它的 run 也以 `interrupted` 結束。其他 code 包括 `aborted`、`turn_limit`、`model_error`、`no_model` 和 `no_credentials`。`no_credentials` 表示模型請求找不到它的 provider 的憑證。`status: "aborted"` 的 `tool:end` 表示呼叫從未產生結果，因為呼叫中途停止，或重啟打斷了它。deferred 呼叫過了 `until` 才收到的回覆會遭到拒絕，呼叫以錯誤結果結束。
+
+不知道 tier 時，呼叫的 `tier` 是 `UNKNOWN_TIER`，也就是字串 `"unknown"`。agent 沒有這個工具時會這樣，view 在呼叫的 `tool:start` 之前就顯示它時也會這樣。
+
+帶有 `parentToolCallId` 的 `approval:request` 屬於一個巢狀呼叫。巢狀呼叫是某個工具呼叫經由 pi-durable 的 `executeTool()` 發出的呼叫，code mode 的腳本就會這樣做。`parentToolCallId` 指出巢狀呼叫是在模型的哪個呼叫底下發出的。巢狀呼叫沒有自己的 `tool:start` 或 `tool:end`。它的提問會隨著它所屬的呼叫一起結束。
+
+## Steer 和佇列 [#steering-and-the-queue]
+
+app 把 `whenBusy` 傳給 `submit`，指定 run 進行中時 input 該怎麼做。使用預設值 `queue` 時，input 會等 run 回答，再開始自己的一次 run。使用 `steer` 時，input 會在 run 目前這一輪工具拿到結果後加入進行中的 run，所以模型在下一則回覆之前就會讀到它。在 run 最後一輪工具之後才到的 steer，會像排入佇列的 input 一樣等待回答。之後它和一起等待的 input 一同開始下一次 run。
+
+一次 run 從一個 input 開始，並包含所有加入它的 input。每個加入的 input 都以帶有 `steer: true` 的 `user` event 送出，位置在那次 run 的 `run:start` 和 `run:end` 之間。
+
+有 input 在等待時，`queue` event 依提交順序列出它們。每個項目包含它的 `submissionId` 和它的 `whenBusy`，值是 `queue` 或 `steer`。每當有 input 加入或離開清單，伺服器就重新送出整份清單。run 取走一個 input 時，這個 input 就離開清單，而它的 `user` event 會先送出。`withdraw` 收回它，或中止的 run 丟棄它時，它也會離開。最新的 `queue` event 就是佇列本身，沒有項目的 `queue` event 會清空佇列。從無法精確接續的 cursor 恢復的 stream，會先說明佇列當下的樣子，因為用戶端看到在等待的 input，可能在這段期間已經離開。不認識 `queue` 的用戶端會略過它，照舊折疊其他所有 event。
+
+## Compaction [#compactions]
+
+compaction 把 session 較舊的訊息摘要起來，從此模型讀的是這份摘要。對話串仍保留這些訊息。app 用 `compact` 要求 compaction，這時 compaction 的 `reason` 是 `manual`。context 接近模型的視窗時，compaction 也會以 `threshold` 開始。請求超出視窗時，compaction 則以 `overflow` 開始。compaction 可以在 session 閒置時執行，也可以和 run 同時執行。
+
+`compaction:start` 表示有 compaction 正在進行。另一次 `reason` 不同的 compaction 改為進行時，伺服器會再送一次 `compaction:start`。`compaction:end` 表示已經沒有 compaction 在進行。它在摘要之後送出，或在最新的 compaction 失敗時帶著那次的 `error` 送出。session 閒置時，摘要的 `session:compacted` 在 `compaction:end` 之前送出。run 進行中時，`session:compacted` 在 run 的下一個邊界送出。pi-durable 會保留失敗的 `error`，直到之後有一次 compaction 成功。找不到東西可摘要的 compaction 不會送出 `session:compacted`，先前的失敗也會原樣保留。
+
+這兩個 event 說明 compaction 當下的狀態，motoko-pi 從 `pi.live` 讀取這個狀態。歷史紀錄不保存 compaction 狀態，所以重播 session 的 stream 只會顯示讀取當下的 compaction 狀態。
+
+## 收尾 [#wrap-ups]
+
+app 的 `afterRun` hook 會要求在 run 回答之後執行一些任務，例如替 session 命名（[App extension](/docs/pi/app-extensions)）。在選用了這種 hook 的 session 裡，run 先回答，它的 `run:end` 在任務執行前就送出。`wrapup:start` 接在這個 `run:end` 之後。`wrapup:end` 在任務結束後送出，位置在下一次 run 的 `run:start` 之前。
+
+在這段期間，view 的 `status` 是 `idle`，但 session 不接受新的 input。`whenBusy: "reject"` 的 `submit` 會以 `session_busy` 遭到拒絕。排入佇列的 input 會顯示在 `queue` 裡，並在 `wrapup:end` 之後開始它的 run。用戶端自行決定怎麼顯示收尾，以及這段期間是否讓使用者輸入。
+
+歷史紀錄不保存收尾，所以 motoko-pi 從 `pi.live` 讀取這兩個 event，和它讀取 compaction 狀態一樣。重播 session 的 stream 只會顯示當下正在進行的收尾。從無法精確接續的 cursor 恢復的 stream，會說明收尾當下的狀態，因為用戶端看到的收尾可能已經結束。stream 在它重播的下一個 `run:start` 之前說明收尾狀態，沒有下一個 `run:start` 時，就在補齊的最後說明。所以恢復的 stream 可能送出一個 `wrapup:end`，即使 agent 沒有 `afterRun` hook 也一樣。從 session 開頭讀取的 stream，對這種 agent 一個都不送。motoko-durable 不執行 `afterRun` hook，它的 stream 兩個 event 都不送。
+
+## Cursor [#cursors]
+
+用戶端儲存它最後折疊的 event 的 cursor，並在恢復 stream 時把它交回去。cursor 指向已 commit 狀態裡的一個位置，所以發出它的行程結束後，它仍然有效。用戶端把 cursor 當成不透明的值。格式是：
+
+```text
+<session>.<entry>.<run>[.<epoch>.<seq>]      e.g. 7.42.40.0b6c7a8e1f2d3c4b.17
+```
+
+- `entry`：用戶端已經折疊完它所有 event 的最新儲存 entry，在第一個 entry 之前是 0。
+- `run`：用戶端所在的 run，以開始它的 entry 命名。這個 entry 是 run 的使用者訊息，或開始它的 `continue` 的標記。`*` 指沒有這種 entry 就開始的 run，`-` 表示用戶端位在兩次 run 之間。
+- `epoch`、`seq`：event 在伺服器目前這次 run 的記憶體 log 裡的位置。只有那份 log 裡的 event 帶有它們。
+
+`encodeCursor` 和 `decodeCursor` 在字串和 `CursorPosition` 之間轉換。字串不是 cursor 時，`decodeCursor` 回傳 `undefined`。`cursorSchema` 負責解析 cursor。
+
+伺服器的 log 還保有 cursor 的位置時，恢復的 stream 會剛好送出它之後的 event，不重複也不缺漏。其他 cursor 都會收到一次補齊。這包括重啟後的 cursor、同一份儲存空間上另一個行程發出的 cursor，以及所屬 run 已經離開 log 的 cursor。補齊依序送出：
+
+1. 佇列和 compaction 當下的狀態，先是一個 `queue` event，再來是 `compaction:start` 或 `compaction:end`；
+2. `entry` 之後 commit 的內容的 event；
+3. 目前的[進行中狀態](/docs/wire/the-session-view#a-resumed-stream)和[收尾狀態](#wrap-ups)；
+4. 即時 stream。
+
+補齊不送 `stream:reset`，也不重播 session 在 `entry` 之前的任何內容。它的 event 不必和一直連線的用戶端收到的相同，但會折疊成同一個 view。只有指向 session 儲存空間裡沒有的 entry 的 cursor，才會收到 `stream:reset` 和一次完整重播。從較舊的備份還原之後就會這樣。
+
+這個順序是 motoko-pi 的。motoko-durable 的 cursor 沒有 `epoch` 和 `seq`，所以在那裡每次恢復都是補齊，而且它先送 `entry` 之後 commit 的 event，再送佇列和 compaction 狀態（[它的 cursor](/docs/durable/the-session-store#cursors)）。
+
+## Follow delegate 的 child [#following-a-delegates-child]
+
+delegate 的呼叫在它自己的 child session 裡執行一個 sub-agent。從呼叫開始，它的 details 就是 `{ sessionId, agent }`，由 `delegateDetailsSchema` 解析。`sessionId` 是 child session，`agent` 是 sub-agent 的 kind。`delegateOf(item)` 從工具項目讀出它們，遇到其他呼叫則回傳 `undefined`。child 工作期間，這個呼叫在 parent 的 view 裡維持 `running`。UI follow child 的方式，和 follow 任何 session 一樣：
+
+```ts
+for (const item of view.items) {
+  if (item.kind !== "tool") continue;
+  const child = delegateOf(item);
+  if (child !== undefined) follow(child.sessionId); // sub-agent 自己的訊息、呼叫和提問
+}
+```
+
+sub-agent 的 policy 把關的呼叫會在 child session 裡等待，操作者在那裡決定它。

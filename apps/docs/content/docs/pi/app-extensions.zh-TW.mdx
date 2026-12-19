@@ -1,0 +1,119 @@
+---
+title: "App extension"
+description: "extensionsFor 如何給每個 instance 提供 app 自己的 pi-durable 工具、prompt 區段、hook 和任務，session 如何選用並重新整理它們，以及它們讀取的 input context 和 metadata。"
+---
+
+app 把 `extensionsFor(scope)` 傳給 `createPiRuntime`，讓每個 instance 拿到 app 自己的 pi-durable extension。extension 裡放的是使用 app 資源的工具、prompt 區段、hook、wrap 和任務。agent 定義不能放這些，因為 client 可能會 import 它。`extensionsFor` 可以是 async。
+
+每次 instance 開啟時，runtime 都會在 instance 的 Harness 開啟之前呼叫 `extensionsFor`。因此 instance 恢復的工作，會帶著它先前執行時的 extension 繼續執行。`extensionsFor` 拋出錯誤或 reject 時，這次開啟就會失敗。開啟 instance 的那個呼叫會以這個錯誤 reject，instance 的任何部分都不會執行。在關卡等待的呼叫會繼續等，等之後的某次開啟。
+
+<include meta='title="examples/extensions-for.ts"'>../../../../../packages/pi/examples/extensions-for.ts</include>
+
+## Tier [#tiers]
+
+extension 的 `tier(toolName)` 為它的每個工具指定 tier。agent 的 policy 和 session 的規則審查這個 tier 的方式，和審查 agent 自己工具的 tier 相同。`tool:start` 和 `approval:request` 會帶上它。
+
+`tier` 沒有指定 tier 的工具是 `unknown`，它的每個呼叫都要等待核准。沒有任何 policy 或規則能讓它不經決定就執行，規則也不能指定 `unknown`。
+
+## 選用 [#selection]
+
+runtime 把每個 extension 都安裝進 instance 的 registry。session 依 `extensionsFor` 列出的順序，選用 `agents` 列有它 agent kind 的 extension，最後才是它 agent 自己的。核准關卡屬於 agent 自己的部分，所以它最後執行，審查呼叫實際執行時的參數。`beforeTool` hook、prompt 區段和 `afterTool` hook 都依選用順序執行。每個 `beforeTool` hook 看到的，是前一個 hook 回傳的參數。
+
+沒有 `agents` 的 extension 只對應 instance 自己的 agent。只有當 extension 的 `agents` 列出 sub-agent 的 kind，delegate 的 sub-agent 才會執行這個 app extension。要給每個 session 用的 hook，例如追蹤，也要列出 sub-agent 的 kind。kind 和 instance 自己相同的 sub-agent，執行的內容和頂層 session 一樣。
+
+## 工具 [#tools]
+
+session 的 `tools` 只在它 agent 自己的工具裡挑選。app 的工具一直開著，`settings().tools` 也只列出 agent 的工具。要讓某些 session 用其他 app 工具，就把這些 session 當成另一個 agent 執行。agent 自己的工具也能使用 pi-durable 的工具選項，例如按需載入，或只給腳本用（[pi 專用工具](/docs/pi/tools-for-pi)）。
+
+如果較早版本的 Motoko 把 session 的 `tools` 存成 pi-durable 的清單，只列出那些工具，這個 session 就不會執行任何 app 工具。等 `configure({ tools })` 重新設定它的工具之後，它才會再執行 app 工具。
+
+工具的 `execute` 回傳 `{ sleep }` 時，app 工具的呼叫可以為了自己的工作而暫停。runtime 會在這種呼叫暫停之前，把它記在 `runtime.calls`。它的休眠不會提出問題，`approve()` 也會拒絕它，和拒絕 deferred 呼叫一樣。
+
+## Hook [#hooks]
+
+app 的 `beforeTool` hook 可以觀察呼叫、給它其他 `arguments`，或 `block` 它。它不能讓呼叫等待，因為只有關卡能在呼叫執行前暫停它。hook 回傳 `sleep` 時，呼叫會以被擋下結束，錯誤說明 app hook 不能讓呼叫等待，也不會提出任何問題。hook 需要什麼，就自己 await 它。
+
+每次 wake、registry 變更和決定時，pi-durable 都會把整條 hook 鏈重新執行一次。所以排在所有 app hook 之後的關卡，會在第一次暫停呼叫時，把它看到的參數 memoize 下來。核准的呼叫經過決定和重啟，都用這些參數執行。不論 hook 之後怎麼改寫呼叫，例如加上當下時間，或 hook 根本不給參數，都是如此。從未暫停的呼叫，用 hook 鏈給它的參數執行。
+
+被關卡把關的呼叫，詢問時用 memoize 的參數，也就是 `approval:request.args`（[持久核准](/docs/pi/durable-approval)）。在走到關卡前就核准的呼叫，詢問時用的是模型的參數，hook 改寫這些參數時，它就會以被擋下結束。
+
+## 名稱 [#names]
+
+以下每種情況，開啟都會以 `TypeError` 失敗：
+
+- `extensionsFor` 回傳的不是清單，或清單裡有一項不是具名的 pi-durable extension。
+- 有 extension 名為 `runtime:…`，或和另一個 extension 同名。
+- 有 extension 的工具和某個 agent 的工具同名。這個 agent 是 instance 的 agent，或它的 delegate 觸及的 sub-agent。
+- 有 extension 的工具和另一個 extension 的工具同名。
+- 有 extension wrap 了某個 agent 的工具。
+
+同一個名稱的工具，pi-durable 執行的是最後一個提供或 wrap 它的 extension。少了這些檢查，extension 就能繞過工具的 ports，執行別的東西來頂替 agent 的工具。
+
+## 穩定的名稱 [#stable-names]
+
+session 可能還有某個 extension 的工作，也就是在關卡等待的呼叫，或這個 extension 的 hook 要求的任務。只要還可能有，就繼續用相同的名稱提供這個 extension、它的工具和它的任務。工具的後端停擺時，仍然註冊這個工具，在它的 `execute` 裡失敗。
+
+instance 開啟時少了這個 extension，在關卡等待它工具的呼叫會以 `tool_unavailable` 結束。定義已不存在的任務，會以 `task_blocked` 回報給 `onReport`，附上它的 session、它的 `taskKind` 和原因。在 extension 回來或 session 被中止之前，任務會一直卡住，session 也一直忙碌。
+
+## 重新整理 [#refreshing]
+
+`instance.refreshExtensions()` 會再呼叫一次 `extensionsFor`，在 instance 保持開啟的情況下換上它列出的內容。app 在它的工具改變時呼叫它，例如有 MCP 伺服器連上時。
+
+- 和已安裝 extension 同名的 extension 會取代已安裝的那個，新的 extension 則會加入。下一次模型請求就會提供它們的工具，即使 run 已經在進行中也一樣，`tool_search` 也找得到它們的 deferred tool。
+- 重新整理後不再列出的 extension 就不再被選用。它會一直安裝到 instance 關閉，所以它的 hook 要求的任務會執行到結束。呼叫在關卡等待的工具被這次重新整理拿掉時，呼叫會以 `tool_unavailable` 結束，這是一個訊息為 `Tool … is not available` 的 `error`。只要這次重新整理安裝了任何 extension，這個呼叫就會立刻結束，因為 pi-durable 這時會重新詢問每個等待中的呼叫。否則它在決定送達時結束。被拿掉的工具中，為了自己的工作而暫停的呼叫，醒來時也會這樣結束。
+- 頂層 session 會跟著重新整理。delegate 的 child session 保留它建立時存下的選用結果，所以重新整理不會替它加入任何東西。
+
+在開啟會失敗的每種情況下，`refreshExtensions()` 都會 reject，而且不改變任何東西：
+
+- `extensionsFor` 拋出錯誤或 reject。
+- 名稱違反[名稱](#names)裡的規則。
+- pi-durable 以它自己的錯誤拒絕這些 extension，例如兩個任務同名時。遇到這類錯誤時，重新整理不再列出的 extension 仍然算數，因為它還安裝著。
+
+多次重新整理依呼叫順序逐一生效。instance 開啟期間呼叫的重新整理，會等開啟完成。instance 沒有開啟時呼叫的重新整理什麼都不做，因為 instance 下次開啟時本來就會呼叫 `extensionsFor`。
+
+## `afterRun` [#afterrun]
+
+session 選用了 `afterRun` hook 時，run 會先回答並送出 `run:end`，hook 要求的任務才開始執行。這些任務結束前，session 都是忙碌的。帶 `whenBusy: "reject"` 的 `submit` 會拋出 `SessionBusyError`，排進佇列的 input 則在任務結束後開始。
+
+stream 會顯示收尾：
+
+- `wrapup:start` 在 run 的 `run:end` 之後送出。它來自 `pi.live.run.afterRun`，pi-durable 在儲存回答的那次 commit 裡設定它。
+- `wrapup:end` 在任務結束後送出，早於下一個 run 的 `run:start`。
+- 在兩者之間，view 的 `wrappingUp` 是 `true`（[wire](/docs/wire/events#wrap-ups)）。
+
+不要求任何任務的 hook，仍會送出一段短暫的收尾。重啟之後，或從任何 cursor 恢復時，stream 都會顯示仍在進行的收尾。沒有 `afterRun` hook 的 agent，不會對從 session 開頭讀起的讀取者送出這些 event。從 cursor 恢復的讀取者可能收到一個 `wrapup:end`，因為讀取者手上可能有一段已經結束的收尾。
+
+## Context [#context]
+
+app extension 的 `context` 會把 app 的 context 加到選用這個 extension 的 session 的每個 input。這些 input 是：
+
+- `submit` 接受的訊息，包括 steer 和 ask；
+- delegate 交給 sub-agent 的任務，前提是這個 extension 的 `agents` 列出該 sub-agent 的 kind。
+
+`context` 收到 `{ session: { id, metadata? }, text, metadata? }`。它回傳 context 的文字，沒有時回傳 `undefined` 或 `""`。它在 input 被接受前，依選用順序執行一次。runtime 把每個 `context` 回傳的內容原封不動地和 input 存在一起，作為接在 input 文字之後的文字區塊，所以之後每次請求都在那裡讀到它。拋出錯誤時，什麼都不會被接受。回傳值不是字串時，runtime 會以 `TypeError` 拒絕。[`defineContext`](/docs/pi/context) 能建立這種 extension，並替 context 的文字加上標籤，那一頁也說明存下的 context 有什麼作用。
+
+`context` 不是函式時，開啟會以 `TypeError` 失敗。
+
+## 巢狀呼叫 [#nested-calls]
+
+工具用 pi-durable 的 `executeTool()` 發出的呼叫，例如 code mode 腳本的呼叫，也要通過關卡。它在發出它的呼叫底下被詢問和決定（[巢狀呼叫](/docs/pi/durable-approval#nested-calls)）。
+
+## Input metadata [#input-metadata]
+
+`submit({ metadata })` 會把一個 JSON 物件原封不動地存在 input 的 entry 上，給 app 的 hook 使用。這個物件放的是 input 送達時 app 為這一輪算出的東西，例如草稿、記憶或當下時間。hook 用 `runInputs` 依 entry 順序讀取進行中 run 的 input。它用 `locateInputs` 在請求中找出每個 input 的使用者訊息：
+
+```ts
+runInputs(api: HookApi, context: Context): Promise<readonly RunInput[]>  // 沒有進行中的 run 時為 []
+interface RunInput { entryId: number; at: number; steer: boolean; metadata?: JsonObject }
+locateInputs(messages: readonly Message[], inputs: readonly RunInput[]): readonly LocatedInput[]
+interface LocatedInput extends RunInput { index: number | undefined }
+```
+
+<include meta='title="examples/volatile.ts"'>../../../../../packages/pi/examples/volatile.ts</include>
+
+- **位置。** `at` 是 input 的使用者訊息的時間戳記。一個 boundary 會給它放入的所有 input 同一個時間，所以連續的 input 可能共用同一個時間。`locateInputs` 給每個 input 它的使用者訊息在 `messages` 裡的 `index`。它從尾端開始比對，取時間和 input 相同的使用者訊息。run 的 input 是最新的使用者訊息，所以它絕不會取到較早 run 裡同一時間的訊息。共用時間的 input，依 entry 順序取用那個時間的訊息。`messages` 裡沒有這則訊息時，`index` 是 `undefined`，原因是 compaction 把它摘要掉了，或較早的 hook 把它丟掉了。input 依傳入的順序回傳。`steer` 就是 `user` event 的 `steer`。它表示這個 input 是在 run 的某一輪工具呼叫之後才加入的。
+- **哪些。** run 的 input 從 pi-durable 的 `run.first` 開始。continue 的 input 是它所接續的失敗 run 的 input，後面再接它自己的。
+- **持久。** runtime 把 metadata 和它的 input 一起 commit。run 的每次請求讀到的 metadata 都相同，重啟後恢復的 run 也一樣。hook 把 metadata 放進每次請求時，都會放在相同的位置，所以 provider 的 prefix cache 不會失效。runtime 不儲存 hook 加入的任何東西，stream 也不顯示 metadata。
+- **快取。** `runInputs` 只包含目前 run 的 input。下一個 run 開始時，hook 放在較早 run 的 input 之後的 context 就會離開請求。provider 的 prefix cache 會從上一個 run 的 input 起失效。app 需要 context 跨 run 保留時，就要把它放進 input 自己的內容。
+- **時間點。** 在佇列裡等待的 input，帶的是它 `submit` 時的 metadata，而不是它的 run 開始那一刻的 metadata。steer 帶有自己的 metadata。
+- **拒絕。** `metadata` 不是 JSON 物件，或和 `replyTo` 一起出現時，`submit` 會以 `InvalidRequestError` reject，什麼都不接受。這裡的 JSON 物件只包含有限的數字和純物件，不含 `undefined`。

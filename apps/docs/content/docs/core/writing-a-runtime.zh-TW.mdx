@@ -1,0 +1,321 @@
+---
+title: "撰寫 runtime"
+description: "runtime 套件要通過的 conformance suite，涵蓋 session 契約、當機後的復原和 snapshot，還有 image store 要通過的 suite，以及每個 runtime 共用的檢查。"
+---
+
+本頁寫給 runtime、host 或 store 的作者。只使用 runtime 的 app 完全用不到。
+
+runtime 實作 [session 契約](/docs/core/the-session-contract)：`MotokoRuntime`、`MotokoInstance` 和 `MotokoSession`。有兩樣東西讓每個 runtime 保持一致：
+
+- `@chia1104/motoko-core/testing` 有三個 conformance suite。runtime 套件對自己的 runtime 執行它們，store 則對它儲存空間上的每個 runtime 執行它們。
+- `@chia1104/motoko-core` 匯出每個 runtime 共用的檢查和文字。使用它們的 runtime，會拒絕和其他每個 runtime 相同的輸入，回應的措辭也相同。
+
+motoko-pi 和 motoko-durable 都通過這三個 suite，也都使用共用的檢查。
+
+## 測試 runtime [#testing-a-runtime]
+
+```ts
+import { registerRuntimeConformance } from "@chia1104/motoko-core/testing";
+
+registerRuntimeConformance({ describe, it }, name, async (use) => {
+  const storage = await openStorage();
+  try {
+    // setup：{ agents, models, defaultModel, deliverReply, images? }，給受測的 runtime
+    await use((setup) => makeRuntime(setup, storage));
+  } finally {
+    await storage.drop();
+  }
+});
+```
+
+`registerRuntimeConformance` 接受測試執行器的 `describe` 和 `it`（例如 Vitest 的）、一個名稱，以及一個 provider。suite 為每個案例呼叫一次 provider。provider 為這個案例建立一份新的儲存空間，並交給 suite 一個函式，這個函式會依 `setup` 在那份儲存空間上建立 runtime。suite 會關閉它建立的每個 runtime。它要等前一個 runtime 關閉後，才開啟下一個。測試 runtime 保存內容的案例，會關閉 runtime，再在同一份儲存空間上建立另一個。第二個 runtime 必須找到第一個 commit 的內容，就像 app 在重啟或部署之後那樣。
+
+`setup` 包含受測 runtime 要服務的內容：
+
+- `agents` 是 suite 的 agent。它們的工具不接受 ports。
+- `models` 是 pi-ai 的模型存取，suite 在 pi-ai 的 faux provider 上編排它的回覆。所以 suite 可以離線執行。
+- `defaultModel` 是新 session 沒有指定模型、它的 agent 也沒有指定時使用的模型。
+- `deliverReply` 把 ask 的回答交給同一個 runtime 的 `reply`。
+- `images` 只在 image store 的案例裡提供。runtime 依它的 `images` 選項，把圖片存在那個 store 裡（[An image store](/docs/core/images#an-image-store)）。
+
+每個案例處理的 instance，名稱都不和其他案例重複。所以案例之間從不共用資料，即使在共用的資料庫上也一樣。
+
+suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操作 runtime。
+
+**session 和它們的 stream：**
+
+- 以 `run:start`、`user`、`assistant:end` 和 `run:end` `done` 回答的訊息；
+- 每個 `requestId` 一個 session，從最舊的開始列出，標題取自第一則訊息；
+- 每個 `requestId` 一個 submission，所以重試不會開始第二次 run；
+- 任何字串都可以當 `requestId`，包括物件繼承的名稱，例如 `__proto__`；
+- 從 stream 的任何 cursor 接續而不重播，得到的 view 和從頭就在那裡的讀者折疊出的 view 相同；
+- `configure`，以及換回預設值的 `null`；
+- `rename`，以及換回第一則訊息標題的 `null`；
+- `delete`，之後 session 離開清單，對它的呼叫以 `SessionNotFoundError` reject；
+- instance 沒有的 session 會得到 `SessionNotFoundError`。
+
+**Compaction：**
+
+- 摘要較舊訊息的 compaction，之後模型讀摘要而不讀那些訊息，摘要請求和 pi-durable 送出的相同；
+- 沒有夠舊、可以摘要的內容時，不送摘要請求；
+- 失敗的 compaction 以它的錯誤結束，之後模型照原樣讀那些訊息。
+
+**工具和核准：**
+
+- 工具呼叫和它的結果，模型會讀到結果；
+- 工具結果的圖片，模型在讀完文字之後讀它們，用戶端則看到結果的 details；
+- 呼叫 session 已移除的工具，會以錯誤結束，什麼都不執行；
+- 需要核准的呼叫會暫停到被核准，然後執行一次；
+- 被拒絕的呼叫從不執行，模型會讀到操作者的意見；
+- 一批決定裡有不在等待中的呼叫時，`ApprovalNotPendingError` 會整批拒絕；
+- 含有循序呼叫的一輪會依呼叫順序執行，所以沒有呼叫會越過等待決定的呼叫；
+- `configure` 移除設定這個順序的循序工具之後，那一輪仍保留呼叫順序。
+
+**Delegate：**
+
+- delegate 的 sub-agent 在只由它的呼叫驅動的 child session 裡執行，呼叫回傳它的回答；
+- 每個 delegate 的呼叫都有一個 child session，模型在之後某一輪的呼叫沿用先前呼叫的 id 時也一樣；
+- child session 隨上層的 run 一起中止；
+- 被 sub-agent 把關的呼叫在 child session 裡等待，直到 child 的 `approve` 決定它，而 delegate 的呼叫一旦開始就不會再被把關。
+
+**Deferred 呼叫和 ask：**
+
+- deferred 呼叫的回覆當作它的結果回傳，錯誤的 token 或對這個呼叫的決定會被拒絕；
+- 標示 `isError` 的回覆，以及丟出錯誤的 `start`，會得到錯誤結果；
+- 期限一過就得到錯誤結果，之後不會再有回覆落地；
+- 等待中的呼叫隨它的 run 停止，它的 `cancel` 會帶著它的地址執行，之後不會有回覆落地；
+- session 的規則開始把關它的 tier 之後，等待中的呼叫仍維持已通過關卡；
+- 在 `start` 還在執行時送到的回覆；
+- ask 開始的 run 一結束，ask 的回答就遞送給發問的呼叫，它的 `submit` 結果裡沒有標題；
+- 再次 submit 的 ask 會回傳第一個 submission，回答只遞送一次；
+- ask 的 input 在 run 之前被中止丟掉時，遞送一個錯誤給它；
+- `submit` 拒絕的 ask，也就是 steer、reject 或帶有 `metadata` 的 ask，以及被拒絕的 ask 的 `withdraw`。
+
+**Input 和等待：**
+
+- 訊息的圖片，模型在讀文字之前讀它們，它的 `user` event 帶有它們；
+- 沒有模型接受的類型的圖片、不是 base64 的圖片，以及帶有圖片的 ask，全部被拒絕，什麼都不接受；
+- run 期間的 `whenBusy: "reject"`、排隊中 input 的 `withdraw`，以及結束 run 的 `abort`；
+- 對已回答 input 的 `wait`，settle 之後會再次給出回答；
+- 失敗的 run 的 input，以它的 `run:end` 的 `reason`、`code` 和 `error` settle 為 `unanswered`；
+- 被中止的 run 的 input settle 為 `aborted`，在 run 接下之前被撤回或丟掉的 input settle 為 `withdrawn`；
+- `continue` 以它開始的 run 的回答 settle；
+- 被它的 signal 以 signal 的原因結束的 `wait`，input 則繼續進行；
+- session 被刪除後以 `SessionNotFoundError` reject 的 `wait`；
+- runtime 關閉後以 `InstanceClosedError` reject 的 `wait`，以及在關閉之後才開始的 `wait`；
+- 等待另一個 session 的 submission，或不等待任何 submission 的 `wait`，以 `InvalidRequestError` 拒絕；
+- `maxTurns` 以 `turn_limit` 結束 run，`continue` 從它的結果接續 run，而回答之後的 `continue` 以 `nothing_to_answer` 結束；
+- steer 在工具輪之後加入 run，排隊中的 input 在 run 回答後開始下一次 run；
+- 等待中的 steer 每個工具輪加入一個，每個都由自己的一次模型請求讀取；
+- 失敗的 run 留下來等待的 input，會一直等到一個從它們開始 run 的 `continue`。
+
+**結構化回答：**
+
+- 參數就是回答的 `answer` 呼叫，會在那一輪結束 run，不需要核准，並給 `wait` 它的 `data`；
+- output 拒絕的 `answer` 呼叫，模型把它讀成錯誤，以及模型接下來回答成功的呼叫；
+- output 接受的 JSON 文字回覆算作回答，其他文字則不給 `data`；
+- 回答那一輪之後的 `continue`，不論那一輪呼叫了幾次，都找不到東西可回答；
+- 在 `tools` 沒有留下 agent 任何工具的 session 裡仍提供 `answer`，而且不列在任何地方。
+
+**用量和 budget：**
+
+- 每則回覆花掉的用量、child session 的用量計入上層，以及 instance 所有 session 的總和；
+- budget 花完後拒絕 input，但不拒絕已接受 input 的重試，直到 `configure` 提高它；
+- budget 花完後才開始的 run，在請求之前被停下，排在它後面的佇列被撤回；
+- 被 budget 停下的 run 的 ask，回答會說明原因，排在它後面的 ask 則回答為從未回答；
+- 不是 budget 的值以 `TypeError` 拒絕。
+
+**Image store：**
+
+- 訊息的圖片存在 store 裡，模型讀它們的位元組，event 則保存參照；
+- 工具結果的圖片存在 store 裡，模型讀它們的位元組；
+- store 無法保存圖片的 `submit` 會 reject，什麼都不接受，再試一次時則被接受；
+- store 無法保存圖片時，重試的 `submit` 會回傳第一個 submission；
+- store 無法保存圖片的工具呼叫，會以模型讀得到的錯誤結果結束；
+- 儲存圖片的 session 可以依參照取得圖片的位元組，其他 session 取不到；
+- 已刪除 session 的圖片留在 store 裡由 app 刪除，不交給任何人；
+- store 已不再持有的圖片，以文字取代；
+- store 重試後仍無法給出的圖片，以文字取代，run 則繼續進行；
+- store 讀取失敗後再試一次，之後模型讀到圖片。
+
+**跨越重啟和部署：**
+
+- session、它們的設定、標題、用量和 stream，以及已 settle 的等待；
+- 以重啟前接受過的 `requestId` 重試的 `createSession` 和 `submit`，回傳第一次的 session 和 submission，兩者都不再執行；
+- 以不同工具部署的 agent。`tools` 清單不包含 agent 新增的工具，而 `{ remove }` 和沒有選擇任何工具的 session 會提供它，不論是透過 `createSession` 還是 `configure`；
+- agent 不再有 session 清單指定的某個工具。清單選擇其餘工具，重試列出該清單的 `createSession` 會回傳那個 session；
+- 以不同核准 policy 部署的 agent，會把關沒有規則或規則是 `{ add, remove }` 的 session 的呼叫，而列出自己 tier 的 session 則保留它們；
+- 以不同 instructions 部署的 agent，既有 session 的下一次模型請求會告訴模型新的 instructions。session 保留它的設定、budget 和 metadata，以部署前接受過的 `requestId` 重試的 `createSession` 或 `submit` 會回傳它當時的結果。
+
+runtime 自己的生命週期，例如它如何關閉或開啟，留在它自己的測試裡。`@chia1104/motoko-pi` 在一個保存每個 scope 儲存空間的記憶體內 host 上執行這個 suite。`@chia1104/motoko-durable` 在它的記憶體內 store 上執行。store-postgres 和 store-mysql 在它們的資料庫上對兩個 runtime 都執行它。它們在共用資料庫的 store 上執行 motoko-pi，在它們的 session store 上執行 motoko-durable。
+
+image store 有自己的 suite，`registerImageStoreConformance`（[測試 image store](#testing-an-image-store)）。
+
+### 測試復原 [#testing-recovery]
+
+```ts
+import { registerRecoveryConformance } from "@chia1104/motoko-core/testing";
+
+registerRecoveryConformance({ describe, it }, name, async (use) => {
+  const storage = await openStorage();
+  try {
+    await use((setup) => {
+      const runtime = makeRuntime(setup, storage);
+      return {
+        runtime,
+        crash: () => killTheProcess(runtime), // 它不再寫入任何東西，它的 lease 到期
+        recover: () => carryOn(runtime), // 和 app 啟動時做的一樣
+      };
+    });
+  } finally {
+    await storage.drop();
+  }
+});
+```
+
+`registerRecoveryConformance` 註冊被當機打斷的工作的案例。每個案例裡，一個 runtime 在 run 進行到一半時當機。另一個 runtime 在同一份儲存空間上開啟並復原，工作依契約所說的繼續進行：
+
+- 被當機打斷的模型請求會再送一次，它的 run 只結束一次；
+- 被當機打斷的 [unsafe](/docs/core/definitions#tools) 呼叫以 `aborted` 結束，不再執行，run 繼續進行；
+- 等待核准的呼叫繼續等待，被核准後執行一次；
+- [deferred 呼叫](/docs/core/deferred-tools)保留它的回覆地址，並接收送給它的回覆；
+- 遞送被當機打斷的 ask 回答，會在 runtime 復原後送達。
+
+runtime 如何復原，取決於它在哪裡執行。所以 provider 回傳 runtime 時，會附上讓它當機的方法和讓它復原的方法。當機不是 `close()`。當機的 runtime 不再寫入任何東西，也不釋放任何東西。它送出中的請求永遠不會回來。它的 lease 立刻到期，讓下一個 runtime 可以接手。suite 會關閉它建立的每個 runtime，當機的也一樣。
+
+每個 runtime 的 `/testing` 都能建立這樣的 runtime：
+
+- `@chia1104/motoko-pi` 的 `crashablePi(open, expire)` 在 `open` 建立的 host 上建立 runtime。runtime 當機時，它的儲存空間拒絕每個呼叫，`expire` 結束它持有的每個 lease。它用 [`recover()`](/docs/pi/recovering-after-a-restart) 復原（[Across a crash](/docs/pi/the-host-contract#across-a-crash)）。
+- `@chia1104/motoko-durable` 的 `crashableDurable(store)` 建立透過一條連線存取 store 的 runtime，當機會切斷這條連線。它的復原方式和 app 的 [driver](/docs/durable/advance-and-the-driver) 一樣，重新啟動交給它驅動的每個 session（[Across a crash](/docs/durable/writing-a-session-store#across-a-crash)）。
+
+每個 runtime 都在它的記憶體內儲存空間上執行這個 suite。store-postgres 和 store-mysql 在它們的資料庫上對兩個 runtime 都執行它，當機行程的 lease 會在資料庫本身裡到期。
+
+### 測試 snapshot [#testing-a-snapshot]
+
+```ts
+import { registerSnapshotConformance } from "@chia1104/motoko-core/testing";
+
+registerSnapshotConformance({ describe, it }, name, exporting, importing);
+```
+
+`registerSnapshotConformance` 註冊[搬移 instance](/docs/core/moving-an-instance) 的案例。它接受兩個 provider，形狀和 `registerRuntimeConformance` 的相同。每個案例在第一個 provider 的 runtime 裡填好一個 instance 並匯出。它把 snapshot 匯入第二個 provider 的 runtime 裡另一個名稱的 instance。接著它檢查第二個 runtime 服務這個 instance 的方式和第一個相同。
+
+兩個 runtime 把圖片存在同一個 image store 裡，而且都不把圖片留在記憶體中，所以 runtime 會把 store 遺失的圖片讀成遺失。它們的 `deliverReply` 不遞送到任何地方，因為沒有案例持有發問者。
+
+suite 會檢查每個 resolve 的 import。匯出 import 建立的 instance，必須得到 snapshot 原有的內容，只是換成 session 的新 id。兩者都必須以建立 child session 的那一個 delegate 呼叫來指稱它，不論是在上層的歷史紀錄裡，還是在那個呼叫的結果裡。
+
+這些案例檢查：
+
+- session、它們的設定、標題、用量和 stream，折疊出相同的 view，delegate 的 child session 則換成新的 id；
+- 已 settle 的 submission，所以以第一個 runtime 接受過的 `requestId` 重試的 `createSession` 或 `submit`，會回傳它在那裡回傳的結果，不開始任何事。`requestId` 是 `__proto__` 時也是如此。重試的 `submit` 會回傳 session 當時的標題，即使之後改過名；
+- ask 的 submission，它的重試回傳當時的結果，它的 `withdraw` 在搬移後和搬移前一樣被拒絕；
+- submission 依 `requestId` 排序帶過去，不論 `requestId` 是什麼；
+- 不帶 child session 的 submission，它的 input 是由 delegate 的呼叫給的；
+- metadata，包括巢狀的 `__proto__` 鍵；
+- 模型的下一次請求，讀起來和第一個 runtime 會送出的相同。這在以下情況都成立：compaction 之後；兩則回覆以同一個 id 呼叫、每個呼叫保留自己的結果時；以失敗的 run 留下的 input 由 `continue` 開始的 run 之後；以及 `continue` 發現 session 已被結構化回答那一輪回答之後；
+- 圖片，依位元組讀回，以及 store 已不再持有的圖片，以遺失的形式帶過去，讓模型讀到那裡曾經有一張圖片；
+- 呼叫的 details，維持工具給的樣子，包括像 delegate 那樣指稱 session 的 details，以及沿用 delegate 呼叫 id 的之後呼叫，它的 details 指稱 delegate 的 child；
+- 每個 delegate 的呼叫和它建立的 child，包括之後的 delegate 或 deferred 呼叫沿用它的 id 時，以及中止打斷 delegate 的呼叫時；
+- `{ remove }` 選擇在它搬過去的 agent 原本缺少某個工具、之後又有了這個工具時，仍把工具排除在 session 之外。模型不會被提供這個工具，對它的呼叫什麼都不執行；
+- 什麼都不執行的 import，以及再執行一次或同一個 snapshot 的 import 互相競爭時，不再多建立任何東西；
+- 一次 import 建立的、含有許多 session 和很長歷史紀錄的 snapshot；
+- 沒有 session 的 snapshot 什麼都不建立，已有 session 的 instance 仍會拒絕它；
+- 兩個 snapshot 的 import 互相競爭，一個落地，另一個什麼都不留下；
+- 失敗的 import 什麼都不留下，所以另一個 snapshot 可以取而代之匯入，它的歷史紀錄以 child 擁有的 id 指稱它的 child；
+- session 被刪除後再 import，會給它們沒有任何已刪除 session 用過的 id；
+- export 期間有一個在 export 時開始的 run 正在進行，export 會給出 session 原本的樣子，或以 `SessionUnsettledError` 拒絕，從不等待那個 run；
+- session 還有剩下的工作時 export，會得到 `SessionUnsettledError`；
+- 以下情況以 `InvalidRequestError` 拒絕，什麼都不建立：另一個格式或之後版本的值、排在自己 child 之後的 session、兩個 session 用同一個 `requestId`、一個 session 接受同一個 `requestId` 兩次、以 `requestId` 建立的 child session、選擇了工具的 child session、`rename` 會拒絕的標題、缺少它的用量的回覆、含有尚未結束的 run 的歷史紀錄、另一個 agent 的 instance 的 snapshot、instance 的 sub-agent 的 root session、agent 不是 instance 的 agent 的 child session、持有自己 session 的 instance、import 放置圖片期間有 session 落地的 instance、只持有這個 snapshot 部分 session 的 instance，以及之前的 snapshot 建立的 instance 的之後 snapshot。
+
+snapshot 可以從任何 runtime 搬到任何其他 runtime，所以重要的組合是每個 runtime 搬進自己，以及搬進其他每個 runtime。`@chia1104/motoko-pi` 執行從自己到自己、到 `@chia1104/motoko-durable`，以及從 motoko-durable 回到自己的 suite。`@chia1104/motoko-durable` 執行從自己到自己的 suite。store-postgres 和 store-mysql 在它們的資料庫上執行每個 runtime 到自己的 suite。
+
+### 測試 image store [#testing-an-image-store]
+
+`registerImageStoreConformance` 是 [image store](/docs/core/images#an-image-store) 對自己執行的 suite。它接受和 [`registerRuntimeConformance`](#testing-a-runtime) 相同形狀的執行器。每個案例使用自己的鍵，所以一個 store，例如共用的 bucket，可以服務所有案例。suite 檢查三件事：
+
+- store 交回的位元組和它收到的完全相同，包括每一種位元組值和一張 4.5 MiB 的圖片。
+- store 對它從未持有的鍵給出 `undefined`。
+- store 會再次接受同一個鍵。
+
+## 每個 runtime 共用的檢查 [#checks-every-runtime-shares]
+
+### 設定 [#settings]
+
+runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定。每個檢查會丟出 `TypeError`，或回傳原因，runtime 原樣傳遞它。
+
+- `storedTools(agent, selection)` 依 agent 的工具檢查 `tools` 選擇。它以收到的形式複製這個選擇，由 runtime 儲存。
+- `enabledTools(agent, stored)` 依 agent 現在的工具解析儲存的選擇。它依 agent 的順序給出這些工具的名稱。
+- `storedRule(kind, tiers, rule)` 依 agent 的工具擁有的 tier 檢查 `requiresApproval` 規則，並複製它。
+- `storedBudget(budget)` 檢查 `budget`，並把它複製成純 JSON。
+- `refusedTitle(title)` 說明 `rename` 為什麼拒絕某個標題。
+- `refusedImages(input)` 說明 `submit` 為什麼拒絕它的 `images`。`refusedImages` 接受圖片之後，`submittedImages(input)` 給出 `submit` 儲存的圖片，只有 `{ mimeType, data }`。
+- `resultImages(toolName, images)` 給出要交給模型的工具結果圖片，不是圖片清單的任何值都會丟出錯誤。
+- `refusedAsk(input, canReply)` 說明 `submit` 為什麼拒絕某個 ask。`canReply` 表示 runtime 是否有 `deliverReply`。
+- `sessionModel(agent, named, fallback)` 是 session 的模型：指定的模型，否則是 agent 的，再否則是 runtime 的預設值。都沒有時會丟出錯誤。
+- `agentsOf(roots)` 依 kind 給出 roots 能觸及的每個 agent，包括 sub-agent。兩個定義用了同一個 kind 時會丟出錯誤。
+- `assertRunnable(agents, name, runtime)` 拒絕帶有 `runtime` 以外某個 runtime 選項的工具的 agent。用 motoko-pi 的 `definePiTool` 宣告、卻在其他 runtime 上執行的工具就是一例。
+- `isGated(agent, tool, rule)` 說明呼叫在 session 的規則下是否要等待決定，沒有規則時則依 agent 的 policy。tier 不明的工具一律等待，agent 的 `answer` 則從不等待。
+
+### 回答 [#answers]
+
+每個 runtime 讀取 agent 回答的方式都相同：
+
+- `ANSWER_TOOL` 是有 `output` 的 agent 用來回答的工具名稱 `answer`。
+- `instructionsOf(agent)` 是 agent 的 system prompt。有 `output` 的 agent，會在 instructions 之後加上 `ANSWER_INSTRUCTIONS`。
+- `replyAnswer(agent, message)` 是 run 的最後一則回覆給出的回答，形式是 `text`，有 `output` 的 agent 還有 `data`（[結構化回答](/docs/core/structured-answers#the-answer)）。
+- `endsAnswered(agent, messages)` 說明 context 是否以只有 `answer`、而且每個呼叫都沒有錯誤地回傳的一輪結尾。在這樣一輪之後的 `continue` 找不到東西可回答。
+
+### 用量和 budget [#usage-and-budgets]
+
+- `totalsOf(usage)` 把用量回報（pi-ai 的或 wire 的）轉成總計。
+- `addSpent(spent, usage, model?)` 和 `sumSpent(all)` 把用量加總成 `Spent`。`nothingSpent()` 和 `noUsage()` 是零值。
+- `tokensOf(usage)` 計算 provider 計算的每個 token：input、output，以及快取的讀取和寫入。
+- `overBudget(budget, spent)` 說明有這個 budget 的 session 為什麼不再接受 input，還有 budget 剩下時則給出 `undefined`。它的原因會放進 `BudgetExceededError`。
+
+### 回覆和 ask [#replies-and-asks]
+
+每個 runtime 都用 core 匯出的東西，以相同方式產生 deferred 呼叫的回覆地址和 ask 的回答：
+
+- `newReplyToken()` 產生由 24 個隨機位元組組成的十六進位回覆 token。
+- `sameReplyToken(expected, given)` 比較兩個 token，花費的時間和它們在哪裡不同無關。所以猜測得不到任何資訊。
+- `deferredRequestId(scope, sessionId, toolCallId)` 是 deferred 呼叫的 `start` 和 `cancel` 拿到的 `requestId`。所以呼叫開始的工作在兩個 runtime 上都相同。
+- `DROPPED_ASK_ANSWER` 是中止或 budget 的停止丟掉 ask 的 input 時，ask 得到的回答。
+- `unansweredAnswer(who, end)` 是 run 沒有回答就結束時，delegate 的上層和發問者讀到的回答。它的內容是 `<who> ended without an answer (<code>: <error>).`，取自 run 的 `run:end` 的 `code`（沒有時用 `reason`）和 `error`。
+- `replyRetryOption(given)` 檢查 runtime 的 `replyRetry` 選項，並從 `REPLY_RETRY` 補上省略的欄位。`REPLY_DEADLINE_PASSED` 是嘗試晚於 `giveUpMs` 時，最後一次 `reply_failed` 回報的錯誤（[信差](/docs/core/deferred-tools#the-courier)）。
+
+### Compaction 摘要 [#compaction-summaries]
+
+在每個 runtime 上，compaction 的摘要請求都是 pi-durable 的：
+
+- `SUMMARY_SYSTEM_PROMPT` 是它的 system prompt。
+- `SUMMARY_PROMPT` 接在它要摘要的對話紀錄之後，對話紀錄放在 `<conversation>` 區塊裡。compaction 的 `instructions` 以 `Additional focus: <instructions>` 的形式接在 prompt 之後。
+- `summaryText(summary)` 是模型讀的訊息，取代摘要所摘要的內容。
+
+conformance suite 在每個 runtime 上檢查整個請求和那則訊息。所以 pi-durable 的某個版本改變了它們時，motoko-pi 的執行就會失敗，直到 core 跟上。
+
+### Snapshot [#snapshots]
+
+runtime 的 `export` 和 `import` 共用 core 對 snapshot 的讀取方式：
+
+- `HistoryEntry` 是每個 runtime 讀到的 session 歷史紀錄中的一步。
+- `parseSnapshot(value)` 依 import 接受的方式檢查一個值，並給出它的 JSON 副本。
+- `prepareSnapshot(value, agent)` 為匯入 `agent` 的 instance 檢查 snapshot。它給出 snapshot 的 digest，以及每個 session 執行的 agent。
+- `heldSessions(scope, prepared, sessions)` 給出之前匯入這個 snapshot 時建立的 session 的 id。instance 持有其他 session，或只持有部分 session 時，它會丟出錯誤。
+- `snapshotHistory` 把 runtime 的歷史紀錄轉成 snapshot 帶的形式，`storedHistory` 把 snapshot 的歷史紀錄轉成 runtime 保存的形式，並把圖片放進 image store。
+- `withChildren` 給出以新 id 指稱 child session 的歷史紀錄。
+- `entryMessages` 給出模型從一個歷史 entry 讀到的訊息，`historyEvents` 給出它在 session 的 stream 裡顯示的 event。
+
+### 圖片 [#images]
+
+有 image store 的 runtime，以相同方式保存和讀取圖片：
+
+- `runtimeImages(options)` 檢查 runtime 的 `images` 選項，並補上預設值。
+- `storeImages` 把呼叫的圖片放進 store，並給出它們的參照。`imageReader` 讀回它們，帶有重試和快取。
+- `resolveImages` 讀取模型請求依參照持有的圖片，讀不到的圖片會以 `IMAGE_UNAVAILABLE` 或 `IMAGE_UNREADABLE` 文字取代。`holdsImageRefs` 說明請求是否持有任何參照。
+
+### 等待和計時器 [#waits-and-timers]
+
+- `untilAborted(work, signal, reason?)` 和 `work` 一樣 settle。signal 一 abort，它就以 `reason()` reject，即使 `work` 還在進行中也一樣，`reason()` 預設是 signal 的原因。runtime 的 [`wait`](/docs/core/waiting-for-an-answer) 遇到呼叫者的 signal 和 runtime 關閉時，就是以這種方式結束。
+- `backoffMs({ firstMs, maxMs }, retry)` 是重試之前的等待時間：先是 `firstMs`，之後每次加倍，最多到 `maxMs`。
+- `backoffOption`、`msOption` 和 `countOption` 檢查 runtime 的退避、毫秒數和次數選項，超出範圍的值會丟出 `TypeError`。
+- `MAX_TIMEOUT_MS` 是 `setTimeout` 最長的延遲。runtime 以每段最多這麼長的步驟，抵達更晚的期限。

@@ -1,0 +1,41 @@
+---
+title: "呼叫"
+description: "runCall 在 instance 上執行 wire 協定的呼叫，callErrorOf 把 runtime 的錯誤對應到協定的錯誤碼。"
+---
+
+transport 用 `runCall` 在 instance 上執行 `@chia1104/motoko-wire` [呼叫協定](/docs/wire/the-call-protocol)的每個呼叫，並用 `callErrorOf` 回應失敗的呼叫。這兩個函式都不依賴 transport：
+
+```ts
+runCall<M>(instance, call: Call<M>, { sessionOptions? }?): Promise<CallResult<M>>  // 用 wire 的 callSchemas 解析過的呼叫
+callErrorOf(error): CallError | undefined                                          // { code, message }；undefined 表示不是 runtime 的錯誤
+```
+
+## 執行呼叫 [#running-a-call]
+
+`runCall` 在 instance 上執行呼叫。instance 拋出錯誤時，`runCall` 以同一個錯誤 reject。
+
+`createSession` 呼叫只帶著它的 request ID，所以由伺服器決定 session 的執行設定。`runCall` 向 `sessionOptions()` 要這些設定。`sessionOptions()` 回傳 `createSession` 的選項，不含 `requestId`。每個 `createSession` 呼叫，`runCall` 都會問它一次，重試也算在內。重試拿到的仍是第一次建立的 session，而且是那個 session 建立時的樣子。`sessionOptions()` 拋出錯誤或 reject 時，`runCall` 不建立 session，並以同一個錯誤 reject。transport 從 app 取得 `sessionOptions`，它是 `motokoHandler` 和 `MotokoCapability` 的選項。
+
+## 錯誤 [#errors]
+
+`callErrorOf` 把 runtime 的每種錯誤對應到它的錯誤碼：
+
+| 錯誤                      | `code`                 |
+| ------------------------- | ---------------------- |
+| `SessionNotFoundError`    | `session_not_found`    |
+| `SessionBusyError`        | `session_busy`         |
+| `SessionOwnedError`       | `session_owned`        |
+| `ApprovalNotPendingError` | `approval_not_pending` |
+| `ReplyNotPendingError`    | `reply_not_pending`    |
+| `BudgetExceededError`     | `budget_exceeded`      |
+| `InvalidRequestError`     | `invalid_request`      |
+| `InvalidCursorError`      | `invalid_cursor`       |
+| `InstanceClosedError`     | `instance_closed`      |
+| `LeaseHeldError`          | `lease_held`           |
+
+結果的 `message` 是錯誤的訊息。遇到其他錯誤時，`callErrorOf` 回傳 `undefined`。core 的其他錯誤類別，例如 `ImageStoreError` 和 `SessionUnsettledError`，都屬於這一類。這時 transport 會回報這個錯誤，並回應 `internal`。
+
+有兩項檢查只屬於 transport，因為只有 transport 知道它們需要什麼：
+
+- 唯讀的呼叫者不可以發出會寫入的呼叫。`callSchemas[method].writes` 為 true 的呼叫，transport 會拒絕。
+- app 的 `authorize` 決定呼叫者能不能發出這個呼叫。

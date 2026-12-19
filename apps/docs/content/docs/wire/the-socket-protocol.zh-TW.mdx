@@ -1,0 +1,55 @@
+---
+title: "Socket 協定"
+description: "在一條 WebSocket 上承載 Motoko 的呼叫和連線所 follow 的 session 的 frame，它們和 Agents SDK 及 app 自己的 frame 共用這條 socket。"
+---
+
+用戶端可以在一條 WebSocket 上發出 Motoko [呼叫協定](/docs/wire/the-call-protocol)的每個呼叫，並在同一條 socket 上 follow 多個 session。socket 承載 `callSchemas` 定義的每個呼叫，連同它的 params、result 和錯誤碼，由 `@chia1104/motoko-core` 的 `runCall` 在 instance 上執行。socket 加上它自己的 framing。它還加上兩個呼叫和一個錯誤，這些是因為一條 socket 要 follow 多個 session 才存在的。
+
+`@chia1104/motoko-wire/socket` 用 zod 把每個 frame 定義一次。伺服器端的 [`@chia1104/motoko-cloudflare` 的 `MotokoCapability`](/docs/cloudflare/serving-the-socket) import 它。用戶端的 [`@chia1104/motoko-client` 的 `webSocketTransport`](/docs/client/the-client-and-its-transports#over-a-websocket) 也 import 它。
+
+## Frame [#frames]
+
+每個 frame 都是 JSON 文字 frame，它的 `type` 以 `motoko:` 開頭。所以 Motoko 的 frame 可以和 Agents SDK 及 app 的 frame 共用一條 socket。用戶端送出呼叫。伺服器回應每個呼叫，並串流連線所 follow 的 session 的 event。
+
+| Frame           | 方向            | 欄位                                                 |
+| --------------- | --------------- | ---------------------------------------------------- |
+| `motoko:call`   | 用戶端 → 伺服器 | `id`, `method`, `params`                             |
+| `motoko:result` | 伺服器 → 用戶端 | `id`, `result`                                       |
+| `motoko:error`  | 伺服器 → 用戶端 | `id`, `error: { code, message }`                     |
+| `motoko:event`  | 伺服器 → 用戶端 | `sessionId`, `cursor`, `event`（一個 `MotokoEvent`） |
+| `motoko:ended`  | 伺服器 → 用戶端 | `sessionId`, `error: { code, message }`              |
+
+呼叫的 `id` 是 1 到 64 個字元的字串，伺服器的 `motoko:result` 或 `motoko:error` 會重複這個值。伺服器在第二個步驟才依 method 的 schema 檢查 `params`，所以 params 有誤的呼叫，仍然會收到對應它 `id` 的 `motoko:error`。`motoko:ended` frame 表示伺服器停止 follow 這個 session。
+
+## Socket 自己的呼叫 [#the-sockets-own-calls]
+
+`method` 是 wire 的任何一個呼叫，或 socket 自己的呼叫之一：
+
+| `method`      | `params`                            | `result` |
+| ------------- | ----------------------------------- | -------- |
+| `subscribe`   | `sessionId`, `from?`（一個 cursor） | `null`   |
+| `unsubscribe` | `sessionId`                         | `null`   |
+
+`subscribe` 在這條連線上，從 cursor `from` 開始 follow 一個 session 的 event，預設從 session 的開頭開始。它會取代先前對同一個 session 的 follow。它的結果在這次 follow 的第一個 event 之前送達，所以用戶端在收到結果之前，不會折疊這次 follow 的任何 event。屬於另一個 session 的 `from` 是 `invalid_cursor`。`unsubscribe` 停止 follow 這個 session。這兩個呼叫都不寫入，所以 readonly 連線兩個都可以發出。
+
+## Socket 自己的錯誤 [#the-sockets-own-error]
+
+`code` 是 wire 的任何一個錯誤碼，或 socket 自己的錯誤碼：
+
+| `code`                   | 時機                                                                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `too_many_subscriptions` | 連線已經 follow 了允許上限數量的 session，又對新的 session 發出 `subscribe`。`MotokoCapability` 允許 `MAX_SUBSCRIPTIONS` 個，也就是 8 個。 |
+
+Motoko 的 frame 無法解析，而 frame 有字串 `id` 可以回應時，伺服器也會回應 `invalid_request`。沒有 `id` 的這種 frame，伺服器會直接丟棄。
+
+## Schema [#schemas]
+
+- `callFrameSchema`：用戶端的 `motoko:call`，帶有一個 `id`、一個 `method` 和它的 `params`。
+- `serverFrameSchema`：伺服器針對呼叫 `id` 的 `motoko:result` 和 `motoko:error`，以及針對連線所 follow 的 session 的 `motoko:event` 和 `motoko:ended`。後兩者是加上 `type` 的 `followedEventSchema` 和 `followEndedSchema`。
+- `motokoCalls`：`callSchemas`，加上 socket 自己的兩個呼叫 `subscribe` 和 `unsubscribe`。
+- `motokoErrorCodeSchema`：呼叫的錯誤碼，加上 socket 自己的 `too_many_subscriptions`。
+- `motokoFrame(message)`：把 Motoko 的文字 frame 解析成 JSON，遇到 SDK 或 app 的訊息則回傳 `undefined`。
+
+`MotokoMethod`、`MotokoParams<M>`、`MotokoResult<M>`、`MotokoCall` 和 `MotokoErrorCode` 是它們的型別。`CallFrame`、`ServerFrame` 和 `MotokoErrorBody` 分別是呼叫 frame、伺服器 frame 和錯誤內容的型別。
+
+[Serving the socket](/docs/cloudflare/serving-the-socket) 說明伺服器如何在這些 frame 上執行 follow，並跨越重新連線和物件的 hibernation。[用戶端的頁面](/docs/client/the-client-and-its-transports#over-a-websocket)說明用戶端如何把呼叫排入佇列，並在每次 `open` 時重新 follow。

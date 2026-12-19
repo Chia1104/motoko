@@ -1,0 +1,39 @@
+---
+title: "@chia1104/motoko-wire"
+description: "Motoko 伺服器和用戶端之間的契約，包含 wire event、cursor、session view 的 reducer、呼叫協定和 socket 協定的 frame。"
+---
+
+Motoko 的用戶端會讀取 session 的 event，把它們折疊成一個 view，並對 instance 發出呼叫。這個套件定義了這三件事。它包含 event 詞彙 `MotokoEvent` 和它的 zod schema，裡面不提到任何 app 的領域。它包含用戶端恢復 stream 時用的 `Cursor`，以及 `applyEvent`，也就是把 event 折疊成 session view 的純 reducer。它還包含每種 transport 送往 instance 的呼叫協定，以及 socket 協定的 frame。這個套件只 import zod。它不 import pi、provider SDK 或任何 Node 模組，所以瀏覽器 bundle 也能使用它。
+
+伺服器從已 commit 的對話狀態推導出每個 event。即時 event、重播的歷史紀錄和恢復的 stream，都經過同一個 reducer 折疊。所以晚加入、重新連線或跟著重啟過的行程的用戶端，最後得到的 view，會和從頭到尾都連著的用戶端相同。
+
+```npm
+npm i @chia1104/motoko-wire
+```
+
+它有兩個 entry：
+
+- `@chia1104/motoko-wire`：event、cursor、view 和它的 reducer，以及呼叫協定。
+- `@chia1104/motoko-wire/socket`：socket 協定的 frame。
+
+## 用法 [#usage]
+
+<include meta='title="examples/client.ts"'>../../../../../packages/wire/examples/client.ts</include>
+
+<Cards>
+  <Card title="Event" href="/docs/wire/events">
+    event 詞彙和 cursor。
+  </Card>
+  <Card title="Session view" href="/docs/wire/the-session-view">
+    用戶端把 event 折疊成的 view，以及負責折疊的 reducer。
+  </Card>
+  <Card title="呼叫協定" href="/docs/wire/the-call-protocol">
+    用戶端對 instance 發出的每個呼叫，以及它們的錯誤。
+  </Card>
+  <Card title="Socket 協定" href="/docs/wire/the-socket-protocol">
+    在一條 WebSocket 上承載呼叫和 event 的 frame。
+  </Card>
+  <Card title="詞彙如何統一" href="/docs/wire/how-the-vocabulary-was-unified">
+    Motoko 從兩個前身 runtime 保留、合併和捨棄了哪些東西。
+  </Card>
+</Cards>

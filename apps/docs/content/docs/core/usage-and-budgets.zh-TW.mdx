@@ -1,0 +1,61 @@
+---
+title: "用量與 budget"
+description: "session 和 instance 在模型請求上花了多少，以及 session 超過後就不再接受 input、也不再開始 run 的 budget。"
+---
+
+```ts
+session.usage(): Promise<Spent>      // session 的用量，包含它的 child session
+instance.usage(): Promise<Spent>     // instance 所有 session 的用量
+instance.createSession({ budget: { maxCost?, maxTokens? } })
+session.configure({ budget: { ... } | null })
+```
+
+## 用量 [#usage]
+
+`session.usage()` 和 `instance.usage()` 會以 `Spent` resolve 在模型請求上花掉的用量。wire 的 `spentSchema` 描述同樣的形狀：
+
+```ts
+interface Spent {
+  total: UsageTotals; // { input, output, cacheRead, cacheWrite, cost }
+  models: Record<string, UsageTotals>; // 每個模型花掉的部分，以 `provider/modelId` 為鍵
+}
+```
+
+- **計入什麼。** session 記錄的每個回應都會計入，用量以它的 provider 回報的為準。這包括回覆、失敗或中止的回覆，以及 compaction 的摘要。在 motoko-pi 上，工具回報給 pi-durable 的用量也會計入。
+- **何時計入。** 回應在記錄它的 commit 裡計入。所以重啟既不會遺失它，也不會重複計入。沒有任何 commit 記錄其回應的請求不會計入，例如它的步驟已經由另一個 worker 先 commit 的請求。
+- **費用。** `cost` 的單位是 provider 的貨幣單位，依 pi-ai 對該模型的定價計算。pi-ai 沒有定價的模型，`cost` 是 `0`。
+- **session 的用量。** `session.usage()` 會加上 session 的 child session 花掉的用量。所以透過 [delegate](/docs/core/delegates) 把工作交給 sub-agent 的 run，花費是它們全部的總和。child session 自己的 `usage` 是它本身和它的 child 花掉的用量。
+- **instance 的用量。** `instance.usage()` 會加總 instance 所有 session 花掉的用量，包含 child session。instance 只屬於一個呼叫者時，這就是那個呼叫者花掉的用量。刪除的 session，它的用量也一併移除。
+- **移過來的 session 的用量。** [import](/docs/core/moving-an-instance) 建立的 session，會從它在原本 runtime 裡已花掉的用量繼續累計。
+- **經由 wire。** 呼叫協定的 `usage` 接受 `{ sessionId }`，回傳該 session 的 `Spent`。它不寫入任何東西（[呼叫協定](/docs/wire/the-call-protocol)）。用戶端以 `client.usage(sessionId)` 發出這個呼叫。
+
+要在每個請求回來時計量，請用 runtime 自己的 hook。motoko-durable 有 `onUsage`，它也會回報沒有任何 commit 記錄的請求。motoko-pi 有 `telemetryFor`，它會收到 pi-durable 的 span 和 metric。
+
+## Budget [#budgets]
+
+session 的 `budget` 是它在不再接受 input、不再開始 run 之前可以花的量。它的 child session 花掉的用量也算在裡面。
+
+<TypeTable
+  id="budget"
+  type={{
+    maxCost: { type: "number", description: "費用，單位是 provider 的貨幣單位。" },
+    maxTokens: {
+      type: "number",
+      description: "Token 數：provider 計算的每個 token，包括 input、output，以及快取的讀取和寫入。",
+    },
+  }}
+/>
+
+- **拒絕。** session 的 `usage` 一到達任一上限，`submit` 和 `continue` 就會以 `BudgetExceededError` reject，什麼都不接受。ask 的 `submit` 也會以同樣方式被拒絕。呼叫協定回傳 `budget_exceeded`。重試先前已接受的請求會通過，並回傳它的第一個 submission。
+- **在 run 開始時停下。** runtime 在 run 的第一次模型請求之前，以及這個請求的每次重試之前，會再檢查一次上限。session 到達上限之後才開始的 run 會在那裡結束，不送任何請求。一種情況是前一個 run 進行時接受的 input 所開始的 run。另一種情況是第一次請求因暫時性原因失敗，卻已經花完剩下 budget 的 run。
+- **停下之後留下什麼。** 被停下的 run 以 `run:end` 結束，帶有 `reason: "error"`、`code: "budget_exceeded"`，以及 `submit` 會用來 reject 的錯誤。它的 input 以同樣的 reason、code 和錯誤 settle 為 `unanswered`（[等待回答](/docs/core/waiting-for-an-answer)）。其中的 ask 收到的回答是 `The asked agent ended without an answer (budget_exceeded: <error>).`。還排在這個 run 後面的 input 會 settle 為 `withdrawn`，因為之後不會有 run 接下它們。其中的 ask 會以錯誤形式收到 `DROPPED_ASK_ANSWER`，也就是 `The asked agent never answered.`。
+- **只停 session 自己的 run。** delegate 的 child session 沒有自己的 budget，所以只有 session 自己的 run 會停下。
+- **沒有硬上限。** run 的第一次請求得到回應之後，就沒有東西再檢查 budget。session 到達 budget 時正在進行的 run 會進行到結束，可能花超過 budget。`maxTurns` 限制一次 run 的工具輪數（[session 的執行設定](/docs/core/what-a-session-runs-with)）。
+- **變更。** `createSession({ budget })` 設定 budget。`configure({ budget })` 整個取代它，`null` 則移除它。`settings()` 會顯示它。提高 budget 後，已花完舊 budget 的 session 可以再接受 input。
+- **檢查。** budget 必須是由 `maxCost` 和 `maxTokens` 組成的物件，出現的欄位都必須是 0 以上的有限數字。其他值會以 `TypeError` reject，什麼都不改變。兩個上限都沒有的 budget 什麼都不限制。
+
+### 在各個 runtime 上 [#on-each-runtime]
+
+motoko-pi 在 agent 的 extension 的 pi-durable `beforeRequest` hook 裡檢查 run 的開始。這個 hook 把 run 的 input 記錄在一份對話文件 `runtime.budget` 裡，然後中止 session。所以 stream、`wait` 和每次重播，都會在 pi-durable 記錄中止的地方讀到 `budget_exceeded`。
+
+motoko-durable 在原本要送出請求的步驟裡檢查 budget。這個步驟在一個 commit 裡結束 run，並丟掉佇列。

@@ -1,0 +1,38 @@
+---
+title: "session 契約"
+description: "每個 Motoko runtime 都實作的 runtime、instance 和 session 呼叫，以及驅動 session 的程式碼所用的型別。"
+---
+
+app 透過三個物件驅動它的 agent。runtime 提供 instance，instance 持有 session，session 接收 app 的訊息並執行：
+
+```ts
+runtime.get(agent | kind, name): MotokoInstance  // 這個 agent 名為 `name` 的 instance
+runtime.close()                                 // 放開它持有的一切；之後對它的 instance 的呼叫都會 reject
+instance.scope · instance.agent                 // { kind, name }，以及 agent 的定義
+instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata?, requestId? })
+instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }]，最舊的在前
+instance.usage()                                // { total, models }：它的 session 花了多少
+instance.export()                               // 等每個 session 都 settle 後，把它的 session 匯出成 snapshot
+instance.import(snapshot)                       // { sessionIds }：在沒有任何 session 的 instance 裡建立 snapshot 的 session；可以安全地再執行一次
+session.submit({ text, images?, requestId, whenBusy?, replyTo?, metadata? })  // { submissionId, title? }；對 requestId 冪等；replyTo 會發出一個 ask
+session.continue({ requestId })                 // 接續一次沒有回答就結束的 run；冪等
+session.withdraw(submissionId)                  // { outcome: "withdrawn" | "already_placed" | "settled" }
+session.wait(submissionId, { signal? })         // { status: "answered", text, data? } 或 { status: "unanswered", reason, code?, error? }
+session.events({ from?, signal? })              // AsyncIterable<{ cursor, event }>
+session.approve([{ toolCallId, approved, comment? }])  // [{ toolCallId, outcome: "applied" | "already_decided" }]；整批全部套用，或全部不套用
+session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
+session.abort()
+session.compact({ instructions? })              // 被接受後就 resolve；stream 會顯示它的進行
+session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata? })  // 一次 commit；null 換回 agent 的設定
+session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, budget?, metadata? }
+session.usage()                                 // { total, models }：它和它的 child session 花了多少
+session.image(ref)                              // 它以參照保存的圖片的 base64，或 undefined
+session.rename(title | null)                    // 它的標題；null 換回第一則訊息的標題
+session.delete()                                // 連同它的 child session
+```
+
+`runtime.get` 接受 agent 的定義或它的 kind。agent 不屬於這個 runtime 時，或定義不是 runtime 拿到的那個 kind 的定義時，它會拋出 `TypeError`。
+
+型別是 `MotokoRuntime`、`MotokoInstance` 和 `MotokoSession`，以及它們的輸入和結果。runtime 套件實作這些型別。[`@chia1104/motoko-pi`](/docs/pi/the-runtime) 在 pi-durable 上實作它們，[`@chia1104/motoko-durable`](/docs/durable) 則在伺服器自己的 durable 引擎上實作。只驅動 session 的程式碼接受這些型別，`runCall` 和 node 的 `motokoHandler` 就是這樣，所以它能搭配任何 runtime。
+
+[撰寫 runtime](/docs/core/writing-a-runtime) 說明測試 runtime 套件的 conformance suite。

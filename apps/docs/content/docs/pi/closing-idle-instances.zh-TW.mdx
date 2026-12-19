@@ -1,0 +1,46 @@
+---
+title: "關閉閒置的 instance"
+description: "closeIdleAfterMs 何時關閉 instance、什麼算閒置、睡眠中的工作和持有的 handle 如何重新開啟它，以及 runtime.inspect() 顯示什麼。"
+---
+
+app 把 `closeIdleAfterMs` 傳給 `createPiRuntime`，放掉沒在使用的 instance。開啟的 instance 持有它的 Harness、storage 和 scope 的 lease。instance 閒置達 `closeIdleAfterMs` 之後，runtime 就關閉它。runtime 關閉 instance 的 stream 和 Harness、釋放它的 lease，然後放掉它。其他行程接著就能取得這個 scope。這個選項預設關閉，這時 instance 會一直開著，直到 `close()`。
+
+## 閒置 [#idle]
+
+從最後一次活動起，下列條件全部持續成立達 `closeIdleAfterMs` 時，instance 就是**閒置**的。最後一次活動是一次呼叫結束、一個讀取者結束，或 pi-durable task graph 的任何變化。
+
+- runtime 沒有任何呼叫正在這個 instance 上進行。每個到達 instance 的呼叫在執行期間都算，例如 `open`、`createSession`、`listSessions`、`submit`、`continue`、`withdraw`、`approve`、`abort`、`compact` 和 `resume`。還沒 resolve 的 `session.wait` 也算。
+- 它的 session 上沒有附加任何 event 讀取者。
+- `harness.wake()` 不是 `active`。沒有 task 可以立刻執行或正在執行，所以沒有 run 在進行。run 的生成、它的工具呼叫、它將接收的排隊 input，以及 compaction，都算作 run 在進行。
+- 依 `harness.wake().at`，`closeIdleAfterMs` 之內沒有睡眠到期。
+
+檢查閒置的計時器不會讓行程保持存活。
+
+暫停等待核准的呼叫不算。它是已 commit 的狀態，在決定送達之前不需要行程。對已關閉的 instance 呼叫 `approve()` 會重新開啟它，並送達決定。暫停等待核准的巢狀呼叫則算，它透過等待它的那個呼叫計入，直到有人做出決定或超過 `nestedApprovalTimeoutMs`（[持久核准](/docs/pi/durable-approval)）。失敗的 run 留在佇列裡的 input，不論哪種情況都會等待下一個 input，而那個 input 會重新開啟 instance。
+
+## 睡眠中的工作 [#sleeping-work]
+
+pi-durable 自己的計時器只在 Harness 開著時喚醒睡眠中的 task。最早的睡眠在 `closeIdleAfterMs` 內到期的 instance 會保持開啟，由 pi-durable 喚醒 task。睡眠較晚到期的 instance 會關閉，runtime 在那個時間重新開啟它。怎麼重新開啟取決於 host 的 wake-up。
+
+- 用 `process` host 時，runtime 為這次睡眠保留一個計時器。instance 在 `runtime.inspect()` 裡顯示為帶有 `wakeAt` 的 `dormant`。這個計時器會讓 Node.js 行程保持存活，就像 pi 自己的計時器一樣。開啟會執行 `harness.resume()`，執行到期的工作。重新開啟失敗會回報為 `reopen_failed`。runtime 在 `closeIdleAfterMs` 之後重試，但不早於 1 s，也不晚於 60 s。其他寫入者持有 scope 時，runtime 不重試，由那個寫入者執行睡眠中的工作。
+- 用 `alarm` host 時，runtime 在關閉 instance 前一刻，以 `harness.wake()` 呼叫 host 的 `arm`。這個 wake 是 `active: false`，有睡眠到期時還帶有 `at`。runtime 不保留計時器，直接放掉 instance。host 的 alarm 在 `at` 觸發，host 呼叫 `instance.resume()`，這個呼叫會重新開啟 instance。`arm` 失敗時，runtime 回報 `arm_failed`，讓 instance 保持開啟，並在下一段閒置期間之後重試。
+
+## handle 持續有效 [#handles-keep-working]
+
+app 持有的 `PiInstance` 或 `MotokoSession` 在閒置關閉後仍然有效。它的下一次呼叫會重新開啟 instance。app 持有 handle 期間，`runtime.get` 都回傳同一個 handle。`open()` 不會讓 instance 保持開啟。
+
+有些結束是永久的，閒置關閉不會改變它們。這些是明確的 `close()`、`runtime.close()`、失去 lease 和 storage 失敗。instance 結束後永遠不會重新開啟，它的呼叫以 `InstanceClosedError` reject。在 `close()`、失去 lease 或 storage 失敗之後，`runtime.get` 會為這個 scope 建立新的 instance。`runtime.close()` 之後，`runtime.get` 會丟出 `TypeError`。
+
+## 讀取者 [#readers]
+
+附加的讀取者不論等多久，都會讓它的 instance 保持開啟。所以讀取者的用戶端離開時，伺服器要透過讀取者的 `signal` 結束它。閒置 session 的讀取者在 session 下一次 commit 之前什麼都看不到。閒置關閉後，session 的即時紀錄就不見了。用關閉前的 cursor 重新連線的用戶端會重新開啟 instance。runtime 從已 commit 的狀態幫用戶端補上進度，沒有 `stream:reset`，也沒有重複，和重啟之後完全一樣。
+
+## 重新開啟的競態 [#reopening-races]
+
+呼叫可能在閒置關閉仍在關閉 Harness 或釋放 lease 時到達。這個呼叫會等待釋放完成，再重新開啟 instance。它永遠不會因為自己的 instance 而以 `LeaseHeldError` 失敗，永遠不會開出第二個寫入者，也不會遺失。runtime 在每個呼叫者碰到已開啟的 Harness 之前就先把它計入，所以關閉永遠不會在呼叫進行中開始。
+
+## 觀察 [#observing]
+
+`runtime.inspect()` 回傳 `{ open, instances }`。`open` 是持有 lease、或正在取得或釋放 lease 的 instance 數量。`instances` 列出 runtime 持有的每個 instance，也就是開啟的 instance，以及 `process` host 的 runtime 會為到期睡眠重新開啟的 dormant instance。對每個 instance，它提供 `scope`、`state`、以 `operations` 表示的進行中呼叫、以 `readers` 表示的附加讀取者，以及以 epoch ms 表示的 `wakeAt`（如果有的話）。`instance.state` 表示單一 instance 目前的狀態（[instance 的生命週期](/docs/pi/the-runtime#an-instances-lifecycle)）。
+
+runtime 不限制開啟的 instance 數量。instance 留下的未完成工作，或它關閉時帶著的睡眠，會在新行程裡下次有東西開啟這個 instance 時執行。啟動時，開啟它的就是 [`runtime.recover()`](/docs/pi/recovering-after-a-restart)。

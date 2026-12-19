@@ -1,0 +1,73 @@
+---
+title: "client 和它的 transport"
+description: "client 負責什麼、transport 負責什麼、MotokoTransport 介面，以及 WebSocket 和 HTTP transport 如何送出呼叫、follow session 和重新連線。"
+---
+
+client 負責不論由什麼承載都不變的部分：
+
+- 每個 follow 中的 session 的 view，依序由它的 event 折疊而成；
+- session 的 cursor，也就是緊接在 client 最後折疊的 event 之後的那個；
+- follow 的狀態；
+- 呼叫，連同解析過的結果和有型別的錯誤。
+
+transport 負責它的傳輸格式和重新連線。它做兩件事：
+
+```ts
+interface MotokoTransport {
+  call<M extends CallMethod>(method: M, params: CallParams<M>, signal: AbortSignal): Promise<unknown>;
+  follow(sessionId: string, from: () => Cursor | undefined, listener: FollowListener): () => void;
+}
+interface FollowListener {
+  live(): void;                      // follow 已開始，從 from() 起算；每次中斷後會再觸發
+  event(item: StreamItem): void;     // { cursor, event }
+  ended(error: MotokoError): void;   // 伺服器停止 follow；之後不會再有任何東西
+  dropped(): void;                   // 連線中斷；transport 會從 from() 重新 follow
+}
+```
+
+`call` 以伺服器回答的結果 resolve，client 再解析這個結果。否則 `call` 會以 `MotokoError` reject。它也可能在送出任何東西之前，以 app 自己的程式碼拋出的錯誤 reject，例如 `httpTransport` 的 `headers` 和 `paths`。client 關閉時會 abort `signal`。從那時起，`call` 會以 `connection_closed` reject，還沒送出的呼叫永遠不會送出。
+
+`follow` 每次連線時都會向 `from()` 要 client 的 cursor。所以重新連線會從 client 最後折疊的 event 之後接續，而不是從 transport 最後看到的 event 之後。`follow` 只能在還沒告訴 listener 任何事之前拋出例外。這時 client 的 `follow` 會拋出同一個錯誤，而這個 session 的下一個 follower 會重新開始 follow。transport 一旦告訴過 listener 任何事，它無法維持的 follow 就以 `ended(error)` 結束。在 `ended` 之後，或在 client 停止 follow 之後，transport 不會再告訴 listener 任何事。
+
+如果要用其他載體，例如 Electron IPC 或測試替身，app 就自己寫一個 transport。
+
+## 透過 WebSocket [#over-a-websocket]
+
+`webSocketTransport` 使用 Motoko 的 socket 協定。[`@chia1104/motoko-wire/socket`](/docs/wire/the-socket-protocol) 定義它的 frame，[`@chia1104/motoko-cloudflare`](/docs/cloudflare/serving-the-socket) 提供這些 frame 的服務。呼叫是一個 `motoko:call` frame，伺服器以 `motoko:result` 或 `motoko:error` 回答。follow 是一個 `subscribe` 呼叫。伺服器接著持續送出 `motoko:event` frame，停止時送出一個 `motoko:ended` frame。`type` 不以 `motoko:` 開頭的 frame 屬於 app，transport 不會動它們。它也會忽略無法解析的 Motoko frame。
+
+socket 關閉時發出的呼叫，transport 會把它排入佇列，等 socket 開啟後再送出。socket 拒絕送出的呼叫也一樣處理。如果呼叫已經在某個連線上送出，而連線在回覆之前就關閉，這個呼叫會以 `connection_closed` reject。
+
+新的連線不 follow 任何東西。所以每次 `open` 時，transport 都會從 client 的 cursor 重新 subscribe 每個 follow。在伺服器確認 subscribe 之前，它會丟掉該 session 的 event。所以在同一個 socket 上重新開始的 follow，絕不會和它取代的那個混在一起。伺服器拒絕 subscribe 時，follow 以那個錯誤結束。伺服器已經結束的 follow 不會重新 subscribe，也不會 unsubscribe。client 停止 follow 時，只有在 socket 開啟、而且這個 follow 曾在這個 socket 上 subscribe 過時，transport 才會送出 `unsubscribe`。
+
+## 透過 HTTP [#over-http]
+
+`httpTransport` 把每個呼叫做成 `POST {baseUrl}/call`，JSON body 是 `{ method, params }`。它會去掉 `baseUrl` 結尾的斜線。呼叫以回答中的 `{ result }` resolve，或以其中的 `{ error }` reject。請求在回答抵達之前就失敗的呼叫，例如連不到伺服器時，會以 `connection_closed` reject。回答如果不是 handler 給的，遇到 401 或 403 時以 `forbidden` reject，其他情況以 `internal` reject。app 自己在 `resolve` 裡的拒絕，以及 proxy 的錯誤頁面，都屬於這種回答。
+
+follow 是一個 `GET {baseUrl}/sessions/:sessionId/events`。transport 透過 `fetch` 的串流 body 讀取它的 server-sent events，而不是用 `EventSource`，所以它會像呼叫一樣送出 `headers`，例如 `Authorization` header。`headers` 函式是 app 的程式碼。它拋出的錯誤會原樣讓呼叫 reject，這時什麼都還沒送出。在 follow 中，transport 會在本節描述的退避之後重試。
+
+transport 依照 SSE 規格讀取 stream。它接受以 CRLF、LF 或 CR 結尾的行、註解、跨越多行的 `data`，以及結束 follow 的 `ended` event。它不理會 `id` 和 `retry`，因為 cursor 在每個 event 的資料裡，而 client 自己保存 cursor。它會略過無法解析或屬於其他 session 的 event。
+
+stream 沒有 `ended` 就結束，或連不到伺服器時，transport 會在退避之後重新 follow。它的 `reconnect` 選項設定退避。第一次等待是 `firstMs` 的一半到全部之間的隨機時間。之後每次等待都從兩倍長的範圍中抽取，最多到 `maxMs`。預設由 `HTTP_RECONNECT` 給出半秒到 30 秒。`firstMs` 必須至少 1 ms。`maxMs` 必須至少等於 `firstMs`，省略的 `maxMs` 至少是 `firstMs`。超出範圍的值會拋出 `TypeError`。曾經 live 的 stream 中斷後，退避會重新從 `firstMs` 開始。client 有了 cursor 之後，每次連線都會以 client 的 cursor 送出 `Last-Event-ID`，讓伺服器從 client 最後折疊的 event 之後接續。
+
+伺服器暫時無法提供 follow 時，transport 也以同樣的方式重試。這指的是 408、429 或任何 5xx，例如部署期間 proxy 的 502，或 instance 的 home 容錯移轉期間的 503 `lease_held`。
+
+stream 開始之前的其他任何回答，都是伺服器對這個 follow 的回答。例子有伺服器無法接續的 cursor，也就是 400 `invalid_cursor`，伺服器拒絕的呼叫方，也就是 401 或 403，以及已經不存在的 session，也就是 404。follow 以那個錯誤結束，transport 不會重試。
+
+### app 自己的路由 [#the-apps-own-routes]
+
+app 可以用自己的路由和 controller 提供 Motoko，而不使用 `motokoHandler`。這時 app 用 `paths` 告訴 transport 每個請求要送到 `baseUrl` 底下的哪裡。`paths.call` 依呼叫給出呼叫的路徑，所以路徑可以帶上 params 的內容。`paths.events` 給出 session 的 event 路徑。每個路徑都以 `/` 開頭，從呼叫取用的部分要經過編碼。
+
+路徑函式是 app 的程式碼。它拋出的錯誤會原樣讓呼叫 reject，或從 `follow` 拋出。不以 `/` 開頭的路徑也會這樣，只是錯誤是 `TypeError`。不論哪種情況都沒有送出任何東西，所以這個錯誤不是可以重試的 `connection_closed`。
+
+請求和回答維持 handler 的格式。呼叫送出 JSON `{ method, params }`，得到 `{ result }` 或 `{ error }` 的回答，以及對應的狀態碼。follow 讀取一個 event stream。Node 的 `sessionEventStream` 和 `statusOf` 為 app 的路由提供這兩者，如 node 的 [app 自己的路由](/docs/node/calls-and-session-events-over-http#the-apps-own-routes)所述：
+
+```ts
+const transport = httpTransport({
+  baseUrl: "/api",
+  paths: {
+    call: ({ method, params }) =>
+      method === "submit" ? `/chats/${encodeURIComponent(params.sessionId)}/messages` : `/calls/${method}`,
+    events: (sessionId) => `/chats/${encodeURIComponent(sessionId)}/events`,
+  },
+});
+```

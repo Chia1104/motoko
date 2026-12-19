@@ -1,0 +1,53 @@
+---
+title: "@chia1104/motoko-client"
+description: "瀏覽器 app 如何 follow session 的 view、依 cursor 接續它並發出 Motoko 的呼叫，可以透過 WebSocket 連到 Durable Object，或透過 HTTP 和 server-sent events 連到 Node 伺服器。"
+---
+
+app 在一個 transport 上建立一個 client，而 client 在每種 transport 上的運作都相同。它 follow session。它用 [`@chia1104/motoko-wire`](/docs/wire) 的 `applyEvent`，把每個 session 的 wire event 折疊成 session view。連線中斷時，它從每個 session 最後的 cursor 接續。它也發出 app 需要的呼叫。同一個 client 和同一份 app 程式碼，在兩種 transport 上都能執行：
+
+- `webSocketTransport(socket)` 和提供 Motoko socket 協定的 Durable Object 溝通，例如裝了 [`@chia1104/motoko-cloudflare`](/docs/cloudflare) 的 `MotokoCapability` 的 object。socket 可以是 Agents SDK 的 `AgentClient`、`useAgent` 回傳的 socket，或任何 WebSocket。
+- `httpTransport({ baseUrl })` 使用 HTTP 和 server-sent events。它和掛載了 [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) 的 `motokoHandler` 的伺服器溝通，伺服器可以在 Node、Bun、Deno 或任何其他 Fetch runtime 上。設定 `paths` 時，它改為和 app 自己的路由溝通。
+
+套件只匯入 `@chia1104/motoko-wire`，`/react` 另外匯入 React。它不含任何伺服器、Agents SDK、pi 或 Node 的程式碼。React `^19` 是選用的 peer dependency，只有 hook 需要它。套件重新匯出 view 的型別，以及 UI 讀取 view 用的輔助函式，wire 的 [view](/docs/wire/the-session-view) 有說明它們。所以瀏覽器 app 只需要從 client 匯入。
+
+```npm
+npm i @chia1104/motoko-client
+```
+
+## Entry [#entries]
+
+| Entry                           | 內容                                                                                               |
+| ------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `@chia1104/motoko-client`       | `motokoClient`、`webSocketTransport`、`httpTransport`，以及 view 的型別和輔助函式                  |
+| `@chia1104/motoko-client/react` | 用於單一 session 的 `useMotokoSession`，以及用於 session 清單的 `useMotokoSessions`（React `^19`） |
+
+## 用法 [#usage]
+
+<Tabs items={["透過 HTTP", "使用 React"]}>
+<Tab value="透過 HTTP">
+
+<include meta='title="examples/http.ts"'>../../../../../packages/client/examples/http.ts</include>
+
+透過 socket 連到 Durable Object 時，只有 transport 不同。app 呼叫 `motokoClient(webSocketTransport(agent))`，其中 `agent` 是 Agents SDK 的 `AgentClient`，或 `useAgent` 回傳的 socket。[`@chia1104/motoko-cloudflare` 的用法](/docs/cloudflare#usage)有示範。
+
+</Tab>
+<Tab value="使用 React">
+
+元件接收 client，不論 client 用的是哪種 transport：
+
+<include meta='title="examples/session.tsx"'>../../../../../packages/client/examples/session.tsx</include>
+
+</Tab>
+</Tabs>
+
+<Cards>
+  <Card title="API" href="/docs/client/api">
+    client、transport 和 hook，以及 follow、錯誤和重試的行為。
+  </Card>
+  <Card title="session 清單" href="/docs/client/the-session-list">
+    `watchSessions` 和 `useMotokoSessions`，涵蓋 session 側邊欄、session 的標題，以及新對話的第一則訊息。
+  </Card>
+  <Card title="client 和它的 transport" href="/docs/client/the-client-and-its-transports">
+    client 負責什麼、transport 負責什麼，以及每種 transport 如何重新連線。
+  </Card>
+</Cards>

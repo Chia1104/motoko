@@ -1,0 +1,34 @@
+---
+title: "提供 socket 服務"
+description: "MotokoCapability 如何在 Durable Object 的 WebSocket 上提供 Motoko 的 socket 協定，如何跨越重新連線和休眠持續 follow session，以及如何不干擾 SDK 和 app 的 frame。"
+---
+
+設定 `connections` 後，capability 會在 object 的 WebSocket 上提供 Motoko 的呼叫協定。這個協定就是 [`@chia1104/motoko-wire`](/docs/wire/the-call-protocol) 的呼叫和錯誤，包括 `createSession`、`listSessions`、`submit`、`continue`、`approve`、`reply`、`abort`、`usage`、`image`、`withdraw`、`compact`、`renameSession` 和 `deleteSession`。每個呼叫都保留呼叫協定給它的 params、結果和錯誤碼。`@chia1104/motoko-core` 的 `runCall` 在 instance 上執行每個呼叫。socket 加上自己的 framing。它還另外加了兩個呼叫和一個錯誤，因為一個 socket 要 follow 好幾個 session。
+
+每個 frame 都是 JSON 文字 frame，它的 `type` 以 `motoko:` 開頭。`@chia1104/motoko-wire/socket` 用 zod 把這些 frame 定義一次，伺服器和 `@chia1104/motoko-client` 的 `webSocketTransport` 都匯入它們。client 送出呼叫。伺服器回答每個呼叫，並持續送出連線所 follow 的 session 的 event。[socket 協定](/docs/wire/the-socket-protocol)列出這些 frame、socket 自己的 `subscribe` 和 `unsubscribe` 呼叫，以及它自己的錯誤碼 `too_many_subscriptions`。
+
+Motoko frame 無法解析時，伺服器回答 `invalid_request`，例如呼叫未知的方法，或呼叫的 params 無法解析。它只回答帶有字串 `id` 的 frame。呼叫因為協定不認識的錯誤而失敗時，capability 會在 Lifecycle 的 `events` 上以 `motoko:socket_error` 發出這個錯誤，附上錯誤的訊息，並以 `internal` 回答這個呼叫。唯讀連線就是唯讀的呼叫方，如[授權](/docs/cloudflare/authorization)所述。
+
+## Follow [#following]
+
+`subscribe` 呼叫會為連線啟動一個 `session.events({ from })` 的讀取器。它會取代同一個連線上同一個 session 先前的讀取器。伺服器在讀取器的第一個 event 之前送出呼叫的結果。結果抵達之前，client 會丟掉那個 session 的 event，所以在同一個 socket 上重新開始的 follow，絕不會和它取代的那個混在一起。每個 event 都以 `motoko:event` frame 送出，附上它的 cursor。屬於別的 session 的 `from` cursor 會得到 `invalid_cursor` 的回答。session 遭到刪除或無法讀取時，follow 以 `motoko:ended` frame 結束。
+
+重新連線時，以 client 的 cursor 為準。新的連線不 follow 任何東西。所以每次 `open` 時，client 都會從它最後折疊的 event 的 cursor 重新 subscribe。它會得到 [motoko-pi 的 stream](/docs/pi/events-from-committed-state#cursors) 對那個 cursor 給出的內容。run 進行中時，記憶體裡的 instance 可能仍在它的 log 中保有那個位置，這時 client 剛好收到那之後的 event。否則，它會收到 cursor 之後 commit 的 event，以及目前進行中的狀態，兩者會折疊成同一個 view。
+
+休眠時，以伺服器那份 cursor 為準。capability 每送出一個 event，就把 session 的 cursor 寫進連線的 state，這份 state 跟著 socket 的休眠 attachment 保存。object 會因為訊息、RPC 呼叫或它的 alarm 醒來。這時 capability 的 `onStart` 會讀取每個開啟中連線的 state，從各自的 cursor 繼續 follow 每個 session。所以一直保持連線的 socket 不必詢問，就能接著聽到後續發生的事，沒有缺漏也沒有重複。run 進行時，object 無法休眠。當機或部署這類重設會關閉 object 的 socket，client 再重新連線。
+
+一個連線最多 follow `MAX_SUBSCRIPTIONS` 個 session，也就是 8 個。這讓它的 state 遠小於 attachment 的 2 KiB 上限。對第九個 session 發出的 `subscribe` 會得到 `too_many_subscriptions` 的回答。對連線已經 follow 的 session 發出 `subscribe`，會取代那個 follow，只算一次。讀取器會讓 instance 保持開啟。所以設定 `closeIdleAfterMs` 時，一旦沒有任何 socket follow session，instance 就會關閉。
+
+## 和 app 的 frame 並存 [#beside-the-apps-frames]
+
+Lifecycle 會先把每則 socket 訊息交給每個 capability，最後才交給 `WebSockets` 這個 catch-all。`MotokoCapability` 只認領 `type` 以 `motoko:` 開頭、而且來自 `connections` 中開啟連線的 frame。其他所有 frame 都會繼續交給 `WebSockets` 和 app 的 `onMessage`，包括 SDK 的 `cf_agent_*` 和 `rpc` frame，以及 app 自己的 frame。app 的 `onMessage` 永遠看不到 Motoko 的 frame。所以不論在 `Agent` 上還是一般的 Durable Object 上，app 只要安裝 capability，不必寫任何銜接程式碼。實驗性的 `capnweb` transport 透過 Cap'n Web 傳送 socket 的 frame，而不是以 socket 訊息傳送，所以 capability 不服務這種 socket。
+
+在瀏覽器裡，每個 `message` listener 都會看到每個 frame。app 自己的 listener，例如 `useAgent` 的 `onMessage`，也會看到 Motoko 的 frame，所以要略過每個 `type` 以 `motoko:` 開頭的 frame。
+
+Motoko 把連線 follow 的內容存在連線 state 的 `motoko` key 底下，和 app 的 key 並列。app 如果也設定連線 state，就要用保留其他 key 的函式來更新它：
+
+```ts
+connection.setState((state) => ({ ...state, mine }));
+```
+
+app 的連線 state 如果不是物件，例如陣列，Motoko 就不會動它。attachment 也可能因為這份 state 和 app 的 state 合起來太大而拒絕它，這時 capability 會以 `motoko:socket_error` 回報這次拒絕。在這兩種情況下，連線的 follow 只在 object 留在記憶體中時有效。

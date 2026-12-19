@@ -44,11 +44,20 @@ Chia1104 design system's ruled sheet and hobby mode's ASCII glyphs, in the palet
 
 ## Locales
 
-English is the only locale so far, and the structure takes more: `src/lib/locale.ts` lists the locales, English keeps
-the site's own paths and every other locale is the path's first segment (`/{-$lang}`), and `vite.config.ts` lists
-every page in every locale for the prerender. A locale added there needs its catalog in `src/locales`, its entry in
-`src/lib/i18n.ts`, and Fumadocs' preset for its words. A translated page is `name.<locale>.mdx` beside the English one,
-and each heading ends with the English heading's id (`## 標題 [#english-id]`).
+The site is in English and Traditional Chinese (`zh-TW`). `src/lib/locale.ts` lists the locales. English keeps the
+site's own paths, and every other locale is the path's first segment (`/{-$lang}`). `vite.config.ts` lists every page
+in every locale for the prerender. A locale needs its catalog in `src/locales` and its entry in `src/lib/i18n.ts`,
+with Fumadocs' own words, which fumadocs-ui ships no preset for in Chinese.
+
+- A translated page is `name.<locale>.mdx` beside the English one, and a translated sidebar is `meta.<locale>.json`.
+  A change to an English page updates its translations in the same change.
+- Each heading ends with the English heading's id (`## 標題 [#english-id]`). Links stay as the English page has them,
+  `/docs/...` with the same anchors, and the `a`, `Card` and `TypeTable` of `src/components/mdx.tsx` add the locale.
+  `<include>` lines and code stay as they are, and a line of prose never starts with `import` or `export`, which MDX
+  reads as a module statement.
+- The terms in the root AGENTS.md's Words, the names of the code, and terms such as run, cursor and lease stay in
+  English in the Chinese pages, which use Taiwan's vocabulary and full-width punctuation, with a space between Chinese
+  and Latin text. Chinese prose is never hard-wrapped, since a line break inside a paragraph shows as a space.
 
 ## Look
 

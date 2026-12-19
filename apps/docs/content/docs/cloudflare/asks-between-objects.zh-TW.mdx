@@ -1,0 +1,14 @@
+---
+title: "object 之間的 ask"
+description: "一個 Durable Object 裡 deferred tool 的呼叫，如何透過 RPC 向另一個 object 的 agent 發出 ask，由 app 的 ask 和 reply 方法負責，並用 deliverReply 把回答送回來。"
+---
+
+一個 object 裡 deferred tool 的呼叫，可以向另一個 object 的 agent 發出 ask，如 core 的 [Deferred tools](/docs/core/deferred-tools) 所述。兩個 object 透過 RPC 互相聯繫。app 在它的 object 類別上加兩個方法。`ask` 帶著發問方的回覆位址呼叫 submit。`reply` 把回覆交給 instance。被問的 object 透過 `deliverReply` 送回回答：
+
+<include meta='title="examples/asks.ts"'>../../../../../packages/cloudflare/examples/asks.ts</include>
+
+發問的工具在它的 `start` 裡，用 context 中的 `requestId` 和 `replyTo` 呼叫被問 object 的 `ask`。
+
+發問的 object 自己處理這些拒絕的對應，所以不必讓任何錯誤類別跨越 RPC。遇到 `ReplyNotPendingError` 或 `SessionNotFoundError` 時，它的 `reply` 方法以 `"refused"` resolve。這兩個錯誤會永久拒絕這個回覆，所以被問的 object 會停止嘗試。`reply` reject 時，代表被問的 object 要稍後再試。投遞失敗後會 sleep 到下一次重試，所以 object 逐出之後，被問 object 的 alarm 會讓投遞重新開始。發問的 object 為了這個回覆重新開啟，方式和處理任何呼叫時相同。
+
+瀏覽器也可以透過 socket 送出 `reply`。只有那次呼叫啟動的工作才持有它的 token，而且 `authorize` 可以直接拒絕 `reply`，如[授權](/docs/cloudflare/authorization)所述。

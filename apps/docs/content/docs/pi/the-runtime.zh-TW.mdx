@@ -1,0 +1,236 @@
+---
+title: "Runtime"
+description: "app 如何建立 pi runtime、它的選項做什麼、instance 如何開啟和關閉、忙碌的 session 如何接收 input，以及 runtime 回報什麼。"
+---
+
+app 用它的 agent、一個 host、模型存取和 ports 呼叫一次 `createPiRuntime`。之後它用 `runtime.get` 為每個呼叫者取得一個 instance，再在這個 instance 的 session 上工作。
+
+```ts
+createPiRuntime(options): PiRuntime
+runtime.get(agent, name): PiInstance     // 延遲開啟，每個 runtime 的每個 scope 一個
+runtime.recover({ concurrency? })             // 開啟 host 列為未完成的 scope
+runtime.inspect(): PiRuntimeInspection     // runtime 持有的東西：{ open, instances }
+instance.state                                // dormant · opening · open · closing · closed · lease_lost · failed
+instance.open() · resume() · refreshModels() · refreshExtensions() · close()
+```
+
+在長時間執行的行程裡，例如 Node 伺服器或 Electron 後端，host 是 `processHost(store)`。store 是 app 的資料庫，例如 `@chia1104/motoko-node` 的 SQLite 檔案或 `@chia1104/motoko-store-postgres`（[長時間執行的行程](/docs/pi/the-host-contract#a-long-lived-process)）。
+
+<TypeTable
+  id="options"
+  type={{
+    agents: {
+      type: "AgentDefinition[]",
+      description: "runtime 要執行哪些 agent 的 instance。",
+      required: true,
+    },
+    host: {
+      type: "MotokoHost",
+      description: "store 加上 wake-up，例如 processHost(store)。",
+      typeDescriptionLink: "/docs/pi/the-host-contract",
+      required: true,
+    },
+    images: {
+      type: "ImageStoreOptions",
+      typeDescription: "{ store, cacheBytes?, retry?: { tries?, firstMs?, maxMs? } }",
+      description: (
+        <>
+          把訊息和工具結果裡圖片的位元組存在 <code>store</code>。entry 改用參照持有這些圖片。
+        </>
+      ),
+      default: "none, so the entries hold the images",
+      typeDescriptionLink: "/docs/core/images#an-image-store",
+    },
+    models: {
+      type: "ModelsSource",
+      description: (
+        <>
+          所有 instance 共用的一個 <code>Models</code>。<code>models</code> 和 <code>modelsFor</code> 必須恰好傳一個。
+        </>
+      ),
+    },
+    modelsFor: {
+      type: "(scope) => Models",
+      typeDescription: "(scope) => ModelsSource | Promise<ModelsSource>",
+      description: "一個 instance 的模型存取，依它的 scope 決定。",
+      typeDescriptionLink: "/docs/pi/models-and-ports-per-caller",
+    },
+    ports: {
+      type: "Ports",
+      description: (
+        <>
+          所有工具呼叫共用的一個 ports 物件。<code>ports</code> 和 <code>portsFor</code> 必須恰好傳一個。
+        </>
+      ),
+    },
+    portsFor: {
+      type: "(call) => Ports",
+      typeDescription: "({ scope, sessionId, toolCallId, toolName, signal }) => Ports | Promise<Ports>",
+      description: "一次工具呼叫的 ports，在呼叫執行前一刻解析。",
+      typeDescriptionLink: "/docs/pi/models-and-ports-per-caller",
+    },
+    defaultModel: { type: "ModelRef", description: "新 session 沒有指定模型、它的 agent 也沒有指定時使用的模型。" },
+    onReport: { type: "(report: InstanceReport) => void", description: "接收不會讓 app 任何呼叫失敗的失敗。" },
+    closeIdleAfterMs: {
+      type: "number",
+      description: "instance 閒置這麼久之後就關閉它，單位是 ms。",
+      default: "never",
+      typeDescriptionLink: "/docs/pi/closing-idle-instances",
+    },
+    nestedApprovalTimeoutMs: {
+      type: "number",
+      description: "巢狀呼叫等待決定的時間，單位是 ms。",
+      default: "an hour",
+      typeDescriptionLink: "/docs/pi/durable-approval",
+    },
+    settings: {
+      type: "HarnessOptions['settings']",
+      description: (
+        <>
+          pi-durable 的 settings。runtime 自己設定 <code>extensions</code>。
+        </>
+      ),
+    },
+    extensionsFor: {
+      type: "(scope) => AppExtension[]",
+      description: "app 給一個 instance 的 pi-durable extension。",
+      default: "none",
+      typeDescriptionLink: "/docs/pi/app-extensions",
+    },
+    telemetryFor: {
+      type: "(scope) => TelemetryContext",
+      description: "一個 instance 的 pi-telemetry。",
+      default: "pi's, which records nothing",
+    },
+    envFor: {
+      type: "(scope) => HarnessOptions['env']",
+      description: (
+        <>
+          pi-durable 的 env，用來建構 instance 的 <code>ExecutionEnv</code>。
+        </>
+      ),
+      default: "none",
+    },
+    deliverReply: {
+      type: "(reply, signal) => Promise<void>",
+      description: "ask 的回答如何送到提問者手上。",
+      typeDescriptionLink: "/docs/core/deferred-tools#asks",
+    },
+    replyRetry: {
+      type: "{ firstMs?, maxMs?, giveUpMs? }",
+      description: "ask 的回答送達失敗時，runtime 如何重試送達。",
+      default: "REPLY_RETRY, from 1 s up to 5 min, for a day",
+      typeDescriptionLink: "/docs/core/deferred-tools#asks",
+    },
+  }}
+/>
+
+`createPiRuntime` 會檢查它的選項，遇到下列每種情況都丟出 `TypeError`：
+
+- 某個 agent 有一個工具，它的 `runtime` 指定 `"pi"` 以外的 runtime；
+- 兩個 agent 定義有相同的 kind，delegate 能到達的 sub-agent 也算在內；
+- 選項同時有或都沒有 `models` 和 `modelsFor`，或同時有或都沒有 `ports` 和 `portsFor`；
+- `closeIdleAfterMs` 或 `nestedApprovalTimeoutMs` 不是正的毫秒數。
+
+`models` 是 `ModelsSource`，也就是 pi-ai 的 `Models`，或回傳目前那個 `Models` 的函式。runtime 原樣把它傳給 pi-durable。runtime 依選項的名稱分辨靜態選項和解析函式，從不依 `typeof` 判斷。`ports` 物件本身可以是可呼叫的，`models` 也可以是 pi 的函式。
+
+沒有 `deliverReply` 時，`submit` 會拒絕帶有 `replyTo` 的 input。
+
+`PiRuntime` 和 `PiInstance` 是 core 的 `MotokoRuntime` 和 `MotokoInstance`，再加上 pi-durable 的生命週期。生命週期加上 `recover`、`inspect`、`state`、`open`、`resume`、`refreshModels`、`refreshExtensions` 和 `close`。其餘來自 [session 契約](/docs/core/the-session-contract)，也就是 `runtime.get` 和 `runtime.close`，instance 的 `createSession`、`listSessions`、`usage`、`export`、`import` 和 `session`，以及 session 的每個方法。
+
+## instance 的生命週期 [#an-instances-lifecycle]
+
+`runtime.get(agent, name)` 回傳 `agent` 名為 `name` 的 instance。runtime 每個 scope 只持有一個 instance。app 持有 handle 期間，`runtime.get` 都回傳同一個 handle。agent 不屬於這個 runtime 時，以及 `runtime.close()` 之後，`runtime.get` 會丟出 `TypeError`。
+
+instance 在第一次呼叫時開啟。開啟會向 host 取得 scope 的 lease、開啟 storage，並開啟一個 pi-durable Harness。接著它接續上一個寫入者留下的工作。每次開啟都會為 instance 的 scope 呼叫 `modelsFor`、`extensionsFor`、`telemetryFor` 和 `envFor`。`extensionsFor`、`telemetryFor` 或 `envFor` 丟出錯誤會讓開啟失敗。`modelsFor` 失敗不會讓開啟失敗（[`modelsFor(scope)`](/docs/pi/models-and-ports-per-caller#modelsforscope)）。
+
+開啟失敗時，每個等待它的呼叫都會 reject。instance 接著回到 `dormant`，下一次呼叫會再次開啟它。
+
+`instance.state` 表示 instance 目前的狀態：
+
+- `dormant`：instance 什麼都沒持有，因為它還沒開啟，或因閒置而關閉。下一次呼叫會開啟它。
+- `opening`、`open` 和 `closing`：instance 持有 scope 的 lease，或正在取得它。`closing` 是正在釋放 lease 的閒置關閉。
+- `closed`、`lease_lost` 和 `failed`：instance 已經結束，永遠不會重新開啟。它的呼叫以 `InstanceClosedError` reject，錯誤會說明它如何結束。
+
+app 呼叫這些方法來操控生命週期：
+
+- `open()` 立刻開啟 instance，不等第一次呼叫。其他寫入者持有 scope 時，它以 `LeaseHeldError` reject。它不會讓 instance 保持開啟，所以閒置關閉仍然可以關閉它。
+- `resume()` 用於 alarm 已觸發的 `alarm` host。它執行到期的工作，以及已消失的行程留下的工作。
+- `refreshModels()` 立刻重新解析 `modelsFor`，讓進行中的 run 在下一次模型請求就使用新結果。instance 沒有開啟時，它什麼都不做；`models` 是靜態的時候，它也什麼都不做。
+- `refreshExtensions()` 重新解析 `extensionsFor`，並換上結果（[重新整理](/docs/pi/app-extensions#refreshing)）。
+- `close()` 永久結束 instance。`runtime.close()` 結束 runtime 的每個 instance。
+
+設定 `closeIdleAfterMs` 時，instance 閒置後會關閉，並在下一次呼叫時重新開啟（[關閉閒置的 instance](/docs/pi/closing-idle-instances)）。重啟之後，`runtime.recover()` 會開啟上一個行程留下工作的 instance（[重啟後的復原](/docs/pi/recovering-after-a-restart)）。
+
+## 送給忙碌 session 的 input [#inputs-to-a-busy-session]
+
+session 是一段 pi-durable 對話。app 對忙碌的 session 送出 input 時，`whenBusy` 決定這個 input 怎麼處理：
+
+- `queue` 是預設值，也就是 pi-durable 的 follow-up。input 等 run 回答之後，再開始下一次 run。
+- `steer` 在目前這一輪工具結束時，加入進行中的 run。模型在下一次回覆之前讀到這個 input。
+- `reject` 改為讓 `submit` 丟出 `SessionBusyError`。
+
+沒有 run 進行時，三種 input 都會開始一次 run。session 的 stream 把等待中的 input 列為 `queue` event，並標記 steer 的 `user` event（[wire](/docs/wire/events#steering-and-the-queue)）。
+
+`withdraw` 依 `submit` 回傳的 `submissionId`，收回仍在等待的 input。session 沒有這個 submission 時，或它是 ask 的 input 時，`withdraw` 以 `InvalidRequestError` reject。`abort` 丟棄所有等待中的 input，和 pi-durable 的 abort 一樣。
+
+runtime 把 steer 存成 `motoko.steer` entry，而不是 `pi.user`，不論這個 steer 落在哪一次 run。這樣 stream 就能分辨加入 run 的 input，和失敗的 run 交給下一次 run 的 input。其他帶有 `metadata` 的 input，runtime 存成 `motoko.input`（[Input 的 metadata](/docs/pi/app-extensions#input-metadata)）。`settings` 裡 pi-durable 的 `steeringMode` 和 `followUpMode` 決定一個邊界只取用第一個等待中的 steer 或 follow-up，還是全部取用。
+
+## 回報 [#reports]
+
+每個不會讓 app 任何呼叫失敗的失敗，都會讓 `onReport` 收到一個 `InstanceReport`。runtime 忽略 `onReport` 丟出的錯誤。
+
+```ts
+type InstanceReport =
+  | { source: "pi"; scope: StorageScope; report: Report }   // pi-durable 的 Report，每個欄位都照 pi 給的樣子
+  | { source: "runtime"; scope: StorageScope; error: unknown;
+      kind: "listener_error" | "close_failed" | "lease_release_failed" | "arm_failed" | "models_failed"
+        | "reopen_failed" | "erase_failed" }
+  | { source: "runtime"; scope: StorageScope; error: unknown;
+      kind: "ports_failed"; sessionId: string; toolCallId: string; toolName: string }
+  | { source: "runtime"; scope: StorageScope;
+      kind: "task_blocked"; sessionId: string; taskKind: string;
+      reason: "missing_task" | "task_too_old" | "migration_failed" }
+  | { source: "runtime"; scope: StorageScope; error: unknown;
+      kind: "reply_failed"; sessionId: string; requestId: string;
+      to: { scope, sessionId, toolCallId };  // 回覆地址，不含它的 token
+      attempt: number; gaveUp: boolean }
+  | { source: "runtime"; scope: StorageScope; kind: "image_missing"; sessionId: string; ref: string }
+  | { source: "runtime"; scope: StorageScope; error: unknown; kind: "image_read_failed"; sessionId: string; ref: string };
+```
+
+`source: "pi"` 的回報原封不動帶著 pi-durable 給的回報，例如出錯的工具 task 或 storage 失敗。runtime 自己的 kind 意義如下：
+
+- `listener_error`：runtime 無法把 session 的 commit 轉成 event。
+- `close_failed` 和 `lease_release_failed`：關閉 Harness 或釋放 lease 失敗。
+- `arm_failed`：`alarm` host 的 `arm` 失敗。
+- `models_failed`：instance 的 `modelsFor` 失敗（[`modelsFor(scope)`](/docs/pi/models-and-ports-per-caller#modelsforscope)）。
+- `reopen_failed`：為到期的睡眠重新開啟失敗（[睡眠中的工作](/docs/pi/closing-idle-instances#sleeping-work)）。
+- `erase_failed`：host 抹除已刪除的 session 失敗。runtime 會在 instance 下一次關閉時重試。
+- `ports_failed`：`portsFor` 對它指名的工具呼叫失敗，那次呼叫以錯誤結果結束（[`portsFor(call)`](/docs/pi/models-and-ports-per-caller#portsforcall)）。
+
+`image_missing` 指出 image store 已經不再保有的圖片。模型改以文字讀取它。`image_read_failed` 指出 store 在 `retry` 允許的嘗試次數之後，仍無法提供的圖片。模型同樣改以文字讀取這張圖片（[image store](/docs/core/images#an-image-store)）。
+
+`reply_failed` 指出一個 ask，`deliverReply` 沒能送達它的回覆。除非 `gaveUp` 為 true，否則 runtime 會重試。一個 ask 的請求最初送出時沒有回覆地址，runtime 也會回報 `reply_failed`，並帶有 `gaveUp` 和 `attempt: 0`。那次 run 的回答不會送到任何人手上。
+
+`task_blocked` 指出 session `sessionId` 裡這次開啟無法執行的 task。`reason` 說明原因：
+
+- `missing_task`：沒有 extension 提供 `taskKind` 的定義。
+- `task_too_old`：extension 提供的定義比 task 舊。
+- `migration_failed`：定義無法 migrate task 的狀態。pi-durable 也會回報這個情況，並附上錯誤。
+
+task 會讓它的 session 保持忙碌，直到某次開啟再次提供定義，或 app abort 這個 session（[穩定的名稱](/docs/pi/app-extensions#stable-names)）。每次開啟對一個 task 只回報一次。instance 開啟時已經受阻或正在睡眠的 task，在開啟時回報。instance 開啟期間才受阻的 task，在受阻當下回報。
+
+## 遙測 [#telemetry]
+
+`telemetryFor(scope)` 給 instance 它的 pi-telemetry `TelemetryContext`。每次 instance 開啟，runtime 都把它交給 pi-durable 的 `HarnessOptions.telemetry`。這個 context 接著只接收這個 instance 的 pi-durable span 和 metric，例如 `pi.durable.submit` 和 `pi.durable.phase`，這些資料都不含內容。app 可以用 scope 標記它們，或把每個呼叫者的資料送到各自的 exporter。`telemetryFor` 丟出錯誤會讓開啟失敗。這個套件完全不依賴 pi-telemetry，所以 app 自己匯入它。
+
+## 執行環境 [#execution-environment]
+
+`envFor(scope)` 給 instance 它的執行環境。它回傳 pi-durable 的 `HarnessOptions.env`，這個函式會建構工具呼叫以 `api.env` 讀取的 `ExecutionEnv`。每次 instance 開啟，runtime 都把它交給 Harness。app 的 shell 工具，例如 pi-durable 的 `createBashTool()`，就會在 app 為這個 scope 保留的工作目錄裡執行：
+
+```ts
+envFor: (scope) => () => new NodeExecutionEnv({ cwd: join(workspaces, scope.kind, scope.name) }),
+```
+
+`NodeExecutionEnv` 是 pi-durable 的，來自 `@earendil-works/pi-durable/env/node`。沙箱會提供自己的實作。`envFor` 丟出錯誤會讓開啟失敗。沒有 `envFor` 時，呼叫沒有環境，需要環境的工具（例如 `bash`）會讓呼叫失敗。

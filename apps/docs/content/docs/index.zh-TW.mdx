@@ -1,0 +1,60 @@
+---
+title: 簡介
+description: Motoko 是給互動式 AI agent 用的可攜、durable runtime。
+---
+
+app 為每個使用者或工作區各開一個具名的 agent instance。使用者和這個 instance 的每段對話都是一個 session。agent 工作時，使用者可以 steer 進行中的 run，也可以先關掉 app，之後再回來核准一個工具呼叫，就算伺服器在這之間重啟過也一樣。
+
+同一份 agent 定義可以在 Electron、Node.js 和 Cloudflare Durable Object 裡執行。你的 host 自己擁有 instance 的狀態時，使用 [`@chia1104/motoko-pi`](/docs/pi) 搭配 pi-durable。你的伺服器已經有 durable 引擎時，使用 [`@chia1104/motoko-durable`](/docs/durable)。兩個 runtime 實作的是同一份 [session 契約](/docs/core/the-session-contract)。
+
+<Callout type="warn" title="實驗性">
+  Motoko 還在實驗階段，尚未發布任何版本。第一個版本發布前，API、wire 協定或 store 資料表的變更都會直接上線，沒有棄用期。目前請不要用在正式環境。
+</Callout>
+
+<Cards>
+  <Card title="快速開始" href="/docs/quickstart">
+    一個跑在 Node 伺服器上、使用 SQLite 的 agent，以及一個和它對話的瀏覽器頁面。
+  </Card>
+  <Card title="選擇套件" href="/docs/choosing-packages">
+    在 Electron、Node 伺服器、Durable Object 或 durable 引擎上，各該安裝哪些套件。
+  </Card>
+</Cards>
+
+## 功能 [#features]
+
+- **一份 agent 定義，任何 host 都能跑。** 同一份定義可以在使用 SQLite 的 Electron 行程、使用 Postgres 或 MySQL 的 Node 伺服器，以及使用自身 SQLite 的 Cloudflare Durable Object 裡執行。host 為每個 instance 提供三樣東西：儲存空間、單一寫入者的 lease，以及 wake。
+- **重啟和當機不會遺失已 commit 的工作。** client 看到每則訊息、每個工具呼叫和每個決定之前，pi-durable 就已經把它們 commit。開啟 instance 時，它會接續上一個行程留下的工作。重啟後，[`runtime.recover()`](/docs/pi/recovering-after-a-restart) 會重新開啟尚未完成的 instance，讓它們的工作不必等到有呼叫進來就會繼續。
+- **核准比行程活得更久。** runtime 會把等待核准的呼叫停放在已 commit 的狀態裡，所以操作者在重啟後仍然可以核准或拒絕它（[持久核准](/docs/pi/durable-approval)）。每個 session 都可以只使用 agent 的一部分工具，並套用自己的核准規則（[session 的執行設定](/docs/core/what-a-session-runs-with)）。
+- **每個呼叫者都有自己的 instance。** 在多使用者的伺服器上，runtime 依 instance 的 scope 解析模型和 ports（[每個呼叫者的模型與 ports](/docs/pi/models-and-ports-per-caller)）。重啟後恢復的 run 會再次找到它自己呼叫者的憑證，絕不會拿到其他呼叫者的。設定 `closeIdleAfterMs` 後，runtime 會關閉沒人使用的 instance，並釋放它們的 lease（[關閉閒置的 instance](/docs/pi/closing-idle-instances)）。
+- **在 run 進行中 steer 它。** 訊息的 `whenBusy` 決定它在 run 進行中會怎麼做。steer 會在 run 目前這一輪工具呼叫結束後加入 run。排入佇列的訊息會等 run 回答，再開始下一次 run。`session.withdraw` 可以在 run 讀到之前，收回一則排入佇列的訊息（[session 契約](/docs/core/the-session-contract)）。
+- **協同運作的 agent。** [delegate](/docs/core/delegates) 會在 child session 裡執行一個 sub-agent，並把它的回答當成工具的結果回傳。[deferred tool](/docs/core/deferred-tools) 會在別處開始一項工作，例如在另一個 instance 裡，它的結果就是那項工作送回來的回覆。兩者等待時都不會佔住行程。
+- **一個 client，靠 cursor 接續。** runtime 從已 commit 的狀態讀取每個 session 的 event，client 再把它們逐一套用到一個 view 上。連線中斷或伺服器重啟後，client 會從它的 cursor 接續。client 和 Durable Object 之間走 WebSocket，和 Node 伺服器之間走 HTTP 與 server-sent events（[client 和它的 transport](/docs/client/the-client-and-its-transports)）。`@chia1104/motoko-client/react` 另外提供 hook，分別用於單一 session 和 session 清單。
+- **把 instance 搬到另一個 runtime。** `instance.export()` 把 instance 的 session 匯出成一份 snapshot。`instance.import()` 在任何 runtime 裡、同一個 agent 的 instance 中建立這些 session，所以 instance 可以從使用 SQLite 的 Electron app 搬到使用 Postgres 的伺服器（[搬移 instance](/docs/core/moving-an-instance)）。
+- **多台 Node 伺服器共用一個資料庫。** 這項功能還在實驗階段。instance 在持有它 lease 的節點上執行，這個節點就是它的 home。拿不到 lease 的節點會把呼叫直接轉送給 home，只轉一次，不需要訊息佇列（[轉送（實驗性）](/docs/node/forwarding-experimental)）。
+- **pi 仍是 app 自己的相依套件。** Motoko 用到的每個 `@earendil-works/*` 套件，都以 peer dependency 的形式要求剛好 `1.9.1` 版。app 只安裝一次 pi，並直接從 pi 匯入模型、provider 和 storage。每個 Motoko 版本都只對應一個 pi 版本（[pi 版本](/docs/choosing-packages#the-pi-version)）。
+
+## 套件 [#packages]
+
+| 套件                                                      | 內容                                                                                           | 執行環境                                            |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| [`@chia1104/motoko-core`](/docs/core)                     | agent 定義、session 契約、`runCall` 和錯誤；不含 runtime                                       | 任何沒有 Node 內建模組的環境                        |
+| [`@chia1104/motoko-wire`](/docs/wire)                     | wire event、cursor、`applyEvent` reducer，以及呼叫和 socket 的協定                             | 任何環境，唯一的相依套件是 zod                      |
+| [`@chia1104/motoko-pi`](/docs/pi)                         | 建在 pi-durable 上的 runtime：`createPiRuntime`、`processHost` 和 host 契約                    | 任何沒有 Node 內建模組的環境                        |
+| [`@chia1104/motoko-durable`](/docs/durable)               | 建在 app 自己 durable 引擎上的 runtime：`createDurableRuntime`、`advance` 和 `SessionStore`    | 任何沒有 Node 內建模組的環境                        |
+| [`@chia1104/motoko-node`](/docs/node)                     | 每個 scope 一個 SQLite，以及 Node 的 `http`；`/http` 以 Fetch handler 提供呼叫和 SSE           | Node ≥ 22.19；`/http` 可在任何支援 Fetch 的環境執行 |
+| [`@chia1104/motoko-cloudflare`](/docs/cloudflare)         | 建在 Durable Object 的 SQLite 和 alarm 上的 Agents SDK capability                              | Cloudflare Durable Object                           |
+| [`@chia1104/motoko-store-postgres`](/docs/store-postgres) | 建在 Drizzle 上的 Postgres store，附 migration，以及給 motoko-durable 用的 `SessionStore`      | Node ≥ 22.19                                        |
+| [`@chia1104/motoko-store-mysql`](/docs/store-mysql)       | 建在 Drizzle 上的 MySQL 8.0.24+ store，附 migration，以及給 motoko-durable 用的 `SessionStore` | Node ≥ 22.19                                        |
+| [`@chia1104/motoko-client`](/docs/client)                 | 透過 WebSocket 或 HTTP 與 SSE 連線的瀏覽器 client，附 React hook                               | 瀏覽器                                              |
+
+這份文件裡的每個用法範例，都是所屬套件會做型別檢查的檔案，所以範例一定符合套件目前的 API。
+
+## 用語 [#words]
+
+這份文件裡，下列用語都有明確的意思：
+
+- **instance**：某個 kind 的一個具名 agent，同一時間只由一個寫入者操作。它的 **scope** 是 kind 加上名稱，用來識別這個 instance 和它儲存的一切。
+- **session**：instance 裡的一段對話。**run** 是 agent 從收到一則使用者訊息開始，直到回答、失敗或中止為止的工作。
+- **store**：儲存空間加上單一寫入者的 lease。**host** 是 store 加上 wake。
+- **home**：持有 instance lease 的地方。這個 instance 的每個呼叫和每個讀取者都由那裡服務。
+- **ports**：工具會呼叫的 app 能力，依擁有這個 instance 的呼叫者解析。

@@ -1,0 +1,27 @@
+---
+title: "session 清單"
+description: "watchSessions 和 useMotokoSessions 如何為側邊欄保存 instance 的 session，什麼會改變清單，session 如何取得標題，以及 startSession 如何開始一段新對話。"
+---
+
+`watchSessions` 為側邊欄保存 instance 的 session，`useMotokoSessions` 在 React 裡讀取它們。[API](/docs/client/api) 列出它們的簽章。第一個 watcher 會列出 session，除非已經有列表請求在進行。所有 watcher 都離開之後的第一個 watcher 也會列出，所以重新掛載的清單在重新列出時，會先顯示它已知的 session。任何地方發出的 `listSessions` 呼叫也會重新列出。清單中最舊的在前。
+
+## 什麼會改變清單 [#what-changes-the-list]
+
+- client 自己的 `createSession`、`startSession`、`renameSession` 和 `deleteSession` 在呼叫得到回答時改變清單，所以之後不需要重新列出。新建立的 session 依最舊在前的順序就位，不論這些建立呼叫以什麼順序回答。
+- client 對還沒有標題的 session 發出 `submit` 時，會把伺服器回答這次 submit 時給的標題設為 session 的標題。不論這些 submit 以什麼順序回答，都是如此。
+
+在呼叫之前送出的列表請求仍在進行時，這兩條規則也成立。那次列表請求的回答可能還沒反映這個呼叫，所以 client 會把呼叫再套用到回答上一次。列表請求如果比目前顯示的那次更早送出，client 會丟掉它的回答或失敗。
+
+其他 client 的變更，例如另一個分頁的變更，會在下一次列表請求時出現。伺服器取的名稱和每個 session 的 `updatedAt` 也一樣，因為沒有任何東西會推送它們。失敗的列表請求會保留 client 已知的 session，並設定 `error`，直到有列表請求回答為止。
+
+## 標題和 metadata [#titles-and-metadata]
+
+session 的 `title` 是 `renameSession` 給它的名稱，否則就是它第一則訊息的開頭。兩者都沒有的 session 就沒有標題，清單要為它顯示其他內容，例如建立的時間。伺服器會把標題整理成一行。`renameSession` 會以 `invalid_request` 拒絕空白的標題，也會拒絕整理成一行後超過 100 個字元的標題。以 `null` 呼叫 `renameSession` 會恢復成第一則訊息的標題。伺服器也可能為 session 命名，如 core 的[列出和命名 session](/docs/core/listing-and-naming-sessions) 所述。
+
+`metadata` 屬於伺服器，內容是伺服器建立 session 時存下的。清單原樣交回它。
+
+## 新對話的第一則訊息 [#a-new-chats-first-message]
+
+`startSession({ text })` 建立 session，然後把 `text` submit 給它。它在兩個呼叫中使用同一個 `requestId`，因為 session 的 submission 和 instance 的 session 是分開做 key 的。在任一步驟遇到 `connection_closed` 後，app 用同一個 `requestId` 重新開始。它會拿到第一次呼叫建立的 session，以及那個 session 唯一的 submission：
+
+<include meta='title="examples/sidebar.tsx"'>../../../../../packages/client/examples/sidebar.tsx</include>

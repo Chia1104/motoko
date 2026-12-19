@@ -1,0 +1,32 @@
+---
+title: "Wake"
+description: "capability 如何把 pi-durable 的 wake 維持成一個 Lifecycle job，讓逐出的 object 裡的工作從它的 alarm 接著進行，不需要任何人呼叫。"
+---
+
+逐出的 object 沒有行程可以讓 pi-durable 保存計時器。所以 runtime 改用 pi-durable 的 wake 來設定 host。wake 有兩個部分。有 task 可以執行或正在執行時，`active` 為 true。`at` 是最早一個 sleep 的時間。host 為 wake 維持一個 Lifecycle job：
+
+- `active` 為 true 時，job 立即到期。
+- 沒有東西在執行、而有一個 sleep 要等到 `at` 時，job 在 `at` 到期。
+- 沒有任何事要做時，job 會被取消。
+
+runtime 在每個可能開始工作的呼叫之前設定 `active`，並讓 `active` 保持設定，直到呼叫結束。即使其他呼叫在這段期間結束，也是如此。一旦沒有這種呼叫在進行，runtime 就設定到期的內容。所以沒有開始任何工作的呼叫不會留下 job，正在開始工作的呼叫底下也不會有 job 遭到取消。host 只喚醒 capability 自己的 scope，並以 `TypeError` 拒絕為其他 scope 設定 wake。
+
+## job 執行時 [#when-the-job-runs]
+
+job 執行時會呼叫 `instance.resume()`。如果 object 曾經逐出，這會開啟 instance。開啟時會接續遺失的 isolate 留下的工作。pi-durable 會重新送出中斷的模型請求，並重新執行 replay-safe 的工具呼叫。`resume()` 也會執行現在到期的 sleep。
+
+工作進行時，job 會在自己的執行結束之後繼續等待它。這段等待透過 `trackAlarmWork` 在 alarm 的工作中執行，所以 alarm 的記憶體上限斷路器會把它算進去。在這段期間，job 保持在一個心跳之後到期，也就是 `wake.heartbeatMs`。如果 object 在 run 進行到一半時逐出，那次 alarm 會重新啟動它，run 就接著進行，不需要任何人呼叫。等待期間到期的 sleep 會在那時執行，因為使用 alarm host 時，pi-durable 不會為 sleep 設定自己的計時器。
+
+單次等待最多持續 `wake.waitBudgetMs`，它必須小於 alarm 可以執行的十五分鐘。更長的工作由新的 alarm 接著等待。job 執行或等待期間，每次設定只會記下最新的 wake。job 結束時才讀取它，所以 job 不會在執行中遭到改期。
+
+job 可能在 Lifecycle 的重試之後仍然失敗，例如 instance 無法開啟時。這時 capability 會在 Lifecycle 的 `events` 上以 `motoko:wake_error` 發出錯誤，附上錯誤的訊息。它在一個心跳之後再次執行 job，每失敗一次就把延遲加倍，最多到 `wake.maxBackoffMs`。它把失敗次數存在 object 的儲存空間，job 成功一次後就清除。
+
+capability 的 `wake` 選項設定這三個時間。省略的欄位採用 `WAKE_TIMING` 的值。心跳是 30 秒，等待是十分鐘，失敗之間的間隔最多十分鐘。建立 capability 時，如果時間超出範圍，它會拋出 `TypeError`：
+
+- `waitBudgetMs` 必須小於 15 分鐘。
+- `heartbeatMs` 必須至少 1 ms。
+- `maxBackoffMs` 必須至少等於 `heartbeatMs`，預設值是十分鐘和 `heartbeatMs` 中較大的那個。
+
+心跳較短時，逐出的 object 會較快重新啟動，alarm 也會執行得較多。等待較短時，每次 alarm 會較早結束。這樣 object 閒置等待工作的時間計費會比較少，而那些工作一樣會由之後的 alarm 等待。
+
+capability 從不呼叫 `ctx.storage.setAlarm()`，也不定義 `alarm()`。Lifecycle 擁有 object 唯一的 alarm，並依 job 佇列設定它。

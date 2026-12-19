@@ -1,0 +1,84 @@
+---
+title: "定義"
+description: "defineTool、defineDelegate、defineDeferredTool 和 defineAgent 接受什麼，以及工具的三種 kind。"
+---
+
+## 工具 [#tools]
+
+```ts
+defineTool({ name, description, label?, tier, replay?, executionMode?, parameters, execute })
+```
+
+app 用 `defineTool` 宣告工具。`parameters` 是 zod 的 object schema。runtime 用這個 schema 解析出參數，再以這些參數呼叫 `execute(args, context)`。`execute` 回傳 `{ text, images?, details? }`。模型讀取 `text` 和[圖片](/docs/core/images)。client 讀取 `details`，它是 JSON。`execute` 拋出錯誤時，模型會讀到一個錯誤結果，內容是拋出的訊息。
+
+`context` 是 `ToolContext`，有這些欄位：
+
+- `ports`：app 給這次呼叫的 ports。
+- `signal`：session 被 abort 或 instance 關閉而使呼叫停止時，它會 abort。
+- `scope`：呼叫所在的 instance，以及 `sessionId`。
+- `toolCallId`：模型給這次呼叫的 ID。重啟後的 replay 沿用同一個 ID。
+- `output(text)`：附加執行中的輸出。呼叫執行時，client 會以 `tool:update` 看到它。runtime 最多每 100 ms commit 一次，當機可能會遺失它。
+- `update(details)`：取代 client 以 `tool:update` 看到的執行中 details。結束時，結果的 `details` 會取代它們。
+
+`defineTool` 在下列每種情況拋出 `TypeError`：
+
+- `name` 不符合 `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`。
+- `tier` 是空的。
+- `parameters` 不是用 `z.object(...)` 做出的 object schema。
+
+`label` 是 client 顯示的名稱，預設值是 `name`。
+
+`replay` 和 `executionMode` 是 pi-durable 的選項。motoko-pi 把它們原樣傳給 pi-durable，motoko-durable 也以相同方式遵循它們。`replay` 決定被當機中斷的呼叫在 instance 重新開啟時是否再執行一次。設為 `replay: "safe"` 時，呼叫會再執行一次。用預設值 `unsafe` 時，runtime 會告訴模型這次呼叫被中斷了。只有第二次執行不會重複產生效果的工具，才宣告 `safe`。
+
+`executionMode` 的預設值是 `parallel`。`parallel` 回合裡的呼叫可以並行執行，並行的程度取決於 runtime 一次能執行多少呼叫。motoko-pi 讓它們同時執行。motoko-durable 一次執行一個。一個回合裡只要有一個呼叫屬於 `executionMode: "sequential"` 的工具，整個回合就依呼叫順序執行，每個呼叫都等前一個結束才開始。這樣就不會有呼叫搶在一個等待操作者決定的較早呼叫之前執行。每個 runtime 都維持這個順序。runtime 在回合開始時，依提供給模型的工具決定順序，所以之後再改 session 的 `tools` 也不會改變它。
+
+runtime 只轉換一次，把 zod schema 轉成 JSON Schema，pi 用它驗證並轉換參數。模型看到的每個選填參數都是 nullable。模型對其中一個送出 `null` 時，runtime 會在驗證前把它丟掉。schema 本身就是 nullable 的參數會保留它的 `null`。
+
+## Delegate [#delegates]
+
+```ts
+defineDelegate({ name, description, label?, tier, executionMode?, agent })
+```
+
+delegate 是一種工具，它的呼叫會在 child session 裡執行 sub-agent `agent`，並回傳 sub-agent 的回答（[Delegate](/docs/core/delegates)）。它接受 `{ task: string }`，而且一律是 `replay: "safe"`。
+
+## Deferred tool [#deferred-tools]
+
+```ts
+defineDeferredTool({ name, description, label?, tier, executionMode?, parameters, timeoutMs?, start, cancel? })
+```
+
+deferred tool 的呼叫用 `start` 在別處開始工作。接著呼叫會停下來，直到有回覆送達或超過 `timeoutMs`，然後回傳那個回覆（[Deferred tool](/docs/core/deferred-tools)）。`timeoutMs` 的預設值是 24 小時。值不是正數毫秒時，`defineDeferredTool` 會拋出 `TypeError`。deferred tool 一律是 `replay: "safe"`。
+
+`defineDelegate` 和 `defineDeferredTool` 檢查 `name` 和 `tier` 的方式與 `defineTool` 相同。
+
+## 三種 kind [#the-three-kinds]
+
+每個工具都有一個 `kind`，是以下三種之一：
+
+| `kind`     | 由誰建立             | 由誰執行           |
+| ---------- | -------------------- | ------------------ |
+| `app`      | `defineTool`         | 它自己的 `execute` |
+| `delegate` | `defineDelegate`     | runtime            |
+| `deferred` | `defineDeferredTool` | runtime            |
+
+三種都帶有 `name`、`description`、`label` 和 `tier`。核准關卡、session 的工具選擇和它的核准規則，對三者一視同仁。
+
+runtime 套件可以用自己的選項宣告 app 工具，例如 motoko-pi 的 [`definePiTool`](/docs/pi/tools-for-pi)。這種工具在 `runtime` 裡寫明它的 runtime。其他 runtime 遇到帶有這種工具的 agent，會以 `TypeError` 拒絕。
+
+## Agent [#agents]
+
+```ts
+defineAgent({ kind, instructions, tools, policy?, model?, output? })
+```
+
+app 用 `defineAgent` 宣告 agent。定義裡沒有 ports 或憑證，所以 client 或能力清單可以 import 它。
+
+- `kind` 是 agent 的名稱。它和 instance 的名稱一起組成 instance 的 scope。`kind` 遵守 `assertScope` 檢查的 scope 規則（[host 契約](/docs/pi/the-host-contract)），kind 違反規則時，`defineAgent` 會拋出 `TypeError`。
+- `instructions` 是 system prompt，runtime 在每次請求前算繪它。
+- `tools` 列出 agent 的工具。其中兩個同名時，`defineAgent` 會拋出 `TypeError`。
+- `policy.requiresApproval` 是一份 tier 清單，或一個以 `(tier, toolName)` 為參數的函式。它決定哪些呼叫要等操作者核准。沒有 `policy` 時，沒有任何 tier 需要核准。
+- `model` 是 pi-durable 的 `ModelRef`，形式為 `{ provider, modelId }`，絕不是金鑰。新的 session 沒有指定自己的模型時就用它。
+- `output` 是 agent 回答的 schema，必須是 object schema。agent 用自己的工具 `answer` 給出回答（[結構化回答](/docs/core/structured-answers)）。`output` 不是 object schema 時，以及帶有 `output` 的 agent 又宣告了名為 `answer` 的工具時，`defineAgent` 會拋出 `TypeError`。
+
+runtime 讀取的是定義現在的樣子。所以改變定義的部署，會影響 instance 已經有的 session。它們的下一次模型請求會把新的 `instructions` 和工具告訴模型。它們的下一個呼叫會遇到新的 `policy`，除非 session 設了自己的核准規則（[session 的執行設定](/docs/core/what-a-session-runs-with)）。

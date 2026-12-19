@@ -1,0 +1,94 @@
+---
+title: "SQLite 儲存"
+description: "sqliteStore 和 sqliteStorage 如何為每個 scope 保留一個 SQLite 檔案、在單一行程內為每個 scope 取得 lease、關閉閒置的 instance、在重啟後復原，以及抹除已刪除的 session。"
+---
+
+## Store [#the-store]
+
+`processHost(sqliteStore(options))` 是一個建立在 SQLite 檔案上的完整 host。`sqliteStore` 由這些部分組成：
+
+- 儲存用 `sqliteStorage`，搭配 `lease`。lease 預設是 motoko-pi 的 `processLeases`。
+- `erase`，來自 `eraseSqliteConversations`。
+- 有 `directory` 時，還有來自 `sqliteScopes` 的 `unfinished`。
+
+<TypeTable
+  id="sqlite-store-options"
+  type={{
+    directory: {
+      type: "string",
+      description: <>存放每個 scope 一個檔案的資料夾，路徑是 <code>{"<directory>/<kind>/<name>.sqlite"}</code>。請給 <code>directory</code> 或 <code>path</code> 其中一個。</>,
+    },
+    path: {
+      type: "(scope: StorageScope) => string",
+      description: "一個 scope 的檔案，用於 app 自己的檔案佈局。兩個 scope 絕不能共用一個檔案。",
+    },
+    sqlite: {
+      type: "NodeSqliteStorageOptions",
+      description: <>pi-durable 的 Node SQLite 儲存選項，例如連線的 <code>busyTimeoutMs</code> 和資料表的 <code>prefix</code>。</>,
+    },
+    lease: {
+      type: "(scope: StorageScope) => Promise<Lease>",
+      description: <>每個 scope 的單一寫入者 lease。<code>sqliteStorage</code> 不接受這個選項。</>,
+      default: "processLeases",
+    },
+  }}
+/>
+
+`sqliteStorage(options)` 接受相同的選項，但不含 `lease`，而且它在任何 lease 下都能運作。所以 `processHost({ storage: sqliteStorage(options) })` 也是一個 host，但它既不復原也不抹除。
+
+`sqliteStorage` 會建立檔案需要的資料夾。`prefix` 必須通過 chord 的 `validateSqliteSchemaPrefix`，否則開啟會 reject。每個檔案以 WAL 模式開啟，所以 commit 在行程當機後仍會保留。每個檔案開啟時也會打開 SQLite 的 `secure_delete`。因此 pi-durable 在檔案開啟期間刪除的內容會覆寫掉，而不只是解除連結。
+
+其他任何 pi-durable 儲存都可以直接當作 `StorageFactory` 使用。測試和示範可以用 `storage: async () => new MemoryStorage()`，`MemoryStorage` 來自 `@earendil-works/pi-durable`。它每次開啟都會給出一個全新的空儲存。pi-durable 是 `1.9.1` 版的 peer dependency，和 `@chia1104/motoko-pi` 一樣。
+
+## 每個 scope 一個檔案 [#files-per-scope]
+
+`sqliteStorage({ directory })` 把每個 scope 存在自己的檔案裡，也就是 `<directory>/<kind>/<name>.sqlite`：
+
+<Files>
+  <Folder name="<directory>" defaultOpen>
+    <Folder name="<kind>" defaultOpen>
+      <File name="<name>.sqlite" />
+      <File name="<long name>.sqlite" />
+      <File name="<long name>.scope.json" />
+    </Folder>
+  </Folder>
+</Files>
+
+`scopeFile(directory, scope)` 回傳一個 scope 的檔案，`scopeFileSegment(value)` 回傳它路徑中的一段。
+
+- 一段路徑保留小寫 ASCII 字母、數字、`_` 和 `-`。其他每個 UTF-8 位元組都寫成 `%XX`，大寫字母也一樣。因此即使在不分大小寫的檔案系統上，這個對應也是一對一的。`Fuchikoma` 是 `%46uchikoma.sqlite`，`fuchikoma` 是 `fuchikoma.sqlite`。
+- 編碼後超過 120 個字元的一段，會保留前 80 個字元，接著是 `~`，再接整個值的 SHA-256 摘要的前 32 個十六進位數字。摘要無法還原。檔案的 kind 或 name 含有摘要時，`sqliteStorage` 會把 scope 寫在檔案旁邊的 `<name>.scope.json` 裡。`sqliteScopes` 從那裡讀取 scope。
+
+這個套件每個 scope 用一個檔案，而不是在一個共用檔案裡用資料表前綴區分，因為每個 instance 都是自己的 Harness，有自己的連線。分開的檔案永遠不會爭搶 SQLite 的寫入鎖。app 可以依檔案複製、備份或抹除一個 scope。關閉一個 instance 的儲存，永遠不會碰到另一個 instance 的儲存。
+
+`sqliteStorage({ path })` 接受任何其他佈局。兩個 scope 絕不能共用一個檔案，除非它們有不同的資料表前綴和共用的連線，而這個套件不會設定這些。
+
+## Lease [#the-lease]
+
+`sqliteStore` 的預設 lease 是 motoko-pi 的 `processLeases`。它讓行程內所有 `processHost` 對每個 scope 只有一個寫入者，所以同一個行程裡的兩個 runtime 永遠不會同時寫入一個 scope。`processLeases` 是 motoko-pi 的 `inProcessLeases()`，在行程內只建立一次。需要自己一份 lease 表的 store，會傳入 `lease: inProcessLeases()`。
+
+<Callout type="warn">
+  預設的 lease 看不到其他行程。pi-durable 沒有跨行程鎖定，SQLite 的檔案鎖也無法讓同一個檔案上的兩個 Harness 變得安全。兩個行程可能開啟同一個儲存的部署，要傳入自己的 `lease`，例如鎖定檔或資料庫的 advisory lock。失去鎖時，它的 `signal` 必須 abort。runtime 接著會立刻關閉 instance。
+</Callout>
+
+## 閒置的 instance [#idle-instances]
+
+設定 runtime 的 [`closeIdleAfterMs`](/docs/pi/closing-idle-instances) 後，閒置的 instance 會關閉它的 SQLite 連線並釋出 lease。如果 lease 能跨行程，另一個行程裡的 runtime 就能接手這個 scope。app 的 handle 會在下一次呼叫時重新開啟 instance。
+
+這個 host 的 wake 方式是 `process`。instance 關閉時如果有之後才到期的 sleep，例如重試的退避，runtime 會在 sleep 到期時自己重新開啟 instance。這個計時器會讓 Node.js 行程保持執行，和 pi-durable 自己的計時器一樣。
+
+<Callout type="warn">
+  `MemoryStorage` factory 每次開啟都從空的開始，所以它會遺失閒置 instance 的 session。閒置關閉要搭配比 instance 存活更久的儲存，例如 `sqliteStorage`。
+</Callout>
+
+## 復原 [#recovering]
+
+SQLite 檔案不會記錄它上一個 instance 留下了什麼。所以 `sqliteScopes(directory)`，也就是 `sqliteStore({ directory })` 的 `unfinished()`，會列出每個有檔案的 scope，每個只列一次。它會跳過其他佈局的檔案，資料夾還不存在時則什麼都不列。[`runtime.recover()`](/docs/pi/recovering-after-a-restart) 會開啟每個 scope，接續它的 instance 留下的工作。有 `closeIdleAfterMs` 時，沒事可做的 scope 閒置後會再次關閉。這適合只有少數 instance 的 app，例如 Electron app。一個資料夾裡有許多 instance 的伺服器，每次 `recover()` 都要為每個 instance 開啟一次。
+
+## 抹除 [#erasing]
+
+`sqliteStore` 用 `eraseSqliteConversations(file, conversations)` 抹除已刪除的 session。它會抹除每個 conversation、這些 conversation 的 task 建立的 conversation，以及它們的 entry、task、submission 和 document。它在 instance 的儲存關閉時，用自己的連線，在單一 transaction 裡完成這些。仍有未完成工作的 conversation，或有其他 conversation 從它 fork 出來的 conversation，它會留到下一次關閉。不存在的檔案沒有東西要抹除。
+
+這些陳述式是 `@chia1104/motoko-pi/sqlite` 的 [`eraseConversations`](/docs/core/deleting-a-session)。它們直接寫入 pi-durable 的資料表，依據 pi-durable 1.8 及之後版本使用的 SQLite schema 第 3 版。其他版本的檔案，它們會拒絕，而且不做任何變更。`eraseSqliteConversations` 在這些陳述式前後打開 SQLite 的 `secure_delete`，並截斷 write-ahead log。因此抹除的文字會在檔案裡覆寫掉，而不只是解除連結。
+
+sessions 紀錄保存了已刪除 session 的標題、第一則訊息和 metadata。這些在 session 刪除時就已移除。那次 commit 會丟棄紀錄先前的修訂版本，開啟中的檔案則會覆寫它們。

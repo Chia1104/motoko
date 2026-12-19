@@ -1,0 +1,81 @@
+{
+  "meta": {
+    "title": "Motoko",
+    "description": "Motoko 是給互動式 AI agent 用的可攜、durable 執行環境。同一個 agent 可以跑在 Electron、Node.js 或 Cloudflare Durable Object 上。",
+    "page-title": "{{title}} · Motoko"
+  },
+  "nav": {
+    "docs": "文件",
+    "github": "GitHub",
+    "footer": "網站"
+  },
+  "home": {
+    "title": "Motoko",
+    "tagline": "給互動式 AI agent 用的可攜、durable 執行環境。",
+    "lede": "每個使用者或工作區都有一個具名的 agent。它工作時可以隨時引導它，就算伺服器重啟過，回來後還是能核准它的工具呼叫。",
+    "start": "快速開始",
+    "docs": "閱讀文件",
+    "hosts": "agent 可以跑在哪裡",
+    "host": {
+      "electron": { "name": "Electron", "detail": "本機 SQLite" },
+      "node": { "name": "Node.js", "detail": "Postgres 或 MySQL" },
+      "cloudflare": { "name": "Cloudflare", "detail": "Durable Objects" },
+      "durable": { "name": "你的引擎", "detail": "Workflow driver" }
+    },
+    "demo": {
+      "title": "一個 session 裡發生的事",
+      "lede": "Fuchikoma 請自己的 agent 回覆一張客服單。在這個模擬裡，你可以在 run 進行中補充細節，也可以看看伺服器在 Fuchikoma 核准回覆前重啟會怎樣。",
+      "guide": "看看 session API",
+      "label": "模擬",
+      "request": "回覆第 42 號客服單。",
+      "instruction": "提一下退款。",
+      "draft": "你的退款已經在處理了。",
+      "lookup": "正在讀取客服單…",
+      "pending": "等待核准後送出。",
+      "recovered": "伺服器已重啟，核准仍在等待中。",
+      "sent": "已核准，回覆已送出。",
+      "declined": "已拒絕，沒有送出回覆。",
+      "steer": "補充退款細節",
+      "restart": "重啟伺服器",
+      "approve": "核准",
+      "decline": "拒絕",
+      "replay": "再試一次",
+      "user": "Fuchikoma",
+      "agent": "Agent"
+    },
+    "packages": "套件",
+    "choose": "我需要哪些套件？",
+    "group": {
+      "contract": "契約",
+      "runtimes": "Runtime",
+      "hosts": "Host 與 store",
+      "browser": "瀏覽器"
+    },
+    "package": {
+      "core": "定義 agent、工具和 session",
+      "wire": "把 session 的事件組成畫面，並從 cursor 接續",
+      "pi": "在 pi-durable 上執行 agent，由 host 持有它們的狀態",
+      "durable": "用你現有的 workflow 引擎推動 session",
+      "node": "把 instance 存在 SQLite，並透過 HTTP 提供 session",
+      "cloudflare": "用 Agents SDK 在 Durable Object 裡執行一個 instance",
+      "store-postgres": "在 Postgres 裡儲存狀態並管理 lease",
+      "store-mysql": "在 MySQL 裡儲存狀態並管理 lease",
+      "client": "透過 HTTP 或 WebSocket 連線，可選用 React hooks"
+    }
+  },
+  "footer": {
+    "copyright": "MIT 授權。由 Chia1104 製作。"
+  },
+  "status": {
+    "home": "首頁",
+    "not-found": {
+      "title": "這裡什麼都沒有",
+      "lede": "沒有頁面在這個網址。頁面可能已經搬走，或是連結打錯了。"
+    },
+    "error": {
+      "title": "這個頁面繪製失敗",
+      "lede": "頁面載入時出了問題。再試一次會重新載入它。",
+      "retry": "再試一次"
+    }
+  }
+}

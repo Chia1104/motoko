@@ -1,0 +1,24 @@
+---
+title: "重啟後的復原"
+description: "runtime.recover() 開啟 host 列為未完成的每個 instance，讓中斷的 run、呼叫和睡眠不需任何呼叫就能繼續。"
+---
+
+app 在啟動時呼叫 `runtime.recover()`。它會開啟 host 的 `unfinished()` 列出的每個 instance。已關閉的行程中斷的 run、它留在執行中的呼叫，以及它關閉時帶著的睡眠，接著都會繼續，不需要 app 呼叫。
+
+```ts
+const runtime = createPiRuntime({ agents, host, models, ports, closeIdleAfterMs: 60_000 });
+const { opened, held, unknown, failed } = await runtime.recover({ concurrency: 4 });
+```
+
+沒有 `recover()` 時，重啟或當機之後，instance 要等到有呼叫來才會開啟。開啟 instance 正是接續它未完成工作的方式，而 runtime 為睡眠設的計時器留在舊的行程裡。
+
+`concurrency` 是同時開啟的 instance 數量。預設值是 4，不是正整數時 `recover()` 會丟出 `TypeError`。`recover()` 回傳它對 host 列出的每個 scope 做了什麼：
+
+- `opened`：開啟接續了這個 scope 的工作。
+- `held`：其他寫入者持有這個 scope，並接續它的工作。
+- `unknown`：這個 scope 屬於這個 runtime 沒有的 agent kind。
+- `failed`：開啟失敗，並附上錯誤。
+
+`recover()` 要和 `closeIdleAfterMs` 一起使用。這樣沒事可做的復原 instance 會在閒置後再次關閉。有睡眠較晚到期的 instance 會關閉，並在那時重新開啟，和任何[閒置的 instance](/docs/pi/closing-idle-instances) 一樣。沒有 `closeIdleAfterMs` 時，每個復原的 instance 都會一直開著，直到 `close()`。
+
+在啟動時執行 `recover()`。多個行程共用一個 storage 時，也要定期再執行，例如每個 lease TTL 一次。當機行程的 scope 在 lease 到期之前都是 `held`，下一次 `recover()` 會接手它們。host 沒有 `unfinished()` 時，`recover()` 會丟出 `TypeError`。

@@ -1,0 +1,50 @@
+---
+title: "結構化回答"
+description: "有 output schema 的 agent 如何用它的 answer 工具回答、它的 run 如何結束，以及 wait 交回的 data。"
+---
+
+程式要讀 agent 的回答時，就給 agent 一個 `output` schema。這種 agent 會擷取資料、執行工作流程中的一個步驟，或者擔任 sub-agent，由它的上層讀它的回答。
+
+<include meta='title="examples/structured-answer.ts"'>../../../../../packages/core/examples/structured-answer.ts</include>
+
+`output` 必須是物件 schema，用 `z.object(...)` 建立。其他任何 schema，`defineAgent` 都會丟出 `TypeError`。這樣的 agent 會呼叫自己的一個工具 `answer` 來回答，工具的參數就是 output。`wait` 把回答以 `data` 交回。
+
+## answer 工具 [#the-answer-tool]
+
+定義把這個工具放在 `answer`，與它的 `tools` 並列。agent 有 `output`，而它的 `tools` 裡也有名為 `answer` 的工具時，`defineAgent` 會丟出 `TypeError`。runtime 在這個 agent 的 session 的每一次模型請求裡都提供這個工具：
+
+- **一律提供。** session 的 `tools` 只在 agent 自己的工具之間挑選，所以任何選擇都移除不了 `answer`。session 的 `settings()` 從不列出它，即使選擇沒有留下 agent 的任何工具也一樣。
+- **從不把關。** 它的 tier 是 `answer`。不論核准規則或 policy 指定哪些 tier，都不會讓它的呼叫等待。
+- **告知模型。** system prompt 會在 agent 的 instructions 之後加上一行：
+  ``Give your final answer by calling the `answer` tool, alone, with the answer as its arguments, never as text. The run ends with it.``
+- **檢查參數。** runtime 檢查它的參數的方式，和檢查任何工具的參數一樣（[Definitions](/docs/core/definitions#tools)）。它先用 output 的 JSON Schema 檢查，再用 output 自己的 parse 檢查。沒通過檢查的呼叫會以說明原因的錯誤結果結束。模型會讀到這個結果；只要 run 的 `maxTurns` 還容許下一輪，模型就可以再呼叫一次 `answer`。
+- **回應呼叫。** 通過檢查的呼叫回傳 `Answered.`，模型把它讀成呼叫的結果。
+- **用戶端看得到。** 用戶端看 `answer` 的呼叫，和看任何呼叫一樣。stream 先顯示以回答為 `args` 的 `tool:start`，再顯示 `tool:end`。
+
+## run 如何結束 [#how-the-run-ends]
+
+一輪裡的每個呼叫都是 `answer` 的呼叫，而且每個呼叫都以 `ok` 結束時，這一輪會立刻結束 run。runtime 之後不再送出請求。run 的 `run:end` 是 `done`，和以文字回答的 run 一樣。一輪裡除了 `answer` 還呼叫其他工具時，run 會繼續，run 的回答是 agent 在這一輪之後給的回答。
+
+一輪 `answer` 呼叫回答 session 的方式，和一則回覆相同。之後的 `continue` 沒有東西可回答，不論那一輪呼叫了幾次。它的 run 立刻以 `nothing_to_answer` 結束，不送模型請求，也不呼叫工具（[接續一次 run](/docs/core/continuing-a-run)）。
+
+motoko-pi 會在這一輪之後放一則 agent 模型的回覆當作回答，之後的每一次請求都從那裡讀到它。pi-durable 需要這則回覆，因為以工具結果結尾的 context 還欠它一個回答。[移到](/docs/core/moving-an-instance)另一個 runtime 的 instance 會帶著這則回覆，所以模型在那裡也讀得到。
+
+## 回答 [#the-answer]
+
+有回答的 run，`wait` 會 resolve `{ status: "answered", text, data }`。
+
+`data` 是 JSON 形式的回答。runtime 從 run 的最後一則回覆取得它：
+
+- 它是那則回覆裡最後一個 output 接受的 `answer` 呼叫的參數。模型為選填欄位送出的 `null`，runtime 會丟掉。
+- 那則回覆沒有呼叫 `answer` 時，如果回覆的文字是 output 接受的 JSON，`data` 就是這段文字。JSON 可以放在 fenced block 裡，也可以單獨出現。所以以 JSON 文字回答的模型也算有回答。
+- 那則回覆沒有給出這樣的回答時，`wait` 只給回覆的文字，沒有 `data`。每個 `answer` 呼叫都被 output 拒絕的回覆也是這樣。
+
+有 `data` 時，`text` 是 `data` 的 JSON 文字。output 的 `parse` 會把 `data` 轉成 schema 的型別，並套用它的 transform。
+
+delegate 交給上層模型的就是這個 `text`，ask 交給發問者的回答也是這個 `text`。對有 output 的 sub-agent 或被詢問的 agent 來說，這段文字就是 JSON。
+
+### output 的型別 [#typing-the-output]
+
+`defineAgent` 推斷泛型時會保留 output 的型別。呼叫同時指定兩個泛型時，例如 `defineAgent<Ports, typeof schema>`，它也會保留。只指定 `Ports` 的呼叫不接受 output，因為 output 的型別會遺失。這種 agent 請在它的工具裡用 `ToolContext<Ports>` 指定 ports，其餘交給 `defineAgent` 推斷。
+
+自己建立 agent 輸入的 app，例如在 agent 工廠裡，把它的型別寫成 `AgentDefinitionInput<Ports, typeof schema>`，這個型別包含 output。`AgentDefinitionInput<Ports>` 則不包含。

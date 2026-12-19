@@ -1,0 +1,34 @@
+---
+title: "Migration"
+description: "app 如何在部署時建立和升級 Postgres store 的資料表，以及每次取得 lease、開啟 storage 和刪除時做的 schema 檢查。"
+---
+
+app 用這個套件在 `migrations/` 裡附帶的 SQL 檔案，建立和升級 store 的資料表。drizzle-kit 從 `src/schema.ts` 產生這些檔案，Drizzle 的 migrator 負責套用。migrator 把它的日誌放在自己的 schema `motoko_drizzle` 裡，和 app 的分開。根 entry 把這個 schema 的名稱匯出為 `MIGRATIONS_SCHEMA`，把日誌資料表的名稱匯出為 `MIGRATIONS_TABLE`。這個版本附帶兩個 migration，`20261204061929_init` 和 `20261215141824_durable_import_claim`。
+
+## 執行 migration [#migrating]
+
+部署時，app 執行 CLI：
+
+```bash
+# reads MOTOKO_DATABASE_URL or DATABASE_URL
+pnpm exec motoko-store-postgres migrate
+pnpm exec motoko-store-postgres check
+```
+
+CLI 讀取 `MOTOKO_DATABASE_URL`，沒有設定時改讀 `DATABASE_URL`。`migrate` 套用尚未套用的 migration，CLI 沒有收到指令時就執行它。`check` 不改變任何東西，資料庫不是最新狀態時就失敗。指令失敗時，CLI 以 1 結束。用法錯誤或沒有設定資料庫時，CLI 以 2 結束。
+
+在程式碼裡，app 呼叫 `await migrate(pool)`。它 resolve 為 `{ applied }`，也就是它套用的 migration 名稱，資料庫原本就是最新狀態時為空。Postgres 在連線池的一條連線上，用一個交易套用尚未套用的 migration，所以中途失敗的 migration 什麼都不會留下。那條連線上的 session advisory lock 讓同一個資料庫的並行 migration 依序執行。資料庫由較新的發行版本 migrate 過時，`migrate` 會以 `SchemaVersionError` reject，什麼都不改變。`/pglite` entry 的 `migrate(pglite)` 在 PGlite 實例上做同樣的事。
+
+<Callout type="warn">
+  從已安裝的套件執行 migration。`migrate` 從套件資料夾讀取 SQL 檔案，打包出來的 bundle 不會帶著這些檔案。
+</Callout>
+
+## schema 檢查 [#the-schema-check]
+
+每次取得 lease、開啟 storage、`unfinished()` 和刪除，都會依這個套件列出的 migration 檢查資料庫。取得 lease 和開啟 storage 時，檢查就在它們自己的那一個陳述式裡完成。資料表不存在、版本較舊，或由較新的發行版本 migrate 過時，它們都會以 `SchemaVersionError` reject。這項檢查不讀取任何檔案，所以在打包過的 app 裡也能運作。store 會拒絕由較新發行版本 migrate 過的資料庫，不會寫入它，所以要往前升級，不要退回舊版。
+
+`checkSchema(pool)` 單獨做同樣的檢查，只要一次往返。`/pglite` entry 的 `checkSchema(pglite)` 在 PGlite 實例上做這項檢查。`supportedMigrations()` 依序回傳這個套件附帶的 migration 名稱。`SchemaVersionError` 帶有三個屬性：
+
+- 日誌不存在或為空時，`state` 是 `"missing"`。有部分附帶的 migration 尚未套用時，它是 `"older"`。日誌包含這個套件沒有附帶的 migration 時，它是 `"newer"`。
+- `applied` 列出日誌裡的 migration。日誌不存在時，它為空。
+- `supported` 列出這個套件附帶的 migration。

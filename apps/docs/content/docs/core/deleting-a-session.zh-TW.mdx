@@ -1,0 +1,50 @@
+---
+title: "刪除 session"
+description: "session.delete 如何立刻隱藏一個 session 和它的 child session，以及各個 runtime 何時清除它們的資料。"
+---
+
+呼叫 `session.delete()` 刪除一個 session 和它的 child session。這個呼叫會停止 session 的 run，以及 session 擁有的背景工作。它會結束它們的讀者，並立刻隱藏它們。`listSessions()` 不列出它們，對它們的每個呼叫都會以 `SessionNotFoundError` reject。child session 會以 `SessionOwnedError` 拒絕 `delete`，因為它跟著它的上層一起刪除。
+
+資料何時離開儲存空間，取決於 runtime。motoko-durable 在這個呼叫裡從它的 store 刪除每個 session，先刪 child。它的 session store 的 `delete` 會連同 session 的 log 一起刪除（[session store 與即時通道](/docs/durable/the-session-store)）。motoko-pi 則晚一點才清除資料，如本頁其餘部分所述。
+
+不論在哪個 runtime 上，session 的圖片都留在 [image store](/docs/core/images#who-deletes-an-image) 裡，由 app 刪除。
+
+## 在 motoko-pi 上 [#on-motoko-pi]
+
+Harness 開著時，pi-durable 無法刪除對話。所以 motoko-pi 會等 instance 的儲存空間關閉後，才清除已刪除 session 的資料。instance 下次關閉時，runtime 會在持有 lease 的情況下，把已刪除的 session 交給 host 的 [`erase()`](/docs/pi/the-host-contract#optional-capabilities)。這次關閉可以是閒置關閉、`close()`，或當機後的下一次關閉。
+
+清除失敗時，runtime 會回報 `erase_failed`，並在下一次關閉時再試。沒有 `erase()` 的 host 只會隱藏 session。
+
+## sessions 紀錄 [#the-sessions-record]
+
+motoko-pi 把它的 session 存在一份文件 `runtime.sessions` 裡。每個 session 在裡面記錄：
+
+- 它的建立和更新時間；
+- 它的標題和第一則訊息的開頭；
+- 它的 metadata；
+- 它的核准規則、工具選擇和 budget；
+- 建立它的請求 ID；
+- child session 還記錄它的 sub-agent 和它的上層；
+- [import](/docs/core/moving-an-instance) 建立的 session 還記錄它在 snapshot 裡的 ID，以及 snapshot 的 digest。
+
+這份文件也列出還要清除的對話。這些是已刪除 session 的對話，以及還沒讓 session 落地的 import 的對話。
+
+`listSessions()` 是對這份文件的一次讀取。對話只有在這份文件列出它時才是 session。刪除 session 的 commit 會整份儲存這份文件，pi-durable 也會隨之丟掉這份文件先前的 revision。所以已刪除 session 的標題、第一則訊息和 metadata，會在那個 commit 裡離開儲存空間，早於 host 清除它的對話。
+
+## 在 SQLite 上清除 [#erasing-on-sqlite]
+
+使用 pi-durable SQLite schema 的 store，用 `@chia1104/motoko-pi/sqlite` 的 `eraseConversations` 清除。它包含這類 store 共用的所有陳述式。
+
+```ts
+eraseConversations(database, conversations, { prefix?, label? }): Promise<void>
+```
+
+- `database` 是 `@earendil-works/chord/sqlite` 的 chord `SqliteDatabase`，底下可以是 Node 裡的檔案，也可以是 Durable Object 的資料庫。
+- `prefix` 是開啟 pi-durable 儲存空間時用的資料表前綴。預設沒有前綴。
+- `label` 是 schema 版本錯誤時，錯誤訊息裡用來稱呼資料庫的名稱。預設是 `the database`。
+
+`eraseConversations` 在一個交易裡清除每個對話，以及它擁有的、由它的 task 建立的對話。它會一併清除它們的 entry、task、submission 和文件。它會略過還有未完成工作的對話、有其他對話從它分支出去的對話，以及資料庫裡沒有的對話。
+
+pi-durable 沒有刪除對話的方法，所以 `eraseConversations` 直接寫入 pi-durable 的資料表。它依 pi-durable 的 SQLite schema 第 3 版撰寫，pi-durable 1.8 以後都使用這個版本。其他版本的資料庫，它會拒絕，什麼都不改變。
+
+`eraseConversations` 刪除資料列。要覆寫它們的位元組，例如用 `PRAGMA secure_delete`，由 store 在資料庫允許的地方自行安排。

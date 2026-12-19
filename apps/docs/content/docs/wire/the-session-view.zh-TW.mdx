@@ -1,0 +1,48 @@
+---
+title: "Session view"
+description: "用戶端把 session 的 event 折疊成的 view、負責折疊的 reducer，以及恢復的 stream 會重送什麼。"
+---
+
+這一頁寫給開發顯示 session 的用戶端的人。用戶端用 `applyEvent` 把 session 的 [event](/docs/wire/events) 折疊進 view。
+
+`MotokoSessionView` 包含：
+
+- `items`：使用者和助理的訊息、帶有狀態和核准的工具呼叫、compaction 註記，以及沒有完成的 run 的通知。steer 進所屬 run 的使用者訊息帶有 `steer: true`。
+- `pendingApprovals`：等待決定的工具呼叫 id，依它們提問的順序排列。
+- `status`：`idle`、`running` 或 `awaiting_approval`。
+- `retrying`：失敗的模型請求等待重送時是 `{ error, at }`，其他時候不存在。
+- `queued`：等待 run 的 input，沒有 input 在等待時不存在。
+- `compaction`：compaction 進行中時是 `{ status: "running", reason }`，一次 compaction 失敗後是 `{ status: "failed", error }`，其他時候不存在。
+- `wrappingUp`：從 `wrapup:start` 到 `wrapup:end` 之間是 `true`，其他時候不存在。`run:start` 和 `run:end` 不會改動它。
+
+`emptySessionView()` 是任何 event 到來之前的 view。`applyEvent(view, event)` 回傳下一個 view。`foldEvents(events, initial)` 從 `initial` 開始折疊一串 event，`initial` 預設是空的 view。reducer 是純函式，所以同樣的 event 以同樣的順序折疊，永遠得到同樣的 view。
+
+每個指名某個項目的 event 都會 upsert 那個項目。項目放下後就留在原位。之後的 event 會改動最新的幾個項目，或附加一個項目，只有 `stream:reset` 會清空清單。所以對通知這類沒有自己 id 的項目，項目的索引就是穩定的 key。
+
+`run:end` 會關閉它的 run 留下沒收尾的東西。還在執行、等待決定或等待回覆的呼叫，以 `aborted` 結束。草稿中的呼叫和還在串流的回覆會離開清單。`pendingApprovals` 清空，`retrying` 移除，`status` 變成 `idle`。以 `done` 以外任何方式結束的 run，會加上一則通知，帶有它的 `reason`、`code` 和 `error`。
+
+UI 對每個 view 都會問兩個問題：
+
+- `isBusy(view)`：有 run 在進行、在等待決定，或在收尾。收尾經由 `wrappingUp` 算進來，這時 `status` 已經是 `idle`。這時提交的 input 會等待，`whenBusy: "reject"` 的 `submit` 和 `continue` 會遭到拒絕。進行中的 compaction 不算。
+- `canContinue(view)`：session 不忙碌，而且略過 compaction 註記後，它最新的項目是一則通知。這時 `continue` 會接續那次 run。帶有 `code: "nothing_to_answer"` 的通知不算，因為接續下去也會以同樣的方式結束。使用者停止的 run，也就是 `reason: "aborted"`，則算在內，由 UI 決定這時要不要提供 `continue`。不論 view 怎麼說，child session 都會拒絕 `continue`。
+
+工具呼叫的 `args` 在它的 `approval:request` 之前，是模型寫的參數，來自 `tool:start`。請求的 `args` 會取代它們。這些是呼叫執行時使用的參數，app 的 hook 可能已經在把關之前改寫過。
+
+巢狀呼叫的提問放在它所屬呼叫的 `nestedApprovals` 裡，依提問到來的順序排列。每個提問包含它的 `toolCallId`、`toolName`、`tier` 和 `args`，決定之後還有它的 `approval`。在決定之前，它的 id 一直留在 `pendingApprovals` 裡。這段期間，它所屬的呼叫會繼續執行。那個呼叫的 `tool:end` 或 run 的結束，會丟棄它的提問，不論是否已經決定。針對 view 裡沒有的呼叫，或針對已經結束的呼叫的提問，不會改變任何東西。
+
+工具呼叫的 `status` 是 `drafting`、`running`、`awaiting_approval` 或 `awaiting_reply`，或是呼叫結束的方式：`ok`、`error` 或 `aborted`。呼叫執行期間，`progress` 存放它最新一次 `tool:update` 帶來的輸出，呼叫結束時會清除。`awaiting_reply` 的呼叫是暫停等待回覆的 deferred 呼叫。它的 `reply:wait` 設定這個狀態，並把期限放在 `replyBy`。回覆或期限喚醒呼叫之後，它的 `tool:update` 會把它改回 `running`，並移除 `replyBy`。它的 `tool:end` 結束它。這段期間 run 維持 `running`，因為這個呼叫等的不是操作者。
+
+## 恢復的 stream [#a-resumed-stream]
+
+恢復的 stream 會重送進行中的狀態，而不是重播它。用戶端可能已經持有的東西，reducer 會冪等地套用。恢復的 stream 會送出：
+
+- 用戶端可能已經持有的已儲存訊息或呼叫；
+- 仍在等待的呼叫的 `approval:request`，包括巢狀呼叫的，已經結束或已經決定的呼叫則不送；
+- 仍在暫停等待回覆的呼叫的 `reply:wait`；
+- 只對仍在執行的呼叫送出 `tool:update`；
+- 目前為止串流的回覆，以 `assistant:start` 和一個 delta 送出；
+- `retry:wait` 或 `retry:end`；
+- `queue`；
+- `compaction:start` 或 `compaction:end`；
+- `wrapup:start` 或 `wrapup:end`；
+- 只在 view 顯示有 run 時送出 `run:end`。

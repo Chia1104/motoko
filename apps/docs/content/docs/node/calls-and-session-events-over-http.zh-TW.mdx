@@ -1,0 +1,163 @@
+---
+title: "透過 HTTP 處理呼叫和 session event"
+description: "motokoHandler 如何透過 HTTP 回應呼叫和 session 的 follow，app 如何決定誰可以做什麼，以及 app 如何用自己的程式碼或 Node 的 http 提供同樣的路由。"
+---
+
+`@chia1104/motoko-node/http` 的 `motokoHandler(runtime, options)` 回傳一個 Fetch handler，`(request: Request, context) => Promise<Response>`。這個 handler 提供[呼叫協定](/docs/wire/the-call-protocol)。它不使用任何 Node API，所以 app 可以把它掛在任何支援 `Request` 和 `Response` 的 runtime 和框架上。在 Node、Bun 或 Deno 上執行的 Hono 是一個例子，Next.js 的 route handler 是另一個。在 Node 的 `http` 裡，app 經由 `nodeListener` 掛上它。handler 在 `basePath` 底下有兩個路由：
+
+| 路由                                        | 請求                                                  | 回應                                   |
+| ------------------------------------------- | ----------------------------------------------------- | -------------------------------------- |
+| `POST {basePath}/call`                      | `{ method, params }`，以 `application/json` 傳送      | `{ result }` 或 `{ error: CallError }` |
+| `GET {basePath}/sessions/:sessionId/events` | 要從哪個 cursor 之後接續：`Last-Event-ID` 或 `?from=` | session 的 wire event，以 SSE 傳送     |
+
+`basePath` 必須以 `/` 開頭，否則 `motokoHandler` 會拋出 `TypeError`。handler 會去掉它結尾的斜線。
+
+瀏覽器用 [`@chia1104/motoko-client`](/docs/client) 的 `httpTransport` 呼叫這兩個路由。經由 socket 和 Durable Object 溝通的，也是同一個 client。client 用 `fetch` 而不是 `EventSource` 讀取 follow 的 stream，所以 follow 會送出 app 的 header，例如 `Authorization`。stream 結束時，client 會把 `Last-Event-ID` 設為它的 cursor，重新連線。
+
+## 呼叫 [#calls]
+
+handler 用 wire 的 `callSchemas` 解析呼叫的 body。它用 core 的 `runCall` 執行呼叫，或用 app 對該 method 的覆寫（[app 自己處理呼叫](#the-apps-own-handling-of-a-call)）。body 不是 JSON，或 `callSchemas` 拒絕的呼叫，回應 400 `invalid_request`。呼叫失敗時，handler 用下表的狀態碼回應它的 `CallError`。`statusOf(code)` 回傳同樣的狀態碼：
+
+| `code`                 | 狀態碼 |
+| ---------------------- | ------ |
+| `invalid_request`      | 400    |
+| `invalid_cursor`       | 400    |
+| `forbidden`            | 403    |
+| `session_not_found`    | 404    |
+| `session_busy`         | 409    |
+| `session_owned`        | 409    |
+| `approval_not_pending` | 409    |
+| `reply_not_pending`    | 409    |
+| `budget_exceeded`      | 402    |
+| `internal`             | 500    |
+| `instance_closed`      | 503    |
+| `lease_held`           | 503    |
+
+handler 還會自行拒絕另外四種請求，錯誤碼都是 `invalid_request`：
+
+- 不是路由的路徑回應 404。
+- 錯誤的 method 回應 405，並帶上 `Allow` header。
+- body 不是 `application/json` 的呼叫回應 415。因此跨站表單沒有 CORS preflight，就無法送出呼叫。
+- body 超過 `maxBodyBytes` 的呼叫回應 413。預設值是 1 MiB。`Content-Length` 超過上限時，handler 在讀取任何 body 之前就拒絕。沒有 `Content-Length` 的 body，handler 會在它串流超過上限時拒絕，並取消剩下沒讀的部分。
+
+handler 會先檢查路由和 method，再呼叫 `resolve`。
+
+不屬於 runtime 的錯誤會交給 `onError`。`resolve` 裡拋出的錯誤就是一例。handler 對那個請求回應 `internal`，訊息是 `Internal error`，所以錯誤的任何細節都不會傳到 client。
+
+## follow 一個 session [#following-a-session]
+
+`GET .../events` 回應 `text/event-stream`。handler 先送出 cursor 之後的 session event，接著在每個新 event 出現時送出它。每個 event 是一則沒有 event 名稱的訊息，所以 `EventSource` 會把它交給 `onmessage`：
+
+```
+id: 1.0.9.f0421efc541e40d7.1
+data: {"sessionId":"1","cursor":"1.0.9.f0421efc541e40d7.1","event":{"type":"run:start"}}
+
+```
+
+`data` 符合 wire 的 `followedEventSchema`。`id` 是緊接在這個 event 之後的 cursor，所以瀏覽器的 `lastEventId` 永遠是 client 收到的最後一個 event 的 cursor。回應會設定 `Cache-Control: no-cache` 和 `X-Accel-Buffering: no`，讓 nginx 不會扣住 event。stream 還會帶另外兩種 frame：
+
+- `event: ended` 在伺服器停止 follow 這個 session 時出現。它的 `data` 符合 `followEndedSchema`，也就是 `{ sessionId, error }`。session 已刪除時，伺服器會停止，錯誤是 `session_not_found`。伺服器無法讀取 session 時也會停止。這個 frame 之後，stream 就會關閉。收到 `ended` 時，請關閉 `EventSource`。不然瀏覽器會重新連線，而 handler 會以 404 回應這次重連。
+- `: heartbeat` 是一行註解，每 `heartbeatMs` 出現一次，預設是 15 000，這樣代理伺服器就不會關掉沒有動靜的 stream。`EventSource` 會忽略註解。`heartbeatMs` 必須介於 1 到 2 147 483 647，也就是 `setInterval` 能保留的延遲。遇到其他值，`motokoHandler` 會拋出 `TypeError`，因為 `setInterval` 會大約每毫秒送出一次 heartbeat。
+
+沒有 `ended` 就關閉的 stream，代表 instance 已經關閉。可能是伺服器關機了，或是它失去了這個 instance 的 lease。`EventSource` 接著會帶著 `Last-Event-ID` 重新連線。當時服務這個 instance 的一方，會從 client 的最後一個 event 之後接續。
+
+handler 從 `Last-Event-ID` header 或 `from` 查詢參數讀取 cursor。`EventSource` 重新連線時會送出這個 header。client 第一次連線時設定 `from`，因為 `EventSource` 無法設定 header。請求兩者都有時，以 `Last-Event-ID` 為準，因為 `EventSource` 會重新連到它當初開啟的 URL，那個 `from` 比較舊。兩者都沒有時，stream 從 session 的開頭開始。接續遵循 motoko-pi 的 [cursor 規則](/docs/pi/events-from-committed-state#cursors)。cursor 的 run 還在這個行程的 log 裡時，接續是精確的。其他情況下，它會從已 commit 的狀態接續。
+
+stream 開始之前，handler 會以呼叫錯誤和它的狀態碼回應以下情況：
+
+- 不屬於這個 session 的 cursor 回應 400 `invalid_cursor`。
+- 不存在的 session 回應 404。
+- 這個行程無法開啟的 instance 回應 503 `lease_held`。
+- 路徑裡不是有效 session ID 的值回應 400 `invalid_request`。
+
+handler 拒絕之後，`EventSource` 不會重新連線。delegate 的 child session 在它的父 session 存在期間都會存在。client follow 它的方式和 follow 任何 session 一樣，只是 `listSessions` 不會列出它。
+
+handler 只依 client 取走 body 的速度讀取 session。`request.signal` abort，或 body 取消時，handler 就把 client 當作已經離開。handler 接著停止這個 session 的 reader，所以 instance 閒置 `closeIdleAfterMs` 之後就會關閉。
+
+## 誰可以做什麼 [#who-may-do-what]
+
+由 app 的兩個函式決定，和 [Cloudflare socket](/docs/cloudflare/authorization) 上一樣：
+
+- `resolve(request, context)` 負責驗證身分。它回應請求要找的 instance，也就是 `{ agent, name }`，或回應一個拒絕請求的 `Response`，例如 401。handler 會在任何東西執行之前，原樣送出那個 `Response`。回應可以帶更多 app 自己的欄位，例如已登入的使用者。`authorize` 和 `sessionOptions` 會以 `target` 收到整個回應。`context` 是 app 呼叫 handler 時傳入的值。
+- `authorize(request, call, target)` 決定 `resolve` 放行的每個請求，包括每個呼叫和每個 follow。`call` 是一個 `HttpCall`。它是 wire 的某個 `Call`，或是一個 follow，`{ method: "follow", params: { sessionId, from? } }`，兩者以 `method` 區分。只要回應不是 `true`，就是 403 `forbidden`，而且什麼都不會執行。沒有 `authorize` 時，handler 允許每個呼叫。要讓呼叫者只能讀取，就拒絕每個 `callSchemas[call.method].writes` 為 true 的呼叫。follow 不寫入任何東西。
+
+app 自己的 middleware 已經讓呼叫者登入時，app 把那個結果當作第二個參數交給 handler。`resolve` 就讀取這個結果，不必再讀一次請求。handler 的型別跟著 `resolve` 的型別：
+
+```ts
+const handler = motokoHandler(runtime, {
+  basePath: "/motoko",
+  resolve: (_request, { user }: { readonly user: User }) => ({ agent: assistant, name: user.id, user }),
+});
+
+// Hono，放在 app 的登入 middleware 後面：
+app.all("/motoko/*", requireUser, (c) => handler(c.req.raw, { user: c.get("user") }));
+```
+
+沒有第二個參數時，`context` 是 `undefined`，handler 只接收請求，就像 `nodeListener` 呼叫它的方式。轉送的請求以請求的形式抵達 home。home 的路由和處理其他請求一樣，從請求建立自己的 context，home 也會再執行一次 `resolve`。
+
+session 用什麼設定執行，也由伺服器決定。`createSession` 呼叫只帶它的 request ID。`sessionOptions(target)` 回應 `createSession` 建立的每個 session 的選項。這些是 core 的 `createSession` 接受的選項，但不含 `requestId`：`model`、`thinkingLevel`、`maxTurns`、`tools`、`requiresApproval` 和 `metadata`。app 可以依使用者的方案挑選模型，或把請求路由指定的專案放進 metadata。handler 在每次 `createSession` 時都會詢問 `sessionOptions`，重試也一樣。重試時，第一次建立的 session 維持原樣。`sessionOptions` 拋出錯誤時，handler 回應 `internal` 並把錯誤交給 `onError`，不會建立任何 session。沒有 `sessionOptions` 時，session 以 agent 和 runtime 的預設值執行。
+
+<Callout type="warn" title="CORS 由 app 負責">
+  在 handler 之前回應 preflight 請求。handler 對 `OPTIONS` 回應 405。
+</Callout>
+
+## app 自己處理呼叫 [#the-apps-own-handling-of-a-call]
+
+`calls` 讓 app 依 method 接手部分呼叫。app 的服務在呼叫前後還要做更多事時，就會用它，例如把每個新 session 記錄在自己的資料表裡，或拒絕自己規則禁止的操作。每個覆寫會在 `authorize` 放行呼叫之後執行。它會收到 handler 解析好的呼叫 params，以及 `{ target, request, run }`。`run(params?)` 會像 handler 原本那樣，在 instance 上執行這個呼叫。傳入其他 params 時，它就用那些 params 執行。覆寫回應的值就是呼叫的結果，型別依 method 而定：
+
+```ts
+const handler = motokoHandler(runtime, {
+  basePath: "/motoko",
+  resolve: (_request, { user }: { readonly user: User }) => ({ agent: assistant, name: user.id, user }),
+  calls: {
+    // 把每個新的聊天歸在使用者的專案底下，記錄在 app 自己的資料表裡。
+    createSession: async (_params, { target, run }) => {
+      const session = await run();
+      await chats.insert({ sessionId: session.id, userId: target.user.id, projectId: target.user.projectId });
+      return session;
+    },
+    // 拒絕的方式和 runtime 拒絕呼叫一樣：400 `invalid_request`。
+    deleteSession: async (params, { run }) => {
+      if (await chats.isArchived(params.sessionId)) throw new InvalidRequestError("Archived chats are kept");
+      return run();
+    },
+  },
+});
+```
+
+不呼叫 `run` 的覆寫會自己回應，instance 上什麼都不會執行。handler 回應覆寫的 reject，方式和回應呼叫本身的 reject 一樣。core 的錯誤會以它的錯誤碼回應。例如 `@chia1104/motoko-core` 的 `InvalidRequestError` 回應 `invalid_request`。其他任何 reject 都回應 `internal`，並交給 `onError`。在 cluster 裡，如果呼叫的 `run` 發現它的 instance 由另一個節點持有，呼叫會轉送到那個節點，覆寫也會在那裡再執行一次。所以覆寫在 `run` 之前做的任何事，都必須可以安全地做兩次。
+
+## app 自己的路由 [#the-apps-own-routes]
+
+有些 app 用自己的 controller 提供 Motoko，有自己的路徑、DTO 和服務。這樣的 app 會使用組成 handler 的各個部分：
+
+- core 的 `runCall` 執行呼叫，`callErrorOf` 讀取 `runCall` reject 的錯誤。
+- `statusOf(code)` 是 handler 回應那個錯誤時用的狀態碼。
+- `sessionEventStream(instance, sessionId, options)` 是 follow 的回應，也就是 [follow 一個 session](#following-a-session) 說明的 `text/event-stream` `Response`。它有 heartbeat 和 `ended` frame，並在 `signal` abort 後停止 session 的 reader。`from` 是 client 送來的原始 cursor，來自 `Last-Event-ID` 或查詢參數。空的 `from` 代表 session 的開頭。
+
+`sessionEventStream` 在以下情況會在 stream 開始前 reject，`callErrorOf` 和 `statusOf` 會依錯誤碼回應每一種：
+
+- handler 會拒絕的 `heartbeatMs`，例如未設定的變數產生的 `NaN`，會以 `TypeError` reject。
+- 不屬於這個 session 的 cursor，會以 core 的 `InvalidCursorError` reject。
+- instance 沒有的 session，會以 `SessionNotFoundError` reject。
+- 無法開啟的 instance，會以開啟它時的 reject 原因 reject，例如 `LeaseHeldError`。
+
+<include meta='title="examples/own-routes.ts"'>../../../../../packages/node/examples/own-routes.ts</include>
+
+client 的 `httpTransport` 經由 `paths` 選項，把每個呼叫和每個 follow 送到 app 的路徑（[透過 HTTP](/docs/client/the-client-and-its-transports#over-http)）。它讀取這些回應的方式，和讀取 handler 的回應一樣，也就是呼叫的 `{ result }` 或 `{ error }`，以及 follow 的 stream。在建構於 Node 原生 `req` 和 `res` 的框架上，例如 Express，由 `nodeListener` 寫出 `Response`：
+
+```ts
+nodeListener((request) => sessionEventStream(instance, id, { from, signal: request.signal }))(req, res);
+```
+
+只有 handler 會轉送。app 自己的路由遇到由其他節點持有的 instance，會回應 503 `lease_held`。
+
+## Node 的 `http` [#nodes-http]
+
+`nodeListener(handler)` 回傳一個給 `http.createServer` 或 `https.createServer` 用的 request listener。它把每個 `IncomingMessage` 轉成一個 `Request`。請求的 body 從 socket 串流進來，client 斷線時，請求的 `signal` 會 abort。無法解析的請求 URL 回應 400。listener 會立刻送出回應的狀態碼和 header，因為 event stream 可能很久之後才送出第一個 event。它用 Node 的 `pipeline` 寫出 body，`pipeline` 只在 socket 排空時才讀取 body。如果 client 先離開，listener 會取消 body。
+
+handler reject 時，listener 回應 500，並把錯誤交給 `onError`。回應開始之後 body 才失敗時，listener 會切斷連線，並把錯誤交給 `onError`。`motokoHandler` 會自己回應它的錯誤，所以它不會 reject。
+
+<Callout type="warn" title="follow 不會自己結束">
+  只呼叫 `server.close()`，它會永遠等下去。也要呼叫 `server.closeAllConnections()`，就像[範例](/docs/node#usage)那樣。每個 client 接著會從它最後的 cursor 之後，重新連到下一個行程。
+</Callout>

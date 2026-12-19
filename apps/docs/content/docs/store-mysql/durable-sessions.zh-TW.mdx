@@ -1,0 +1,42 @@
+---
+title: "Durable session"
+description: "/durable entry 把 durable runtime 的 session 存在 MySQL store 的資料表裡，這一頁說明它接受的連線池、它保留的兩個資料表，以及每次寫入的成本。"
+---
+
+`@chia1104/motoko-store-mysql/durable` 的 `createMysqlSessionStore(pool)` 在這個套件的資料表裡，建立 [`@chia1104/motoko-durable`](/docs/durable) runtime 的 [`SessionStore`](/docs/durable/the-session-store)。store 不擁有這個連線池。這個 entry 既不載入 motoko-pi，也不載入 pi-durable。它和 lease store 一樣，接受一個以 `multipleStatements: true` 建立的專用連線池，其他連線池都會讓它拋出 `TypeError`。[專用的連線池](/docs/store-mysql/a-pool-of-its-own)說明原因。
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-mysql mysql2 @earendil-works/pi-ai@1.9.1
+```
+
+<include meta='title="examples/durable-sessions.ts"'>../../../../../packages/store-mysql/examples/durable-sessions.ts</include>
+
+服務這些 session 的每個行程，都在同一個資料庫上建立相同的 runtime。引擎會推進 session 的伺服器還要傳入 `start` 和 `live`。`start` 是[它的 driver](/docs/durable/advance-and-the-driver)，`live` 是能連到它其他行程的[通道](/docs/durable/the-session-store#the-live-channel)。
+
+這個 entry 也匯出根 entry 的 `migrate`、`checkSchema`、`SchemaVersionError`、`supportedMigrations`、`isTransientError`、`MIGRATIONS_TABLE` 和 `INDEXED_LENGTHS`。所以使用 durable runtime 的伺服器，不必從這個套件匯入其他東西。[Migration](/docs/store-mysql/migrations) 在這裡的運作方式相同。同一份日誌建立並升級這個套件的每個資料表。
+
+## 資料表 [#tables]
+
+- `motoko_durable_sessions` 每個 session 一列。這一列存放 session 所屬 scope 的 kind 和 name 及兩者的 `scope_key`、session 的 ID、建立它的 `requestId`、它的版本、以 JSON 存放的文件，以及它最後一次 commit 或 import 的 nonce。匯入建立的第一個 session 也存放這個 scope 的匯入認領，一個唯一鍵確保每個 scope 只有一個認領。ID 和 `requestId` 以它們的 JSON 編碼存放，所以 NUL 或孤立代理字元會原樣保留，也原樣比較。兩者各最多存放 760 個 JSON 編碼字元，`INDEXED_LENGTHS.durableSessionId` 和 `INDEXED_LENGTHS.requestId` 載明這個長度。ID 或 `requestId` 更長時，`create`、`import` 或建立 child 的 commit 會在寫入前 reject。runtime 的 session ID 是 UUID。
+- `motoko_durable_entries` 存放 session 的日誌，每個 entry 以 JSON 存在它的 seq。刪除 session 會一併刪除它的日誌。
+
+這些資料表不在 `motoko_scopes` 裡留下任何列，所以 lease store 的 `unfinished()` 和 `deleteScope` 從不碰它們。
+
+## 寫入 [#writes]
+
+每次寫入都是一個交易，在一次往返裡完成，同時檢查 migration 日誌。資料表不存在、版本較舊，或由較新的發行版本 migrate 過時，寫入會以 `SchemaVersionError` reject。讀取從未 migrate 過的資料庫，也會以它 reject。
+
+- `create` 插入那一列，除非 scope 已經有用它的 `requestId` 建立的 session。它在同一次往返裡讀回 `requestId` 指向的 session。多個帶同一個 `requestId` 的 create 競爭時，後來的會等第一個 commit，再讀取它的 session。
+- `import` 插入每個 session 的列，並蓋上這次 import 自己的 nonce，但只在 scope 沒有任何 session 時才這麼做。接著它插入這些 session 日誌的每個 entry，條件是對應的列帶著這個 nonce。它的第一列取得 scope 的匯入認領。多個 import 競爭寫入空的 scope 時，後來的會因認領的唯一鍵而失敗，什麼都不寫入。InnoDB 可能因為它們都要插入同一個間隙，把其中一個當成死結回滾。那個 import 會重來，總共最多五次，然後遇到第一個 import 的 session。一次 import 以一個封包送出。所以 snapshot 的 session 和日誌加起來，必須放得進伺服器的 `max_allowed_packet`，伺服器沒有設定時是 64 MB。更大的 import 會 reject，什麼都不寫入。
+- `commit` 以它讀到的版本更新那一列，並在那一列蓋上它自己的 nonce。MySQL 會在鎖住那一列時讀取它的最新版本。所以多個 commit 在同一個版本競爭時，只有其中一個會更新那一列。entry，以及 session 若有 child 時 child 的那一列，只在那一列帶著這次 commit 的 nonce 時才寫入。那一列帶著這個 nonce 時，commit 就已完成，沒帶著時就沒有。
+- `delete` 移除 session 的列，連同它的日誌。
+
+| 操作                      | 往返 |
+| ------------------------- | ---- |
+| `create`                  | 1 次 |
+| `import`                  | 1 次 |
+| `read`、`list`、`entries` | 1 次 |
+| `commit`                  | 1 次 |
+| `delete`                  | 1 次 |
+
+這個套件的測試對這個 store 執行 [store conformance suite](/docs/durable/writing-a-session-store#testing-a-store)。測試也在建於這個 store 的 durable runtime 上執行 core 的三個 suite。這些 suite 檢查 [session 契約](/docs/core/writing-a-runtime#testing-a-runtime)、跨越當機的復原和 snapshot。

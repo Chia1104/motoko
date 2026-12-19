@@ -1,0 +1,45 @@
+---
+title: "Schema"
+description: "MySQL store 如何存放紀錄、有索引的字串、scope、時間和整數，以及它用到的每個功能需要哪個 MySQL 版本。"
+---
+
+用自己的 Drizzle 實例讀取 store 資料表的 app，從 `@chia1104/motoko-store-mysql/schema` 匯入這些資料表。這一頁說明它們的欄位如何存放 runtime 的資料，以及 store 的每個功能需要哪個 MySQL 版本。
+
+## 欄位 [#columns]
+
+- 紀錄是存在 `LONGTEXT` 欄位裡的 JSON 文字。MySQL 的 `JSON` 型別會改寫文字，例如鍵的順序和數字，而 `TEXT` 只能存 64 KB。pi-durable 以 JSON 編碼的孤立代理字元和 NUL 會照寫入時的樣子存放。
+- 有索引的字串以字串的 JSON 編碼存在 `utf8mb4_0900_bin` 欄位裡。這些欄位依字串 UTF-8 編碼的位元組比較和排序，而且不補空白，所以 `'a'` 和 `'a '` 不同。InnoDB 的索引鍵最多 3072 位元組，每個字元以 4 位元組計。所以每個有索引的字串，長度就是它的索引留給它的空間，以 JSON 編碼的字元數計算。這份清單後面的表格列出這些長度。寫入的字串比這個長度長時，寫入會在寫下任何東西之前 reject。
+- scope 的 kind 和 name 各最多 1024 個字元，沒有任何索引鍵放得下。所以它們的唯一鍵是產生欄位 `scope_key`，值為 kind、一個 NUL 和 name 的 SHA-256。
+- lease 的到期時間和其他所有時間都是 UTC 的 `DATETIME(3)`，依資料庫時鐘取自 `UTC_TIMESTAMP(3)`。session 的 `time_zone` 不會轉換它們。Drizzle 也以 UTC 讀取它們。
+- 整數是 `BIGINT`，每個存入的整數最大為 2^53。
+- MySQL 沒有部分索引。產生欄位取代了 Postgres store 的部分索引（[欄位](/docs/store-postgres#columns)）。它們是 scopes 上的 `unfinished` 和 entries 上的 `marker_id`。
+
+根 entry 把有索引字串的長度匯出為 `INDEXED_LENGTHS`：
+
+| 有索引的字串                                    | `INDEXED_LENGTHS` 鍵 | 字元數 |
+| ----------------------------------------------- | -------------------- | ------ |
+| 任務的 kind                                     | `taskKind`           | 760    |
+| submission 的請求 ID、durable session 的請求 ID | `requestId`          | 760    |
+| durable session 的 ID                           | `durableSessionId`   | 760    |
+| 文件的 kind                                     | `documentKind`       | 256    |
+| 文件的鍵                                        | `documentKey`        | 500    |
+
+## MySQL 版本 [#mysql-versions]
+
+這個套件在 MySQL 8.4.13、8.0.46 和 8.0.24 上測試。store 用到的每個功能，需要以下的 MySQL 版本或更新版本：
+
+| 功能                                                                            | 起始版本 |
+| ------------------------------------------------------------------------------- | -------- |
+| 修改帶有運算式預設值的資料表，供 init migration 在 scopes 上執行 `CREATE INDEX` | 8.0.24   |
+| 資料表值建構式 `VALUES ROW(...)`，用於寫入的各列                                | 8.0.19   |
+| `utf8mb4_0900_bin`，用於不補空白的位元組排序                                    | 8.0.17   |
+| 強制執行的 `CHECK` 限制                                                         | 8.0.16   |
+| `LATERAL` 衍生資料表，用於 entry 掃描和文件讀取                                 | 8.0.14   |
+| 運算式預設值 `DEFAULT (UTC_TIMESTAMP(3))`                                       | 8.0.13   |
+| `JSON_TABLE`，用於 commit 的讀取                                                | 8.0.4    |
+| `SET_VAR` 提示，用於深度超過 1000 的 fork 鏈                                    | 8.0.3    |
+| 遞迴 CTE，用於 fork 鏈和 erase                                                  | 8.0.1    |
+
+在 8.0.24 之前，資料表若有帶運算式預設值的 `NOT NULL` 欄位，MySQL 會拒絕對它執行任何 `ALTER TABLE` 或 `CREATE INDEX`。錯誤訊息是 `Invalid default value for 'created_at'`。init migration 以 `created_at DEFAULT (UTC_TIMESTAMP(3))` 建立 scopes 資料表，之後才建立索引，所以在較舊的伺服器上，migration 會停在那裡。
+
+MySQL 8.4 規劃 `chain JOIN LATERAL (... LIMIT 1) ORDER BY ord LIMIT 1` 時，會在 join 之前只保留 chain 的一列。這個執行計畫在第一個 fork 區段之後什麼都找不到。storage 從不送出這種形狀的查詢，程式碼也在原本會送出它的地方做了標記。

@@ -5,6 +5,7 @@
  */
 export const Locale = {
   EnUS: "en-US",
+  ZhTW: "zh-TW",
 } as const;
 
 export type Locale = (typeof Locale)[keyof typeof Locale];

@@ -1,0 +1,85 @@
+---
+title: "搬移 instance"
+description: "export 和 import 如何把 instance 的 session 從一個 runtime 或 store 搬到另一個，例如從桌面 app 搬到伺服器。"
+---
+
+呼叫 `instance.export()`，以 snapshot 取得 instance 的 session。呼叫 `instance.import(snapshot)`，在同一個 agent 的 instance 裡建立這些 session，任何 runtime 都可以：任何 store 上的 motoko-pi，或 motoko-durable。instance 就這樣從一個 runtime 或 store 搬到另一個，例如從使用 SQLite 的 Electron app 搬到使用 Postgres 的伺服器。它的對話會跟著搬過去。
+
+```ts
+const snapshot = await desktop.get(assistant, "local").export();
+const { sessionIds } = await server.get(assistant, user.id).import(snapshot);
+// sessionIds: { [snapshot 裡的 id]: 它現在的 id }
+```
+
+app 指定由哪個 instance 匯入，就像它指定它服務的每個 instance 一樣。所以 snapshot 會落在 app 自己檢查呼叫者後決定的地方。snapshot 保留它匯出時的 scope，而那個 scope 的名稱可以不同。只有它的 agent 的 kind 必須和匯入的 instance 相符。
+
+snapshot 是 JSON。它從最舊的 session 開始列出，每個 child session 排在擁有它的 session 之後。每個 session 在裡面包含：
+
+- `listSessions` 顯示的 session 內容。它的標題和第一則訊息分開保存，所以 `rename(null)` 仍會換回第一則訊息的標題。
+- session 執行時的設定，以 session 儲存的形式保存。session 從未設定的設定項維持未設定，所以它會繼續跟隨 runtime 的預設值。`tools` 選擇保留它的形式（[session 的執行設定](/docs/core/what-a-session-runs-with)）。
+- 它的歷史紀錄，是一串 entry，記錄模型讀過的內容和 stream 顯示過的內容。entry 包括 input 和 `continue`、模型以 pi-ai 回傳形式保存的回覆、對需要核准的呼叫所做的決定、delegate 的 child session、呼叫的結果、compaction，以及 run 的結束。
+  - input 保留它的 runtime 跟它一起保存的 context，例如 motoko-pi 的 [`defineContext`](/docs/pi/context)。模型在 input 之後讀這段 context，stream 不顯示它。
+  - 結果依工具給出的順序保留它的文字和圖片。
+  - `continue` 保留它的 runtime 代替請求交給模型的回覆。motoko-pi 在[結構化回答](/docs/core/structured-answers)那一輪之後給的回答就是這種回覆。
+  - 歷史紀錄不包含 runtime 運作的細節，例如呼叫的 claim，或 deferred 呼叫的回覆 token。
+- 它接受的 submission，依 `requestId` 排序，每個都附上它如何 settle。ask 會標記為 ask，所以搬移後 `withdraw` 仍會拒絕它，和搬移前一樣。child session 的 submission 不包含在內，因為它的 delegate 的呼叫是用 runtime 自己的 `requestId` 給它 input 的。
+- 它自己的模型請求花掉的用量，不含它的 child session 的用量。
+
+它的圖片以位元組放進去。匯入圖片的 runtime 會把它們存進自己的 [image store](/docs/core/images#an-image-store)，歸在它建立的 session 底下。app 已經從 store 刪除的圖片會以「遺失」的形式放進去，帶有它的類型和位元組的 SHA-256。所以搬移後，模型讀到的和搬移前一樣，知道那裡曾經有一張圖片。image store 讀取失敗時，export 會 reject，由 app 再執行一次。
+
+## 搬移 [#moving]
+
+`export` 和 `import` 搬移資料。instance 在哪裡提供服務，由 app 搬移。
+
+<Steps>
+
+1. 停止送任何東西給這個 instance，讓每個 session 都 settle。不能有正在進行的 run、等待中的 input、等待決定或回覆的呼叫、等待送達的 ask 回答，也不能有進行中的 compaction。session 還有剩下的工作時，`export` 會以 `SessionUnsettledError` reject，什麼都不匯出。這個錯誤會指出是哪個 session、在等什麼。`export` 從不等待工作結束。export 期間收到 input 的 session，會以同樣方式被拒絕，或以收到 input 之前的樣子匯出。`abort` 會結束 run，run 做過的工作會保留。
+2. 呼叫 `export`，再 `import` 到新 runtime 裡一個沒有任何 session 的 instance。import resolve 之前，不要送任何東西給那個 instance。import 會拒絕已有 session 的 instance，但在 import 寫入期間建立的 session，可能會和它建立的 session 並存。
+3. 檢查新的 instance，再把它的呼叫送到那裡。
+4. 搬移完成之前保留舊的 instance。沒有東西會刪除它。
+
+</Steps>
+
+## import 做了什麼 [#what-the-import-does]
+
+- **新的 id。** 每個 session 都會得到 runtime 自己產生的新 id，從不是已刪除 session 用過的 id。`sessionIds` 把每個 session 在 snapshot 裡的 id 對應到它的新 id。delegate 的呼叫用 child 的新 id 指稱它的 child。其他每個呼叫的 details 都維持它的工具給的樣子。stream 的 cursor 屬於舊的 runtime，所以用戶端要從頭讀搬過來的 session。
+- **先複製。** import 在讀寫任何東西之前，會先複製 snapshot。import 期間變動的值，不會改變 import 寫入的任何內容。值為 `undefined` 的鍵視為省略，和 JSON 省略它一樣。
+- **什麼都不執行。** import 不送模型請求、不執行工具，也不做任何遞送。模型的下一次請求讀到的歷史紀錄，和舊 runtime 會送出的一樣，從最新一次 compaction 的摘要和那次 compaction 保留的內容開始。runtime 會再次告訴模型它的 agent 的 instructions 和工具，和 compaction 之後一樣。
+- **重試仍然得到回應。** 以舊 runtime 接受過的 `requestId` 重試的 `createSession` 或 `submit`，會回傳它在舊 runtime 回傳的結果，包括 session 當時的標題。`wait` 會給出那個 submission 如何 settle。所以回覆在搬移中遺失的請求，不會開始任何事。submission 和 session 一樣有新的 id，重試的 `submit` 會回傳新的 id。
+- **空的 snapshot。** 沒有 session 的 instance 的 snapshot 什麼都不建立。已有 session 的 instance 仍會拒絕它。
+- **全有或全無。** session 要嘛一起落地，要嘛都不落地。import 可能在寫入它們之前就失敗，例如 image store 無法保存它的圖片。這樣的 import 會讓 instance 保持原樣，可以再匯入同一個或另一個 snapshot。它放進去的圖片留在 image store 裡，由 app 像處理其他圖片一樣決定保留或刪除。import 也可能 reject 而沒說它是否寫入了，例如 store 的回應遺失時。請用同一個 snapshot 再執行一次。重試會建立這些 session，或 resolve 已經落地的 session。
+- **綁定一個 snapshot。** import 建立的每個 session 都保留 snapshot 的 digest。digest 是 snapshot 的格式、版本、scope 和 session 的雜湊值。instance 在兩次 export 之間沒有變化時，兩次 export 是同一個 snapshot。匯入一個 session 已經落地的 snapshot，什麼都不建立，並 resolve 這些 session 現有的 id。再執行一次的 import，以及與讓它們落地的那次 import 互相競爭的 import，都是如此。兩個不同 snapshot 的 import 競爭匯入同一個空的 instance 時，一個會落地，另一個會被拒絕。把另一個 snapshot 匯入由 import 建立的 instance，會在寫入任何東西之前被拒絕，例如舊 instance 之後的 export。要搬移之後的 snapshot，請匯入到一個什麼都沒有的 instance。同一個 snapshot 可以匯入任意多個 instance，每個 instance 各自持有它。
+- **設定依儲存的樣子。** session 保留它儲存的設定，並依 agent 現在的樣子檢查，和部署之後一樣。`tools` 清單指定了 agent 已經沒有的工具時，會選擇其餘的工具。`{ remove }` 會把它指定的工具排除在外，即使是 agent 現在沒有、之後才取得的工具。
+- **一次寫入。** import 用一次寫入寫下它的 session，所以 snapshot 最大只能到 store 一次寫入能接受的大小。在 [store-mysql 的 session store](/docs/store-mysql/durable-sessions) 上，這個上限是伺服器的 `max_allowed_packet`。太大的 snapshot 會 reject，什麼都不寫入。
+- **拒絕。** 遇到以下情況，import 會以 `InvalidRequestError` reject，什麼都不建立：
+  - JSON 無法容納的值，例如含有日期或非有限數字的值；
+  - 不是這個格式和版本的 snapshot 的值；
+  - 兩個 session 有同一個 id，或兩個 session 以同一個 `requestId` 建立；
+  - 一個 session 接受了同一個 `requestId` 兩次；
+  - 以 `requestId` 建立的 child session，或沒有指定 agent 的 child session；
+  - 排在擁有它的 session 之前的 child session、指定了 snapshot 裡沒有的 child 的 session，以及不是由它的 delegate 的呼叫所建立的 child；
+  - `rename` 會拒絕的標題；
+  - 缺少 runtime 要讀的內容的回覆，例如它的用量；
+  - 保留了排在自己之後的 entry 的 compaction；
+  - 含有尚未結束的 run 的歷史紀錄，runtime 會在下一個 input 時接續這個 run；
+  - 另一個 agent 的 instance 的 snapshot；
+  - 指定了 agent 的 root session，因為 root session 執行的是 instance 自己的 agent；
+  - agent 既不是 instance 的 agent、也不是它的 sub-agent 的 child session；
+  - 選擇了工具的 child session，因為沒有呼叫會設定它們，它執行它的 agent 的所有工具；
+  - 持有不是由這個 snapshot 建立的 session 的 instance，包括另一個 snapshot 建立的；
+  - 只持有這個 snapshot 部分 session 的 instance，例如刪除了其餘 session 之後。
+
+<Callout type="warn" title="snapshot 的可信程度和它的來源一樣">
+`import` 會檢查 snapshot 的格式是否正確，並照 snapshot 所說的樣子接收它的 session。這包括它們執行時的設定（含核准規則和 budget）、它們花掉的用量，以及模型會當成自己的歷史紀錄來讀的內容。只匯入來自你願意接受這些內容的來源的 snapshot，例如你自己的 runtime。使用者交給你 snapshot 時，例如他們桌面 app 的 export，請把它匯入那位使用者自己的 instance。匯入之後，用你的伺服器要求的設定 `configure` 它的 session。
+</Callout>
+
+## 留下的東西 [#what-stays-behind]
+
+snapshot 不帶 runtime 為自己建立的東西，也不帶 app 交給它的東西：
+
+- provider session、lease 和 driver 的工作；
+- ports 和憑證；
+- motoko-pi [app extension](/docs/pi/app-extensions) 的文件和 task；
+- 已刪除的 session。
+
+session 還沒完成的工作也不會搬移。它要在搬移前 settle，或以 `abort` 結束。

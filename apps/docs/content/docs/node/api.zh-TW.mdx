@@ -1,0 +1,112 @@
+---
+title: "API"
+description: "motokoHandler、sessionEventStream、nodeListener、nodeCluster 和 SQLite store 的簽章，以及 handler 和 cluster 的選項。"
+---
+
+```ts
+// @chia1104/motoko-node/http
+motokoHandler<T, C = void>(runtime, options: MotokoHandlerOptions<T, C>): MotokoHandler<C>
+sessionEventStream(instance, sessionId, { from?, signal?, heartbeatMs?, onError? }?): Promise<Response>  // follow 的回應，給 app 自己的路由用
+statusOf(code: CallErrorCode): number                                     // 回應一個呼叫錯誤時用的狀態碼
+type CallOverrides<T> = { [M in CallMethod]?: (params, { target, request, run }) => CallResult<M> }  // calls：app 自己的處理方式
+type MotokoHandler<C = void> = (request: Request, context: C) => Promise<Response>  // context：app 的，給 resolve 用
+type MotokoCluster = (error: LeaseHeldError, request: Request, path: string, body: string | undefined) => Promise<Response | undefined>
+interface MotokoTarget { agent: AgentDefinition | string; name: string } // resolve 回應的內容，可加上 app 自己的欄位
+type HttpCall = Call | FollowCall                                         // authorize 要決定的對象
+interface FollowCall { method: "follow"; params: { sessionId: string; from?: Cursor } }
+
+// @chia1104/motoko-node
+nodeListener(handler: FetchHandler, { onError? }?): (req: IncomingMessage, res: ServerResponse) => void
+type FetchHandler = (request: Request) => Promise<Response>
+nodeCluster(options: ClusterOptions): MotokoCluster       // 實驗性
+FORWARDED_BY = "motoko-forwarded-by"                      // 轉送時設定的 header
+
+sqliteStore({ directory | path, sqlite?, lease? }): MotokoStore  // 加上 unfinished 和 erase 的 sqliteStorage
+sqliteStorage({ directory | path, sqlite? }): StorageFactory    // path：(scope) => string
+sqliteScopes(directory): AsyncIterable<StorageScope>     // directory 底下每個有檔案的 scope
+eraseSqliteConversations(file, conversations, { prefix? }?)
+scopeFile(directory, scope) · scopeFileSegment(value)
+type StorageFactory = (scope: StorageScope, lease: Lease) => Promise<Storage>;
+type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
+```
+
+## `motokoHandler` 的選項 [#motokohandlers-options]
+
+<TypeTable
+  id="handler-options"
+  type={{
+    resolve: {
+      type: "(request, context: C) => T | Response | Promise<T | Response>",
+      description: <>回應請求要找的 instance，形式是 <code>{"{ agent, name }"}</code> 加上 app 自己的欄位；或回應一個拒絕該請求的 <code>Response</code>。</>,
+      required: true,
+    },
+    authorize: {
+      type: "(request, call: HttpCall, target: T) => boolean | Promise<boolean>",
+      description: <>決定每個呼叫和每個 follow。只要回應不是 <code>true</code>，就是 403 <code>forbidden</code>。</>,
+      default: "允許每個呼叫",
+    },
+    sessionOptions: {
+      type: '(target: T) => Omit<SessionOptions, "requestId"> | Promise<...>',
+      description: <>回應 <code>createSession</code> 建立的每個 session 的選項。</>,
+      default: "agent 和 runtime 的預設值",
+    },
+    calls: {
+      type: "CallOverrides<T>",
+      description: "app 自己處理部分呼叫的方式，依 method 區分。",
+    },
+    onError: {
+      type: "(error: unknown) => void",
+      description: <>接收不屬於 runtime 的錯誤，例如 <code>resolve</code> 裡拋出的錯誤。handler 對那個請求回應 <code>internal</code>。</>,
+    },
+    basePath: {
+      type: "string",
+      description: <>路由所在的路徑，例如 <code>/motoko</code>。它必須以 <code>/</code> 開頭，否則 <code>motokoHandler</code> 會拋出 <code>TypeError</code>。handler 會去掉結尾的斜線。</>,
+      default: "根路徑",
+    },
+    heartbeatMs: {
+      type: "number",
+      description: "follow 多久送出一行註解，以毫秒計，範圍是 1 到 2 147 483 647。",
+      default: "15 000",
+    },
+    maxBodyBytes: {
+      type: "number",
+      description: "handler 讀取呼叫 body 的位元組上限。更長的 body 會得到 413。",
+      default: "1 MiB",
+    },
+    cluster: {
+      type: "MotokoCluster",
+      description: <>實驗性。轉送 instance 由某個 peer 持有的請求，就像 <code>nodeCluster(options)</code> 做的那樣。</>,
+    },
+  }}
+/>
+
+[透過 HTTP 處理呼叫和 session event](/docs/node/calls-and-session-events-over-http) 說明 handler 怎麼回應，以及每個選項決定什麼。
+
+## `nodeCluster` 的選項 [#nodeclusters-options]
+
+<TypeTable
+  id="cluster-options"
+  type={{
+    self: {
+      type: "string",
+      description: <>這個節點的內部 base URL，包含 <code>basePath</code>。它也是這個節點的 lease holder。</>,
+      required: true,
+    },
+    peers: {
+      type: "readonly string[] | ((holder: string) => boolean)",
+      description: <>這個節點可以轉送過去的 holder。給出每個節點的 <code>self</code>，或一個判斷單一 holder 的 predicate。</>,
+      required: true,
+    },
+    connectTimeoutMs: {
+      type: "number",
+      description: "轉送時等待連上 home 的時間，以毫秒計。",
+      default: "2 000",
+    },
+  }}
+/>
+
+[轉送（實驗性）](/docs/node/forwarding-experimental) 說明節點轉送什麼，以及它送出什麼。
+
+## SQLite store [#the-sqlite-store]
+
+[SQLite 儲存](/docs/node/sqlite-storage) 說明 `sqliteStore`、`sqliteStorage` 和它們的選項、檔案佈局，以及 lease。

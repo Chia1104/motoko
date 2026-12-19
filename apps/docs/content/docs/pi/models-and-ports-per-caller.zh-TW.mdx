@@ -1,0 +1,46 @@
+---
+title: "每個呼叫者的模型與 ports"
+description: "多使用者伺服器如何依 scope 解析 modelsFor、依每次工具呼叫解析 portsFor，讓每個呼叫者的憑證和能力只用在自己的 instance。"
+---
+
+多使用者伺服器給每個呼叫者一個自己的 instance，並把 `modelsFor` 和 `portsFor` 傳給 `createPiRuntime`。runtime 接著從 instance 的 scope 和 session 解析憑證和 ports，從不從請求解析。一個使用者的金鑰或能力永遠不會服務另一個使用者。
+
+runtime 無法用請求做這件事，因為 run 是持久的。重啟之後，即使請求和呼叫者物件都已不存在，run 仍可能繼續。所以 runtime 只從持久的身分解析憑證和 ports。一個 instance 屬於一個呼叫者，和 Cloudflare Agents SDK 一樣。
+
+<Callout type="warn" title="scope 就是憑證的邊界">
+  給每個呼叫者自己的 instance，例如 `runtime.get(agent, userId)`。app 從呼叫者推導出名稱，用戶端無法選擇其中任何部分。`modelsFor` 只從 `scope` 解析，`portsFor` 從 `scope` 和 `sessionId` 解析。絕對不要把一個呼叫者的請求轉給另一個呼叫者的 instance。給每個呼叫者的 `Models` 一個不暴露任何環境的 `authContext`。否則呼叫者沒有金鑰時，provider 會退回使用伺服器自己的金鑰。
+</Callout>
+
+instance 的每個 session 共用 instance 的模型。`portsFor` 可以依 session 縮小 ports。session 自己的工具選擇會把工具從這個 session 完全拿掉（[session 的執行設定](/docs/core/what-a-session-runs-with)）。
+
+<include meta='title="examples/per-caller.ts"'>../../../../../packages/pi/examples/per-caller.ts</include>
+
+## `modelsFor(scope)` [#modelsforscope]
+
+`modelsFor(scope)` 回傳 `models` 對這一個 instance 應有的值，也就是一個 `Models`，或回傳 `Models` 的 pi 函式。它可以是非同步的，因為金鑰通常存在資料庫裡。pi-durable 在每次模型請求時同步讀取 `HarnessOptions.models`。所以 runtime 事先執行非同步查詢，再把最新的結果交給 pi-durable。
+
+runtime 在這些時間點解析 `modelsFor`：
+
+- instance 開啟時，在任何東西執行之前，讓重啟或閒置關閉後恢復的 run 使用現在的憑證；
+- 每次 `submit`、`continue`、`approve`、`compact` 和 `resume` 之前；
+- 呼叫 `instance.refreshModels()` 時。
+
+使用者可能在 instance 開啟期間新增或移除金鑰。像範例那樣，用讀取 app 資料表的 pi-ai `CredentialStore` 建構 `Models`，app 就不需要再做別的事。pi-ai 在每次請求時解析憑證，所以下一次請求就會使用新金鑰。金鑰移除後，下一次請求會以 provider 的「not configured」錯誤失敗，它的 run 以 `run:end` 和 `code: "no_credentials"` 結束。
+
+有些變更需要另一個 `Models`，例如 app 只在使用者有金鑰時才註冊的 provider。這種變更會自動在下一次 `submit`、`continue`、`approve`、`compact` 或 `resume` 生效。要讓進行中的 run 在下一次請求就套用，請呼叫 `refreshModels()`。
+
+`modelsFor` 丟出錯誤或 reject 時，runtime 回報 `models_failed`，並保留這個失敗。結果既不是 `Models` 也不是函式時也一樣。之後這個 instance 的每次模型請求都以 `ModelsUnavailableError` 失敗，並結束這次請求服務的 run。那次 run 以 `run:end`、`reason: "error"`、`code: "faulted"` 和錯誤訊息結束，訊息不會提到原因。pi-durable 也會回報這次出錯的生成。讀取、session 和核准照常運作，下一次成功的解析會恢復模型存取。最新的一次解析說了算，不論它成功或失敗。所以查詢失敗之後，runtime 從不使用過期的憑證。
+
+重啟後恢復的 run 可能發現它的憑證已經無法解析。使用者可能刪除了金鑰，或查詢可能失敗。那次 run 會以同樣的方式結束。用戶端看到錯誤，run 已 commit 的狀態會保留，也不會有任何東西用別人的憑證送出。之後的 input 會在查詢成功後執行。
+
+## app 暫時保管的金鑰 [#a-key-the-app-holds-for-a-while]
+
+app 可以把呼叫者的金鑰在一段有限的時間內放在 `CredentialStore` 讀得到的地方，例如伺服器記憶體。run 找不到金鑰時，不論是金鑰過期還是伺服器重啟，都會以 `no_credentials` 結束，並保留已 commit 的狀態。用戶端能把這種結束和其他失敗分開，再請使用者提供金鑰。app 再次持有金鑰後，[`session.continue()`](/docs/core/continuing-a-run) 會接續這次 run，回答使用者的訊息。
+
+## `portsFor(call)` [#portsforcall]
+
+`portsFor({ scope, sessionId, toolCallId, toolName, signal })` 回傳一次工具呼叫的 ports，可以是非同步的。runtime **每次呼叫**都會呼叫它，時間是呼叫執行前一刻。如果這次呼叫需要核准，就是在核准之後。重啟重新執行 replay-safe 的呼叫時，runtime 會再呼叫它一次。呼叫因 session 遭到 abort 或 instance 關閉而停止時，`signal` 會 abort。
+
+runtime 依呼叫而不是依 run 解析 ports，原因有兩個。每次執行都會經過這一個點，不論是即時執行還是恢復後執行。而且一次呼叫可能為了核准等上好幾天。這段期間撤回的授權，或兩次 run 之間撤回的授權，下一次呼叫不必重新開啟任何東西就會看到。代價是每次呼叫都要查詢一次。需要更省的 app 可以自己依 scope 和 session 快取 ports。
+
+`portsFor` 丟出錯誤或 reject，只會讓那一次呼叫在執行前失敗。模型讀到 ``Tool `<name>` could not run: the app could not provide what it needs for this call``。這是 `PortsUnavailableError` 的訊息，不含原因。run 繼續進行，runtime 把原因回報為 `ports_failed`，並附上 session 和呼叫。

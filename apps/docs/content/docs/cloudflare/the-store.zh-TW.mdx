@@ -1,0 +1,30 @@
+---
+title: "Store"
+description: "durableObjectStore 是建在 object 自己 SQLite 資料庫上的預設 store，說明它存在記憶體中的 lease 和它如何抹除已刪除的 session，以及把圖片放在 R2 的 r2ImageStore。"
+---
+
+`durableObjectStore(storage, scope, { prefix })` 是預設的 store。它是 pi-durable 的 SQLite 儲存層，透過 `openDurableObjectSqliteStorage` 建在 object 自己的資料庫上。它的表格名稱加上 `prefix`，預設是 `motoko_`，所以和 SDK 的 `cf_agents_*` 表格以及 app 的表格分開。以 `_cf_` 開頭的 prefix 不論大小寫，都會拋出 `TypeError`，因為 Durable Object 保留了這個前綴。
+
+這個 store 只服務 `scope`，並以 `TypeError` 拒絕其他每個 scope。它把 lease 存在 object 的記憶體中。平台同一時間只會執行一份同一個 object，所以 lease 允許的那一個寫入者就是唯一的寫入者。
+
+## 抹除 [#erasing]
+
+store 的 `erase` 在 object 的資料庫上，以一個 transaction 執行 `@chia1104/motoko-pi/sqlite` 的 [`eraseConversations`](/docs/core/deleting-a-session)。
+
+<Callout type="warn" title="刪除了，但沒有覆寫">
+  object 的 SQL API 會以 `SQLITE_AUTH` 拒絕 `PRAGMA secure_delete` 和 `PRAGMA wal_checkpoint`。所以抹除的資料列只是刪除，沒有覆寫。它們的位元組可能留在 free page 裡，直到 SQLite 重新使用這些頁面。object 既無法檢查，也無法改變這件事。
+</Callout>
+
+runtime 在 instance 關閉時抹除已刪除的 session，而逐出不會關閉任何東西。所以請設定 [`closeIdleAfterMs`](/docs/pi/closing-idle-instances)，讓 object 存活期間就能抹除已刪除的 session。
+
+## app 自己的 store [#the-apps-own-store]
+
+app 自己的 `store` 會取代預設的 store。object 的 alarm 仍然是 wake-up。另一個寫入者在那個 store 裡持有 scope 的 lease 時，instance 無法開啟。這時 RPC 呼叫會以 core 的 `LeaseHeldError` reject。socket 呼叫會得到 `lease_held` 的回答，follow 也以 `lease_held` 結束。wake job 會依它的退避時間重試，等 lease 釋出後就完成。
+
+## R2 裡的圖片 [#images-in-r2]
+
+`r2ImageStore(bucket)` 是建在 R2 bucket binding 上的[圖片 store](/docs/core/images#an-image-store)。app 以 `images: { store: r2ImageStore(env.IMAGES) }` 把它傳給 capability。這個 store 把 object 圖片的位元組存在 bucket 裡，object 的資料庫只以參照保存每張圖片。所以有很多截圖的 session 也能保持很小。
+
+每張圖片都是 runtime 的 key 底下的一個 R2 object，這個 R2 object 的 `Content-Type` 就是圖片的型別。所以服務這個 bucket 的 Worker 會原樣提供每張圖片。這些 R2 object 由 bucket 的生命週期規則或 app 刪除，如[誰刪除圖片](/docs/core/images#who-deletes-an-image)所述。
+
+runtime 會把它讀過的圖片中最新的 16 MiB 保留在記憶體中，除非 `images.cacheBytes` 另有設定。`OBJECT_IMAGE_CACHE_BYTES` 存放這個預設值，也就是 isolate 128 MB 的八分之一。套件的測試在 workerd 裡，對 R2 binding 執行圖片 store 的測試套件。

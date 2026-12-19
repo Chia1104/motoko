@@ -1,0 +1,73 @@
+---
+title: "pi 專用工具"
+description: "definePiTool 如何讓 app 的工具使用 pi-durable 自己的選項，例如按需載入、只給腳本用、code mode 命名空間、輸出限制和給程式用的輸出，以及 tool search 和 code mode 如何使用這些選項。"
+---
+
+```ts
+import { definePiTool } from "@chia1104/motoko-pi/tools";
+
+definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?, structuredOutput? })
+```
+
+`definePiTool` 和 [`defineTool`](/docs/core/definitions#tools) 一樣宣告 app 的工具，再加上 pi-durable 自己的工具選項。和 `defineTool` 的工具一樣，它不帶 ports 或憑證。`@chia1104/motoko-pi/tools` 在執行期間不載入任何 pi 的東西，所以 client 可以 import 帶有 pi 工具的 agent。工具的 `execute` 收到同樣的 `ToolContext`，並回傳 `{ text, details?, structuredOutput? }`。
+
+<TypeTable
+  id="options"
+  type={{
+    lazy: {
+      type: "boolean",
+      description: "只在 tool_search 之類的工具載入它之後，才提供給模型。其他工具隨時都能呼叫它。",
+      default: "false",
+    },
+    callers: {
+      type: '("model" | "tools")[]',
+      description: "誰可以呼叫它：模型、code mode 腳本之類的其他工具，或兩者皆可。",
+      default: "both",
+    },
+    namespace: {
+      type: "{ name, description, instructions? }",
+      description: "它的 code mode 命名空間，取代它 agent 的命名空間。",
+    },
+    outputLimits: {
+      type: '{ maxBytes?, maxLines?, retain?: "head" | "tail" }',
+      description: "模型讀取它多少輸出，以及輸出較長時保留哪一端。",
+      default: "pi-durable's",
+    },
+    structuredOutput: {
+      type: "zod schema",
+      description: "每次成功呼叫都會回傳的 structuredOutput 的 schema，程式拿到的就是這個 structuredOutput。",
+    },
+  }}
+/>
+
+- `lazy` 就是 pi-durable 的 `deferred`。pi-durable 的 `tool_search` 之類的工具載入 lazy 工具之後，從下一次請求起就會把它提供給模型，即使 run 已經在進行中也一樣。lazy 工具和 [deferred tool](/docs/core/deferred-tools) 無關，deferred tool 的呼叫會等待回覆。
+- `callers: ["tools"]` 讓模型無法使用這個工具。只有用 pi-durable 的 `executeTool()` 呼叫它的工具，例如 code mode 腳本，才能呼叫它。`callers: ["model"]` 讓腳本無法使用這個工具。`callers` 是空的，或列出 `"model"` 和 `"tools"` 以外的值時，`definePiTool` 會拋出 `TypeError`。
+- `structuredOutput` 是一個 zod schema。`definePiTool` 只轉換一次，把它轉成 JSON Schema，pi-durable 用它檢查每次呼叫的 `structuredOutput`。
+- 腳本呼叫有 schema 的工具時，拿到的是工具的 `structuredOutput`，模型則讀取 `text`。腳本呼叫沒有 schema 的工具時，拿到的是工具的文字。
+- pi 工具和其他工具一樣，是它 agent 的工具之一。session 的 [`tools`](/docs/core/what-a-session-runs-with) 會選用它，它的 `tier` 也要經過 agent 的 policy。[關卡](/docs/pi/durable-approval#nested-calls)在腳本呼叫它之前會詢問，和在模型呼叫它之前一樣。
+- 只要 session 可以使用某個 pi 工具，session 的設定就會列出它，即使這時沒有把這個工具提供給模型也一樣。因此尚未載入的 lazy 工具，以及只有其他工具會呼叫的工具，在 app 把設定的 `tools` 寫回時，仍然保持啟用。
+
+## 有 schema 的工具的型別 [#types-of-a-tool-with-a-schema]
+
+工具只會有一個 schema，或完全沒有。它絕不會有一個可能不存在的 schema，例如 `enabled ? schema : undefined`。
+
+- 有 schema 時，`execute` 的型別規定每次呼叫都要回傳符合 schema 的 `structuredOutput`，絕不會是 `undefined`。即使 schema 是 `z.unknown()` 也是如此。
+- 沒有 schema 時，`execute` 的型別規定不回傳 `structuredOutput`。
+
+`definePiTool` 回傳的工具會保留這個型別。`PiToolSpec` 也一樣，它帶著它指定的 schema。
+
+有 schema 的工具在 `execute` 的 context 裡指定它的 ports，寫成 `ToolContext<Ports>`。只指定 `Ports` 的呼叫，例如 `definePiTool<Ports>`，不接受 schema。
+
+## Runtime [#runtimes]
+
+只有 motoko-pi 會執行 pi 工具。定義裡帶有 `runtime: "pi"`，[motoko-durable](/docs/durable/the-runtime) 會以 `TypeError` 拒絕帶有 pi 工具的 agent。同樣地，agent 有工具指定了其他 runtime 時，motoko-pi 也會拒絕這個 agent，即使這個工具屬於它的某個 sub-agent 也一樣。
+
+## Tool search 與 code mode [#tool-search-and-code-mode]
+
+pi-durable 的 `tool_search` 和 code mode 都是 app extension（[App extension](/docs/pi/app-extensions)）。pi 工具讓它們有東西可以處理。請求需要 lazy 工具時，`tool_search` 會載入它。code mode 的區段會依命名空間，列出只有腳本會呼叫的工具。code mode 的 `codemode` 工具需要 `1.9.1` 版的 `@earendil-works/pi-codemode` 作為沙箱。
+
+<include meta='title="examples/tool-search-and-code-mode.ts"'>../../../../../packages/pi/examples/tool-search-and-code-mode.ts</include>
+
+- 第一次請求不提供 `search_issues`。`tool_search` 依描述找到它，之後的那次請求就會提供它。腳本可以立刻呼叫 `search_issues`，並以資料的形式拿到 issue。
+- 模型永遠不會拿到 `close_issue`。要關閉很多 issue 的腳本，會對每個 issue 各呼叫它一次。每次呼叫都在腳本的呼叫底下等待自己的決定，以帶有 `parentToolCallId` 的 `approval:request` 出現。
+- app 的 MCP 工具也用同樣的方式接入。app 為每個伺服器提供一個 extension，帶有該伺服器的命名空間，伺服器的工具則是 lazy 或只給腳本用。

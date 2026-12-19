@@ -1,0 +1,85 @@
+---
+title: "@chia1104/motoko-pi"
+description: "pi runtime 套件匯出什麼、如何和 pi 一起安裝，以及一個在它上面執行 agent 的 app。"
+---
+
+`@chia1104/motoko-pi` 是 Motoko 在 pi-durable 上的 runtime。app 用 [`@chia1104/motoko-core`](/docs/core) 定義 agent，`createPiRuntime` 執行這些 agent 的具名 instance。每個 instance 都實作 core 的 [session 契約](/docs/core/the-session-contract)，pi-durable 的生命週期再加上開啟、關閉和復原。
+
+這個套件有下列 entry：
+
+- `@chia1104/motoko-pi` 提供 [`createPiRuntime`](/docs/pi/the-runtime) 和 [`processHost(store)`](/docs/pi/the-host-contract#a-long-lived-process)。`processHost` 是 app 在長時間執行的行程裡傳給 runtime 的 host。它接受任何 store，例如 `@chia1104/motoko-node` 的 SQLite 檔案或 `@chia1104/motoko-store-postgres` 的資料庫。
+- `@chia1104/motoko-pi/tools` 提供 [`definePiTool`](/docs/pi/tools-for-pi)，用 pi-durable 自己的選項定義 app 的工具。
+- `@chia1104/motoko-pi/testing` 提供 [host conformance suite](/docs/pi/the-host-contract#checking-a-host) 和 `crashablePi`，給 host 的作者使用。
+- `@chia1104/motoko-pi/store` 提供[共用資料庫 store](/docs/pi/the-host-contract#shared-database-stores) 的基礎，`@chia1104/motoko-store-postgres` 和 `@chia1104/motoko-store-mysql` 都建立在它上面。
+- `@chia1104/motoko-pi/store/testing` 提供[共用資料庫 store 要執行的 suite](/docs/pi/the-host-contract#checking-a-store)。
+- `@chia1104/motoko-pi/sqlite` 提供 [`eraseConversations`](/docs/core/deleting-a-session)，也就是從 pi-durable 的 SQLite schema 抹除已刪除 session 的 SQL 陳述式。
+
+這個套件不使用任何 Node 內建模組。它可以在 Node 行程、Electron 或 Durable Object 裡執行。
+
+pi 是 peer dependency。請在 runtime 旁邊安裝 `1.9.1` 版的 `@earendil-works/pi-durable`、`pi-ai`、`chord` 和 `pi-schema`。app 從它們匯入模型、provider 和 storage。
+
+```npm
+npm i @chia1104/motoko-core @chia1104/motoko-pi @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+```
+
+## 用法 [#usage]
+
+範例把 host 完整寫出來，讓你看到 host 裡有什麼。在 app 裡，`processHost({ storage })` 會從 store 做出同一種 host，並使用行程裡每個 `processHost` 共用的 lease。
+
+<include meta='title="examples/notes-agent.ts"'>../../../../../packages/pi/examples/notes-agent.ts</include>
+
+## Motoko 擁有什麼，什麼屬於 pi [#what-motoko-owns-and-what-is-pis]
+
+Motoko 匯出它加上的東西：
+
+- `defineTool`，它接受 zod 參數、ports 和 tier，以及 `defineDelegate`、`defineDeferredTool` 和 `defineAgent`，還有用 pi-durable 自己的選項定義工具的 `definePiTool`；
+- host 契約，包括 `assertScope`、`scopeKey`、`inProcessLeases`、`processHost` 和 `@chia1104/motoko-pi/testing` 的 suite；
+- `createPiRuntime`，以及 session、核准、回覆和復原的 API；
+- `defineContext`，它把 app 的 context 放進 session 的請求，以及給 app 的 hook 使用的 `runInputs` 和 `locateInputs`；
+- 錯誤類別，它們把 pi 自己的錯誤藏起來，例如 `ConversationBusy`；
+- wire event；
+- `@chia1104/motoko-pi/sqlite` 的 `eraseConversations`。
+
+其他東西都屬於 pi，app 從 `@earendil-works/*` 匯入：
+
+| 來源                                             | 內容                                                                                  |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `@earendil-works/pi-ai`                          | `createModels` 和各個 provider                                                        |
+| `@earendil-works/pi-durable`                     | `MemoryStorage`、`SqliteStorage`，以及 `Storage`、`Wake`、`ModelRef` 和 `Report` 型別 |
+| `@earendil-works/pi-durable/storage/sqlite/node` | `openNodeSqliteStorage`                                                               |
+| `@earendil-works/chord/json`                     | `JsonValue`                                                                           |
+
+下面的頁面依照側邊欄的順序排列。最後一頁寫給 host 和 store 的作者。在長時間執行的行程裡運作的 app，也要讀那一頁關於 `processHost` 的段落。
+
+<Cards>
+  <Card title="Runtime" href="/docs/pi/the-runtime">
+    `createPiRuntime` 的選項、instance 的生命週期，以及 runtime 回報什麼。
+  </Card>
+  <Card title="每個呼叫者的模型與 ports" href="/docs/pi/models-and-ports-per-caller">
+    從 instance 的 scope 解析憑證和能力，從不從請求解析。
+  </Card>
+  <Card title="持久核准" href="/docs/pi/durable-approval">
+    停在關口的呼叫，等操作者做出決定。
+  </Card>
+  <Card title="App extension" href="/docs/pi/app-extensions">
+    app 自己的 pi-durable 工具、hook 和 task，以及 input 的 metadata。
+  </Card>
+  <Card title="Context" href="/docs/pi/context">
+    session 請求裡 app 的 context，例如記憶、檢索到的文件和 session 所屬的專案。
+  </Card>
+  <Card title="pi 專用工具" href="/docs/pi/tools-for-pi">
+    `definePiTool` 用 pi-durable 自己的選項定義 app 的工具，以及工具搜尋和 code mode 如何使用它。
+  </Card>
+  <Card title="從已 commit 的狀態產生 event" href="/docs/pi/events-from-committed-state">
+    runtime 如何推導 session 的 stream、依 cursor 恢復它，並把它保存在記憶體裡。
+  </Card>
+  <Card title="關閉閒置的 instance" href="/docs/pi/closing-idle-instances">
+    instance 何時自行關閉，以及它如何重新開啟。
+  </Card>
+  <Card title="重啟後的復原" href="/docs/pi/recovering-after-a-restart">
+    開啟已關閉的行程留下未完成工作的 instance。
+  </Card>
+  <Card title="host 契約" href="/docs/pi/the-host-contract">
+    長時間執行的行程用的 `processHost`、store 和 host 為每個 instance 提供什麼，以及檢查它們的 suite。
+  </Card>
+</Cards>
