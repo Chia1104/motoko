@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: electron-sqlite-steer
+expected_outcome: |
+  Main-process code that defines the agent with defineTool and defineAgent (NotesRepo reached through ports), runs createPiRuntime on processHost(sqliteStore({ directory })) under app.getPath('userData'), uses one instance per workspace via runtime.get(agent, workspaceId), recovers on start and closes the runtime on quit, and submits messages with whenBusy: "steer" and a requestId. The renderer follows a session with @chia1104/motoko-client (or wire's applyEvent over IPC) and renders the view. The reply is in Traditional Chinese.

@@ -5,6 +5,13 @@ in `apps/docs`. Before changing a package or the site, read its `AGENTS.md`. A p
 `apps/docs/content/docs/<package>` are its spec, and tests cite them by title: a change in behaviour updates them in
 the same change. A package's README is its npm page: what it is, how to install it, and a link to its docs.
 
+`skills/motoko` is the skill an agent loads to build an app on Motoko (`npx skills add Chia1104/motoko`). It restates
+no API: it holds the words, the choice of packages and the rules an app breaks most easily, and points into the docs'
+Markdown and the packages' examples for everything else. A change that moves a page, a heading or an example it names,
+or breaks one of its rules, updates it in the same change; `apps/docs/test/skill.test.ts` checks its links. Its eval
+cases, in the layout `claude plugin eval` reads, are in `skills/evals/motoko`, outside the skill, so installing the
+skill leaves them out.
+
 ## Commands
 
 Run from the root with Vite+ (`vp`):
@@ -43,8 +50,8 @@ TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:5432/postgres TEST_MYSQL_URL=
 
 - pi (`@earendil-works/*`) is the app's own dependency: every package takes it as a `peerDependency` at exactly the
   version the `pi` catalog in `pnpm-workspace.yaml` pins, since pi changes its API even in a patch release, and core
-  and pi re-export none of it. Moving to a new pi updates the version the docs name, in every install command and in
-  `apps/docs/content/docs/choosing-packages.mdx`'s "The pi version", in the same change. Core takes only pi-ai, for its types, so the contract installs without pi-durable.
+  and pi re-export none of it. Moving to a new pi updates the version the docs name, in every install command, in
+  `apps/docs/content/docs/choosing-packages.mdx`'s "The pi version" and in `skills/`, in the same change. Core takes only pi-ai, for its types, so the contract installs without pi-durable.
 - `wire`, `core` and `pi` run in a browser, Electron or a Durable Object, and `client` in a browser: their `src/` uses no
   `node:*` import and no Node global.
 - A library reports through the app's `onReport`. `console` is for CLIs, examples, benches and scripts only.
