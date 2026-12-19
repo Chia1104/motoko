@@ -1,11 +1,12 @@
 import type { ToolNamespace } from "@earendil-works/pi-durable";
-import * as z from "zod";
 
-import { defineTool } from "@chia1104/motoko-core";
+import { defineTool, JSON_SCHEMA_TARGET } from "@chia1104/motoko-core";
 import type {
   AppToolDefinition,
   JsonObject,
   JsonValue,
+  Schema,
+  SchemaOutput,
   ToolContext,
   ToolDefinition,
   ToolResult,
@@ -26,14 +27,14 @@ export interface PiOutputLimits {
  * Every call of a tool with a schema returns such output, and no call of a tool without one does. `Output` is the
  * schema, `undefined` for none, or both for a tool of either kind.
  */
-export type PiToolResult<Details extends JsonValue, Output extends z.ZodType | undefined> = ToolResult<Details> &
+export type PiToolResult<Details extends JsonValue, Output extends Schema | undefined> = ToolResult<Details> &
   (undefined extends Output
     ? [Output] extends [undefined]
       ? { readonly structuredOutput?: never }
       : { readonly structuredOutput?: unknown }
-    : { readonly structuredOutput: Defined<z.output<NonNullable<Output>>> });
+    : { readonly structuredOutput: Defined<SchemaOutput<NonNullable<Output>>> });
 
-/** Any value of `T` but `undefined`, which pi-durable reads as no output, also of a schema such as `z.unknown()`. */
+/** Any value of `T` but `undefined`, which pi-durable reads as no output, also of a schema of any value. */
 // oxlint-disable-next-line typescript/no-empty-object-type -- `{}` is every value but `null` and `undefined`
 type Defined<T> = T & ({} | null);
 
@@ -41,7 +42,7 @@ type Defined<T> = T & ({} | null);
 export type PiToolCaller = "model" | "tools";
 
 /** What every pi tool's spec holds: a `defineTool` tool's, but its `execute`, and pi-durable's own options. */
-export interface PiToolBase<Ports, Params extends z.ZodType, Details extends JsonValue> extends Omit<
+export interface PiToolBase<Ports, Params extends Schema, Details extends JsonValue> extends Omit<
   ToolSpec<Ports, Params, Details>,
   "execute"
 > {
@@ -64,18 +65,18 @@ export interface PiToolBase<Ports, Params extends z.ZodType, Details extends Jso
  */
 export type PiToolSpec<
   Ports,
-  Params extends z.ZodType,
+  Params extends Schema,
   Details extends JsonValue,
-  Output extends z.ZodType | undefined,
+  Output extends Schema | undefined,
 > = PiToolBase<Ports, Params, Details> &
-  ([Output] extends [z.ZodType]
+  ([Output] extends [Schema]
     ? {
         /** The schema of the `structuredOutput` that every call that succeeds returns, for programs that call it. */
         readonly structuredOutput: Output;
       }
     : { readonly structuredOutput?: undefined }) & {
     /** As a `defineTool` tool's `execute`, and with a `structuredOutput` schema it returns `structuredOutput` too. */
-    execute(args: z.output<Params>, context: ToolContext<Ports>): Promise<PiToolResult<Details, Output>>;
+    execute(args: SchemaOutput<Params>, context: ToolContext<Ports>): Promise<PiToolResult<Details, Output>>;
   };
 
 /** A pi tool's pi-durable options, by the names pi-durable's `ToolRegistration` gives them. */
@@ -91,13 +92,13 @@ export interface PiToolOptions {
 export interface PiToolDefinition<
   // oxlint-disable-next-line typescript/no-explicit-any -- ports appear only in parameter positions, so any tool fits
   Ports = any,
-  Params extends z.ZodType = z.ZodType,
+  Params extends Schema = Schema,
   Details extends JsonValue = JsonValue,
-  Output extends z.ZodType | undefined = z.ZodType | undefined,
+  Output extends Schema | undefined = Schema | undefined,
 > extends AppToolDefinition<Ports, Params, Details> {
   readonly runtime: "pi";
   readonly pi: PiToolOptions;
-  execute(args: z.output<Params>, context: ToolContext<Ports>): Promise<PiToolResult<Details, Output>>;
+  execute(args: SchemaOutput<Params>, context: ToolContext<Ports>): Promise<PiToolResult<Details, Output>>;
 }
 
 const CALLERS: readonly PiToolCaller[] = ["model", "tools"];
@@ -112,17 +113,15 @@ const CALLERS: readonly PiToolCaller[] = ["model", "tools"];
  * output of the schema from every call, or none.
  */
 // No defaults: a call that names `Ports` alone infers no schema, so it takes the overload without one.
-export function definePiTool<Ports, Params extends z.ZodType, Details extends JsonValue, Output extends z.ZodType>(
+export function definePiTool<Ports, Params extends Schema, Details extends JsonValue, Output extends Schema>(
   spec: PiToolSpec<Ports, Params, Details, Output>,
 ): PiToolDefinition<Ports, Params, Details, Output>;
-export function definePiTool<
-  Ports = unknown,
-  Params extends z.ZodType = z.ZodType,
-  Details extends JsonValue = JsonValue,
->(spec: PiToolSpec<Ports, Params, Details, undefined>): PiToolDefinition<Ports, Params, Details, undefined>;
+export function definePiTool<Ports = unknown, Params extends Schema = Schema, Details extends JsonValue = JsonValue>(
+  spec: PiToolSpec<Ports, Params, Details, undefined>,
+): PiToolDefinition<Ports, Params, Details, undefined>;
 export function definePiTool(
-  spec: PiToolBase<unknown, z.ZodType, JsonValue> & {
-    readonly structuredOutput?: z.ZodType | undefined;
+  spec: PiToolBase<unknown, Schema, JsonValue> & {
+    readonly structuredOutput?: Schema | undefined;
     execute(args: unknown, context: ToolContext<unknown>): Promise<ToolResult>;
   },
 ): AppToolDefinition & Pick<PiToolDefinition, "runtime" | "pi"> {
@@ -145,8 +144,8 @@ export function definePiTool(
 export const isPiTool = (tool: ToolDefinition): tool is PiToolDefinition =>
   tool.kind === "app" && tool.runtime === "pi";
 
-function outputSchema(name: string, schema: z.ZodType): JsonObject {
-  const json: unknown = z.toJSONSchema(schema, { io: "output" });
+function outputSchema(name: string, schema: Schema): JsonObject {
+  const json: unknown = schema["~standard"].jsonSchema.output({ target: JSON_SCHEMA_TARGET });
   if (typeof json !== "object" || json === null || Array.isArray(json)) {
     throw new TypeError(`Tool \`${name}\`'s \`structuredOutput\` must be a schema of JSON`);
   }

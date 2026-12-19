@@ -7,7 +7,7 @@ description: "有 output schema 的 agent 如何用它的 answer 工具回答、
 
 <include meta='title="examples/structured-answer.ts"'>../../../../../packages/core/examples/structured-answer.ts</include>
 
-`output` 必須是物件 schema，用 `z.object(...)` 建立。其他任何 schema，`defineAgent` 都會丟出 `TypeError`。這樣的 agent 會呼叫自己的一個工具 `answer` 來回答，工具的參數就是 output。`wait` 把回答以 `data` 交回。
+`output` 必須是物件 [schema](/docs/core/definitions#schemas)。其他任何 schema，`defineAgent` 都會丟出 `TypeError`。這樣的 agent 會呼叫自己的一個工具 `answer` 來回答，工具的參數就是 output。`wait` 把回答以 `data` 交回。
 
 ## answer 工具 [#the-answer-tool]
 
@@ -17,7 +17,7 @@ description: "有 output schema 的 agent 如何用它的 answer 工具回答、
 - **從不把關。** 它的 tier 是 `answer`。不論核准規則或 policy 指定哪些 tier，都不會讓它的呼叫等待。
 - **告知模型。** system prompt 會在 agent 的 instructions 之後加上一行：
   ``Give your final answer by calling the `answer` tool, alone, with the answer as its arguments, never as text. The run ends with it.``
-- **檢查參數。** runtime 檢查它的參數的方式，和檢查任何工具的參數一樣（[Definitions](/docs/core/definitions#tools)）。它先用 output 的 JSON Schema 檢查，再用 output 自己的 parse 檢查。沒通過檢查的呼叫會以說明原因的錯誤結果結束。模型會讀到這個結果；只要 run 的 `maxTurns` 還容許下一輪，模型就可以再呼叫一次 `answer`。
+- **檢查參數。** runtime 檢查它的參數的方式，和檢查任何工具的參數一樣（[Definitions](/docs/core/definitions#tools)）。它先用 output 的 JSON Schema 檢查，再用 output 自己的驗證檢查。沒通過檢查的呼叫會以說明原因的錯誤結果結束。模型會讀到這個結果；只要 run 的 `maxTurns` 還容許下一輪，模型就可以再呼叫一次 `answer`。
 - **回應呼叫。** 通過檢查的呼叫回傳 `Answered.`，模型把它讀成呼叫的結果。
 - **用戶端看得到。** 用戶端看 `answer` 的呼叫，和看任何呼叫一樣。stream 先顯示以回答為 `args` 的 `tool:start`，再顯示 `tool:end`。
 
@@ -39,7 +39,7 @@ motoko-pi 會在這一輪之後放一則 agent 模型的回覆當作回答，之
 - 那則回覆沒有呼叫 `answer` 時，如果回覆的文字是 output 接受的 JSON，`data` 就是這段文字。JSON 可以放在 fenced block 裡，也可以單獨出現。所以以 JSON 文字回答的模型也算有回答。
 - 那則回覆沒有給出這樣的回答時，`wait` 只給回覆的文字，沒有 `data`。每個 `answer` 呼叫都被 output 拒絕的回覆也是這樣。
 
-有 `data` 時，`text` 是 `data` 的 JSON 文字。output 的 `parse` 會把 `data` 轉成 schema 的型別，並套用它的 transform。
+有 `data` 時，`text` 是 `data` 的 JSON 文字。用 output 驗證 `data`，例如 zod 的 `parse`，就會得到 schema 的型別，並套用它的 transform。
 
 delegate 交給上層模型的就是這個 `text`，ask 交給發問者的回答也是這個 `text`。對有 output 的 sub-agent 或被詢問的 agent 來說，這段文字就是 JSON。
 

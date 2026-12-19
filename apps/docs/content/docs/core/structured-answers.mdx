@@ -8,8 +8,8 @@ workflow, or works as a sub-agent whose parent reads its answer.
 
 <include meta='title="examples/structured-answer.ts"'>../../../../../packages/core/examples/structured-answer.ts</include>
 
-The `output` must be an object schema, made with `z.object(...)`. `defineAgent` throws a `TypeError` for any other
-schema. The agent then answers by calling a tool of its own, `answer`, whose parameters are the output. `wait` hands
+The `output` must be an object [schema](/docs/core/definitions#schemas). `defineAgent` throws a `TypeError` for any
+other schema. The agent then answers by calling a tool of its own, `answer`, whose parameters are the output. `wait` hands
 back the answer as `data`.
 
 ## The answer tool
@@ -24,7 +24,7 @@ agent's sessions:
 - **Told.** The system prompt adds a line after the agent's instructions:
   ``Give your final answer by calling the `answer` tool, alone, with the answer as its arguments, never as text. The run ends with it.``
 - **Checked.** The runtime checks its arguments as it checks any tool's ([Definitions](/docs/core/definitions#tools)).
-  It checks them against the output's JSON Schema first, then with the output's own parse. A call that fails the
+  It checks them against the output's JSON Schema first, then with the output's own validation. A call that fails the
   check ends with an error result that says why. The model reads that result and may call `answer` again, while the
   run's `maxTurns` allows another round.
 - **Answered.** A call that passes the check returns `Answered.`, which the model reads as its result.
@@ -58,8 +58,8 @@ pi-durable needs this because it owes an answer to a context that ends in tool r
 - When the reply gives no such answer, `wait` gives the reply's text alone, without `data`. This includes a reply
   whose every `answer` call the output refuses.
 
-`text` is the JSON text of `data` when there is `data`. The output's `parse` turns `data` into the schema's type, with
-its transforms applied.
+`text` is the JSON text of `data` when there is `data`. Validating `data` with the output, as zod's `parse` does, gives
+the schema's type, with its transforms applied.
 
 A delegate hands its parent's model this `text`, and an ask's answer to its asker is this `text` too. For a sub-agent
 or an asked agent with an output, that text is the JSON.

@@ -1,8 +1,34 @@
-import { describe, expect, it } from "vite-plus/test";
+// Each test expects what the core docs' "Definitions" says.
+
+import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineDeferredTool, defineTool, isGated } from "../src/index.ts";
-import { omitOfferedNulls, toolJsonSchema } from "../src/json-schema.ts";
+import { defineAgent, defineDeferredTool, defineTool, isGated, validated } from "../src/index.ts";
+import type { Schema } from "../src/index.ts";
+import { ASYNC_SCHEMA, omitOfferedNulls, toolJsonSchema } from "../src/schema.ts";
+
+/** A schema of no library, which implements Standard Schema and Standard JSON Schema itself. */
+const point = (validate: Schema<{ x: number }>["~standard"]["validate"]): Schema<{ x: number }> => ({
+  "~standard": {
+    version: 1,
+    vendor: "test",
+    validate,
+    jsonSchema: {
+      input: () => ({
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: { x: { type: "number" } },
+        required: ["x"],
+      }),
+      output: () => ({ type: "object", properties: { x: { type: "number" } }, required: ["x"] }),
+    },
+  },
+});
+
+const checkX = (value: unknown) =>
+  typeof value === "object" && value !== null && typeof (value as { x?: unknown }).x === "number"
+    ? { value: value as { x: number } }
+    : { issues: [{ message: "Expected a number", path: [{ key: "x" }] }] };
 
 describe("tool parameters", () => {
   it("offers optional parameters as nullable and drops a null the model sends", () => {
@@ -36,7 +62,45 @@ describe("tool parameters", () => {
         parameters: z.string(),
         execute: async () => ({ text: "" }),
       }),
-    ).toThrow(/object of parameters/);
+    ).toThrow(/parameters must be an object schema/);
+  });
+
+  it("takes a schema of any library that implements Standard Schema and Standard JSON Schema", () => {
+    const plot = defineTool({
+      name: "plot",
+      description: "Plot a point",
+      tier: "read",
+      parameters: point(checkX),
+      async execute({ x }) {
+        return { text: String(x) };
+      },
+    });
+    expectTypeOf<Parameters<typeof plot.execute>[0]>().toEqualTypeOf<{ x: number }>();
+    expect(plot.jsonSchema.schema).toEqual({ type: "object", properties: { x: { type: "number" } }, required: ["x"] });
+    expect(validated(plot.parameters, { x: 1 })).toEqual({ success: true, data: { x: 1 } });
+    expect(validated(plot.parameters, { x: "one" })).toEqual({ success: false, error: "x: Expected a number" });
+  });
+
+  it("gives a schema's issues a line each, at their paths, with the schema's output", () => {
+    const search = z.object({ query: z.string(), tags: z.array(z.string()), limit: z.string().transform(Number) });
+    const failed = validated(search, { query: 1, tags: ["a", 2], limit: "3" });
+    expect(failed.success ? [] : failed.error.split("\n")).toEqual([
+      expect.stringMatching(/^query: ./),
+      expect.stringMatching(/^tags\.1: ./),
+    ]);
+    expect(validated(search, { query: "q", tags: [], limit: "3" })).toEqual({
+      success: true,
+      data: { query: "q", tags: [], limit: 3 },
+    });
+  });
+
+  it("fails every value of a schema that validates asynchronously", () => {
+    expect(
+      validated(
+        point(async (value) => checkX(value)),
+        { x: 1 },
+      ),
+    ).toEqual({ success: false, error: ASYNC_SCHEMA });
   });
 
   it("refuses a deferred tool deadline that is not a positive number of milliseconds", () => {

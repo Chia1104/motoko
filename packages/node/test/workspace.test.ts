@@ -43,11 +43,12 @@ describe("package boundaries", () => {
     }
   });
 
-  it("core is the contract alone: it imports wire, zod, pi-ai and its own modules, and pi-ai's values only in /testing", async () => {
+  it("core is the contract alone: it imports wire, zod, Standard Schema's types, pi-ai and its own modules, and pi-ai's values only in /testing", async () => {
     for (const [file, specifiers] of await importsOf("core")) {
       const allowed = (specifier: string) =>
         specifier === "@chia1104/motoko-wire" ||
         specifier === "zod" ||
+        specifier === "@standard-schema/spec" ||
         specifier.startsWith("./") ||
         specifier.startsWith("../") ||
         specifier === "@earendil-works/pi-ai" ||
@@ -61,13 +62,12 @@ describe("package boundaries", () => {
     }
   });
 
-  it("pi's /tools loads core and zod alone, and pi only for its types, so a client may import a pi tool", async () => {
+  it("pi's /tools loads core alone, and pi only for its types, so a client may import a pi tool", async () => {
     const file = join(packages, "pi", "src", "tools.ts");
     const specifiers = (await importsOf("pi")).get(file);
     expect(specifiers, file).toBeDefined();
     for (const specifier of specifiers!) {
-      const allowed =
-        specifier === "zod" || specifier === "@chia1104/motoko-core" || specifier.startsWith("@earendil-works/");
+      const allowed = specifier === "@chia1104/motoko-core" || specifier.startsWith("@earendil-works/");
       expect(allowed, `${file} imports ${specifier}`).toBe(true);
     }
     const text = await readFile(file, "utf8");

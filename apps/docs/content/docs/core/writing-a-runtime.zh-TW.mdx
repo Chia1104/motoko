@@ -256,6 +256,14 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `assertRunnable(agents, name, runtime)` 拒絕帶有 `runtime` 以外某個 runtime 選項的工具的 agent。用 motoko-pi 的 `definePiTool` 宣告、卻在其他 runtime 上執行的工具就是一例。
 - `isGated(agent, tool, rule)` 說明呼叫在 session 的規則下是否要等待決定，沒有規則時則依 agent 的 policy。tier 不明的工具一律等待，agent 的 `answer` 則從不等待。
 
+### 工具參數 [#tool-arguments]
+
+每個 runtime 用 core 匯出的函式，以相同的方式檢查呼叫的參數：
+
+- `omitOfferedNulls(schema, args)` 丟掉模型對選填參數送出的 `null`，模型看到的這些參數都是 nullable。`schema` 是工具的 `jsonSchema.schema`。
+- `validated(schema, value)` 用工具的 [schema](/docs/core/definitions#schemas) 驗證一個值。成功時給出 `{ success: true, data }`，`data` 是 schema 的輸出；失敗時給出 `{ success: false, error }`，`error` 是模型讀到的文字。非同步驗證的 schema 對每個值都會失敗。
+- `JSON_SCHEMA_TARGET` 是 core 轉換每個 schema 時使用的 dialect，即 `draft-2020-12`。runtime 套件把自己工具選項的 schema 也轉成這個 dialect，例如 motoko-pi 的 `definePiTool` 轉換 `structuredOutput`。
+
 ### 回答 [#answers]
 
 每個 runtime 讀取 agent 回答的方式都相同：

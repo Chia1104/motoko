@@ -125,8 +125,8 @@ export type {
   ToolResult,
   ToolSpec,
 } from "./tool.ts";
-export { omitOfferedNulls } from "./json-schema.ts";
-export type { ToolJsonSchema } from "./json-schema.ts";
+export { JSON_SCHEMA_TARGET, omitOfferedNulls, validated } from "./schema.ts";
+export type { Schema, SchemaOutput, ToolJsonSchema } from "./schema.ts";
 export {
   entryMessages,
   historyEvents,

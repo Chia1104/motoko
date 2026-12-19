@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@chia1104/motoko-wire": "workspace:*",
+    "@standard-schema/spec": "catalog:",
     "zod": "catalog:"
   },
   "peerDependencies": {

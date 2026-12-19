@@ -1,5 +1,4 @@
 import type { ToolCall } from "@earendil-works/pi-ai";
-import * as z from "zod";
 
 import {
   deferredRequestId,
@@ -10,6 +9,7 @@ import {
   resultImages,
   SessionNotFoundError,
   storeImages,
+  validated,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
@@ -104,8 +104,8 @@ export async function callTools(
     }
     if (!next.decision.approved) return finish(doc.head, "error", next.decision.comment ?? CALL_ENDED.declined);
   }
-  const parsed = tool.parameters.safeParse(omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
-  if (!parsed.success) return finish(doc.head, "error", z.prettifyError(parsed.error));
+  const parsed = validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
+  if (!parsed.success) return finish(doc.head, "error", parsed.error);
   // The agent's `answer` runs no app code and takes no ports. A round of it alone ends the run.
   if (tool === agent.answer) return finish(doc.head, "ok", "Answered.");
   if (tool.kind === "deferred") {
@@ -377,7 +377,7 @@ export async function cancel(
   for (const { call, defer } of open) {
     const tool = agent.tool(call.name);
     if (defer === undefined || tool?.kind !== "deferred" || tool.cancel === undefined) continue;
-    const parsed = tool.parameters.safeParse(omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
+    const parsed = validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
     if (!parsed.success) continue;
     const context = await deferredContext(engine, ref, call, defer, closing);
     if (context instanceof PortsUnavailableError) continue;

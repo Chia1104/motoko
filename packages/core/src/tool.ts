@@ -3,9 +3,9 @@ import * as z from "zod";
 import type { Image, ReplyAddress } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "./agent.ts";
-import { toolJsonSchema } from "./json-schema.ts";
-import type { ToolJsonSchema } from "./json-schema.ts";
 import type { JsonValue } from "./json.ts";
+import { toolJsonSchema } from "./schema.ts";
+import type { Schema, SchemaOutput, ToolJsonSchema } from "./schema.ts";
 import type { StorageScope } from "./scope.ts";
 
 /**
@@ -70,7 +70,7 @@ export interface ToolResult<Details extends JsonValue = JsonValue> {
   readonly details?: Details;
 }
 
-export interface ToolSpec<Ports, Params extends z.ZodType, Details extends JsonValue> {
+export interface ToolSpec<Ports, Params extends Schema, Details extends JsonValue> {
   readonly name: string;
   readonly description: string;
   /** The label clients show. It defaults to `name`. */
@@ -82,17 +82,17 @@ export interface ToolSpec<Ports, Params extends z.ZodType, Details extends JsonV
   readonly executionMode?: ToolExecutionMode;
   readonly parameters: Params;
   /**
-   * Gets the arguments parsed with `parameters`. Throwing hands the model an error result with the message. It is a
+   * Gets the arguments that `parameters` validated. Throwing hands the model an error result with the message. It is a
    * method, so a tool typed for its own ports still fits an agent's wider ones.
    */
-  execute(args: z.output<Params>, context: ToolContext<Ports>): Promise<ToolResult<Details>>;
+  execute(args: SchemaOutput<Params>, context: ToolContext<Ports>): Promise<ToolResult<Details>>;
 }
 
 /** An app's tool, which `defineTool` returns and its own `execute` runs. */
 export interface AppToolDefinition<
   // oxlint-disable-next-line typescript/no-explicit-any -- ports appear only in parameter positions, so any tool fits
   Ports = any,
-  Params extends z.ZodType = z.ZodType,
+  Params extends Schema = Schema,
   Details extends JsonValue = JsonValue,
 > extends ToolSpec<Ports, Params, Details> {
   readonly kind: "app";
@@ -160,7 +160,7 @@ export interface DeferredContext<Ports = unknown> {
   readonly replyTo: ReplyAddress;
 }
 
-export interface DeferredSpec<Ports, Params extends z.ZodType> {
+export interface DeferredSpec<Ports, Params extends Schema> {
   readonly name: string;
   readonly description: string;
   /** The label clients show. It defaults to `name`. */
@@ -177,16 +177,16 @@ export interface DeferredSpec<Ports, Params extends z.ZodType> {
    * an error result the model reads. It is a method, so a tool typed for its own ports still fits an agent's wider
    * ones.
    */
-  start(args: z.output<Params>, context: DeferredContext<Ports>): Promise<void>;
+  start(args: SchemaOutput<Params>, context: DeferredContext<Ports>): Promise<void>;
   /** Runs when the call is stopped while it waits, so the work it started may stop too. It may run more than once. */
-  cancel?(args: z.output<Params>, context: DeferredContext<Ports>): Promise<void>;
+  cancel?(args: SchemaOutput<Params>, context: DeferredContext<Ports>): Promise<void>;
 }
 
 /** A deferred tool. Its call starts work elsewhere and returns the reply that work sends back. */
 export interface DeferredDefinition<
   // oxlint-disable-next-line typescript/no-explicit-any -- any deferred tool fits, whatever its ports
   Ports = any,
-  Params extends z.ZodType = z.ZodType,
+  Params extends Schema = Schema,
 > extends DeferredSpec<Ports, Params> {
   readonly kind: "deferred";
   readonly label: string;
@@ -200,7 +200,7 @@ export interface DeferredDefinition<
 export type ToolDefinition<
   // oxlint-disable-next-line typescript/no-explicit-any -- any tool fits, whatever its ports
   Ports = any,
-  Params extends z.ZodType = z.ZodType,
+  Params extends Schema = Schema,
   Details extends JsonValue = JsonValue,
 > = AppToolDefinition<Ports, Params, Details> | DelegateDefinition<Ports> | DeferredDefinition<Ports, Params>;
 
@@ -217,11 +217,9 @@ function checkTool(spec: { readonly name: string; readonly tier: string }) {
  * Declares a tool. The definition holds no ports, so a client or a capability listing can import it. The runtime binds
  * it to the instance's ports when it runs.
  */
-export function defineTool<
-  Ports = unknown,
-  Params extends z.ZodType = z.ZodType,
-  Details extends JsonValue = JsonValue,
->(spec: ToolSpec<Ports, Params, Details>): AppToolDefinition<Ports, Params, Details> {
+export function defineTool<Ports = unknown, Params extends Schema = Schema, Details extends JsonValue = JsonValue>(
+  spec: ToolSpec<Ports, Params, Details>,
+): AppToolDefinition<Ports, Params, Details> {
   checkTool(spec);
   return Object.freeze({
     ...spec,
@@ -262,7 +260,7 @@ const DAY = 24 * 60 * 60 * 1000;
  * address. The parked call holds no process until a reply reaches that address or `timeoutMs` passes. Its result is the
  * reply.
  */
-export function defineDeferredTool<Ports = unknown, Params extends z.ZodType = z.ZodType>(
+export function defineDeferredTool<Ports = unknown, Params extends Schema = Schema>(
   spec: DeferredSpec<Ports, Params>,
 ): DeferredDefinition<Ports, Params> {
   checkTool(spec);

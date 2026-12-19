@@ -34,7 +34,7 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
       default: "pi-durable's",
     },
     structuredOutput: {
-      type: "zod schema",
+      type: "Schema",
       description: "每次成功呼叫都會回傳的 structuredOutput 的 schema，程式拿到的就是這個 structuredOutput。",
     },
   }}
@@ -42,7 +42,7 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
 
 - `lazy` 就是 pi-durable 的 `deferred`。pi-durable 的 `tool_search` 之類的工具載入 lazy 工具之後，從下一次請求起就會把它提供給模型，即使 run 已經在進行中也一樣。lazy 工具和 [deferred tool](/docs/core/deferred-tools) 無關，deferred tool 的呼叫會等待回覆。
 - `callers: ["tools"]` 讓模型無法使用這個工具。只有用 pi-durable 的 `executeTool()` 呼叫它的工具，例如 code mode 腳本，才能呼叫它。`callers: ["model"]` 讓腳本無法使用這個工具。`callers` 是空的，或列出 `"model"` 和 `"tools"` 以外的值時，`definePiTool` 會拋出 `TypeError`。
-- `structuredOutput` 是一個 zod schema。`definePiTool` 只轉換一次，把它轉成 JSON Schema，pi-durable 用它檢查每次呼叫的 `structuredOutput`。
+- `structuredOutput` 是一個 [schema](/docs/core/definitions#schemas)。`definePiTool` 只轉換一次，把它的輸出端轉成 JSON Schema，pi-durable 用它檢查每次呼叫的 `structuredOutput`。
 - 腳本呼叫有 schema 的工具時，拿到的是工具的 `structuredOutput`，模型則讀取 `text`。腳本呼叫沒有 schema 的工具時，拿到的是工具的文字。
 - pi 工具和其他工具一樣，是它 agent 的工具之一。session 的 [`tools`](/docs/core/what-a-session-runs-with) 會選用它，它的 `tier` 也要經過 agent 的 policy。[關卡](/docs/pi/durable-approval#nested-calls)在腳本呼叫它之前會詢問，和在模型呼叫它之前一樣。
 - 只要 session 可以使用某個 pi 工具，session 的設定就會列出它，即使這時沒有把這個工具提供給模型也一樣。因此尚未載入的 lazy 工具，以及只有其他工具會呼叫的工具，在 app 把設定的 `tools` 寫回時，仍然保持啟用。
