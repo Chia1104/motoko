@@ -575,6 +575,74 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     expectJson(await store.entries(scope, "s-1", 0), [userEntry(1, winner), userEntry(2, winner)], "the log");
   },
 
+  async "makes a commit's child session as the commit lands, and none for a commit it refuses"(store) {
+    const scope = freshScope("commit-child");
+    const created = await store.create(scope, { id: "s-1", doc: docWith() });
+    await store.create(scope, { id: "s-2", doc: docWith() });
+    const child = { id: "c-1", doc: docWith({ title: AWKWARD, agent: "helper" }) };
+    const stale = await store.commit(scope, "s-1", {
+      version: created.version + 1,
+      doc: docWith({ head: 1 }),
+      entries: [userEntry(1, "stale")],
+      child,
+    });
+    if (stale) throw new Error("A commit at a version the session is not at landed");
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["s-1", "s-2"],
+      "the sessions after the refused commit",
+    );
+    const gone = await store.commit(scope, "never", { version: 1, doc: docWith(), entries: [], child });
+    if (gone) throw new Error("A commit to a session the scope lacks landed");
+    expectJson(await store.read(scope, "c-1"), undefined, "the child of a commit to a session the scope lacks");
+    const landed = await store.commit(scope, "s-1", {
+      version: created.version,
+      doc: docWith({ head: 1 }),
+      entries: [userEntry(1, "one")],
+      child,
+    });
+    if (!landed) throw new Error("The commit at the created version was refused");
+    expectJson(await store.read(scope, "c-1"), { ...child, version: 1 }, "the child the commit made");
+    expectJson(await store.entries(scope, "c-1", 0), [], "the child's log");
+    expectJson(await store.entries(scope, "s-1", 0), [userEntry(1, "one")], "the log of the session committed to");
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["s-1", "s-2", "c-1"],
+      "the sessions, the child after the others",
+    );
+    const committed = await store.commit(scope, "c-1", {
+      version: 1,
+      doc: docWith({ head: 1 }),
+      entries: [userEntry(1, "task")],
+    });
+    if (!committed) throw new Error("A commit to the child was refused");
+    expectJson(await store.entries(scope, "c-1", 0), [userEntry(1, "task")], "the child's log after a commit");
+    expectJson(await store.list(freshScope("commit-child")), [], "another scope");
+  },
+
+  async "makes the child of the one commit that lands, of commits that race at one version"(store) {
+    const scope = freshScope("commit-child-race");
+    const created = await store.create(scope, { id: "s-1", doc: docWith() });
+    const writers = ["w-1", "w-2", "w-3", "w-4", "w-5"];
+    const landed = await Promise.all(
+      writers.map((writer) =>
+        store.commit(scope, "s-1", {
+          version: created.version,
+          doc: docWith({ title: writer, head: 1 }),
+          entries: [userEntry(1, writer)],
+          child: { id: `child of ${writer}`, doc: docWith({ title: writer }) },
+        }),
+      ),
+    );
+    const winners = writers.filter((_, index) => landed[index]);
+    if (winners.length !== 1) throw new Error(`The writers ${winners.join(", ") || "none"} landed`);
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["s-1", `child of ${winners[0]}`],
+      "the sessions after the race",
+    );
+  },
+
   async "deletes a session with its log and refuses a commit to it"(store) {
     const scope = freshScope("delete");
     const gone = await store.create(scope, { id: "gone", doc: docWith(), requestId: "r-gone" });

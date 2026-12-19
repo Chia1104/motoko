@@ -135,7 +135,7 @@ async function sessionOf(engine: Engine, scope: StorageScope, stored: StoredSess
     ...(doc.title !== undefined && { title: doc.title }),
     ...(doc.firstMessage !== undefined && { firstMessage: doc.firstMessage }),
     ...(doc.metadata !== undefined && { metadata: doc.metadata }),
-    // A child's requestId is its delegate's, which only that delegate's call looks it up by.
+    // A child session the runtime once made with a `create` has a requestId of the runtime's own, which stays behind.
     ...(stored.requestId !== undefined && doc.parent === undefined && { requestId: stored.requestId }),
     settings: {
       model: doc.model,

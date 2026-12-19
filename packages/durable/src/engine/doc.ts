@@ -22,10 +22,14 @@ import type {
   StoredSubmission,
 } from "../store.ts";
 
-/** What a commit changes: the document as it becomes, and the entries it appends to the log. */
+/**
+ * What a commit changes: the document as it becomes, the entries it appends to the log, and the child session it
+ * makes as it lands, for the commit of a `delegate` entry.
+ */
 export interface Change {
   readonly doc: SessionDoc;
   readonly entries?: readonly Entry[];
+  readonly child?: { readonly id: string; readonly doc: SessionDoc };
 }
 
 /** What a call reads to build its change: the session as stored, and its whole log if the call asks for it. */

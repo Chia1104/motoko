@@ -28,7 +28,7 @@ The entry also exports the root entry's `migrate`, `checkSchema`, `SchemaVersion
   the `requestId` that created it, its version, its document as JSON, the nonce of its last commit or import, and, on
   the first session an import made, the scope's import claim, which a unique key holds once per scope. The ID and the
   `requestId` are held as their JSON encoding, at most 760 characters each (`INDEXED_LENGTHS.durableSessionId` and
-  `INDEXED_LENGTHS.requestId`). A `create` or an `import` with a longer one rejects before it writes. The runtime's session IDs are
+  `INDEXED_LENGTHS.requestId`). A `create`, an `import` or a commit that makes a child with a longer one rejects before it writes. The runtime's session IDs are
   UUIDs.
 - `motoko_durable_entries` holds the sessions' logs, each entry as JSON at its seq. Deleting a session deletes
   its log.
@@ -51,8 +51,8 @@ migrated rejects with it too.
   sessions. An import goes as one packet, so a snapshot's sessions and logs together fit the server's
   `max_allowed_packet`, 64 MB unless it is set; a larger one rejects, and writes nothing.
 - `commit` updates the row at the version it read and stamps a nonce of its own on it. MySQL reads the row's latest
-  version under its lock, so of commits that race at one version, one updates it. The entries go in only where the row
-  holds the commit's nonce, and the commit lands exactly then.
+  version under its lock, so of commits that race at one version, one updates it. The entries, and the row of its
+  child if it has one, go in only where the row holds the commit's nonce, and the commit lands exactly then.
 
 | Operation                 | Round trips |
 | ------------------------- | ----------- |

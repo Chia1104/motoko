@@ -46,15 +46,16 @@ tables are missing, older, or migrated by a newer release. A read of a database 
 - `import` inserts every session's row and every entry of their logs in one statement, only while the scope holds no
   session. Its first row takes the scope's import claim, so of imports that race into an empty scope, the later ones
   wait for the first to commit, then fail on the claim's unique index and write nothing.
-- `commit` updates the row at the version it read and inserts the entries in the same statement. Postgres checks the
-  version again on the row it locks, so of commits that race at one version, one lands and the rest change nothing.
+- `commit` updates the row at the version it read and inserts the entries, and the row of its child if it has one, in
+  the same statement. Postgres checks the version again on the row it locks, so of commits that race at one version,
+  one lands and the rest change nothing.
 
 | Operation                 | Statements                                   |
 | ------------------------- | -------------------------------------------- |
 | `create`                  | 1 (2 when its `requestId` created a session) |
 | `import`                  | 1, whatever it makes                         |
 | `read`, `list`, `entries` | 1                                            |
-| `commit`                  | 1, whatever it appends                       |
+| `commit`                  | 1, whatever it appends or makes              |
 | `delete`                  | 1                                            |
 
 The package's tests run the [store conformance suite](/docs/durable/the-session-store#testing-a-store) on this
