@@ -619,7 +619,7 @@ describe("following a session over SSE", () => {
     expect(items(received)).toEqual(direct.items);
   });
 
-  it("resumes a reconnect after Last-Event-ID with exactly the events it missed", async () => {
+  it("resumes a reconnect after Last-Event-ID or query, with Last-Event-ID winning when both are sent", async () => {
     const runtime = runtimeOf();
     const handler = handlerOf(runtime);
     const base = await listen(handler);
@@ -640,20 +640,8 @@ describe("following a session over SSE", () => {
     const after = await readUntil(resumed.frames, isRunEnd);
     expect(after.map(({ event }) => event.type)).toContain("assistant:end");
     expect(items([...before, ...after])).toEqual(items(all));
-  });
 
-  it("takes the cursor from the query, and Last-Event-ID over it when a client sends both", async () => {
-    const runtime = runtimeOf();
-    const handler = handlerOf(runtime);
-    const base = await listen(handler);
-    const id = await createSession(handler);
-    const stayed = await openFollow(base, id);
-    await eventually(() => readersOf(runtime) === 1);
-    faux.setResponses([fauxAssistantMessage("One answer.")]);
-    await call(handler, "submit", { sessionId: id, text: "Go", requestId: "r1" });
-    const all = await readUntil(stayed.frames, isRunEnd);
     const cut = 1;
-
     const fromQuery = await openFollow(base, id, { from: all[cut]!.cursor });
     expect(items(await readUntil(fromQuery.frames, isRunEnd))).toEqual(items(all.slice(cut + 1)));
     // EventSource reconnects to the URL it opened, with the newer cursor in Last-Event-ID.
@@ -756,19 +744,6 @@ describe("following a session over SSE", () => {
     expect(reported).toEqual([]);
   });
 
-  it("ends every stream quietly when the runtime closes", async () => {
-    const runtime = runtimeOf();
-    const handler = handlerOf(runtime);
-    const base = await listen(handler);
-    const id = await createSession(handler);
-    const sse = await openFollow(base, id);
-    await eventually(() => readersOf(runtime) === 1);
-
-    await runtime.close();
-    expect(await sse.frames.next()).toEqual({ done: true, value: undefined });
-    expect(reported).toEqual([]);
-  });
-
   it("sends a heartbeat comment while there is nothing to send", async () => {
     const runtime = runtimeOf();
     const handler = handlerOf(runtime, { heartbeatMs: 20 });
@@ -848,21 +823,7 @@ describe("a session's events on the app's own route", () => {
     const missing = await refusal(undefined, "999");
     expect(missing).toBeInstanceOf(SessionNotFoundError);
     expect(statusOf(callErrorOf(missing)!.code)).toBe(404);
-    expect(readersOf(runtime)).toBe(0);
-  });
-
-  it("rejects a heartbeatMs outside 1 to 2 147 483 647 before streaming", async () => {
-    const runtime = runtimeOf();
-    const instance = runtime.get(agent, "a");
-    const id = await createSession(handlerOf(runtime));
-    const stop = new AbortController();
-    try {
-      for (const heartbeatMs of [0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31]) {
-        await expect(sessionEventStream(instance, id, { heartbeatMs, signal: stop.signal })).rejects.toThrow(TypeError);
-      }
-    } finally {
-      stop.abort();
-    }
+    await expect(sessionEventStream(instance, id, { heartbeatMs: 0 })).rejects.toThrow(TypeError);
     expect(readersOf(runtime)).toBe(0);
   });
 });

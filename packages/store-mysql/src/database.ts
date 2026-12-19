@@ -96,7 +96,7 @@ export const MAX_BIGINT = sql.raw("9223372036854775807");
  * Returns `error` and its `cause` chain. Drizzle wraps a driver's error in a `DrizzleQueryError`, with the driver's
  * error as its `cause`.
  */
-export function causes(error: unknown): unknown[] {
+function causes(error: unknown): unknown[] {
   const chain: unknown[] = [];
   for (let current = error; current !== undefined && current !== null && chain.length < 8;) {
     chain.push(current);

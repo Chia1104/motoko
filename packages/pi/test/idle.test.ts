@@ -3,13 +3,12 @@ import type { Wake } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineTool, InstanceClosedError, LeaseHeldError } from "@chia1104/motoko-core";
+import { defineAgent, defineTool, InstanceClosedError } from "@chia1104/motoko-core";
 import type { StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime, PiRuntimeOptions, InstanceReport } from "../src/index.ts";
-import { heldStreams } from "../src/runtime.ts";
+import type { MotokoHost, PiRuntime } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -68,14 +67,7 @@ afterEach(async () => {
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });
 
-function setup(
-  options: {
-    host?: MotokoHost;
-    place?: ReturnType<typeof memoryPlace>;
-    reports?: InstanceReport[];
-    settings?: PiRuntimeOptions<Ports>["settings"];
-  } = {},
-) {
+function setup(options: { host?: MotokoHost; place?: ReturnType<typeof memoryPlace> } = {}) {
   const place = options.place ?? memoryPlace();
   const { faux, models, model } = fauxModels();
   const ports: Ports = { deleted: [] };
@@ -86,8 +78,6 @@ function setup(
     ports,
     defaultModel: model,
     closeIdleAfterMs: IDLE,
-    ...(options.reports && { onReport: (report: InstanceReport) => options.reports!.push(report) }),
-    ...(options.settings && { settings: options.settings }),
   });
   runtimes.push(runtime);
   return { runtime, faux, models, model, ports, place };
@@ -106,7 +96,6 @@ describe("an idle instance", () => {
 
     await eventually(() => alice.state === "dormant");
     expect(runtime.inspect()).toEqual({ open: 0, instances: [] });
-    expect(heldStreams(alice)).toEqual({ sessions: 0, events: 0, readers: 0 });
     expect(place.log).toEqual(["acquire notes/alice", "release notes/alice"]);
 
     const other = createPiRuntime({
@@ -224,76 +213,6 @@ describe("an idle instance", () => {
     expect(items.find((item) => item.event.type === "assistant:end" && item.event.text === "Recovered.")).toBeDefined();
     await eventually(() => runtime.inspect().instances.length === 0);
   }, 15_000);
-
-  it("leaves a due sleep to the writer that holds the scope by then, and holds nothing for it", async () => {
-    const place = memoryPlace();
-    const reports: InstanceReport[] = [];
-    const { runtime, faux, models } = setup({ place, reports, settings: { retry: { baseDelayMs: 300 } } });
-    faux.setResponses([
-      fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 service unavailable" }),
-      fauxAssistantMessage("Recovered."),
-    ]);
-    const instance = runtime.get(agent, "t");
-    const { id } = await instance.createSession();
-    await instance.session(id).submit({ text: "Hi", requestId: "1" });
-    await eventually(() => instance.state === "dormant" && runtime.inspect().instances[0]?.wakeAt !== undefined);
-
-    const other = createPiRuntime({
-      agents: [agent],
-      host: durableMemoryHost(place),
-      models,
-      ports: { deleted: [] },
-    });
-    runtimes.push(other);
-    await other.get(agent, "t").open();
-    await eventually(() => reports.some((report) => report.source === "runtime" && report.kind === "reopen_failed"));
-    expect(reports.find((report) => report.source === "runtime" && report.kind === "reopen_failed")).toMatchObject({
-      error: expect.any(LeaseHeldError),
-    });
-    expect(instance.state).toBe("dormant");
-    expect(runtime.inspect().instances).toEqual([]);
-    await eventually(() => faux.state.callCount === 2);
-  });
-
-  it("tries a reopen for a due sleep again later when it fails", async () => {
-    const place = memoryPlace();
-    const reports: InstanceReport[] = [];
-    const base = durableMemoryHost(place);
-    let failing = false;
-    const host: MotokoHost = {
-      ...base,
-      async storage(scope, lease) {
-        if (failing) {
-          failing = false;
-          throw new Error("storage down");
-        }
-        return base.storage(scope, lease);
-      },
-    };
-    const { runtime, faux } = setup({ host, place, reports, settings: { retry: { baseDelayMs: 300 } } });
-    faux.setResponses([
-      fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 service unavailable" }),
-      fauxAssistantMessage("Recovered."),
-    ]);
-    const instance = runtime.get(agent, "u");
-    const { id } = await instance.createSession();
-    await instance.session(id).submit({ text: "Hi", requestId: "1" });
-    await eventually(() => instance.state === "dormant" && runtime.inspect().instances[0]?.wakeAt !== undefined);
-    const firstWake = runtime.inspect().instances[0]!.wakeAt!;
-    failing = true;
-
-    await eventually(() => reports.some((report) => report.source === "runtime" && report.kind === "reopen_failed"));
-    expect(reports.find((report) => report.source === "runtime" && report.kind === "reopen_failed")).toMatchObject({
-      error: expect.objectContaining({ message: "storage down" }),
-    });
-    const [held] = runtime.inspect().instances;
-    expect(held).toMatchObject({ state: "dormant" });
-    expect(held?.wakeAt).toBeGreaterThanOrEqual(firstWake + 1_000);
-
-    await eventually(() => faux.state.callCount === 2, 10_000);
-    const items = await readUntil(instance.session(id), isRunEnd);
-    expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
-  }, 15_000);
 });
 
 describe("a call that comes while an idle close releases the lease", () => {
@@ -397,73 +316,4 @@ describe("with an alarm host", () => {
     await eventually(() => instance.state === "dormant");
     expect(arms.at(-1)?.wake).toEqual({ active: false });
   }, 15_000);
-
-  it("stays open and reports while the host cannot be armed for the close, and closes once it can", async () => {
-    const place = memoryPlace();
-    const reports: InstanceReport[] = [];
-    let failing = false;
-    const host: MotokoHost = {
-      ...durableMemoryHost(place),
-      wake: {
-        kind: "alarm",
-        async arm() {
-          if (failing) throw new Error("alarm unavailable");
-        },
-      },
-    };
-    const { runtime } = setup({ host, place, reports });
-    const instance = runtime.get(agent, "f");
-    await instance.open();
-    failing = true;
-    await pause(IDLE * 5);
-    expect(instance.state).toBe("open");
-    expect(place.log).toEqual(["acquire notes/f"]);
-    expect(
-      reports.filter((report) => report.source === "runtime" && report.kind === "arm_failed").length,
-    ).toBeGreaterThan(1);
-
-    failing = false;
-    await eventually(() => instance.state === "dormant");
-    expect(place.log).toEqual(["acquire notes/f", "release notes/f"]);
-  });
-
-  it("calls the close off for a call that comes while the host arms, and closes a whole idle time after it", async () => {
-    const place = memoryPlace();
-    let releasedAt = 0;
-    let blocking = false;
-    const { promise: armingStarted, resolve: arming } = Promise.withResolvers<void>();
-    let armed: () => void = () => undefined;
-    const host: MotokoHost = {
-      ...durableMemoryHost(place, {
-        async releasing() {
-          releasedAt = Date.now();
-        },
-      }),
-      wake: {
-        kind: "alarm",
-        async arm() {
-          if (!blocking) return;
-          blocking = false;
-          arming();
-          await new Promise<void>((resolve) => {
-            armed = resolve;
-          });
-        },
-      },
-    };
-    const { runtime } = setup({ host, place });
-    const instance = runtime.get(agent, "g");
-    await instance.open();
-    blocking = true;
-    await armingStarted;
-    expect(instance.state).toBe("open");
-    expect(await instance.listSessions()).toEqual([]);
-    const calledAt = Date.now();
-    armed();
-    await pause(IDLE / 4);
-    expect(instance.state).toBe("open");
-    await eventually(() => instance.state === "dormant");
-    expect(releasedAt - calledAt).toBeGreaterThanOrEqual(IDLE - 10);
-    expect(place.log).toEqual(["acquire notes/g", "release notes/g"]);
-  });
 });

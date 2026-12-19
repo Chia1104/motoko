@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vite-plus/test";
 
 import { FAVICON_COLORS, faviconSvg } from "../src/lib/favicon.ts";
-import { GLYPH_RAMP } from "../src/lib/glyphs.ts";
 import { SPHERE_CELL, SPHERE_CELLS, sphereGlyphs } from "../src/lib/sphere.ts";
 
 const glyphs = sphereGlyphs();
@@ -21,10 +20,6 @@ describe("the ASCII sphere", () => {
     const far = at(SPHERE_CELLS - 2, SPHERE_CELLS - 2);
 
     expect(far).toMatchObject({ glyph: "8", shadow: true });
-  });
-
-  it("inks only the dense half of the ramp as shadow", () => {
-    for (const { glyph, shadow } of glyphs) expect(shadow).toBe(GLYPH_RAMP.indexOf(glyph) < 5);
   });
 });
 

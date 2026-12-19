@@ -11,15 +11,8 @@ import * as z from "zod";
 import { defineAgent, defineDelegate, defineTool, InstanceClosedError } from "@chia1104/motoko-core";
 
 import { ProviderSessions } from "../src/engine/provider-sessions.ts";
-import { createDurableRuntime, memoryLiveChannel, memorySessionStore } from "../src/index.ts";
-import type {
-  DurableReport,
-  DurableRuntimeOptions,
-  DurableUsage,
-  LiveChannel,
-  SessionRef,
-  SessionStore,
-} from "../src/index.ts";
+import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
+import type { DurableReport, DurableRuntimeOptions, DurableUsage, SessionRef, SessionStore } from "../src/index.ts";
 
 import { advanceAll, long, noted, pollUntil, read, runEnds } from "./helpers.ts";
 
@@ -179,33 +172,6 @@ describe("the provider session a durable session's model requests name", () => {
     }
   });
 
-  it("reads the provider's cache in a session's later request, and never another session's", async () => {
-    const store = memorySessionStore();
-    const replies = provider([hello, fauxAssistantMessage("Fine."), hello]);
-    const usage: DurableUsage[] = [];
-    const runtime = runtimeOf(store, replies, { onUsage: (spent) => void usage.push(spent) });
-    try {
-      const instance = runtime.get(reader, "a");
-      const one = instance.session((await instance.createSession()).id);
-      const other = instance.session((await instance.createSession()).id);
-      await one.submit({ text: "Hi", requestId: "m1" });
-      await read(one, runEnds(1)).done;
-      await one.submit({ text: "How are you?", requestId: "m2" });
-      await read(one, runEnds(2)).done;
-      await other.submit({ text: "Hi", requestId: "m3" });
-      await read(other, runEnds(1)).done;
-      expect(usage.map(({ sessionId }) => sessionId)).toEqual([one.id, one.id, other.id]);
-      const [first, later, apart] = usage.map((spent) => spent.usage);
-      expect(first).toMatchObject({ cacheRead: 0 });
-      expect(later!.cacheRead).toBeGreaterThan(0);
-      // The other session's first request is the first one's, word for word, and reads none of its cache.
-      expect(replies.sent[2]!.messages.map(({ role }) => role)).toEqual(["system", "user"]);
-      expect(apart).toMatchObject({ cacheRead: 0, cacheWrite: first!.cacheWrite });
-    } finally {
-      await runtime.close();
-    }
-  });
-
   it("gives a compaction's summary request the session's id, with caching off", async () => {
     const store = memorySessionStore();
     const replies = provider([noted, noted, fauxAssistantMessage("SUMMARY: two notes."), hello]);
@@ -236,36 +202,6 @@ describe("the provider session a durable session's model requests name", () => {
 });
 
 describe("a durable session's provider session when steps run twice or the session is older", () => {
-  it("commits once a step two workers take at once, and sends what was committed next, under the same id", async () => {
-    const store = memorySessionStore();
-    const replies = provider([fauxAssistantMessage("First."), fauxAssistantMessage("Second."), hello]);
-    const usage: DurableUsage[] = [];
-    const runtime = runtimeOf(store, replies, { start: () => undefined, onUsage: (spent) => void usage.push(spent) });
-    try {
-      const instance = runtime.get(reader, "a");
-      const { id } = await instance.createSession();
-      const ref = { scope: instance.scope, sessionId: id };
-      const session = instance.session(id);
-      await session.submit({ text: "Hi", requestId: "m1" });
-      await Promise.all([runtime.advance(ref), runtime.advance(ref)]);
-      await advanceAll(runtime, ref);
-      await session.submit({ text: "Again", requestId: "m2" });
-      await advanceAll(runtime, ref);
-      const log = await store.entries(instance.scope, id, 0);
-      const committed = log.flatMap(({ entry }) => (entry.type === "assistant" ? [entry.message] : []));
-      const [kept, last] = textsOf(committed, "assistant");
-      expect(["First.", "Second."]).toContain(kept);
-      expect(last).toBe("Hello.");
-      expect(replies.sent).toHaveLength(3);
-      expect(textsOf(replies.sent[2]!.messages, "assistant")).toEqual([kept]);
-      const provided = await idOf(store, ref);
-      expect(replies.sent.map(({ sessionId }) => sessionId)).toEqual([provided, provided, provided]);
-      expect(usage[2]!.usage.cacheRead).toBeGreaterThan(0);
-    } finally {
-      await runtime.close();
-    }
-  });
-
   it("gives a session made before the runtime kept a provider session one, in a commit of its own, once on two workers", async () => {
     const base = memorySessionStore();
     // The provider session of every commit that landed.
@@ -448,10 +384,11 @@ describe("what the durable runtime frees of a session's provider session", () =>
     const ref = (name: string) => ({ scope: { kind: "reader", name }, sessionId: "s" });
     try {
       sessions.sending(a, ref("a"), "p1")();
+      sessions.sending(b, ref("b"), "p1")();
       sessions.sending(b, ref("b"), "p2")();
       expect(reports).toEqual({
-        a: [{ ...ref("a"), kind: "cleanup_failed", error: expect.any(AggregateError) }],
-        b: [],
+        a: [],
+        b: [{ ...ref("b"), kind: "cleanup_failed", error: expect.any(AggregateError) }],
       });
       sessions.closed(a);
       sessions.closed(b);
@@ -582,50 +519,6 @@ describe("what the durable runtime frees of a session's provider session", () =>
     } finally {
       unregister();
       await Promise.all([one.close(), other.close()]);
-    }
-  });
-
-  it("counts a request as returned even when the live channel's unsubscribe throws", async () => {
-    const { freed, unregister } = freeing();
-    const channel = memoryLiveChannel();
-    let fail = true;
-    const live: LiveChannel = {
-      publish: (topic, notice) => channel.publish(topic, notice),
-      subscribe: (topic, listener) => {
-        const unsubscribe = channel.subscribe(topic, listener);
-        return () => {
-          void unsubscribe();
-          if (fail) {
-            fail = false;
-            throw new Error("The channel would not let go");
-          }
-        };
-      },
-    };
-    const store = memorySessionStore();
-    const replies = provider([hello]);
-    const reports: DurableReport[] = [];
-    const runtime = runtimeOf(store, replies, {
-      start: () => undefined,
-      live,
-      onReport: (report) => reports.push(report),
-    });
-    try {
-      const instance = runtime.get(reader, "a");
-      const { id } = await instance.createSession();
-      const ref = { scope: instance.scope, sessionId: id };
-      await instance.session(id).submit({ text: "Hi", requestId: "m1" });
-      await advanceAll(runtime, ref);
-      expect(replies.calls()).toBe(1);
-      expect(reports).toEqual([
-        expect.objectContaining({ kind: "live_failed", error: new Error("The channel would not let go") }),
-      ]);
-      const provided = await idOf(store, ref);
-      await instance.session(id).delete();
-      expect(freed).toEqual([provided]);
-    } finally {
-      unregister();
-      await runtime.close();
     }
   });
 

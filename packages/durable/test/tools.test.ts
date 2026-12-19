@@ -10,7 +10,6 @@ import {
   defineTool,
   InstanceClosedError,
 } from "@chia1104/motoko-core";
-import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { createDurableRuntime, memoryLiveChannel, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, LiveChannel, SessionRef, SessionStore } from "../src/index.ts";
@@ -18,74 +17,6 @@ import type { DurableReport, LiveChannel, SessionRef, SessionStore } from "../sr
 import { advanceAll, drivenRuntime, read, runEnds, withAsker, pollUntil } from "./helpers.ts";
 
 describe("the durable runtime's tool calls", () => {
-  it("ends an unsafe call cut off after it started as aborted, without running it again", async () => {
-    const ran: string[] = [];
-    const agent = defineAgent({
-      kind: "unsafe",
-      instructions: "You send mail.",
-      tools: [
-        defineTool({
-          name: "send",
-          description: "Send a mail",
-          tier: "write",
-          parameters: z.object({ to: z.string() }),
-          async execute({ to }) {
-            ran.push(to);
-            return { text: `sent to ${to}` };
-          },
-        }),
-      ],
-    });
-    const faux = fauxProvider();
-    const sent: string[] = [];
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("send", { to: "ada" }, { id: "send-1" }), { stopReason: "toolUse" }),
-      (context) => {
-        sent.push(JSON.stringify(context.messages.at(-1)));
-        return fauxAssistantMessage("I could not tell whether it went.");
-      },
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const memory = memorySessionStore();
-    let crashedAfterClaim = false;
-    const store: SessionStore = {
-      ...memory,
-      async commit(scope, id, change) {
-        const committed = await memory.commit(scope, id, change);
-        if (committed && !crashedAfterClaim && change.entries.some(({ entry }) => entry.type === "claim")) {
-          crashedAfterClaim = true;
-          throw new Error("the process stopped");
-        }
-        return committed;
-      },
-    };
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-    });
-    try {
-      const instance = runtime.get(agent, "a");
-      const { id } = await instance.createSession();
-      await instance.session(id).submit({ text: "Mail ada", requestId: "m1" });
-      const events: MotokoEvent[] = [];
-      for await (const { event } of instance.session(id).events()) {
-        events.push(event);
-        if (event.type === "run:end") break;
-      }
-      expect(crashedAfterClaim).toBe(true);
-      expect(ran).toEqual([]);
-      expect(events.find((event) => event.type === "tool:end")).toMatchObject({ status: "aborted" });
-      expect(sent[0]).toContain("may or may not have taken effect");
-      expect(events.at(-1)).toEqual({ type: "run:end", reason: "done" });
-    } finally {
-      await runtime.close();
-    }
-  });
-
   it("starts a deferred call's work again with the same address after a crash before the call waits", async () => {
     const memory = memorySessionStore();
     let cut = false;
@@ -341,54 +272,6 @@ describe("the durable runtime's tool calls", () => {
     }
   });
 
-  it("stops a call whose step the runtime's close reached before the call started", async () => {
-    const ran: string[] = [];
-    const wait = defineTool({
-      name: "wait",
-      description: "Wait until stopped",
-      tier: "read",
-      parameters: z.object({}),
-      execute: async (_args, { signal }) => {
-        ran.push("wait");
-        await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
-        throw new Error("stopped");
-      },
-    });
-    const { promise: claimed, resolve: claiming } = Promise.withResolvers<void>();
-    const { promise: released, resolve: release } = Promise.withResolvers<void>();
-    const store = memorySessionStore();
-    const held: SessionStore = {
-      ...store,
-      commit: async (scope, id, change) => {
-        if (change.entries.some(({ entry }) => entry.type === "claim")) {
-          claiming();
-          await released;
-        }
-        return store.commit(scope, id, change);
-      },
-    };
-    const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [wait] });
-    const faux = fauxProvider();
-    faux.setResponses([fauxAssistantMessage(fauxToolCall("wait", {}, { id: "w-1" }), { stopReason: "toolUse" })]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store: held,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-    });
-    const instance = runtime.get(agent, "a");
-    const { id } = await instance.createSession();
-    await instance.session(id).submit({ text: "Go", requestId: "m1" });
-    await claimed;
-    const closing = runtime.close();
-    release();
-    await closing;
-    expect(ran).toEqual([]);
-  });
-
   it("commits nothing of a call that returns after the runtime closed, so the next worker takes it up again", async () => {
     const { promise: entering, resolve: entered } = Promise.withResolvers<void>();
     const { promise: returning, resolve: returned } = Promise.withResolvers<void>();
@@ -601,37 +484,31 @@ describe("an unsafe call's claim", () => {
   const claimsOf = async (store: SessionStore, ref: SessionRef) =>
     (await logOf(store, ref)).filter((entry) => entry.type === "claim");
 
-  it.each([
-    { notice: "arrives", dropping: false },
-    { notice: "is lost", dropping: true },
-  ])(
-    "claims nothing and runs nothing for an abort that came before the claim, whose notice $notice",
-    async ({ dropping }) => {
-      const store = memorySessionStore();
-      const { live, state } = counted();
-      let abort: (() => Promise<void>) | undefined;
-      const { runtime, ran, begin } = mailer(
-        claiming(store, async (commit) => {
-          state.dropping = dropping;
-          await abort?.();
-          state.dropping = false;
-          return commit();
-        }),
-        live,
-      );
-      try {
-        const { session, ref } = await begin();
-        abort = () => session.abort();
-        await advanceAll(runtime, ref);
-        expect(ran).toEqual([]);
-        expect(await claimsOf(store, ref)).toEqual([]);
-        expect(await resultsOf(store, ref)).toEqual([["send-1", "aborted"]]);
-        expect((await logOf(store, ref)).at(-1)).toMatchObject({ type: "end", reason: "aborted" });
-      } finally {
-        await runtime.close();
-      }
-    },
-  );
+  it("claims nothing and runs nothing for an abort that came before the claim, whose notice is lost", async () => {
+    const store = memorySessionStore();
+    const { live, state } = counted();
+    let abort: (() => Promise<void>) | undefined;
+    const { runtime, ran, begin } = mailer(
+      claiming(store, async (commit) => {
+        state.dropping = true;
+        await abort?.();
+        state.dropping = false;
+        return commit();
+      }),
+      live,
+    );
+    try {
+      const { session, ref } = await begin();
+      abort = () => session.abort();
+      await advanceAll(runtime, ref);
+      expect(ran).toEqual([]);
+      expect(await claimsOf(store, ref)).toEqual([]);
+      expect(await resultsOf(store, ref)).toEqual([["send-1", "aborted"]]);
+      expect((await logOf(store, ref)).at(-1)).toMatchObject({ type: "end", reason: "aborted" });
+    } finally {
+      await runtime.close();
+    }
+  });
 
   it.each([
     { stop: "abort", what: "an abort" },

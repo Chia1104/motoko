@@ -5,10 +5,10 @@ import type { DocumentId, EntryId, StorageWrite, TaskId } from "@earendil-works/
 import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { ConcurrentCommitError, isTransientError, LeaseLostError } from "../src/index.ts";
+import { ConcurrentCommitError, isTransientError } from "../src/index.ts";
 import type { PostgresStoreOptions } from "../src/index.ts";
 
-import { backendFactories, connectionReset, forceExpire, statements, uniqueName } from "./helpers.ts";
+import { backendFactories, connectionReset, statements, uniqueName } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -141,91 +141,21 @@ for (const factory of backendFactories) {
       await lease.release();
     });
 
-    it("resolves a write whose connection failed after it took effect, and stores it once", async () => {
-      const { storage, recording, chunk, documentId, lease } = await streaming();
-      let failures = 0;
-      recording.after = (sql) => {
-        if (statements.commitWrite.test(sql) && failures++ === 0) throw connectionReset();
-      };
-      const seq = await commitWrites(storage, chunk(7), context);
-      expect(failures).toBeGreaterThan(0);
-      recording.after = undefined;
-      expect((await storage.document(documentId, "current", context))?.value).toEqual({ text: "7" });
-      expect(await commitWrites(storage, chunk(8), context)).toBe(seq + 1);
-      await lease.release();
-    });
-
-    it("sends a write again whose connection failed before it took effect", async () => {
+    it("recognizes Drizzle-wrapped transient connection errors and retries a failed write", async () => {
       const { storage, recording, chunk, documentId, lease } = await streaming();
       recording.reset();
-      let failures = 0;
+      let failed = false;
       recording.before = (sql) => {
-        if (statements.commitWrite.test(sql) && failures++ === 0) throw connectionReset();
+        if (statements.commitWrite.test(sql) && !failed) {
+          failed = true;
+          throw connectionReset();
+        }
       };
-      const seq = await commitWrites(storage, chunk(9), context);
+      await commitWrites(storage, chunk(9), context);
       recording.before = undefined;
-      expect(failures).toBe(2);
+      expect(failed).toBe(true);
       expect(recording.statements.filter((sql) => statements.commitWrite.test(sql))).toHaveLength(2);
       expect((await storage.document(documentId, "current", context))?.value).toEqual({ text: "9" });
-      expect(await commitWrites(storage, chunk(10), context)).toBe(seq + 1);
-      await lease.release();
-    });
-
-    it("never counts an unknown outcome as stored once another holder took the lease, even at the same seq", async () => {
-      const { scope, storage, recording, chunk } = await streaming();
-      recording.before = async (sql) => {
-        if (!statements.commitWrite.test(sql)) return;
-        recording.before = undefined;
-        await forceExpire(backend, scope);
-        const next = await backend.store.lease(scope);
-        const nextStorage = await backend.store.storage(scope, next);
-        await commitWrites(
-          nextStorage,
-          [
-            {
-              type: "entry",
-              value: {
-                id: (await nextStorage.mintId()) as EntryId,
-                conversationId: ROOT_CONVERSATION_ID,
-                kind: "next",
-              },
-            },
-          ],
-          context,
-        );
-        throw connectionReset();
-      };
-      const error = await commitWrites(storage, chunk(11), context).catch((caught: unknown) => caught);
-      expect(error).toBeInstanceOf(LeaseLostError);
-      expect((error as LeaseLostError).reason).toBe("taken");
-      expect(isTransientError((error as LeaseLostError).cause)).toBe(true);
-      const rows = await backend.query<{ record: string }>(
-        `SELECT record FROM motoko.tasks t JOIN motoko.scopes s USING (scope_id) WHERE s.kind = $1 AND s.name = $2`,
-        [scope.kind, scope.name],
-      );
-      expect(rows.map((row) => JSON.parse(row.record).state.checkpoint)).toEqual([0]);
-    });
-
-    it("rejects with the connection error once its attempts are used up", async () => {
-      const { storage, recording, chunk, lease } = await streaming({ attempts: 1 });
-      recording.after = (sql) => {
-        if (statements.commitWrite.test(sql)) throw connectionReset();
-      };
-      const error = await commitWrites(storage, chunk(1), context).catch((caught: unknown) => caught);
-      expect(isTransientError(error)).toBe(true);
-      expect(error).toMatchObject({ cause: { code: "ECONNRESET" } });
-      await lease.release();
-    });
-
-    it("retries a read whose connection failed", async () => {
-      const { storage, recording, lease } = await streaming();
-      let failures = 0;
-      recording.before = (sql) => {
-        if (sql.startsWith('select "record" from "motoko"."conversations"') && failures++ === 0)
-          throw connectionReset();
-      };
-      expect(await storage.conversation(ROOT_CONVERSATION_ID, context)).toEqual({ id: ROOT_CONVERSATION_ID });
-      expect(failures).toBe(2);
       expect(isTransientError(new Error("syntax error"))).toBe(false);
       await lease.release();
     });

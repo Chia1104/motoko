@@ -21,7 +21,7 @@ export function rowsOf<Row extends Record<string, unknown>>(db: Database, query:
  * Returns `error` and its `cause` chain. Drizzle wraps a driver's error in a `DrizzleQueryError`, with the driver's
  * error as its `cause`.
  */
-export function causes(error: unknown): unknown[] {
+function causes(error: unknown): unknown[] {
   const chain: unknown[] = [];
   for (let current = error; current !== undefined && current !== null && chain.length < 8;) {
     chain.push(current);

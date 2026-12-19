@@ -98,19 +98,28 @@ describe("applyEvent", () => {
   });
 
   it("validates every event with the zod schema", () => {
-    for (const event of [...live, ...replayed]) {
+    const queued: MotokoEvent[] = [
+      {
+        type: "queue",
+        items: [
+          { submissionId: "5", text: "Then this", whenBusy: "queue" },
+          { submissionId: "6", text: "This way", whenBusy: "steer" },
+        ],
+      },
+      { type: "user", messageId: "9", text: "This way", steer: true },
+    ];
+    for (const event of [...live, ...replayed, ...queued]) {
       expect(motokoEventSchema.parse(event)).toEqual(event);
     }
     expect(motokoEventSchema.safeParse({ type: "tool:end", toolCallId: "x" }).success).toBe(false);
+    expect(
+      motokoEventSchema.safeParse({ type: "queue", items: [{ submissionId: "5", text: "x", whenBusy: "reject" }] })
+        .success,
+    ).toBe(false);
   });
 });
 
 describe("resent state", () => {
-  it("changes nothing when a pending question comes again", () => {
-    const asked = foldEvents(live.slice(0, 9));
-    expect(applyEvent(asked, live[8]!)).toEqual(asked);
-  });
-
   it("does not fold a run's end twice", () => {
     const done = foldEvents(live);
     expect(applyEvent(done, { type: "run:end", reason: "aborted", code: "aborted" })).toEqual(done);
@@ -168,16 +177,6 @@ describe("the queue", () => {
       steer: true,
     });
     expect(view.items[0]).not.toHaveProperty("steer");
-  });
-
-  it("validates the queue and a steer with the zod schema", () => {
-    const events: MotokoEvent[] = [
-      { type: "queue", items: waiting },
-      { type: "user", messageId: "9", text: "This way", steer: true },
-    ];
-    for (const event of events) expect(motokoEventSchema.parse(event)).toEqual(event);
-    const unknown = { type: "queue", items: [{ submissionId: "5", text: "x", whenBusy: "reject" }] };
-    expect(motokoEventSchema.safeParse(unknown).success).toBe(false);
   });
 });
 

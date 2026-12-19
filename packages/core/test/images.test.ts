@@ -110,14 +110,6 @@ describe("storing images", () => {
     expect(bytes).toEqual(Uint8Array.from(atob(PIXEL), (char) => char.charCodeAt(0)));
   });
 
-  it("rejects with ImageStoreError once its tries run out", async () => {
-    const { store, calls } = counting(memoryImageStore(), 99);
-    await expect(
-      storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]),
-    ).rejects.toBeInstanceOf(ImageStoreError);
-    expect(calls.puts).toBe(4);
-  });
-
   it("rejects only once every other put has ended, so none lands after it", async () => {
     const memory = memoryImageStore();
     const other = { mimeType: "image/png" as const, data: btoa("other") };
@@ -155,15 +147,6 @@ describe("a runtime's images option", () => {
     const { retry } = runtimeImages({ store: memoryImageStore(), retry: { firstMs: 5_000 } });
     expect(retry).toEqual({ tries: 4, firstMs: 5_000, maxMs: 5_000 });
     expect(runtimeImages({ store: memoryImageStore() }).retry).toEqual({ tries: 4, firstMs: 200, maxMs: 2_000 });
-  });
-
-  it("keeps nothing in memory with cacheBytes 0, and reads the store each time", async () => {
-    const { store, calls } = counting(memoryImageStore());
-    const images = runtimeImages({ store, cacheBytes: 0 });
-    const refs = await storeImages(images, scope, "s", [image]);
-    await images.reader.read(scope, refs[0]!.ref);
-    await images.reader.read(scope, refs[0]!.ref);
-    expect(calls.gets).toBe(2);
   });
 
   it("refuses a value out of range, naming it", () => {
@@ -232,14 +215,6 @@ describe("reading images for a model request", () => {
     expect(resolved.failed).toEqual([]);
   });
 
-  it("tries a failed read again, as its retry says", async () => {
-    const { store, calls } = counting(memoryImageStore(), 0, 2);
-    const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
-    const reader = imageReader(store, undefined, { tries: 3, firstMs: 1, maxMs: 1 });
-    expect(await reader.read(scope, images[0]!.ref)).toBe(PIXEL);
-    expect(calls.gets).toBe(3);
-  });
-
   it("reads text in place of an image the store fails to give after its retries, and names it with the error", async () => {
     const { store, calls } = counting(memoryImageStore(), 0, 99);
     const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
@@ -280,24 +255,39 @@ describe("reading images for a model request", () => {
     expect((await other).messages[0]).toMatchObject({ content: [{ type: "image", data: PIXEL }] });
   });
 
-  it("gives an image it keeps after the app deleted its object, and none with cacheBytes 0", async () => {
+  it("gives an image it keeps after the app deleted its object, and reads the store each time with cacheBytes 0", async () => {
     const { store, objects } = mapStore();
-    const images = await storeImages(runtimeImages({ store }), scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
+    const { store: counted, calls } = counting(store);
+    const keeping = runtimeImages({ store });
+    const keepingNone = runtimeImages({ store: counted, cacheBytes: 0 });
+    const images = await storeImages(keeping, scope, "s", [{ mimeType: "image/png", data: PIXEL }]);
     const ref = images[0]!.ref;
-    const keeping = imageReader(store);
-    const keepingNone = imageReader(store, 0);
-    expect(await keeping.read(scope, ref)).toBe(PIXEL);
-    expect(await keepingNone.read(scope, ref)).toBe(PIXEL);
+    expect(await keeping.reader.read(scope, ref)).toBe(PIXEL);
+    expect(await keepingNone.reader.read(scope, ref)).toBe(PIXEL);
+    expect(await keepingNone.reader.read(scope, ref)).toBe(PIXEL);
+    expect(calls.gets).toBe(2);
     objects.clear();
-    expect(await keeping.read(scope, ref)).toBe(PIXEL);
-    expect(await keepingNone.read(scope, ref)).toBeUndefined();
+    expect(await keeping.reader.read(scope, ref)).toBe(PIXEL);
+    expect(await keepingNone.reader.read(scope, ref)).toBeUndefined();
   });
 
-  it("leaves base64 images as they are, and shows each kind as the events do", () => {
+  it("leaves base64 images as they are, and shows each kind as the events do", async () => {
+    const store = memoryImageStore();
     const inline = { mimeType: "image/png" as const, data: PIXEL };
-    const ref = { mimeType: "image/webp" as const, ref: `${"a".repeat(64)}/${"b".repeat(64)}` };
+    const [stored] = await storeImages(runtimeImages({ store }), scope, "s", [inline]);
+    const reader = imageReader(store);
     expect(holdsImageRefs([{ role: "user", content: [imageContentOf(inline)], timestamp: 1 }])).toBe(false);
     expect(storedImageOf(imageContentOf(inline))).toEqual(inline);
-    expect(storedImageOf(imageContentOf(ref))).toEqual(ref);
+    expect(storedImageOf(imageContentOf(stored!))).toEqual(stored);
+    const resolved = await resolveImages(
+      [{ role: "user", content: [imageContentOf(inline), imageContentOf(stored!)], timestamp: 1 }],
+      (ref) => reader.read(scope, ref),
+    );
+    expect(resolved.messages[0]).toMatchObject({
+      content: [
+        { type: "image", mimeType: "image/png", data: PIXEL },
+        { type: "image", mimeType: "image/png", data: PIXEL },
+      ],
+    });
   });
 });

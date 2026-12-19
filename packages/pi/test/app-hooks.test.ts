@@ -83,49 +83,19 @@ const weatherItem = (items: readonly StreamItem[]) =>
   );
 
 describe("app hooks", () => {
-  it("runs a call with an app hook's first rewrite of its arguments, through a restart and a decision", async () => {
-    const { app, cities } = forecasting();
-    const rewrites: string[] = [];
-    let ended = 0;
-    const stamp = hooks("stamp", {
-      beforeTool(call) {
-        if (call.name !== "weather") return undefined;
-        rewrites.push(`${String(call.arguments.city)} at ${Date.now()}, pass ${rewrites.length + 1}`);
-        return { arguments: { city: rewrites.at(-1)! } };
-      },
-      afterTool(call, result) {
-        if (call.name === "weather") ended += 1;
-        return result;
-      },
-    });
-    const place = memoryPlace();
-    const models = fauxModels();
-    let { faux, instance } = start([...app, stamp], durableMemoryHost(place), models);
-    faux.setResponses(weatherInTaipei);
-    const { id } = await instance.createSession();
-    await instance.session(id).submit({ text: "Weather?", requestId: "1" });
-    await readUntil(instance.session(id), isAsked);
-    await runtime!.close();
-
-    ({ instance } = start([...app, stamp], durableMemoryHost(place), models));
-    await instance.session(id).approve([{ toolCallId: "w-1", approved: true }]);
-    const items = await readUntil(instance.session(id), isRunEnd);
-
-    expect(rewrites.length).toBeGreaterThan(1);
-    expect(new Set(rewrites).size).toBe(rewrites.length);
-    expect(cities).toEqual([rewrites[0]]);
-    expect(ended).toBe(1);
-    expect(weatherItem(items)).toMatchObject({ status: "ok" });
-  });
-
-  it("asks about a call with an app hook's rewrite, which it runs with, live, after a restart and from the start", async () => {
+  it("asks about a call with an app hook's rewrite, which it runs with once, live, after a restart and from the start", async () => {
     const { app, cities } = forecasting();
     let passes = 0;
+    let ended = 0;
     const stamp = hooks("stamp", {
       beforeTool(call) {
         if (call.name !== "weather") return undefined;
         passes += 1;
         return { arguments: { city: `${String(call.arguments.city)} at ${Date.now()}, pass ${passes}` } };
+      },
+      afterTool(call, result) {
+        if (call.name === "weather") ended += 1;
+        return result;
       },
     });
     const place = memoryPlace();
@@ -145,6 +115,7 @@ describe("app hooks", () => {
     const [again] = asked(replayed);
 
     expect(passes).toBeGreaterThan(1);
+    expect(ended).toBe(1);
     expect(cities).toEqual([expect.stringMatching(/^Taipei at \d+, pass 1$/)]);
     const question = { type: "approval:request", toolCallId: "w-1", args: { city: cities[0] } };
     expect([live?.event, waiting?.event, again?.event]).toEqual([

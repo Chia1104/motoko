@@ -48,6 +48,10 @@ TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:5432/postgres TEST_MYSQL_URL=
   `node:*` import and no Node global.
 - A library reports through the app's `onReport`. `console` is for CLIs, examples, benches and scripts only.
 - `packages/node/test/workspace.test.ts` enforces the import rules above for every package.
+- Behaviour asserted by `packages/core/src/testing/*` or `registerStoreConformance` stays there rather than being
+  duplicated in package-local tests; graduating a contract into a shared conformance suite removes its superseded local
+  tests in the same change. Test shared helpers, option validation, retry state machines and `InstanceLifecycle`
+  branches once at their owner, keeping only a thin wiring check at each store or transport.
 - A docs page's usage example is a file in the package's `examples/`, which the package typechecks and the page
   embeds with `<include>` (a path relative to the page), so the page always shows the file as it is.
 - Docs, code comments and commit messages are in English.

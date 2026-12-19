@@ -369,6 +369,31 @@ export function registerStoreConformance<S extends Storage>(
       await second.release();
     },
 
+    async "gives a new or expired scope's lease to exactly one of several racing acquirers"(target) {
+      const fresh = freshScope("race-new");
+      const firstRace = await Promise.allSettled(
+        Array.from({ length: 4 }, (_, index) => target.storeWith({ holder: `racer-${index}` }).lease(fresh)),
+      );
+      const firstWon = firstRace.filter((result) => result.status === "fulfilled").map((result) => result.value);
+      const firstLost = firstRace.filter((result) => result.status === "rejected").map((result) => result.reason);
+      assert.strictEqual(firstWon.length, 1);
+      assert.strictEqual(firstLost.length, 3);
+      for (const reason of firstLost) assertHeld(reason);
+      await target.expire(fresh);
+
+      const expiredRace = await Promise.allSettled(
+        Array.from({ length: 4 }, (_, index) => target.storeWith({ holder: `takeover-${index}` }).lease(fresh)),
+      );
+      const expiredWon = expiredRace.filter((result) => result.status === "fulfilled").map((result) => result.value);
+      const expiredLost = expiredRace.filter((result) => result.status === "rejected").map((result) => result.reason);
+      assert.strictEqual(expiredWon.length, 1);
+      assert.strictEqual(expiredWon[0]!.token, firstWon[0]!.token + 1);
+      assert.strictEqual(expiredLost.length, 3);
+      for (const reason of expiredLost) assertHeld(reason);
+      await expiredWon[0]!.release();
+      await firstWon[0]!.release();
+    },
+
     async "frees the scope by itself once a holder stops renewing"(target) {
       const scope = freshScope("crash");
       const crashing = target.controlled({ ttlMs: 400, renewIntervalMs: 100 });

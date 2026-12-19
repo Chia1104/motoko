@@ -19,7 +19,7 @@ import {
   SchemaVersionError,
   supportedMigrations,
 } from "../src/index.ts";
-import { journalCheck, stateOf } from "../src/migrations.ts";
+import { journalCheck } from "../src/migrations.ts";
 import {
   checkSchema as checkPGlite,
   createPostgresStore as createPGliteStore,
@@ -67,9 +67,6 @@ describe("the shipped migrations", () => {
       .map((entry) => entry.name)
       .sort();
     expect(supportedMigrations()).toEqual(folders);
-  });
-
-  it("are folders of `migration.sql` that the package ships", () => {
     expect(supportedMigrations().length).toBeGreaterThan(0);
     for (const name of supportedMigrations()) expect(name).toMatch(/^\d{14}_[a-z0-9_]+$/);
   });
@@ -149,18 +146,18 @@ describe("migrations and the version check on PGlite", () => {
   });
 
   it("refuses a database older than this package", async () => {
-    expect(stateOf([], [latest])).toBe("missing");
-    expect(stateOf(["20260101000000_init"], ["20260101000000_init", "20260201000000_next"])).toBe("older");
-    expect(stateOf(["20260101000000_init", "20260201000000_next"], ["20260101000000_init"])).toBe("newer");
-    expect(stateOf([latest], [latest])).toBe("current");
-    const older = new SchemaVersionError(
-      "older",
-      ["20260101000000_init"],
-      ["20260101000000_init", "20260201000000_next"],
-    );
+    await migratePGlite(pglite);
+    const supported = supportedMigrations();
+    const missing = supported.at(-1)!;
+    await pglite.query(`DELETE FROM ${MIGRATIONS_SCHEMA}.${MIGRATIONS_TABLE} WHERE name = $1`, [missing]);
+    const store = createPGliteStore(pglite);
+    const older = await refusal(store.lease(scope));
+    expect(older.state).toBe("older");
+    expect(older.applied).toEqual(supported.slice(0, -1));
     expect(older.message).toContain(
-      "older than this package (20260101000000_init, it needs 20260201000000_next): run migrate()",
+      `older than this package (${supported.slice(0, -1).join(", ")}, it needs ${missing}): run migrate()`,
     );
+    expect((await refusal(checkPGlite(pglite))).state).toBe("older");
   });
 
   it("lets a statement write exactly when the journal it read is current", async () => {
@@ -168,21 +165,21 @@ describe("migrations and the version check on PGlite", () => {
     const db = drizzle({ client: pglite });
     const supported = supportedMigrations();
     const future = "29991231000000_from_the_future";
-    const journals: readonly (readonly (string | null)[])[] = [
-      [],
-      supported,
-      [...supported].reverse(),
-      supported.slice(0, -1),
-      supported.slice(1),
-      [...supported, future],
-      [future],
-      [null],
-      [...supported, null],
-      [...supported, ...supported],
-      supported.map((name) => name.toUpperCase()),
-      supported.map((name) => `${name} `),
+    const journals: readonly [readonly (string | null)[], boolean][] = [
+      [[], false],
+      [supported, true],
+      [[...supported].reverse(), true],
+      [supported.slice(0, -1), false],
+      [supported.slice(1), false],
+      [[...supported, future], false],
+      [[future], false],
+      [[null], false],
+      [[...supported, null], false],
+      [[...supported, ...supported], true],
+      [supported.map((name) => name.toUpperCase()), false],
+      [supported.map((name) => `${name} `), false],
     ];
-    for (const journal of journals) {
+    for (const [journal, expected] of journals) {
       await pglite.query(`DELETE FROM ${MIGRATIONS_SCHEMA}.${MIGRATIONS_TABLE}`);
       for (const name of journal) {
         await pglite.query(
@@ -194,10 +191,7 @@ describe("migrations and the version check on PGlite", () => {
         db,
         sql`SELECT ${journalCheck.applied} AS applied, ${journalCheck.current(journalCheck.applied)} AS current`,
       );
-      expect({ journal, current: row?.current }).toEqual({
-        journal,
-        current: stateOf(row?.applied ?? [], supported) === "current",
-      });
+      expect({ journal, current: row?.current }).toEqual({ journal, current: expected });
     }
   });
 });

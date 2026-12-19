@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { motokoClient, webSocketTransport } from "@chia1104/motoko-client";
 import type { MotokoClient, MotokoSessionState, MotokoSocket } from "@chia1104/motoko-client";
-import { delegateOf, emptySessionView, foldEvents } from "@chia1104/motoko-wire";
+import { emptySessionView, foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, Cursor, ToolItem } from "@chia1104/motoko-wire";
 
 import { eventually, unhandledRejections } from "./helpers.ts";
@@ -140,48 +140,6 @@ describe("a socket client of an Agent with Motoko installed", () => {
     expect(state.view.status).toBe("idle");
     expect(state.view).toEqual(foldEvents(socket.eventsOf(sessionId), emptySessionView()));
     expect(states[0]).toBe("live");
-    unfollow();
-  });
-
-  it("follows a delegate's child session from the parent's call, and gets the child's answer back", async () => {
-    const stub = agent();
-    await stub.script([{ tool: "ask", args: { task: "Shout hi" } }, { text: "HI" }, { text: "The helper said HI." }]);
-    const socket = await new TestSocket(() => stub).connect();
-    const client = clientOf(socket);
-    const { id: parentId } = await client.createSession();
-    const unfollow = client.follow(parentId, () => undefined);
-    await until(client, parentId, (state) => state.status === "live");
-    await client.submit(parentId, { text: "Ask the helper", requestId: "r-1" });
-
-    const call = (state: MotokoSessionState) =>
-      state.view.items.find((item) => item.kind === "tool" && item.toolName === "ask");
-    const child = (state: MotokoSessionState) => {
-      const item = call(state);
-      return item?.kind === "tool" ? delegateOf(item) : undefined;
-    };
-    const { sessionId: childId, agent: kind } = child(
-      await until(client, parentId, (state) => child(state) !== undefined),
-    )!;
-    expect(kind).toBe("helper");
-    const unfollowChild = client.follow(childId, () => undefined);
-    await runEnded(socket, childId);
-    await runEnded(socket, parentId);
-
-    expect(shape(client.sessionState(childId))).toEqual([
-      { kind: "user", text: "Shout hi" },
-      { kind: "assistant", text: "HI" },
-    ]);
-    expect(shape(client.sessionState(parentId))).toEqual([
-      { kind: "user", text: "Ask the helper" },
-      { kind: "assistant", text: "" },
-      { kind: "tool", toolName: "ask", status: "ok", approval: undefined },
-      { kind: "assistant", text: "The helper said HI." },
-    ]);
-    await expect(client.submit(childId, { text: "Again", requestId: "r-2" })).rejects.toMatchObject({
-      code: "session_owned",
-    });
-    expect(await client.listSessions()).toMatchObject([{ id: parentId }]);
-    unfollowChild();
     unfollow();
   });
 
@@ -523,33 +481,11 @@ describe("a socket client of an object whose scope's lease another writer holds"
 });
 
 describe("a socket client of a plain Durable Object with WebSockets and Motoko installed", () => {
-  it("follows a run, and the app's own frames reach the app", async () => {
+  it("follows a run, passes the app's own frames through, and reads the readonly mark off WebSockets", async () => {
     const stub = env.SOCKETS.getByName(crypto.randomUUID());
     await stub.script([{ text: "Plain." }]);
-    const socket = await new TestSocket(() => stub).connect();
-    const client = clientOf(socket);
-    const { id: sessionId } = await client.createSession();
-    client.follow(sessionId, () => undefined);
-    await client.submit(sessionId, { text: "Hello", requestId: "r-1" });
-    const done = await until(
-      client,
-      sessionId,
-      (state) => state.view.status === "idle" && state.view.items.length === 2,
-    );
-    expect(shape(done)).toEqual([
-      { kind: "user", text: "Hello" },
-      { kind: "assistant", text: "Plain." },
-    ]);
-
-    socket.send(JSON.stringify({ type: "echo", text: "plain" }));
-    await eventually(async () => socket.frames.some((frame) => frame.type === "echoed"));
-    expect(await stub.seen()).toEqual([JSON.stringify({ type: "echo", text: "plain" })]);
-  });
-
-  it("reads the readonly mark off the WebSockets capability", async () => {
-    const stub = env.SOCKETS.getByName(crypto.randomUUID());
-    await stub.script([{ text: "Plain." }]);
-    const writer = clientOf(await new TestSocket(() => stub).connect());
+    const writerSocket = await new TestSocket(() => stub).connect();
+    const writer = clientOf(writerSocket);
     const { id: sessionId } = await writer.createSession();
     const observer = await new TestSocket(() => stub, "http://motoko.test/?readonly").connect();
     const client = clientOf(observer);
@@ -566,5 +502,9 @@ describe("a socket client of a plain Durable Object with WebSockets and Motoko i
       { kind: "assistant", text: "Plain." },
     ]);
     expect(await stub.requests()).toBe(1);
+
+    writerSocket.send(JSON.stringify({ type: "echo", text: "plain" }));
+    await eventually(async () => writerSocket.frames.some((frame) => frame.type === "echoed"));
+    expect(await stub.seen()).toEqual([JSON.stringify({ type: "echo", text: "plain" })]);
   });
 });

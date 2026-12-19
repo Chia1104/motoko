@@ -8,7 +8,7 @@ import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { LeaseHeldError } from "../src/index.ts";
-import type { LeaseLostError, MysqlLease } from "../src/index.ts";
+import type { LeaseLostError } from "../src/index.ts";
 
 import { backendFactories, forceExpire, sleep, statementsOf, uniqueName, until } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
@@ -59,42 +59,6 @@ for (const factory of backendFactories) {
       expect(again.token).toBe(lease.token + 1);
       expect(again.scopeId).toBe(lease.scopeId);
       await again.release();
-    });
-
-    it("gives a new scope's lease to exactly one of several first acquirers", async () => {
-      const scope = { kind: "agent", name: uniqueName("race") };
-      const stores = Array.from({ length: 5 }, (_, i) => backend.storeWith({ holder: `racer-${i}` }));
-      const results = await Promise.allSettled(stores.map((store) => store.lease(scope)));
-      const won = results.filter((result) => result.status === "fulfilled");
-      expect(won).toHaveLength(1);
-      for (const result of results.filter((result) => result.status === "rejected")) {
-        expect(result.reason).toBeInstanceOf(LeaseHeldError);
-      }
-      const rows = await backend.query<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM motoko_scopes WHERE kind = ? AND name = ?",
-        [scope.kind, scope.name],
-      );
-      expect(rows[0]?.n).toBe(1);
-      await (won[0] as PromiseFulfilledResult<MysqlLease>).value.release();
-    });
-
-    it("gives an expired scope's lease to exactly one of several acquirers", async () => {
-      const scope = { kind: "agent", name: uniqueName("takeover") };
-      const crashed = await backend.storeWith({ ttlMs: 60_000, renewIntervalMs: 59_000 }).lease(scope);
-      await backend.query(
-        "UPDATE motoko_scopes SET lease_expires_at = UTC_TIMESTAMP(3) - INTERVAL 1 SECOND WHERE scope_id = ?",
-        [crashed.scopeId],
-      );
-      const stores = Array.from({ length: 5 }, (_, i) => backend.storeWith({ holder: `racer-${i}` }));
-      const results = await Promise.allSettled(stores.map((store) => store.lease(scope)));
-      const won = results.filter((result) => result.status === "fulfilled");
-      expect(won).toHaveLength(1);
-      expect((won[0] as PromiseFulfilledResult<MysqlLease>).value.token).toBe(crashed.token + 1);
-      for (const result of results.filter((result) => result.status === "rejected")) {
-        expect(result.reason).toBeInstanceOf(LeaseHeldError);
-      }
-      await (won[0] as PromiseFulfilledResult<MysqlLease>).value.release();
-      crashed.lose("expired");
     });
 
     it("renews every lease of a store in one statement", async () => {

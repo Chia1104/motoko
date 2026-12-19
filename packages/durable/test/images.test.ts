@@ -10,7 +10,6 @@ import {
   IMAGE_REF_DATA,
   IMAGE_UNAVAILABLE,
   IMAGE_UNREADABLE,
-  imageOwnerPrefix,
   ImageStoreError,
   InstanceClosedError,
   SessionNotFoundError,
@@ -102,29 +101,7 @@ async function answered(runtime: DurableRuntime, sessionId: string, requestId: s
   await session.wait(submissionId);
 }
 
-const keysUnder = async (objects: Map<string, Uint8Array>, sessionId: string) => {
-  const prefix = await imageOwnerPrefix({ kind: agent.kind, name: "alice" }, sessionId);
-  return [...objects.keys()].filter((key) => key.startsWith(prefix));
-};
-
 describe("a session's images", () => {
-  it("stay in the image store under the session's prefix when it is deleted, for the app to delete", async () => {
-    const { store, objects } = recordingStore();
-    const reports: DurableReport[] = [];
-    const runtime = start(store, { reports });
-    try {
-      const instance = runtime.get(agent, "alice");
-      const { id } = await instance.createSession();
-      await answered(runtime, id, "d");
-      await instance.session(id).delete();
-      expect(await instance.listSessions()).toEqual([]);
-      expect(await keysUnder(objects, id)).toHaveLength(1);
-      expect(reports).toEqual([]);
-    } finally {
-      await runtime.close();
-    }
-  });
-
   it("are never put for a submit to a deleted session, which is refused first", async () => {
     const { store, objects } = recordingStore();
     let puts = 0;
@@ -143,28 +120,6 @@ describe("a session's images", () => {
       await expect(submitted).rejects.toBeInstanceOf(SessionNotFoundError);
       expect(puts).toBe(0);
       expect(objects.size).toBe(0);
-    } finally {
-      await runtime.close();
-    }
-  });
-
-  it("report an image the store no longer holds as image_missing", async () => {
-    const { store, objects } = recordingStore();
-    const reports: DurableReport[] = [];
-    const runtime = start(
-      {
-        put: async (key, bytes, mimeType) => {
-          await store.put(key, bytes, mimeType);
-          objects.clear();
-        },
-        get: (key) => store.get(key),
-      },
-      { reports },
-    );
-    try {
-      const { id } = await runtime.get(agent, "alice").createSession();
-      await answered(runtime, id, "m");
-      expect(reports).toMatchObject([{ kind: "image_missing", sessionId: id, ref: expect.any(String) }]);
     } finally {
       await runtime.close();
     }

@@ -10,7 +10,6 @@ import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
 
-import { contextTokens, planCompaction } from "../src/compaction.ts";
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { SessionStore } from "../src/index.ts";
 import { current, messagesOf, systemChange } from "../src/log.ts";
@@ -240,37 +239,6 @@ describe("the system entries of a durable session's log", () => {
     const { messages } = planned(logOf(user("Hi", 1), reply("Hello."), user("Again", 2)), "Be brief.", [tool("a")]);
     expect(messages.map((message) => message.role)).toEqual(["system", "user", "assistant", "user"]);
     expect(messages[0]).toMatchObject({ sections: { "runtime:agent": "Be brief." }, toolsAdded: [{ name: "a" }] });
-  });
-
-  it("tells everything again after a compaction, and leaves out the system entries the compaction kept", () => {
-    const { sent } = planned(logOf(user("Hi", 1)), "Be brief.", [tool("a"), tool("b")]);
-    const grown = [...sent, { seq: 3, entry: reply("Hello.") }, { seq: 4, entry: user("More", 4) }];
-    const changed = planned(grown, "Be brief.", [tool("a")]);
-    expect(changed.system).toEqual({ type: "system", toolsRemoved: ["b"], at: 9_000 });
-    const compacted = [
-      ...changed.sent,
-      { seq: 6, entry: reply("Sure.") },
-      {
-        seq: 7,
-        entry: { type: "compaction", summary: "They said hi.", firstKept: 4, reason: "manual", at: 7 } as Entry,
-      },
-    ];
-    expect(messagesOf(compacted).map((message) => message.role)).toEqual(["user", "user", "assistant"]);
-    const after = planned(compacted, "Be brief.", [tool("a")]);
-    expect(after.system).toMatchObject({ instructions: "Be brief.", toolsAdded: [{ name: "a" }] });
-    expect(after.messages.map((message) => message.role)).toEqual(["system", "user", "user", "assistant"]);
-    expect(after.messages.filter((message) => message.role === "system")).toHaveLength(1);
-  });
-
-  it("counts the tools it told in the tokens a compaction keeps and cuts at", () => {
-    // Each tool alone is about 30,000 estimated tokens, past what a compaction keeps by default.
-    const big = (name: string) => tool(name, "apples and pears ".repeat(6_200));
-    const { sent } = planned(logOf(user("Hi", 1)), "Be brief.", [big("a")]);
-    const grown = [...sent, { seq: 3, entry: reply("Hello.") }, { seq: 4, entry: user("More", 4) }];
-    const swapped = planned(grown, "Be brief.", [big("b")]);
-    const log = [...swapped.sent, { seq: 6, entry: reply("Sure.") }, { seq: 7, entry: user("Again", 7) }];
-    expect(contextTokens(log)).toBeGreaterThan(60_000);
-    expect(planCompaction(log, 20_000)).toMatchObject({ firstKept: 6 });
   });
 });
 

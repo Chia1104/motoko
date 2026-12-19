@@ -33,25 +33,9 @@ afterEach(async () => {
 
 describe("inputs queued behind a run", () => {
   it("each run in turn, in the order they were submitted", async () => {
-    const { promise: running, resolve: started } = Promise.withResolvers<void>();
-    const { promise: released, resolve: release } = Promise.withResolvers<void>();
-    const hold = defineTool({
-      name: "hold",
-      description: "Hold until released",
-      tier: "read",
-      parameters: z.object({}),
-      async execute() {
-        started();
-        await released;
-        return { text: "held" };
-      },
-    });
-    const agent = defineAgent({ kind: "queue", instructions: "You answer.", tools: [hold] });
-    const { faux, models, model } = fauxModels();
-    runtime = createPiRuntime({ agents: [agent], host: memoryHost(), models, ports: {}, defaultModel: model });
-    const instance = runtime.get(agent, "alice");
+    const { hold, faux, instance } = setup();
     faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("hold", {})], { stopReason: "toolUse" }),
+      holdCall(1),
       fauxAssistantMessage("First answer."),
       fauxAssistantMessage("Second answer."),
       fauxAssistantMessage("Third answer."),
@@ -60,10 +44,10 @@ describe("inputs queued behind a run", () => {
     const session = instance.session(id);
 
     await session.submit({ text: "A", requestId: "a" });
-    await running;
+    await hold.started(1);
     await session.submit({ text: "B", requestId: "b" });
     await session.submit({ text: "C", requestId: "c" });
-    release();
+    hold.release(1);
 
     const ends = (items: readonly { event: { type: string } }[]) =>
       items.filter((item) => item.event.type === "run:end").length;

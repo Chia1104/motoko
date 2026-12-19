@@ -22,8 +22,6 @@ import type { MotokoEvent, Call, CallMethod, StreamItem } from "@chia1104/motoko
 import { httpTransport, motokoClient, MotokoError } from "../src/index.ts";
 import type { HttpTransportOptions, MotokoClient, MotokoSessionState, MotokoTransport } from "../src/index.ts";
 
-import { uncaughtErrors } from "./uncaught.ts";
-
 const send = defineTool({
   name: "send",
   description: "Send a message",
@@ -229,34 +227,6 @@ describe("httpTransport against motokoHandler", () => {
     await expect(client.submit("999", { text: "Nobody", requestId: "r-2" })).rejects.toMatchObject({
       code: "session_not_found",
     });
-  });
-
-  it("submits a message's images, which come back on its user event and in the view, and refuses images of no image type", async () => {
-    const runtime = runtimeOf();
-    const { baseUrl } = await serve(runtime);
-    const client = clientOf(httpTransport({ baseUrl }));
-    const { id } = await client.createSession();
-    client.follow(id, () => undefined);
-    faux.setResponses([fauxAssistantMessage("A dot.")]);
-    const pixel = {
-      mimeType: "image/png" as const,
-      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-    };
-    await client.submit(id, { text: "What is this?", images: [pixel], requestId: "r-1" });
-    await eventually(() => client.sessionState(id).view.items.some((item) => item.kind === "assistant"));
-    expect(client.sessionState(id).view.items[0]).toMatchObject({
-      kind: "user",
-      text: "What is this?",
-      images: [pixel],
-    });
-    await expect(
-      // SAFETY: what a caller that does not typecheck may send.
-      client.submit(id, {
-        text: "And this?",
-        images: [{ mimeType: "image/bmp", data: pixel.data }] as never,
-        requestId: "r-2",
-      }),
-    ).rejects.toMatchObject({ code: "invalid_request" });
   });
 
   it("reads what a session spent, and is refused budget_exceeded once the session spent its budget", async () => {
@@ -585,22 +555,6 @@ describe("httpTransport's event stream", () => {
     expect(requests.map(({ url }) => url)).toEqual(["http://motoko.test/motoko/sessions/7/events"]);
     expect(requests[0]!.headers.get("accept")).toBe("text/event-stream");
     expect(requests[0]!.headers.has("last-event-id")).toBe(false);
-  });
-
-  it("goes on with a follow whose follower throws at each state it hears", async () => {
-    const { requests, fetch } = scripted([encoder.encode(`data: ${frame("7.1.1", user)}\n\n`)]);
-    const client = clientOf(httpTransport({ baseUrl: "http://motoko.test/motoko", fetch }));
-
-    const thrown = await uncaughtErrors(async () => {
-      client.follow("7", () => {
-        throw new Error("Not ready");
-      });
-      await eventually(() => client.sessionState("7").cursor === "7.1.1", 1_000);
-    });
-
-    expect(client.sessionState("7")).toMatchObject({ status: "live", view: foldEvents([user]) });
-    expect(requests).toHaveLength(1);
-    expect(thrown).toEqual([new Error("Not ready"), new Error("Not ready")]);
   });
 
   it("tries a follow again after a backoff when the server cannot be reached, or its stream ends", async () => {

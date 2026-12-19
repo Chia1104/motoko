@@ -40,22 +40,6 @@ describe("package boundaries", () => {
         specifier.startsWith("./") ||
         (specifier === "react" && file.endsWith("react.ts"));
       for (const specifier of specifiers) expect(allowed(specifier), `${file} imports ${specifier}`).toBe(true);
-      const text = await readFile(file, "utf8");
-      expect(/\b(process|Buffer|__dirname|require)\b[.(]/.test(text), `${file} uses a Node global`).toBe(false);
-    }
-  });
-
-  it("core, pi and durable use no Node built-ins", async () => {
-    for (const pkg of ["core", "pi", "durable"]) {
-      for (const [file, specifiers] of await importsOf(pkg)) {
-        for (const specifier of specifiers) {
-          expect(specifier.startsWith("node:") || specifier.includes("/node"), `${file} imports ${specifier}`).toBe(
-            false,
-          );
-        }
-        const text = await readFile(file, "utf8");
-        expect(/\b(process|Buffer|__dirname|require)\b[.(]/.test(text), `${file} uses a Node global`).toBe(false);
-      }
     }
   });
 

@@ -4,9 +4,6 @@ import type { DocumentId, StorageWrite } from "@earendil-works/pi-durable";
 import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { LeaseHeldError } from "../src/index.ts";
-import type { PostgresLease } from "../src/index.ts";
-
 import { backendFactories, sleep, uniqueName } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
 
@@ -26,15 +23,17 @@ for (const factory of backendFactories) {
       await backend?.close();
     });
 
-    it("acquires a lease in one statement and opens its storage in one more, schema check included", async () => {
+    it("acquires a lease in one statement and opens its storage in one more, schema check included, with no DDL", async () => {
       const { store, recording } = backend.recording({ ttlMs: 60_000 });
       const scope = { kind: "agent", name: uniqueName("open") };
       const lease = await store.lease(scope);
       expect(recording.statements).toHaveLength(1);
       expect(recording.statements[0]).toContain("motoko_drizzle");
+      expect(recording.statements[0]).not.toMatch(/\b(create|alter|drop|truncate)\b/i);
       recording.reset();
       const storage = await store.storage(scope, lease);
       expect(recording.statements).toHaveLength(1);
+      expect(recording.statements[0]).not.toMatch(/\b(create|alter|drop|truncate)\b/i);
       expect(await storage.mintId()).toBe(2);
       await lease.release();
       recording.reset();
@@ -42,23 +41,6 @@ for (const factory of backendFactories) {
       expect(recording.statements).toHaveLength(1);
       expect(again.token).toBe(lease.token + 1);
       await again.release();
-    });
-
-    it("gives a new scope's lease to exactly one of several first acquirers", async () => {
-      const scope = { kind: "agent", name: uniqueName("race") };
-      const stores = Array.from({ length: 5 }, (_, i) => backend.storeWith({ holder: `racer-${i}` }));
-      const results = await Promise.allSettled(stores.map((store) => store.lease(scope)));
-      const won = results.filter((result) => result.status === "fulfilled");
-      expect(won).toHaveLength(1);
-      for (const result of results.filter((result) => result.status === "rejected")) {
-        expect(result.reason).toBeInstanceOf(LeaseHeldError);
-      }
-      const rows = await backend.query<{ n: number }>(
-        "SELECT count(*)::int AS n FROM motoko.scopes WHERE kind = $1 AND name = $2",
-        [scope.kind, scope.name],
-      );
-      expect(rows[0]?.n).toBe(1);
-      await (won[0] as PromiseFulfilledResult<PostgresLease>).value.release();
     });
 
     it("renews every lease of a store in one statement", async () => {

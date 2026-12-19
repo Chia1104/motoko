@@ -7,7 +7,7 @@ import { rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";
 import { conversations, documentRevisions, documents, entries, scopes, submissions, tasks } from "./schema.ts";
 
-export type EraseResult = "lease-held" | "lease-lost";
+type EraseResult = "lease-held" | "lease-lost";
 
 export async function eraseConversation(db: Database, lease: LeaseRow, id: ConversationId): Promise<EraseResult> {
   const scope = sql`${lease.scopeId}::bigint`;

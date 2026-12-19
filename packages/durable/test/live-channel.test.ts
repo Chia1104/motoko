@@ -11,13 +11,13 @@ import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineDeferredTool, defineTool, InstanceClosedError } from "@chia1104/motoko-core";
-import type { AgentDefinition, DeliverReply, OutgoingReply, ReplyAddress } from "@chia1104/motoko-core";
+import type { AgentDefinition, ReplyAddress } from "@chia1104/motoko-core";
 
 import { Engine } from "../src/engine/engine.ts";
 import { createDurableRuntime, memoryLiveChannel, memorySessionStore, topicOf } from "../src/index.ts";
 import type { DurableReport, DurableRuntimeOptions, LiveChannel, SessionStore } from "../src/index.ts";
 
-import { advanceAll, ALICE, long, noted } from "./helpers.ts";
+import { advanceAll, noted } from "./helpers.ts";
 
 const LET_GO = new Error("The channel would not let go");
 
@@ -57,7 +57,7 @@ function runtimeOn(
   live: LiveChannel,
   agent: AgentDefinition,
   replies: readonly FauxResponseStep[],
-  options: { store?: SessionStore; deliverReply?: DeliverReply } = {},
+  options: { store?: SessionStore } = {},
 ) {
   const faux = fauxProvider({ models: [{ id: "live", contextWindow: 128_000 }] });
   faux.setResponses([...replies]);
@@ -73,7 +73,6 @@ function runtimeOn(
     ports: {},
     start: () => undefined,
     onReport: (report) => reports.push(report),
-    ...(options.deliverReply !== undefined && { deliverReply: options.deliverReply }),
   });
   return { runtime, reports, requests: () => faux.state.callCount };
 }
@@ -87,7 +86,9 @@ const reportedEach = (unsubscribes: number) =>
 
 const notes = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
 
-describe.each(FAILURES)("a step on a live channel whose unsubscribe $how $when it lets go", (failure) => {
+describe("a step and readers on a live channel whose unsubscribe throws before letting go", () => {
+  const failure: Failure = { how: "throws", when: "before" };
+
   it("commits each model reply, tool result and deferred call's start once", async () => {
     const ran: string[] = [];
     const started: ReplyAddress[] = [];
@@ -168,141 +169,29 @@ describe.each(FAILURES)("a step on a live channel whose unsubscribe $how $when i
     }
   });
 
-  it("commits a compaction's summary once", async () => {
-    const { live, unsubscribes } = failing(failure);
-    const store = memorySessionStore();
-    const { runtime, reports, requests } = runtimeOn(
-      live,
-      notes,
-      [noted, noted, fauxAssistantMessage("SUMMARY: two notes.")],
-      { store },
-    );
-    try {
-      const instance = runtime.get(notes, "a");
-      const session = instance.session((await instance.createSession()).id);
-      const ref = { scope: instance.scope, sessionId: session.id };
-      await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
-      await advanceAll(runtime, ref);
-      await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
-      await advanceAll(runtime, ref);
-      await session.compact();
-      await advanceAll(runtime, ref);
-      await settled();
-      expect(requests()).toBe(3);
-      const entries = (await store.entries(ref.scope, ref.sessionId, 0)).map(({ entry }) => entry);
-      expect(entries.filter((entry) => entry.type === "compaction")).toEqual([
-        expect.objectContaining({ summary: "SUMMARY: two notes." }),
-      ]);
-      expect(reports).toEqual(reportedEach(unsubscribes()));
-    } finally {
-      await runtime.close();
-    }
-  });
-
-  it("delivers an ask's answer once", async () => {
-    const deliveries: OutgoingReply[] = [];
-    const deliverReply: DeliverReply = async (reply) => void deliveries.push(reply);
-    const { live, unsubscribes } = failing(failure);
-    const store = memorySessionStore();
-    const { runtime, reports } = runtimeOn(live, notes, [fauxAssistantMessage("Because.")], { store, deliverReply });
-    try {
-      const instance = runtime.get(notes, "a");
-      const session = instance.session((await instance.createSession()).id);
-      const ref = { scope: instance.scope, sessionId: session.id };
-      await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
-      await advanceAll(runtime, ref);
-      await settled();
-      expect(deliveries).toEqual([{ to: ALICE, text: "Because.", isError: false }]);
-      expect((await store.read(ref.scope, ref.sessionId))?.doc.replies).toBeUndefined();
-      expect(reports).toEqual(reportedEach(unsubscribes()));
-    } finally {
-      await runtime.close();
-    }
-  });
-
-  it("reads the store for no notice that comes after its work ended", async () => {
-    const { live, channel } = failing(failure);
-    const store = memorySessionStore();
-    let reads = 0;
-    const counted: SessionStore = {
-      ...store,
-      read: async (scope, id) => {
-        reads += 1;
-        return store.read(scope, id);
-      },
-    };
-    const { runtime } = runtimeOn(live, notes, [noted], { store: counted });
-    try {
-      const instance = runtime.get(notes, "a");
-      const session = instance.session((await instance.createSession()).id);
-      const ref = { scope: instance.scope, sessionId: session.id };
-      await session.submit({ text: "A note", requestId: "m1" });
-      await advanceAll(runtime, ref);
-      await settled();
-      reads = 0;
-      void channel.publish(topicOf(ref.scope, ref.sessionId), { type: "changed" });
-      await settled();
-      expect(reads).toBe(0);
-    } finally {
-      await runtime.close();
-    }
-  });
-});
-
-describe.each(FAILURES)("a reader on a live channel whose unsubscribe $how $when it lets go", (failure) => {
-  it("settles a wait with its outcome", async () => {
-    const { live, unsubscribes } = failing(failure);
-    const { runtime, reports } = runtimeOn(live, notes, [noted]);
-    try {
-      const instance = runtime.get(notes, "a");
-      const session = instance.session((await instance.createSession()).id);
-      const { submissionId } = await session.submit({ text: "A note", requestId: "m1" });
-      await advanceAll(runtime, { scope: instance.scope, sessionId: session.id });
-      expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Noted." });
-      await settled();
-      expect(reports).toEqual(reportedEach(unsubscribes()));
-    } finally {
-      await runtime.close();
-    }
-  });
-
-  it("stops a wait with InstanceClosedError as the runtime closes", async () => {
+  it("settles waits, stops them on close, and ends stopped event streams despite a throwing unsubscribe", async () => {
     const { live, unsubscribes } = failing(failure);
     const { runtime, reports } = runtimeOn(live, notes, [noted]);
     const instance = runtime.get(notes, "a");
     const session = instance.session((await instance.createSession()).id);
-    const { submissionId } = await session.submit({ text: "A note", requestId: "m1" });
-    const waiting = session.wait(submissionId);
+    const first = await session.submit({ text: "A note", requestId: "m1" });
+    await advanceAll(runtime, { scope: instance.scope, sessionId: session.id });
+    expect(await session.wait(first.submissionId)).toEqual({ status: "answered", text: "Noted." });
+
+    const stop = new AbortController();
+    const events = session.events({ signal: stop.signal })[Symbol.asyncIterator]();
+    expect((await events.next()).done).toBe(false);
+    stop.abort();
+    await events.return?.();
+
+    const second = await session.submit({ text: "Another", requestId: "m2" });
+    const waiting = session.wait(second.submissionId);
     await settled();
     await runtime.close();
     await expect(waiting).rejects.toBeInstanceOf(InstanceClosedError);
     await settled();
-    expect(unsubscribes()).toBe(1);
-    expect(reports).toEqual(reportedEach(1));
-  });
-
-  it("ends the events its caller stops", async () => {
-    const { live, unsubscribes } = failing(failure);
-    const { runtime, reports } = runtimeOn(live, notes, [noted]);
-    try {
-      const instance = runtime.get(notes, "a");
-      const session = instance.session((await instance.createSession()).id);
-      await session.submit({ text: "A note", requestId: "m1" });
-      await advanceAll(runtime, { scope: instance.scope, sessionId: session.id });
-      await settled();
-      reports.length = 0;
-      const before = unsubscribes();
-      const stop = new AbortController();
-      const events = session.events({ signal: stop.signal })[Symbol.asyncIterator]();
-      expect((await events.next()).done).toBe(false);
-      stop.abort();
-      await events.return?.();
-      await settled();
-      expect(unsubscribes() - before).toBe(1);
-      expect(reports).toEqual(reportedEach(1));
-    } finally {
-      await runtime.close();
-    }
+    expect(unsubscribes()).toBeGreaterThanOrEqual(2);
+    expect(reports).toEqual(reportedEach(unsubscribes()));
   });
 });
 

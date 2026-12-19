@@ -110,14 +110,9 @@ async function session(window?: ConversationWindow) {
     context,
     window,
   );
-  const gate = new Map<TaskId, JsonObject>();
-  const history = {
-    ...historyOf({ harness, storage, conversation }),
-    gateArgs: async (task: TaskId) => gate.get(task),
-  };
+  const history = historyOf({ harness, storage, conversation });
   const current = () => view ?? observation.value;
   return {
-    gate,
     transcriber: () => new Transcriber(history, info),
     get view() {
       return current();
@@ -378,25 +373,6 @@ describe("a run that no entry the stream reads starts", () => {
     await expectEveryResumeFolds(s, live.sent);
   });
 
-  it("ends with no_credentials when its failed reply found no credential for the provider", async () => {
-    const { s, live, input } = await opened();
-    await live.commit(async (tx, pi) => {
-      pi.run = { taskId: TASK, inputs: [await input(tx)], turns: 0 };
-    });
-    await live.commit(async (tx, pi) => {
-      await s.reply(tx, { ...reply([], "error"), errorMessage: "Provider is not configured: keyed" });
-      delete pi.run;
-    });
-
-    expect(events(live.sent).at(-1)).toEqual({
-      type: "run:end",
-      reason: "error",
-      code: "no_credentials",
-      error: "Provider is not configured: keyed",
-    });
-    await expectEveryResumeFolds(s, live.sent);
-  });
-
   it("starts before its first reply too, when the commit that starts it stores that reply", async () => {
     const { s, live, input } = await opened();
     let asked: EntryId | undefined;
@@ -418,85 +394,10 @@ describe("a run that no entry the stream reads starts", () => {
   });
 });
 
-describe("a call parked at the gate", () => {
-  async function parked() {
-    const s = await session();
-    const live = await follow(s);
-    let user: EntryId | undefined;
-    let input: SubmissionId | undefined;
-    await live.commit(async (tx, pi) => {
-      user = await s.user(tx, "Delete a");
-      input = await s.input(tx, user);
-      pi.run = { taskId: TASK, inputs: [input], turns: 0 };
-    });
-    let asked: EntryId | undefined;
-    const sent = await live.commit(async (tx, pi) => {
-      asked = await s.reply(tx, reply([call("r1", "remove", { key: "a" })], "toolUse"));
-      pi.tools = [{ callId: "r1", name: "remove", status: "sleeping", taskId: TASK }];
-    });
-    expect(sent).toEqual([
-      { type: "assistant:end", messageId: String(asked), text: "", stopReason: "toolUse", usage: wireUsage, at: 2 },
-      { type: "tool:start", toolCallId: "r1", toolName: "remove", label: "remove", tier: "write", args: { key: "a" } },
-      { type: "approval:request", toolCallId: "r1", toolName: "remove", tier: "write", args: { key: "a" } },
-    ]);
-    return { s, live, input: input!, at: { entry: asked!, run: user! } };
-  }
-
-  it("ends aborted, undecided, when its run is aborted", async () => {
-    const { s, live, input } = await parked();
-    const sent = await live.commit(async (tx, pi) => {
-      delete pi.run;
-      delete pi.tools;
-      pi.runFailure = { taskId: TASK, inputs: [input], reason: "aborted" };
-      tx.settleSubmission(input, { status: "unanswered", reason: "aborted" });
-    });
-    expect(sent).toEqual([
-      { type: "tool:end", toolCallId: "r1", toolName: "remove", status: "aborted" },
-      { type: "run:end", reason: "aborted", code: "aborted" },
-    ]);
-    const view = foldEvents(events(live.sent));
-    expect(view).toMatchObject({ status: "idle", pendingApprovals: [] });
-    expect(view.items.slice(2)).toEqual([
-      expect.objectContaining({ kind: "tool", toolCallId: "r1", status: "aborted" }),
-      { kind: "notice", reason: "aborted", code: "aborted" },
-    ]);
-    expect(view.items[2]).not.toHaveProperty("approval");
-    const late = events(await catchUp(s));
-    expect(late.some((event) => event.type === "approval:request")).toBe(false);
-    expect(foldEvents(late)).toEqual(view);
-  });
-
-  it("runs once decided, and a client resuming at the question gets the decision with the result", async () => {
-    const { s, live, at } = await parked();
-    expect(
-      await live.commit(async (tx, pi) => {
-        await s.decide(tx, "r1", true);
-        pi.tools = [{ callId: "r1", name: "remove", status: "running", taskId: TASK }];
-      }),
-    ).toEqual([{ type: "approval:resolved", toolCallId: "r1", approved: true }]);
-    await live.commit(async (tx, pi) => {
-      const done = await s.result(tx, "r1", "remove", "deleted a");
-      pi.tools = [{ callId: "r1", name: "remove", status: "done", taskId: TASK, entry: done }];
-    });
-    const seen = live.sent.findIndex(({ event }) => event.type === "approval:request") + 1;
-    const back = events(await catchUp(s, at));
-    expect(back).toEqual([
-      { type: "queue", items: [] },
-      { type: "compaction:end" },
-      { type: "approval:request", toolCallId: "r1", toolName: "remove", tier: "write", args: { key: "a" } },
-      { type: "approval:resolved", toolCallId: "r1", approved: true },
-      { type: "tool:end", toolCallId: "r1", toolName: "remove", status: "ok" },
-      { type: "retry:end" },
-    ]);
-    expect(foldEvents([...events(live.sent.slice(0, seen)), ...back])).toEqual(foldEvents(events(live.sent)));
-  });
-});
-
 describe("a call whose arguments a hook rewrote before the gate", () => {
   const CALL = 3 as TaskId;
   const rewritten = { key: "a", at: "noon" };
   const question = { type: "approval:request", toolCallId: "r1", toolName: "remove", tier: "write", args: rewritten };
-  const toolOf = (sent: readonly Transcribed[]) => foldEvents(events(sent)).items.find((item) => item.kind === "tool");
 
   async function asking() {
     const s = await session();
@@ -512,40 +413,8 @@ describe("a call whose arguments a hook rewrote before the gate", () => {
       await s.decide(tx, "r1", true, rewritten);
       pi.tools = [{ callId: "r1", name: "remove", status: "running", taskId: CALL }];
     };
-    const ran: Write = async (tx, pi) => {
-      const done = await s.result(tx, "r1", "remove", "deleted a");
-      pi.tools = [{ callId: "r1", name: "remove", status: "done", taskId: CALL, entry: done }];
-    };
-    const answered: Write = async (tx, pi) => {
-      await s.reply(tx, reply([text("Deleted.")], "stop"));
-      delete pi.run;
-      delete pi.tools;
-    };
-    return { s, live, park, decided, ran, answered };
+    return { s, park, decided };
   }
-
-  it("asks with the arguments the call runs with, live, on catch-up and from every cursor", async () => {
-    const { s, live, park, decided, ran, answered } = await asking();
-    s.gate.set(CALL, rewritten);
-    const parked = await live.commit(park);
-    expect(parked.slice(1)).toEqual([
-      { type: "tool:start", toolCallId: "r1", toolName: "remove", label: "remove", tier: "write", args: { key: "a" } },
-      question,
-    ]);
-    expect(toolOf(live.sent)).toMatchObject({ status: "awaiting_approval", args: rewritten });
-    await expectEveryResumeFolds(s, live.sent);
-
-    await live.commit(decided);
-    s.gate.delete(CALL);
-    await live.commit(ran);
-    await live.commit(answered);
-    expect(toolOf(live.sent)).toMatchObject({ status: "ok", args: rewritten, approval: { approved: true } });
-
-    const late = events(await catchUp(s));
-    expect(late.filter((event) => event.type === "approval:request")).toEqual([question]);
-    expect(foldEvents(late)).toEqual(foldEvents(events(live.sent)));
-    await expectEveryResumeFolds(s, live.sent);
-  });
 
   it("asks with the decision's arguments when the stream reads the park after the call was decided", async () => {
     const { s, park, decided } = await asking();
@@ -599,69 +468,8 @@ describe("a nested call parked at the gate", () => {
       await s.reply(tx, reply([call("cm-1", "codemode", { code: "..." })], "toolUse"));
       pi.tools = [script];
     });
-    const ended: Write = async (tx, pi) => {
-      const done = await s.result(tx, "cm-1", "codemode", "deleted a");
-      pi.tools = [{ ...script, status: "done", entry: done }];
-      delete pi.nestedTools;
-    };
-    const answered: Write = async (tx, pi) => {
-      await s.reply(tx, reply([text("Deleted.")], "stop"));
-      delete pi.run;
-      delete pi.tools;
-    };
-    return { s, live, input: input!, ended, answered };
+    return { s, live, input: input! };
   }
-
-  it("is asked about under the script's call, live, on catch-up and from every cursor, until decided", async () => {
-    const { s, live, ended, answered } = await scripting();
-    expect(
-      await live.commit(async (_tx, pi) => {
-        pi.nestedTools = [nested("pending")];
-      }),
-    ).toEqual([]);
-    s.gate.set(NESTED, rewritten);
-    expect(
-      await live.commit(async (_tx, pi) => {
-        pi.nestedTools = [nested("sleeping")];
-      }),
-    ).toEqual([question]);
-    expect(foldEvents(events(live.sent))).toMatchObject({
-      status: "awaiting_approval",
-      pendingApprovals: ["cm-1/c1"],
-    });
-    expect(scriptOf(live.sent)).toMatchObject({
-      status: "running",
-      nestedApprovals: [{ toolCallId: "cm-1/c1", toolName: "remove", tier: "write", args: rewritten }],
-    });
-    await expectEveryResumeFolds(s, live.sent);
-
-    expect(await live.commit(async (tx) => s.decide(tx, "cm-1/c1", true, rewritten))).toEqual([]);
-    s.gate.delete(NESTED);
-    expect(
-      await live.commit(async (_tx, pi) => {
-        pi.nestedTools = [nested("running", rewritten)];
-      }),
-    ).toEqual([{ type: "approval:resolved", toolCallId: "cm-1/c1", approved: true }]);
-    expect(scriptOf(live.sent)).toMatchObject({
-      nestedApprovals: [{ toolCallId: "cm-1/c1", args: rewritten, approval: { approved: true } }],
-    });
-    expect(foldEvents(events(live.sent))).toMatchObject({ status: "running", pendingApprovals: [] });
-    await expectEveryResumeFolds(s, live.sent);
-    expect(
-      await live.commit(async (_tx, pi) => {
-        pi.nestedTools = [nested("done", rewritten)];
-      }),
-    ).toEqual([]);
-    await expectEveryResumeFolds(s, live.sent);
-
-    await live.commit(ended);
-    expect(scriptOf(live.sent)).not.toHaveProperty("nestedApprovals");
-    await live.commit(answered);
-    const late = events(await catchUp(s));
-    expect(late.some((event) => event.type === "approval:request")).toBe(false);
-    expect(foldEvents(late)).toEqual(foldEvents(events(live.sent)));
-    await expectEveryResumeFolds(s, live.sent);
-  });
 
   it("ends undecided with the script's call, and so does the run's wait for the operator", async () => {
     const { s, live, input } = await scripting();

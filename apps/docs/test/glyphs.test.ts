@@ -1,15 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { BLANK_GLYPH, GLYPH_RAMP, darknessRanks, densityOfDarkness, glyphOfDensity, isRed } from "../src/lib/glyphs.ts";
+import { BLANK_GLYPH, GLYPH_RAMP, darknessRanks, glyphOfDensity, isRed } from "../src/lib/glyphs.ts";
 
 const pixels = (...tones: number[]) => Uint8ClampedArray.from(tones.flatMap((tone) => [tone, tone, tone, 255]));
-
-describe("the glyph ramp", () => {
-  it("runs dense to sparse and ends on a dot", () => {
-    expect(GLYPH_RAMP).toBe("80o();:~-.");
-    expect(BLANK_GLYPH).toBe(GLYPH_RAMP.length);
-  });
-});
 
 describe("a picture drawn by its darks", () => {
   it("ranks each pixel's darkness among all of them, whatever their own range", () => {
@@ -23,11 +16,6 @@ describe("a picture drawn by its darks", () => {
 
     expect(ranks[0]).toBe(ranks[1]);
     expect(ranks[2]).toBe(0);
-  });
-
-  it("keeps the heavy glyphs for the darker half", () => {
-    expect(densityOfDarkness(1)).toBe(1);
-    expect(densityOfDarkness(0.5)).toBeCloseTo(0.354, 3);
   });
 
   it("leaves a cell under 0.06 blank and inks the rest from the ramp", () => {

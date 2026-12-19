@@ -10,14 +10,12 @@ import * as z from "zod";
 
 import {
   ApprovalNotPendingError,
-  callErrorOf,
   defineAgent,
   defineDeferredTool,
   defineDelegate,
   InvalidRequestError,
   REPLY_DEADLINE_PASSED,
   ReplyNotPendingError,
-  runCall,
   scopeKey,
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
@@ -187,145 +185,6 @@ describe("a deferred call", () => {
     expect(ports.started).toHaveLength(1);
     await expectEveryResumeFolds(session, items);
     await live.stop();
-  });
-
-  it("returns an error result for a reply that says so", async () => {
-    const { faux, ports, instance } = setup();
-    const requests = script(faux, [askCall("Why?"), fauxAssistantMessage("Bob could not say.")]);
-    const session = instance.session((await instance.createSession()).id);
-    await session.submit({ text: "Ask Bob why", requestId: "1" });
-    await readUntil(session, (event) => event.type === "reply:wait");
-    await replyTo(instance, ports.started[0]!, "Bob is away.", true);
-    expect(toolItem(fold(await readUntil(session, isRunEnd)), "q-1")).toMatchObject({
-      status: "error",
-      error: "Bob is away.",
-    });
-    expect(resultOf(requests)).toMatchObject({ isError: true, content: [{ type: "text", text: "Bob is away." }] });
-  });
-
-  it("is completed by a reply that reopens its instance, closed or closed for idleness while it waits", async () => {
-    const place = memoryPlace();
-    const { faux, ports, runtime: first } = setup({ host: durableMemoryHost(place), closeIdleAfterMs: 100 });
-    const requests = script(faux, [
-      askCall("One?", "q-1"),
-      fauxAssistantMessage("One done."),
-      askCall("Two?", "q-2"),
-      fauxAssistantMessage("Two done."),
-    ]);
-    const closed = first.get(asker, "alice");
-    const sessionId = (await closed.createSession()).id;
-    await closed.session(sessionId).submit({ text: "One", requestId: "1" });
-    await readUntil(closed.session(sessionId), (event) => event.type === "reply:wait");
-    await closed.close();
-    expect(closed.state).toBe("closed");
-
-    const again = first.get(asker, "alice");
-    expect(await replyTo(again, ports.started[0]!, "Yes.")).toEqual({ outcome: "applied" });
-    await readUntil(
-      again.session(sessionId),
-      (_event, items) => items.filter((item) => isRunEnd(item.event)).length === 1,
-    );
-    expect(resultOf(requests)).toMatchObject({ content: [{ type: "text", text: "Yes." }] });
-
-    await again.session(sessionId).submit({ text: "Two", requestId: "2" });
-    await readUntil(again.session(sessionId), (event) => event.type === "reply:wait" && event.toolCallId === "q-2");
-    await eventually(() => again.state === "dormant");
-    expect(await replyTo(again, ports.started[1]!, "Also yes.")).toEqual({ outcome: "applied" });
-    await readUntil(
-      again.session(sessionId),
-      (_event, items) => items.filter((item) => isRunEnd(item.event)).length === 2,
-    );
-    expect(resultOf(requests)).toMatchObject({ content: [{ type: "text", text: "Also yes." }] });
-    expect(ports.started).toHaveLength(2);
-  });
-
-  it("is completed by a reply that comes before it parks", async () => {
-    const { faux, ports, instance } = setup();
-    const requests = script(faux, [askCall("Why?"), fauxAssistantMessage("Done.")]);
-    ports.onStart = async (context) => {
-      const started = ports.started.at(-1)!;
-      expect(await replyTo(instance, started, "Right away.")).toEqual({ outcome: "applied" });
-      expect(context.signal.aborted).toBe(false);
-    };
-    const session = instance.session((await instance.createSession()).id);
-    await session.submit({ text: "Ask", requestId: "1" });
-    expect(toolItem(fold(await readUntil(session, isRunEnd)), "q-1")).toMatchObject({ status: "ok" });
-    expect(resultOf(requests)).toMatchObject({ content: [{ type: "text", text: "Right away." }] });
-    expect(ports.started).toHaveLength(1);
-  });
-
-  it("refuses a wrong token, a reply to a call that ended without one, and says a second reply came already", async () => {
-    const { faux, ports, instance } = setup();
-    script(faux, [
-      askCall("Why?"),
-      fauxAssistantMessage("Done."),
-      askCall("Again?", "q-2"),
-      fauxAssistantMessage("No."),
-    ]);
-    const session = instance.session((await instance.createSession()).id);
-    await session.submit({ text: "Ask", requestId: "1" });
-    await readUntil(session, (event) => event.type === "reply:wait");
-    const started = ports.started[0]!;
-
-    const wrong = { toolCallId: "q-1", token: `${started.replyTo.token.slice(0, -1)}x`, text: "Forged." };
-    await expect(session.reply(wrong)).rejects.toBeInstanceOf(ReplyNotPendingError);
-    await expect(session.reply({ ...wrong, toolCallId: "nobody" })).rejects.toBeInstanceOf(ReplyNotPendingError);
-    const over = await runCall(instance, { method: "reply", params: { sessionId: session.id, ...wrong } }).catch(
-      (error: unknown) => error,
-    );
-    expect(callErrorOf(over)).toMatchObject({ code: "reply_not_pending" });
-
-    expect(await replyTo(instance, started, "Because.")).toEqual({ outcome: "applied" });
-    expect(await replyTo(instance, started, "Because, again.")).toEqual({ outcome: "already_replied" });
-    await readUntil(session, isRunEnd);
-    const params = { sessionId: session.id, toolCallId: "q-1", token: started.replyTo.token, text: "Late." };
-    expect(await runCall(instance, { method: "reply", params })).toEqual({ outcome: "already_replied" });
-
-    ports.onStart = async () => {
-      throw new Error("Bob cannot be reached.");
-    };
-    await session.submit({ text: "Ask again", requestId: "2" });
-    const view = fold(
-      await readUntil(session, (_event, items) => items.filter((item) => isRunEnd(item.event)).length === 2),
-    );
-    expect(toolItem(view, "q-2")).toMatchObject({ status: "error", error: "Bob cannot be reached." });
-    await expect(replyTo(instance, ports.started[1]!, "Too late.")).rejects.toBeInstanceOf(ReplyNotPendingError);
-  });
-
-  it("returns an error result once its deadline passes, and refuses a reply after it", async () => {
-    const quick = defineDeferredTool({ ...askSpec, timeoutMs: 150 });
-    const impatient = defineAgent<Ports>({ kind: "asker", instructions: "You ask others.", tools: [quick] });
-    const { faux, ports, instance } = setup({ agents: [impatient] });
-    const requests = script(faux, [askCall("Why?"), fauxAssistantMessage("Nobody answered.")]);
-    const session = instance.session((await instance.createSession()).id);
-    await session.submit({ text: "Ask", requestId: "1" });
-    const view = fold(await readUntil(session, isRunEnd));
-    expect(toolItem(view, "q-1")).toMatchObject({ status: "error", error: "No reply came in time." });
-    expect(resultOf(requests)).toMatchObject({
-      isError: true,
-      content: [{ type: "text", text: "No reply came in time." }],
-    });
-    await expect(replyTo(instance, ports.started[0]!, "Too late.")).rejects.toBeInstanceOf(ReplyNotPendingError);
-  });
-
-  it("refuses a deadline that is not a positive number of milliseconds", () => {
-    for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(() => defineDeferredTool({ ...askSpec, timeoutMs })).toThrow(TypeError);
-    }
-    expect(ask).toMatchObject({ kind: "deferred", replay: "safe", timeoutMs: 24 * 60 * 60 * 1000, label: "Ask" });
-  });
-
-  it("is stopped with its session: cancel runs with the call's address, and a reply after it is refused", async () => {
-    const { faux, ports, instance } = setup();
-    script(faux, [askCall("Why?")]);
-    const session = instance.session((await instance.createSession()).id);
-    await session.submit({ text: "Ask", requestId: "1" });
-    await readUntil(session, (event) => event.type === "reply:wait");
-
-    await session.abort();
-    expect(fold(await readUntil(session, isRunEnd)).items.at(-1)).toMatchObject({ kind: "notice", reason: "aborted" });
-    expect(ports.cancelled).toEqual(ports.started);
-    await expect(replyTo(instance, ports.started[0]!, "Too late.")).rejects.toBeInstanceOf(ReplyNotPendingError);
   });
 
   it("asks for approval before its work starts, when its tier is gated", async () => {
@@ -574,78 +433,6 @@ async function courierDone(place: MemoryPlace) {
 }
 
 describe("an ask", () => {
-  it("delivers the asked run's answer, which the asking call returns", async () => {
-    const { faux, place, deliveries, reports, session, runtime: both, bobs } = await askSetup();
-    const requests = scripts(faux, {
-      alice: [askCall("Why is the sky blue?"), fauxAssistantMessage("Bob says: scattering.")],
-      bob: [fauxAssistantMessage("Rayleigh scattering.")],
-    });
-    const live = follow(session);
-    await session.submit({ text: "Ask Bob", requestId: "1" });
-    await live.until((items) => items.some((item) => isRunEnd(item.event)));
-    await live.stop();
-
-    expect(settledTypes(live.items)).toEqual([
-      "run:start",
-      "user",
-      "assistant:end",
-      "tool:start",
-      "reply:wait",
-      "tool:end",
-      "assistant:end",
-      "run:end",
-    ]);
-    const atWait = live.items.findIndex((item) => item.event.type === "reply:wait");
-    expect(toolItem(fold(live.items.slice(0, atWait + 1)), "q-1")).toMatchObject({ status: "awaiting_reply" });
-    expect(toolItem(fold(live.items), "q-1")).toMatchObject({ status: "ok" });
-    expect(resultOf(requests.alice)).toMatchObject({
-      toolCallId: "q-1",
-      isError: false,
-      content: [{ type: "text", text: "Rayleigh scattering." }],
-    });
-    const bob = both.get(responder, "bob").session(bobs);
-    expect(fold(await readUntil(bob, isRunEnd)).items).toMatchObject([
-      { kind: "user", text: "Why is the sky blue?" },
-      { kind: "assistant", text: "Rayleigh scattering." },
-    ]);
-    expect(deliveries).toEqual(["applied"]);
-    expect(replyFailures(reports)).toEqual([]);
-    expect(await courierDone(place)).toEqual({ couriers: ["terminal"], submissions: 1 });
-  });
-
-  it("returns the first submission for a retry, and asks once", async () => {
-    const { faux, place, ports, deliveries, session, runtime: both, bobs } = await askSetup();
-    const answer = held("Later.");
-    scripts(faux, { alice: [askCall("Now?"), fauxAssistantMessage("Done.")], bob: [answer.step] });
-    await session.submit({ text: "Ask Bob", requestId: "1" });
-    await answer.started;
-    const { requestId, replyTo } = ports.started[0]!;
-    const bob = both.get(responder, "bob").session(bobs);
-    const first = await bob.submit({ text: "Now?", requestId, replyTo });
-    expect(await bob.submit({ text: "Now?", requestId, replyTo })).toEqual(first);
-    answer.release();
-    await readUntil(session, isRunEnd);
-    await eventually(() => deliveries.length === 1);
-    expect(deliveries).toEqual(["applied"]);
-    expect(await courierDone(place)).toEqual({ couriers: ["terminal"], submissions: 1 });
-  });
-
-  it("cannot be withdrawn: its asker waits for its answer", async () => {
-    const { faux, ports, deliveries, session, runtime: both, bobs } = await askSetup();
-    const answer = held("Later.");
-    scripts(faux, { alice: [askCall("Now?"), fauxAssistantMessage("Done.")], bob: [answer.step] });
-    await session.submit({ text: "Ask Bob", requestId: "1" });
-    await answer.started;
-    const { requestId, replyTo } = ports.started[0]!;
-    const bob = both.get(responder, "bob").session(bobs);
-    const { submissionId } = await bob.submit({ text: "Now?", requestId, replyTo });
-    await expect(bob.withdraw(submissionId)).rejects.toBeInstanceOf(InvalidRequestError);
-    answer.release();
-    await readUntil(session, isRunEnd);
-    await eventually(() => deliveries.length === 1);
-    expect(deliveries).toEqual(["applied"]);
-  });
-
   it("is a plain retry of a request first submitted without a reply address, and asks nothing", async () => {
     const { faux, place, reports, runtime: both, bobs } = await askSetup();
     scripts(faux, { alice: [], bob: [fauxAssistantMessage("Hello."), fauxAssistantMessage("Unused.")] });
@@ -664,7 +451,7 @@ describe("an ask", () => {
   });
 
   it("reopens the asking instance, closed or closed for idleness while it waits, to complete its call", async () => {
-    const { faux, deliveries, session, alice } = await askSetup({ closeIdleAfterMs: 100 });
+    const { faux, ports, deliveries, session, alice } = await askSetup({ closeIdleAfterMs: 100 });
     const first = held("One.");
     const second = held("Two.");
     const requests = scripts(faux, {
@@ -694,6 +481,7 @@ describe("an ask", () => {
     expect(deliveries).toEqual(["applied", "applied"]);
     await readUntil(again, (_event, items) => items.filter((item) => isRunEnd(item.event)).length === 2);
     expect(resultOf(requests.alice)).toMatchObject({ content: [{ type: "text", text: "Two." }] });
+    expect(ports.started).toHaveLength(2);
   });
 
   it("is retried until a delivery goes through, with each failure reported", async () => {
@@ -875,24 +663,14 @@ describe("an ask", () => {
     });
   });
 
-  it("is refused without deliverReply, and with whenBusy: reject, as an invalid request", async () => {
-    const { ports, runtime: both, bobs } = await askSetup();
+  it("is refused without deliverReply as an invalid request", async () => {
+    const { ports } = await askSetup();
     const replyTo: ReplyAddress = {
       scope: { kind: "asker", name: "alice" },
       sessionId: "1",
       toolCallId: "q-1",
       token: "t",
     };
-    const bob = both.get(responder, "bob");
-    const busy = bob.session(bobs).submit({ text: "Hi", requestId: "1", replyTo, whenBusy: "reject" });
-    await expect(busy).rejects.toBeInstanceOf(InvalidRequestError);
-    const over = await runCall(bob, {
-      method: "submit",
-      params: { sessionId: bobs, text: "Hi", requestId: "1", replyTo, whenBusy: "reject" },
-    }).catch((error: unknown) => error);
-    expect(callErrorOf(over)).toMatchObject({ code: "invalid_request" });
-    const steer = bob.session(bobs).submit({ text: "Hi", requestId: "1", replyTo, whenBusy: "steer" });
-    await expect(steer).rejects.toBeInstanceOf(InvalidRequestError);
 
     const models = fauxModels();
     const plain = createPiRuntime({

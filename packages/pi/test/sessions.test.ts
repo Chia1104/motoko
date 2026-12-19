@@ -5,13 +5,7 @@ import type { ConversationId, Storage } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
-import {
-  ApprovalNotPendingError,
-  defineAgent,
-  defineTool,
-  InvalidRequestError,
-  SessionNotFoundError,
-} from "@chia1104/motoko-core";
+import { defineAgent, defineTool, InvalidRequestError, SessionNotFoundError } from "@chia1104/motoko-core";
 import type { StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
@@ -141,31 +135,6 @@ describe("creating a session by a request ID", () => {
     expect(await instance.listSessions()).toEqual([first, together[0]]);
   });
 
-  it("makes a session for each request ID, and for each call without one", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "alice");
-    const made = [
-      await instance.createSession({ requestId: "r-1" }),
-      await instance.createSession({ requestId: "r-2" }),
-      await instance.createSession(),
-      await instance.createSession(),
-    ];
-    expect(new Set(made.map(({ id }) => id)).size).toBe(4);
-    expect(await instance.listSessions()).toEqual(made);
-  });
-
-  it("returns the first session after a restart, to another runtime on the same storage", async () => {
-    const place = memoryPlace();
-    const { runtime: before } = setup({ host: durableMemoryHost(place) });
-    const first = await before.get(agent, "alice").createSession({ requestId: "r-1" });
-    await before.close();
-
-    const { runtime: after } = setup({ host: durableMemoryHost(place) });
-    const instance = after.get(agent, "alice");
-    expect(await instance.createSession({ requestId: "r-1" })).toEqual(first);
-    expect(await instance.listSessions()).toEqual([first]);
-  });
-
   it("returns the first session as it is to a retry that asks for other settings", async () => {
     const { runtime } = setup();
     const instance = runtime.get(agent, "alice");
@@ -285,6 +254,7 @@ describe("a session as a list shows it", () => {
       title: `${"x".repeat(50)} ${"y".repeat(49)}`,
     });
     await expect(instance.session("404").rename("Gone")).rejects.toBeInstanceOf(SessionNotFoundError);
+    await expect(instance.session("nope").rename("Gone")).rejects.toBeInstanceOf(SessionNotFoundError);
     expect(await instance.listSessions()).toEqual([expect.objectContaining({ id, title: expect.any(String) })]);
   });
 
@@ -346,17 +316,6 @@ describe("a session's tools", () => {
     expect(items.find((item) => item.event.type === "tool:end")?.event).toMatchObject({ status: "error" });
     expect(view.status).toBe("idle");
     expect(ports.deleted).toEqual([]);
-  });
-
-  it("changes its tools with configure, `{ remove }` drops some, and null gives back all of them", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "t");
-    const session = instance.session((await instance.createSession()).id);
-    expect(await session.settings()).toEqual({ ...runsWith, tools: ["remove", "lookup", "wait"] });
-    await session.configure({ tools: { remove: ["remove"] } });
-    expect(await session.settings()).toEqual({ ...runsWith, tools: ["lookup", "wait"] });
-    await session.configure({ tools: null });
-    expect(await session.settings()).toEqual({ ...runsWith, tools: ["remove", "lookup", "wait"] });
   });
 
   it("refuses a tool the agent does not have, and changes nothing", async () => {
@@ -430,27 +389,6 @@ describe("a session's approval rule", () => {
     await expect(session.configure({ requiresApproval: { remove: ["admin"] } })).rejects.toBeInstanceOf(TypeError);
     expect(await session.settings()).toEqual({ ...runsWith, tools: ["remove", "lookup", "wait"] });
   });
-
-  it("decides a batch whole: one call not waiting applies none of it", async () => {
-    const { runtime, faux, ports } = setup();
-    const instance = runtime.get(agent, "r");
-    const session = instance.session((await instance.createSession()).id);
-    faux.setResponses([toolCall("remove", "rm-1"), fauxAssistantMessage("Done.")]);
-    await session.submit({ text: "Delete a", requestId: "1" });
-    await readUntil(session, (event) => event.type === "approval:request");
-    await expect(
-      session.approve([
-        { toolCallId: "rm-1", approved: true },
-        { toolCallId: "ghost", approved: true },
-      ]),
-    ).rejects.toBeInstanceOf(ApprovalNotPendingError);
-    expect(ports.deleted).toEqual([]);
-    expect(await session.approve([{ toolCallId: "rm-1", approved: true }])).toEqual([
-      { toolCallId: "rm-1", outcome: "applied" },
-    ]);
-    await readUntil(session, isRunEnd);
-    expect(ports.deleted).toEqual(["a"]);
-  });
 });
 
 describe("what a session runs with", () => {
@@ -476,20 +414,12 @@ describe("what a session runs with", () => {
     return { instance: runtime.get(agent, "m"), faux, asked, answer };
   }
 
-  it("takes a model, a thinking level and a turn limit when made, and reads them back", async () => {
-    const { instance } = twoModels();
-    const { id } = await instance.createSession({ model: other, thinkingLevel: "high", maxTurns: 3 });
-    expect(await instance.session(id).settings()).toEqual({
-      model: other,
-      thinkingLevel: "high",
-      maxTurns: 3,
-      tools: allTools,
-    });
-  });
-
-  it("changes them with configure, and null puts back what a new session gets", async () => {
+  it("takes a model, a thinking level and a turn limit when made, changes them with configure, and puts back defaults for null", async () => {
     const { instance, faux, asked, answer } = twoModels();
-    const session = instance.session((await instance.createSession()).id);
+    const session = instance.session(
+      (await instance.createSession({ model: other, thinkingLevel: "high", maxTurns: 3 })).id,
+    );
+    expect(await session.settings()).toEqual({ model: other, thinkingLevel: "high", maxTurns: 3, tools: allTools });
     await session.configure({ model: other, thinkingLevel: "low", maxTurns: 2 });
     expect(await session.settings()).toEqual({ model: other, thinkingLevel: "low", maxTurns: 2, tools: allTools });
     faux.setResponses([answer("On two.")]);
@@ -509,20 +439,6 @@ describe("what a session runs with", () => {
     const session = instance.session((await instance.createSession({ model: other })).id);
     await expect(session.configure({ model: null })).rejects.toBeInstanceOf(TypeError);
     expect((await session.settings()).model).toEqual(other);
-  });
-
-  it("ends a run at its turn limit, once the round that reaches it has run its tools", async () => {
-    const { runtime, faux } = setup();
-    const instance = runtime.get(agent, "l");
-    const session = instance.session((await instance.createSession({ maxTurns: 1 })).id);
-    faux.setResponses([toolCall("lookup", "l-1"), toolCall("lookup", "l-2"), fauxAssistantMessage("Done.")]);
-    await session.submit({ text: "Look a up twice", requestId: "1" });
-    const items = await readUntil(session, isRunEnd);
-    expect(items.filter((item) => item.event.type === "tool:end").map((item) => item.event)).toMatchObject([
-      { toolCallId: "l-1", status: "ok" },
-    ]);
-    expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "error", code: "turn_limit", error: "1 turn" });
-    expect(faux.getPendingResponseCount()).toBe(2);
   });
 
   it("refuses a turn limit that is not a whole number 1 or more, and changes nothing", async () => {
@@ -582,6 +498,8 @@ describe("deleting a session", () => {
     await expect(session.submit({ text: "Again", requestId: "2" })).rejects.toBeInstanceOf(SessionNotFoundError);
     await expect(session.settings()).rejects.toBeInstanceOf(SessionNotFoundError);
     await expect(session.delete()).rejects.toBeInstanceOf(SessionNotFoundError);
+    await eventually(() => runtime.inspect().instances.every((held) => held.operations === 0));
+    expect(faux.state.callCount).toBe(1);
     expect(asked).toEqual([]);
   });
 
@@ -614,17 +532,5 @@ describe("deleting a session", () => {
     await instance.close();
     expect(await runtime.get(agent, "d").listSessions()).toEqual([]);
     expect(reports).toEqual([]);
-  });
-
-  it("stops what the session's run was doing before it hides it", async () => {
-    const { runtime, faux } = setup();
-    const instance = runtime.get(agent, "d");
-    const session = instance.session((await instance.createSession()).id);
-    faux.setResponses([toolCall("wait", "w-1"), fauxAssistantMessage("Done.")]);
-    await session.submit({ text: "Wait", requestId: "1" });
-    await readUntil(session, (event) => event.type === "tool:start");
-    await session.delete();
-    await eventually(() => runtime.inspect().instances.every((held) => held.operations === 0));
-    expect(faux.state.callCount).toBe(1);
   });
 });

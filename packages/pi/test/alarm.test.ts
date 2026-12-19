@@ -58,7 +58,8 @@ function setup() {
     },
     wake: {
       kind: "alarm",
-      async arm(_scope, wake) {
+      async arm(scope, wake) {
+        expect(scope).toEqual({ kind: "alarm", name: expect.any(String) });
         arms.push(wake);
         if (!wake.active || paused === undefined) return;
         const wait = paused;

@@ -9,7 +9,7 @@ export interface CrashPorts {
 
 export const indexStarted: { notify: () => void } = { notify: () => undefined };
 
-export const indexEnd: { finish: boolean; release?: Promise<void> } = { finish: false };
+export const indexEnd: { release?: Promise<void> } = {};
 
 const indexFiles = defineTool({
   name: "index_files",
@@ -20,8 +20,7 @@ const indexFiles = defineTool({
   async execute({ path }, { ports, signal }: ToolContext<CrashPorts>) {
     indexStarted.notify();
     if (indexEnd.release) await indexEnd.release;
-    else if (!indexEnd.finish)
-      await new Promise((_, reject) => signal.addEventListener("abort", reject, { once: true }));
+    else await new Promise((_, reject) => signal.addEventListener("abort", reject, { once: true }));
     ports.log.push(`indexed ${path}`);
     return { text: `indexed ${path}` };
   },

@@ -8,10 +8,9 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import type { MotokoRuntime, MotokoSession } from "@chia1104/motoko-core";
+import type { MotokoRuntime } from "@chia1104/motoko-core";
 import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
-import { foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { sqliteStorage } from "../src/index.ts";
 
@@ -63,7 +62,6 @@ models.setProvider(faux.provider);
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "motoko-crash-"));
   ports.log.length = 0;
-  indexEnd.finish = false;
   delete indexEnd.release;
   indexStarted.notify = () => undefined;
 });
@@ -84,70 +82,8 @@ function reopen() {
   return runtime.get(crashAgent, "c1");
 }
 
-const readUntil = (session: MotokoSession, until: (event: MotokoEvent) => boolean) =>
-  readFrom(session, undefined, until);
-
-async function readFrom(
-  session: MotokoSession,
-  from: string | undefined,
-  until: (event: MotokoEvent) => boolean,
-): Promise<StreamItem[]> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
-  const items: StreamItem[] = [];
-  try {
-    for await (const item of session.events({ ...(from !== undefined && { from }), signal: controller.signal })) {
-      items.push(item);
-      if (until(item.event)) return items;
-    }
-  } finally {
-    clearTimeout(timer);
-  }
-  throw new Error(`No matching event; read ${items.map((item) => item.event.type).join(", ")}`);
-}
-
-describe("recovery after the process is killed", () => {
-  it("reruns a replay-safe call the killed process was running, and completes the run", async () => {
-    const { sessionId } = await crashAfterReady(directory, "tool");
-    indexEnd.finish = true;
-    let sawResult: unknown;
-    faux.setResponses([
-      (request) => {
-        sawResult = request.messages.at(-1);
-        return fauxAssistantMessage("Indexed.");
-      },
-    ]);
-    const session = reopen().session(sessionId);
-    const items = await readUntil(session, (event) => event.type === "run:end");
-
-    expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
-    expect(ports.log).toEqual(["indexed /srv"]);
-    expect(sawResult).toMatchObject({ role: "toolResult", toolCallId: "idx-1", isError: false });
-    expect(foldEvents(items.map((item) => item.event)).items).toMatchObject([
-      { kind: "user", text: "Index /srv" },
-      { kind: "assistant", stopReason: "toolUse" },
-      { kind: "tool", toolCallId: "idx-1", status: "ok" },
-      { kind: "assistant", text: "Indexed." },
-    ]);
-  }, 30_000);
-
-  it("keeps an approval the killed process was waiting for decidable", async () => {
-    const { sessionId } = await crashAfterReady(directory, "approval");
-    faux.setResponses([fauxAssistantMessage("Published.")]);
-    const session = reopen().session(sessionId);
-    const asked = await readUntil(session, (event) => event.type === "approval:request");
-    expect(foldEvents(asked.map((item) => item.event)).pendingApprovals).toEqual(["pub-1"]);
-    expect(ports.log).toEqual([]);
-
-    await session.approve([{ toolCallId: "pub-1", approved: true }]);
-    const items = await readUntil(session, (event) => event.type === "run:end");
-    expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
-    expect(ports.log).toEqual(["published launch"]);
-  }, 30_000);
-});
-
 describe("a cursor from the killed process", () => {
-  it("resumes while the rerun call is running, without a full replay, into the same view", async () => {
+  it("reruns a replay-safe call and resumes without a full replay into the same view", async () => {
     const { sessionId, items: before } = await crashAfterReady(directory, "tool");
     let release: () => void = () => undefined;
     indexEnd.release = new Promise<void>((resolve) => {
@@ -156,7 +92,13 @@ describe("a cursor from the killed process", () => {
     const started = new Promise<void>((resolve) => {
       indexStarted.notify = resolve;
     });
-    faux.setResponses([fauxAssistantMessage("Indexed.")]);
+    let sawResult: unknown;
+    faux.setResponses([
+      (request) => {
+        sawResult = request.messages.at(-1);
+        return fauxAssistantMessage("Indexed.");
+      },
+    ]);
     const session = reopen().session(sessionId);
     const reference = follow(session);
     await started;
@@ -172,11 +114,19 @@ describe("a cursor from the killed process", () => {
     release();
     await eventually(() => runEnds(reference.items) === 1 && runEnds(back.items) === 1);
     await Promise.all([reference.stop(), back.stop()]);
-    expect(fold(before, back.items)).toEqual(fold(reference.items));
+    const final = fold(before, back.items);
+    expect(final).toEqual(fold(reference.items));
+    expect(sawResult).toMatchObject({ role: "toolResult", toolCallId: "idx-1", isError: false });
+    expect(final.items).toMatchObject([
+      { kind: "user", text: "Index /srv" },
+      { kind: "assistant", stopReason: "toolUse" },
+      { kind: "tool", toolCallId: "idx-1", status: "ok" },
+      { kind: "assistant", text: "Indexed." },
+    ]);
     expect(ports.log).toEqual(["indexed /srv"]);
   }, 30_000);
 
-  it("resumes while the approval is pending, asking again", async () => {
+  it("keeps a pending approval decidable and resumes asking again", async () => {
     const { sessionId, items: before } = await crashAfterReady(directory, "approval");
     faux.setResponses([fauxAssistantMessage("Published.")]);
     const session = reopen().session(sessionId);
@@ -187,38 +137,12 @@ describe("a cursor from the killed process", () => {
     expect(has(back.items, "stream:reset") || has(back.items, "user")).toBe(false);
     expect(fold(before, back.items)).toEqual(fold(reference.items));
     expect(fold(before, back.items).pendingApprovals).toEqual(["pub-1"]);
+    expect(ports.log).toEqual([]);
 
     await session.approve([{ toolCallId: "pub-1", approved: true }]);
     await eventually(() => runEnds(reference.items) === 1 && runEnds(back.items) === 1);
     await Promise.all([reference.stop(), back.stop()]);
     expect(fold(before, back.items)).toEqual(fold(reference.items));
     expect(ports.log).toEqual(["published launch"]);
-  }, 30_000);
-
-  it("resumes after the approval was decided while it was away", async () => {
-    const { sessionId, items: before } = await crashAfterReady(directory, "approval");
-    faux.setResponses([fauxAssistantMessage("Not published.")]);
-    const session = reopen().session(sessionId);
-    const reference = follow(session);
-    await eventually(() => has(reference.items, "approval:request"));
-    await session.approve([{ toolCallId: "pub-1", approved: false, comment: "Not today." }]);
-    await eventually(() => runEnds(reference.items) === 1);
-
-    const back = await readFrom(session, before.at(-1)!.cursor, (event) => event.type === "run:end");
-    await reference.stop();
-    expect(has(back, "stream:reset") || has(back, "user")).toBe(false);
-    expect(back.find((item) => item.event.type === "approval:resolved")?.event).toEqual({
-      type: "approval:resolved",
-      toolCallId: "pub-1",
-      approved: false,
-      comment: "Not today.",
-    });
-    const view = fold(before, back);
-    expect(view).toEqual(fold(reference.items));
-    expect(view.items.find((item) => item.kind === "tool")).toMatchObject({
-      status: "error",
-      approval: { approved: false, comment: "Not today." },
-    });
-    expect(ports.log).toEqual([]);
   }, 30_000);
 });

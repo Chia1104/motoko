@@ -1,10 +1,8 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { MemoryStorage, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { EntryId, Storage } from "@earendil-works/pi-durable";
 import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-
-import { processHost, processLeases } from "@chia1104/motoko-pi";
 
 import { createPostgresStore, LeaseHeldError, LeaseLostError } from "../src/index.ts";
 import type { PostgresLease, PostgresStore } from "../src/index.ts";
@@ -13,7 +11,6 @@ import {
   DATABASE_URL,
   FreezableProxy,
   newPool,
-  pgliteBackend,
   postgresBackend,
   Recording,
   sleep,
@@ -56,54 +53,6 @@ async function acquireWhenFree(store: PostgresStore, scope: { kind: string; name
     }
   }
 }
-
-describe("lease on PGlite", () => {
-  let backend: Backend;
-  beforeAll(async () => {
-    backend = await pgliteBackend();
-  });
-  afterAll(async () => {
-    await backend?.close();
-  });
-
-  it("renews in one statement while held", async () => {
-    const scope = { kind: "agent", name: uniqueName("renew") };
-    // A TTL far above the interval, so a runner that stalls a renewal for a moment does not lose the lease.
-    const { store, recording } = backend.recording({ ttlMs: 2_000, renewIntervalMs: 100 });
-    const lease = await store.lease(scope);
-    recording.reset();
-    await sleep(600);
-    expect(lease.signal.aborted ? reasonOf(lease.signal) : "held").toBe("held");
-    expect(recording.statements.length).toBeGreaterThan(3);
-    for (const sql of recording.statements) expect(sql).toMatch(/^with "renewed" as \(update "motoko"\."scopes"/);
-    await lease.release();
-  });
-
-  it("validates its options and the lease a storage is opened with", async () => {
-    expect(() => backend.storeWith({ ttlMs: 10 })).toThrow(RangeError);
-    expect(() => backend.storeWith({ ttlMs: 1_000, renewIntervalMs: 1_000 })).toThrow(RangeError);
-    expect(() => backend.storeWith({ attempts: 0 })).toThrow(RangeError);
-    const scope = { kind: "agent", name: uniqueName("options") };
-    const lease = await backend.store.lease(scope);
-    await expect(backend.store.storage({ kind: "agent", name: "other" }, lease)).rejects.toThrow(
-      "The lease is for scope",
-    );
-    expect(processHost(backend.store).wake).toEqual({ kind: "process" });
-    expect(processHost({ storage: async () => new MemoryStorage() }).wake).toEqual({ kind: "process" });
-    const splits = [
-      // @ts-expect-error The default lease is not the store's.
-      processHost({ storage: backend.store.storage }),
-      // @ts-expect-error Nor is `processLeases`.
-      processHost({ lease: processLeases, storage: backend.store.storage }),
-    ];
-    for (const split of splits) {
-      const foreign = await split.lease(scope);
-      await expect(split.storage(scope, foreign)).rejects.toThrow("must come from store.lease()");
-      await foreign.release();
-    }
-    await lease.release();
-  });
-});
 
 describe.skipIf(DATABASE_URL === undefined)("lease across connections on Postgres", () => {
   let backend: Backend;

@@ -5,29 +5,18 @@ import * as z from "zod";
 
 import { callErrorOf, defineAgent, defineTool, runCall, SessionBusyError } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
 import type { PiRuntime } from "../src/index.ts";
 
-import {
-  deferred,
-  expectEveryResumeFolds,
-  fauxModels,
-  follow,
-  memoryHost,
-  readUntil,
-  runEnds,
-  settledTypes,
-} from "./helpers.ts";
+import { deferred, expectEveryResumeFolds, fauxModels, follow, memoryHost, readUntil, runEnds } from "./helpers.ts";
 
 let runtime: PiRuntime | undefined;
 afterEach(async () => {
   await runtime?.close();
   runtime = undefined;
 });
-
-let opened: Promise<void> = Promise.resolve();
 
 const lookup = defineTool({
   name: "lookup",
@@ -39,18 +28,7 @@ const lookup = defineTool({
   },
 });
 
-const gate = defineTool({
-  name: "gate",
-  description: "Wait for the gate",
-  tier: "read",
-  parameters: z.object({}),
-  async execute() {
-    await opened;
-    return { text: "through" };
-  },
-});
-
-const agent = defineAgent({ kind: "notes", instructions: "You keep notes.", tools: [lookup, gate] });
+const agent = defineAgent({ kind: "notes", instructions: "You keep notes.", tools: [lookup] });
 
 function setup() {
   const { faux, models, model } = fauxModels();
@@ -63,7 +41,6 @@ const call = (name: string, id: string, args: Record<string, string> = {}) =>
 const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
 const runEndsOf = (items: readonly StreamItem[]) =>
   items.filter((item) => item.event.type === "run:end").map((item) => item.event);
-const turnLimit: MotokoEvent = { type: "run:end", reason: "error", code: "turn_limit", error: "1 turn" };
 
 async function turnLimited() {
   const { faux, instance } = setup();
@@ -76,35 +53,6 @@ async function turnLimited() {
 }
 
 describe("continuing a run", () => {
-  it("carries on a run that reached its turn limit, from its results, to an answer", async () => {
-    const { faux, session, reader } = await turnLimited();
-    expect(runEndsOf(reader.items)).toEqual([turnLimit]);
-    let readLast: string | undefined;
-    faux.setResponses([
-      (context) => {
-        readLast = context.messages.at(-1)?.role;
-        return fauxAssistantMessage("a is apples.");
-      },
-    ]);
-
-    expect(await session.continue({ requestId: "c-1" })).toEqual({ submissionId: expect.any(String) });
-    await reader.until((items) => runEnds(items) === 2);
-    await reader.stop();
-    expect(readLast).toBe("toolResult");
-    const second = reader.items.slice(reader.items.findIndex((item) => item.event.type === "run:end") + 1);
-    expect(settledTypes(second)).toEqual(["run:start", "assistant:end", "run:end"]);
-    expect(runEndsOf(reader.items)).toEqual([turnLimit, { type: "run:end", reason: "done" }]);
-    const view = fold(reader.items);
-    expect(view.items).toMatchObject([
-      { kind: "user", text: "What is a?" },
-      { kind: "assistant", stopReason: "toolUse" },
-      { kind: "tool", toolCallId: "l-1", status: "ok" },
-      { kind: "notice", reason: "error", code: "turn_limit" },
-      { kind: "assistant", text: "a is apples." },
-    ]);
-    expect(fold(await readUntil(session, (_event, items) => runEnds(items) === 2))).toEqual(view);
-  });
-
   it("folds the same view for a client resuming from any cursor, inside the continued run too", async () => {
     const { faux, session, reader } = await turnLimited();
     await session.configure({ maxTurns: null });
@@ -173,30 +121,5 @@ describe("continuing a run", () => {
     await reader.until((items) => runEnds(items) === 3);
     await reader.stop();
     expect(fold(await readUntil(session, (_event, items) => runEnds(items) === 3))).toEqual(fold(reader.items));
-  });
-
-  it("takes into its run the inputs a failed run left waiting, which start it as any run's input does", async () => {
-    const { faux, instance } = setup();
-    const session = instance.session((await instance.createSession({ maxTurns: 1 })).id);
-    const through = deferred();
-    opened = through.promise;
-    faux.setResponses([call("gate", "g-1"), fauxAssistantMessage("Through, and noted.")]);
-    const reader = follow(session);
-    await session.submit({ text: "Go through", requestId: "1" });
-    await reader.until((items) => items.some((item) => item.event.type === "tool:start"));
-    await session.submit({ text: "And note it", requestId: "2" });
-    through.resolve();
-    await reader.until((items) => runEnds(items) === 1);
-    expect(fold(reader.items).queued).toMatchObject([{ text: "And note it" }]);
-
-    await session.continue({ requestId: "c-1" });
-    await reader.until((items) => runEnds(items) === 2);
-    const second = reader.items.slice(reader.items.findLastIndex((item) => item.event.type === "run:start"));
-    expect(settledTypes(second)).toEqual(["run:start", "user", "assistant:end", "run:end"]);
-    const view = fold(reader.items);
-    expect(view.queued).toBeUndefined();
-    expect(fold(await readUntil(session, (_event, items) => runEnds(items) === 2))).toEqual(view);
-    await expectEveryResumeFolds(session, reader.items);
-    await reader.stop();
   });
 });

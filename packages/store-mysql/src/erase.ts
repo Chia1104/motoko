@@ -18,7 +18,7 @@ const ids = (value: unknown): number[] => {
  * Erasing takes more than one round trip. MySQL refuses a DELETE whose subqueries read the table it deletes from, so
  * the packet cannot find the conversations it deletes by itself. The deletes need what an earlier read found.
  */
-export type EraseResult = "lease-held" | "lease-lost";
+type EraseResult = "lease-held" | "lease-lost";
 
 export async function eraseConversation(db: PoolDatabase, lease: LeaseRow, id: ConversationId): Promise<EraseResult> {
   const scopeId = lease.scopeId;

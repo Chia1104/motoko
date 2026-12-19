@@ -3,38 +3,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import * as z from "zod";
 
-import { defineAgent, defineTool } from "@chia1104/motoko-core";
+import { defineAgent } from "@chia1104/motoko-core";
 import type { MotokoRuntime, StorageScope } from "@chia1104/motoko-core";
 import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import type { InstanceReport } from "@chia1104/motoko-pi";
 
-import { eraseSqliteConversations, scopeFile, sqliteScopes, sqliteStore } from "../src/index.ts";
+import { eraseSqliteConversations, scopeFile, scopeFileSegment, sqliteScopes, sqliteStore } from "../src/index.ts";
 
 import { eventually } from "./helpers.ts";
 
-let blocking = true;
-const wait = defineTool({
-  name: "wait",
-  description: "Wait",
-  tier: "read",
-  replay: "safe",
-  parameters: z.object({}),
-  async execute(_args, { signal }) {
-    if (!blocking) return { text: "done" };
-    if (!signal.aborted) {
-      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-    }
-    return { text: "stopped" };
-  },
-});
-
-const agent = defineAgent({ kind: "chat", instructions: "Chat.", tools: [wait] });
+const agent = defineAgent({ kind: "chat", instructions: "Chat.", tools: [] });
 
 let directory: string;
 const runtimes: MotokoRuntime[] = [];
@@ -42,7 +25,6 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "motoko-sqlite-host-"));
 });
 afterEach(async () => {
-  blocking = true;
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
   await rm(directory, { recursive: true, force: true });
 });
@@ -90,24 +72,16 @@ describe("sqliteScopes", () => {
   it("lists nothing for a directory that does not exist yet", async () => {
     expect(await scopesIn(join(directory, "missing"))).toEqual([]);
   });
-});
 
-describe("recover on sqliteStore", () => {
-  it("carries on, in a new runtime, the run a closed one left in its file", async () => {
-    const first = runtimeOn();
-    first.faux.setResponses([fauxAssistantMessage(fauxToolCall("wait", {}, { id: "w-1" }), { stopReason: "toolUse" })]);
-    const instance = first.runtime.get(agent, "job");
-    const { id } = await instance.createSession();
-    await instance.session(id).submit({ text: "Work", requestId: "1" });
-    await eventually(() => first.faux.state.callCount === 1);
-    await first.runtime.close();
-
-    blocking = false;
-    const second = runtimeOn();
-    second.faux.setResponses([fauxAssistantMessage("Picked up.")]);
-    const result = await second.runtime.recover();
-    expect(result).toEqual({ opened: [{ kind: "chat", name: "job" }], held: [], unknown: [], failed: [] });
-    await eventually(() => second.faux.state.callCount === 1);
+  it("maps every scope to its own file, case and odd characters included", () => {
+    expect(scopeFileSegment("alice")).toBe("alice");
+    expect(scopeFileSegment("Alice")).toBe("%41lice");
+    expect(scopeFileSegment("a/../b")).toBe("a%2F%2E%2E%2Fb");
+    expect(scopeFileSegment("日本")).toBe("%E6%97%A5%E6%9C%AC");
+    const long = scopeFileSegment("x".repeat(500));
+    expect(long.length).toBeLessThanOrEqual(120);
+    expect(long).not.toBe(scopeFileSegment(`${"x".repeat(499)}y`));
+    expect(scopeFile("/data", { kind: "chat", name: "Bob" })).toBe(join("/data", "chat", "%42ob.sqlite"));
   });
 });
 

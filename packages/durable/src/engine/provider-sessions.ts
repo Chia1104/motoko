@@ -8,10 +8,10 @@ import { topicOf } from "../store.ts";
  * How many provider sessions the runtimes of a process keep a record of with no request in flight, past which they free
  * the least recently used: as many as pi-ai keeps Anthropic thread states for.
  */
-export const PROVIDER_SESSIONS_KEPT = 10_000;
+const PROVIDER_SESSIONS_KEPT = 10_000;
 
 /** What a runtime is to the provider sessions it holds: whether it closes, and where it reports a failed cleanup. */
-export interface ProviderHolder {
+interface ProviderHolder {
   readonly closing: AbortController;
   report(report: DurableReport): void;
 }

@@ -26,7 +26,7 @@ import {
   SchemaVersionError,
   supportedMigrations,
 } from "../src/index.ts";
-import { journalCheck, stateOf } from "../src/migrations.ts";
+import { journalCheck } from "../src/migrations.ts";
 import { scopes } from "../src/schema.ts";
 
 import { MYSQL_URL, mysqlBackend, newPool, temporaryDatabase, uniqueName } from "./helpers.ts";
@@ -81,26 +81,8 @@ describe("the shipped migrations", () => {
       .map((entry) => entry.name)
       .sort();
     expect(supportedMigrations()).toEqual(folders);
-  });
-
-  it("are folders of `migration.sql` that the package ships", () => {
     expect(supportedMigrations().length).toBeGreaterThan(0);
     for (const name of supportedMigrations()) expect(name).toMatch(/^\d{14}_[a-z0-9_]+$/);
-  });
-
-  it("compare a journal with the shipped list as sets", () => {
-    expect(stateOf([], [latest])).toBe("missing");
-    expect(stateOf(["20260101000000_init"], ["20260101000000_init", "20260201000000_next"])).toBe("older");
-    expect(stateOf(["20260101000000_init", "20260201000000_next"], ["20260101000000_init"])).toBe("newer");
-    expect(stateOf([latest], [latest])).toBe("current");
-    const older = new SchemaVersionError(
-      "older",
-      ["20260101000000_init"],
-      ["20260101000000_init", "20260201000000_next"],
-    );
-    expect(older.message).toContain(
-      "older than this package (20260101000000_init, it needs 20260201000000_next): run migrate()",
-    );
   });
 });
 
@@ -200,30 +182,45 @@ describe.skipIf(MYSQL_URL === undefined)("migrations and the version check on My
     expect((rows as { n: number }[])[0]?.n).toBe(supportedMigrations().length + 1);
   });
 
+  it("refuses a database older than this package", async () => {
+    await migrate(pool);
+    const supported = supportedMigrations();
+    const missing = supported.at(-1)!;
+    await pool.query(`DELETE FROM ${MIGRATIONS_TABLE} WHERE name = ?`, [missing]);
+    const store = createMysqlStore(pool);
+    const older = await refusal(store.lease(scope));
+    expect(older.state).toBe("older");
+    expect(older.applied).toEqual(supported.slice(0, -1));
+    expect(older.message).toContain(
+      `older than this package (${supported.slice(0, -1).join(", ")}, it needs ${missing}): run migrate()`,
+    );
+    expect((await refusal(checkSchema(pool))).state).toBe("older");
+  });
+
   it("lets a statement write exactly when the journal it read is current", async () => {
     await migrate(pool);
     const db = drizzle({ client: pool });
     const supported = supportedMigrations();
     const future = "29991231000000_from_the_future";
-    const journals: readonly (readonly (string | null)[])[] = [
-      [],
-      supported,
-      [...supported].reverse(),
-      supported.slice(0, -1),
-      supported.slice(1),
-      [...supported, future],
-      [future],
-      [null],
-      [...supported, null],
-      [...supported, ...supported],
-      supported.map((name) => name.toUpperCase()),
-      supported.map((name) => `${name} `),
+    const journals: readonly [readonly (string | null)[], boolean][] = [
+      [[], false],
+      [supported, true],
+      [[...supported].reverse(), true],
+      [supported.slice(0, -1), false],
+      [supported.slice(1), false],
+      [[...supported, future], false],
+      [[future], false],
+      [[null], false],
+      [[...supported, null], false],
+      [[...supported, ...supported], true],
+      [supported.map((name) => name.toUpperCase()), false],
+      [supported.map((name) => `${name} `), false],
     ];
     // The journal's `name` column takes the database's default collation. MySQL 8 defaults to `utf8mb4_0900_ai_ci`, and
     // a database created before 8.0 to `latin1_swedish_ci`, which also ignores trailing spaces.
     for (const collation of ["utf8mb4_0900_ai_ci", "latin1_swedish_ci"]) {
       await pool.query(`ALTER TABLE ${MIGRATIONS_TABLE} MODIFY name TEXT COLLATE ${collation}`);
-      for (const journal of journals) {
+      for (const [journal, expected] of journals) {
         await pool.query(`DELETE FROM ${MIGRATIONS_TABLE}`);
         for (const name of journal) {
           await pool.query(`INSERT INTO ${MIGRATIONS_TABLE} (hash, created_at, name) VALUES ('x', 0, ?)`, [name]);
@@ -235,13 +232,13 @@ describe.skipIf(MYSQL_URL === undefined)("migrations and the version check on My
         expect({ collation, journal, current: Number(row?.current) === 1 }).toEqual({
           collation,
           journal,
-          current: stateOf(row?.applied ?? [], supported) === "current",
+          current: expected,
         });
       }
     }
   });
 
-  it("leases a free scope while the journal holds a shipped migration twice", async () => {
+  it("leases a free scope on duplicate journal rows and refuses wrong-case journal names", async () => {
     await migrate(pool);
     await pool.query(
       `INSERT INTO ${MIGRATIONS_TABLE} (hash, created_at, name) SELECT hash, created_at, name FROM ${MIGRATIONS_TABLE}`,
@@ -252,17 +249,13 @@ describe.skipIf(MYSQL_URL === undefined)("migrations and the version check on My
     const storage = await store.storage(scope, lease);
     expect(await storage.mintId()).toBe(2);
     await lease.release();
-  });
 
-  it("refuses a journal that names the shipped migrations in another case, leaving the scope free", async () => {
-    await migrate(pool);
     await pool.query(`UPDATE ${MIGRATIONS_TABLE} SET name = UPPER(name)`);
-    const store = createMysqlStore(pool);
     expect((await refusal(store.lease(scope))).state).toBe("newer");
     await pool.query(`UPDATE ${MIGRATIONS_TABLE} SET name = LOWER(name)`);
-    const lease = await store.lease(scope);
-    expect(lease.token).toBe(1);
-    await lease.release();
+    const again = await store.lease(scope);
+    expect(again.token).toBe(2);
+    await again.release();
   });
 
   it("migrates a fresh database with migrate(), serializing concurrent calls", async () => {

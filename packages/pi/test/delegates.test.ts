@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import {
-  ApprovalNotPendingError,
   callErrorOf,
   defineAgent,
   defineDelegate,
@@ -17,7 +16,6 @@ import {
   runCall,
   scopeKey,
   SessionNotFoundError,
-  SessionOwnedError,
 } from "@chia1104/motoko-core";
 import type { MotokoSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { delegateOf, foldEvents } from "@chia1104/motoko-wire";
@@ -26,16 +24,7 @@ import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-w
 import { createPiRuntime } from "../src/index.ts";
 import type { MotokoHost, PiRuntime, PiRuntimeOptions } from "../src/index.ts";
 
-import {
-  durableMemoryHost,
-  eventually,
-  fauxModels,
-  follow,
-  isRunEnd,
-  memoryHost,
-  memoryPlace,
-  readUntil,
-} from "./helpers.ts";
+import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
 import type { MemoryPlace } from "./helpers.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -191,35 +180,6 @@ function setup(options: { host?: MotokoHost; settings?: PiRuntimeOptions<Ports>[
 }
 
 describe("a delegate", () => {
-  it("returns the sub-agent's answer as its result, and its child session is followed with its own items", async () => {
-    const { faux, instance } = setup();
-    const requests = script(faux, {
-      parent: [delegateCall("Find a"), fauxAssistantMessage("a is apples, it says.")],
-      child: [fauxAssistantMessage("a is apples")],
-    });
-    const parent = instance.session((await instance.createSession()).id);
-    await parent.submit({ text: "What is a?", requestId: "1" });
-    const view = fold(await readUntil(parent, isRunEnd));
-
-    expect(lastOf(requests.parent, 1)).toMatchObject({
-      role: "toolResult",
-      toolCallId: "d-1",
-      isError: false,
-      content: [{ type: "text", text: "a is apples" }],
-    });
-    const call = toolItem(view, "d-1")!;
-    expect(call).toMatchObject({ toolName: "research", label: "Research", tier: "delegate", status: "ok" });
-    const delegate = delegateOf(call);
-    expect(delegate).toEqual({ sessionId: expect.any(String), agent: "researcher" });
-
-    const child = instance.session(delegate!.sessionId);
-    expect(fold(await readUntil(child, isRunEnd)).items).toMatchObject([
-      { kind: "user", text: "Find a" },
-      { kind: "assistant", text: "a is apples" },
-    ]);
-    expect(await instance.listSessions()).toMatchObject([{ id: parent.id }]);
-  });
-
   it("offers each session only its own agent's tools and instructions", async () => {
     const { faux, instance } = setup();
     const requests = script(faux, {
@@ -301,72 +261,6 @@ describe("a delegate", () => {
 
     answer.release();
     expect(toolItem(fold(await readUntil(parent, isRunEnd)), "d-1")).toMatchObject({ status: "ok" });
-  });
-
-  it("refuses submit, configure, rename and delete on a child session as `session_owned`, and changes nothing", async () => {
-    const { faux, instance } = setup();
-    script(faux, {
-      parent: [delegateCall("Find a"), fauxAssistantMessage("Done.")],
-      child: [fauxAssistantMessage("a is apples")],
-    });
-    const parent = instance.session((await instance.createSession()).id);
-    await parent.submit({ text: "What is a?", requestId: "1" });
-    await readUntil(parent, isRunEnd);
-    const child = instance.session(await childOf(parent));
-
-    await expect(child.submit({ text: "Again", requestId: "2" })).rejects.toBeInstanceOf(SessionOwnedError);
-    await expect(child.continue({ requestId: "c" })).rejects.toBeInstanceOf(SessionOwnedError);
-    await expect(child.configure({ tools: null })).rejects.toBeInstanceOf(SessionOwnedError);
-    await expect(child.configure({ model: null, maxTurns: 2 })).rejects.toBeInstanceOf(SessionOwnedError);
-    await expect(child.rename("Mine")).rejects.toBeInstanceOf(SessionOwnedError);
-    await expect(child.delete()).rejects.toBeInstanceOf(SessionOwnedError);
-    for (const call of [
-      { method: "submit", params: { sessionId: child.id, text: "Again", requestId: "3" } },
-      { method: "continue", params: { sessionId: child.id, requestId: "c" } },
-      { method: "compact", params: { sessionId: child.id } },
-      { method: "renameSession", params: { sessionId: child.id, title: "Mine" } },
-      { method: "deleteSession", params: { sessionId: child.id } },
-    ] as const) {
-      const error = await runCall(instance, call).catch((caught: unknown) => caught);
-      expect(callErrorOf(error)).toMatchObject({ code: "session_owned" });
-    }
-    expect(fold(await readUntil(child, isRunEnd)).items.filter((item) => item.kind === "user")).toHaveLength(1);
-    expect(await child.settings()).toEqual({ ...runsWith, tools: ["lookup", "remove"] });
-  });
-
-  it("parks a sub-agent's gated call in the child, where it is decided, and then completes the parent", async () => {
-    const { faux, ports, instance } = setup();
-    const requests = script(faux, {
-      parent: [delegateCall("Delete a"), fauxAssistantMessage("Done.")],
-      child: [toolCall("remove", "rm-1"), fauxAssistantMessage("a is gone")],
-    });
-    const parent = instance.session((await instance.createSession()).id);
-    await parent.submit({ text: "Delete a", requestId: "1" });
-    const child = instance.session(await childOf(parent));
-    await readUntil(child, (event) => event.type === "approval:request");
-    expect(ports.deleted).toEqual([]);
-
-    expect(await withChild(parent)).toMatchObject({ status: "running", pendingApprovals: [] });
-    await expect(parent.approve([{ toolCallId: "d-1", approved: true }])).rejects.toBeInstanceOf(
-      ApprovalNotPendingError,
-    );
-    await expect(parent.approve([{ toolCallId: "rm-1", approved: true }])).rejects.toBeInstanceOf(
-      ApprovalNotPendingError,
-    );
-
-    expect(await child.approve([{ toolCallId: "rm-1", approved: true }])).toEqual([
-      { toolCallId: "rm-1", outcome: "applied" },
-    ]);
-    const view = fold(await readUntil(parent, isRunEnd));
-    expect(ports.deleted).toEqual(["a"]);
-    expect(toolItem(view, "d-1")).toMatchObject({ status: "ok" });
-    expect(lastOf(requests.parent, 1)).toMatchObject({ content: [{ type: "text", text: "a is gone" }] });
-    expect(fold(await readUntil(child, isRunEnd)).items).toMatchObject([
-      { kind: "user", text: "Delete a" },
-      { kind: "assistant" },
-      { kind: "tool", toolCallId: "rm-1", status: "ok", approval: { approved: true } },
-      { kind: "assistant", text: "a is gone" },
-    ]);
   });
 
   it("is decided in the child after a close and reopen, and completes the parent exactly once", async () => {
@@ -453,24 +347,6 @@ describe("a delegate", () => {
     expect(done.items.at(-1)).toMatchObject({ kind: "assistant", text: "Noted." });
   });
 
-  it("is aborted with its parent: the child's run ends aborted", async () => {
-    const { faux, instance } = setup();
-    const answer = held("never read");
-    script(faux, { parent: [delegateCall("Find a")], child: [answer.step] });
-    const parent = instance.session((await instance.createSession()).id);
-    await parent.submit({ text: "What is a?", requestId: "1" });
-    await answer.started;
-    const child = instance.session(await childOf(parent));
-    const following = follow(child);
-
-    await parent.abort();
-    expect((await readUntil(parent, isRunEnd)).at(-1)?.event).toMatchObject({ type: "run:end", reason: "aborted" });
-    await following.until((items) => items.some((item) => isRunEnd(item.event)));
-    await following.stop();
-    expect(following.items.find((item) => isRunEnd(item.event))?.event).toMatchObject({ reason: "aborted" });
-    expect(fold(following.items).status).toBe("idle");
-  });
-
   it("returns an error result when its child is aborted, and the parent's run goes on", async () => {
     const { faux, instance } = setup();
     const answer = held("never read");
@@ -492,34 +368,7 @@ describe("a delegate", () => {
     expect(fold(await readUntil(child, isRunEnd)).items.at(-1)).toMatchObject({ kind: "notice", reason: "aborted" });
   });
 
-  it("is deleted with its parent: the child's run stops, its readers end, and the host erases both", async () => {
-    const { host, asked } = erasingHost();
-    const { faux, instance } = setup({ host });
-    const answer = held("never read");
-    script(faux, { parent: [delegateCall("Find a")], child: [answer.step] });
-    const parent = instance.session((await instance.createSession()).id);
-    await parent.submit({ text: "What is a?", requestId: "1" });
-    await answer.started;
-    const child = instance.session(await childOf(parent));
-    const following = follow(child);
-    await following.until((items) => items.some((item) => item.event.type === "user"));
-
-    await parent.delete();
-    await Promise.race([
-      following.stop(),
-      new Promise((_resolve, reject) => setTimeout(() => reject(new Error("still open")), 2_000)),
-    ]);
-    await expect(child.settings()).rejects.toBeInstanceOf(SessionNotFoundError);
-    const error = await runCall(instance, { method: "abort", params: { sessionId: child.id } }).catch(
-      (caught: unknown) => caught,
-    );
-    expect(callErrorOf(error)).toMatchObject({ code: "session_not_found" });
-    expect(await instance.listSessions()).toEqual([]);
-    await instance.close();
-    expect(asked).toEqual([[Number(parent.id), Number(child.id)]]);
-  });
-
-  it("takes its own child sessions with it when its parent is deleted, parents first", async () => {
+  it("takes its own child sessions with it when its parent is deleted, ending their readers and erasing parents first", async () => {
     const { host, asked } = erasingHost();
     const models = fauxModels();
     const chief = defineAgent<Ports>({
@@ -546,10 +395,27 @@ describe("a delegate", () => {
     await answer.started;
     const child = instance.session(await childOf(top, "a-1"));
     const grandchild = instance.session(await childOf(child));
+    const reader = grandchild.events()[Symbol.asyncIterator]();
+    for (let next = await reader.next(); !next.done && next.value.event.type !== "user"; next = await reader.next()) {
+      // wait until the reader is attached past the user event
+    }
+    const ended = (async () => {
+      for (let next = await reader.next(); !next.done; next = await reader.next()) {
+        // wait until deletion ends the stream
+      }
+      return "ended";
+    })();
 
     await top.delete();
+    expect(await Promise.race([ended, new Promise((resolve) => setTimeout(() => resolve("still open"), 2_000))])).toBe(
+      "ended",
+    );
     await expect(child.settings()).rejects.toBeInstanceOf(SessionNotFoundError);
     await expect(grandchild.settings()).rejects.toBeInstanceOf(SessionNotFoundError);
+    const error = await runCall(instance, { method: "abort", params: { sessionId: grandchild.id } }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(callErrorOf(error)).toMatchObject({ code: "session_not_found" });
     expect(await instance.listSessions()).toEqual([]);
     await instance.close();
     expect(asked).toEqual([[Number(top.id), Number(child.id), Number(grandchild.id)]]);

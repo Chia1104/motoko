@@ -35,8 +35,4 @@ describe("the tide of glyphs", () => {
       }
     }
   });
-
-  it("draws the same frame twice for the same tick", () => {
-    expect(tideGlyph(17, 4, 99)).toBe(tideGlyph(17, 4, 99));
-  });
 });

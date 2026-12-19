@@ -7,16 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { processHost } from "@chia1104/motoko-pi";
 import { registerHostConformance } from "@chia1104/motoko-pi/testing";
 
-import { sqliteStorage, sqliteStore } from "../src/index.ts";
-
-registerHostConformance({ describe, expect, it }, "processHost on SQLite", async (use) => {
-  const directory = await mkdtemp(join(tmpdir(), "motoko-conformance-"));
-  try {
-    await use(processHost({ storage: sqliteStorage({ directory }) }));
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+import { sqliteStore } from "../src/index.ts";
 
 registerHostConformance({ describe, expect, it }, "sqliteStore", async (use) => {
   const directory = await mkdtemp(join(tmpdir(), "motoko-conformance-"));

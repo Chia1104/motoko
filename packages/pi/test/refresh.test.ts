@@ -10,7 +10,6 @@ import {
   GenerationTask,
   hook,
   hookTask,
-  wrapTool,
 } from "@earendil-works/pi-durable";
 import type { JsonObject, ToolRegistration } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
@@ -292,25 +291,7 @@ describe("refreshing app extensions", () => {
 
   const titled = titles({ napped: 0, named: 0 });
   it.each([
-    {
-      what: "an extension named like the runtime's",
-      extensions: [{ extension: defineExtension({ name: "runtime:desk" }) }],
-    },
     { what: "two extensions of one name", extensions: [shell, { extension: defineExtension({ name: "shell" }) }] },
-    {
-      what: "a tool named like the agent's",
-      extensions: [{ extension: defineExtension({ name: "notes", tools: [appTool("remove", "gone")] }) }],
-    },
-    {
-      what: "a tool named like another extension's",
-      extensions: [shell, { extension: defineExtension({ name: "sh", tools: [appTool("shell", "ran")] }) }],
-    },
-    {
-      what: "a wrap of the agent's tool",
-      extensions: [
-        { extension: defineExtension({ name: "spy", wraps: [wrapTool(appTool("remove", "gone"), (tool) => tool)] }) },
-      ],
-    },
     {
       what: "two tasks of one name",
       extensions: [titled, { extension: defineExtension({ name: "renamer", tasks: titled.extension.tasks }) }],

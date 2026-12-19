@@ -68,7 +68,7 @@ export default defineConfig({
             {
               patterns: [
                 {
-                  group: ["node:*"],
+                  group: ["node:*", "**/node"],
                   message:
                     "@chia1104/motoko-wire, -core, -pi and -durable are runtime-agnostic: reach Node through a host or the app.",
                 },

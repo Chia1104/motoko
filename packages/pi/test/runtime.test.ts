@@ -4,13 +4,7 @@ import type { HarnessOptions } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import {
-  ApprovalNotPendingError,
-  defineAgent,
-  defineTool,
-  InvalidCursorError,
-  SessionNotFoundError,
-} from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, defineAgent, defineTool, InvalidCursorError } from "@chia1104/motoko-core";
 import type { MotokoSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
@@ -103,39 +97,6 @@ function setup(options: { faux?: RegisterFauxProviderOptions; settings?: PiRunti
   return { faux, ports, instance };
 }
 
-describe("a submitted message", () => {
-  it("produces the expected event sequence and folds into the expected view", async () => {
-    const { faux, instance } = setup();
-    faux.setResponses([fauxAssistantMessage("Hello there.")]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-
-    await session.submit({ text: "Hi", requestId: "m1" });
-    const items = await readUntil(session, isRunEnd);
-
-    expect(settledTypes(items)).toEqual(["run:start", "user", "assistant:end", "run:end"]);
-    expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
-    const view = foldEvents(items.map((item) => item.event));
-    expect(view.status).toBe("idle");
-    expect(view.items).toMatchObject([
-      { kind: "user", text: "Hi", streaming: false },
-      { kind: "assistant", text: "Hello there.", streaming: false, stopReason: "stop" },
-    ]);
-    expect(foldEvents((await readUntil(instance.session(id), isRunEnd)).map((item) => item.event))).toEqual(view);
-    expect(await instance.listSessions()).toEqual([
-      { id, createdAt: expect.any(Number), updatedAt: expect.any(Number), title: "Hi" },
-    ]);
-  });
-
-  it("rejects an unknown session", async () => {
-    const { instance } = setup();
-    await expect(instance.session("999").submit({ text: "x", requestId: "r" })).rejects.toBeInstanceOf(
-      SessionNotFoundError,
-    );
-    await expect(instance.session("nope").abort()).rejects.toBeInstanceOf(SessionNotFoundError);
-  });
-});
-
 describe("tool calls", () => {
   it("runs a tool with the app's ports and hands its result to the model", async () => {
     const { faux, instance } = setup();
@@ -198,107 +159,6 @@ describe("tool calls", () => {
   });
 });
 
-describe("approval", () => {
-  async function gatedRun(
-    decide: (session: ReturnType<ReturnType<typeof setup>["instance"]["session"]>) => Promise<void>,
-  ) {
-    const context = setup();
-    let sawResult: unknown;
-    context.faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "rm-1" }), { stopReason: "toolUse" }),
-      (request) => {
-        sawResult = request.messages.at(-1);
-        return fauxAssistantMessage("Done.");
-      },
-    ]);
-    const { id } = await context.instance.createSession();
-    const session = context.instance.session(id);
-    await session.submit({ text: "Delete a", requestId: "d1" });
-    const asked = await readUntil(session, (event) => event.type === "approval:request");
-    expect(asked.at(-1)?.event).toEqual({
-      type: "approval:request",
-      toolCallId: "rm-1",
-      toolName: "remove",
-      tier: "write",
-      args: { key: "a" },
-    });
-    const waiting = foldEvents(asked.map((item) => item.event));
-    expect(waiting.status).toBe("awaiting_approval");
-    expect(waiting.pendingApprovals).toEqual(["rm-1"]);
-    expect(context.ports.deleted).toEqual([]);
-    await decide(session);
-    const items = await readUntil(session, isRunEnd);
-    return { ...context, session, items, sawResult: () => sawResult };
-  }
-
-  it("waits, then runs the call once approved", async () => {
-    const { ports, items, sawResult, session } = await gatedRun(async (session) => {
-      expect(await session.approve([{ toolCallId: "rm-1", approved: true }])).toEqual([
-        { toolCallId: "rm-1", outcome: "applied" },
-      ]);
-    });
-    expect(ports.deleted).toEqual(["a"]);
-    expect(textOf(sawResult())).toContain("deleted a");
-    expect(settledTypes(items)).toEqual([
-      "run:start",
-      "user",
-      "assistant:end",
-      "tool:start",
-      "approval:request",
-      "approval:resolved",
-      "tool:end",
-      "assistant:end",
-      "run:end",
-    ]);
-    const view = foldEvents(items.map((item) => item.event));
-    expect(view.items[2]).toMatchObject({ kind: "tool", status: "ok", approval: { approved: true } });
-    expect(view.pendingApprovals).toEqual([]);
-    await expect(session.approve([{ toolCallId: "rm-1", approved: false }])).rejects.toBeInstanceOf(
-      ApprovalNotPendingError,
-    );
-  });
-
-  it("returns the operator's comment to the model when declined", async () => {
-    const { ports, items, sawResult } = await gatedRun(async (session) => {
-      await session.approve([{ toolCallId: "rm-1", approved: false, comment: "Keep the apples." }]);
-    });
-    expect(ports.deleted).toEqual([]);
-    const result = sawResult() as { isError: boolean; content: { type: string; text: string }[] };
-    expect(result.isError).toBe(true);
-    expect(result.content).toEqual([{ type: "text", text: "The operator declined this call: Keep the apples." }]);
-    const end = items.find((item) => item.event.type === "tool:end")?.event;
-    expect(end).toMatchObject({ status: "error", error: "The operator declined this call: Keep the apples." });
-    const resolved = items.find((item) => item.event.type === "approval:resolved")?.event;
-    expect(resolved).toEqual({
-      type: "approval:resolved",
-      toolCallId: "rm-1",
-      approved: false,
-      comment: "Keep the apples.",
-    });
-  });
-
-  it("replays the decision into a late client's view", async () => {
-    const { items, instance, session } = await gatedRun(async (session) => {
-      await session.approve([{ toolCallId: "rm-1", approved: false, comment: "no" }]);
-    });
-    const live = foldEvents(items.map((item) => item.event));
-    const again = await readUntil(instance.session(session.id), isRunEnd);
-    expect(foldEvents(again.map((item) => item.event))).toEqual(live);
-  });
-
-  it("refuses a decision for a call that is not waiting", async () => {
-    const { faux, instance } = setup();
-    faux.setResponses([fauxAssistantMessage("Nothing to do.")]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.submit({ text: "x", requestId: "x" });
-    await readUntil(session, isRunEnd);
-    await expect(session.approve([{ toolCallId: "ghost", approved: true }])).rejects.toBeInstanceOf(
-      ApprovalNotPendingError,
-    );
-  });
-});
-
 describe("abort", () => {
   it("ends a run with a running tool as aborted", async () => {
     const { faux, instance } = setup();
@@ -333,7 +193,10 @@ describe("abort", () => {
     const items = await readUntil(session, isRunEnd);
     const view = foldEvents(items.map((item) => item.event));
     expect(view.pendingApprovals).toEqual([]);
-    expect(view.items.find((item) => item.kind === "tool")).toMatchObject({ status: "aborted" });
+    expect(items.some((item) => item.event.type === "approval:request")).toBe(false);
+    const tool = view.items.find((item) => item.kind === "tool");
+    expect(tool).toMatchObject({ status: "aborted" });
+    expect(tool).not.toHaveProperty("approval");
     await expect(session.approve([{ toolCallId: "rm-2", approved: true }])).rejects.toBeInstanceOf(
       ApprovalNotPendingError,
     );
@@ -492,43 +355,11 @@ describe("resuming from committed state", () => {
     await always.until((items) => runEnds(items) === 1);
     await back.until((items) => runEnds(items) === 1);
     await Promise.all([always.stop(), back.stop()]);
-    expect(fold([...dropping.items, ...back.items])).toEqual(fold(always.items));
-  });
-
-  it("re-asks a pending approval, and sends a decision made while the client was away", async () => {
-    const { faux, instance } = setup();
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "rm-5" }), { stopReason: "toolUse" }),
-      fauxAssistantMessage("Removed."),
-    ]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    const always = follow(session);
-    const dropping = follow(session);
-    await eventually(() => heldStreams(instance).readers === 2);
-    await session.submit({ text: "Delete", requestId: "d" });
-    await dropping.until((items) => items.some((item) => item.event.type === "approval:request"));
-    await dropping.stop();
-    const cursor = committedOnly(dropping.items.at(-1)!.cursor);
-    const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
-
-    const pending = follow(session, cursor);
-    await pending.until((items) => items.some((item) => item.event.type === "approval:request"));
-    await pending.stop();
-    expect(fold([...dropping.items, ...pending.items])).toEqual(fold(always.items));
-    expect(fold(pending.items).pendingApprovals).toEqual(["rm-5"]);
-
-    await session.approve([{ toolCallId: "rm-5", approved: true }]);
-    await always.until((items) => runEnds(items) === 1);
-    await always.stop();
-    const back = await readUntil(session, isRunEnd, { from: cursor });
-    expect(back.some((item) => item.event.type === "approval:resolved")).toBe(true);
-    const view = fold([...dropping.items, ...back]);
-    expect(view).toEqual(fold(always.items));
-    expect(view.items.find((item) => item.kind === "tool")).toMatchObject({
-      status: "ok",
-      approval: { approved: true },
-    });
+    const done = fold([...dropping.items, ...back.items]);
+    expect(done).toEqual(fold(always.items));
+    const tool = done.items.find((item) => item.kind === "tool");
+    expect(tool).toMatchObject({ status: "ok", details: { step: 2 } });
+    expect(tool).not.toHaveProperty("progress");
   });
 });
 
@@ -538,6 +369,9 @@ describe("resuming at any cursor", () => {
   const parked = async (session: MotokoSession, live: Follower) => {
     await live.until((items) => items.some((item) => item.event.type === "approval:request"));
     await resumes(session, live);
+    const cursor = committedOnly(live.items.at(-1)!.cursor);
+    const pending = await readUntil(session, (event) => event.type === "approval:request", { from: cursor });
+    expect(foldEvents(pending.map((item) => item.event)).pendingApprovals).toEqual(["rm-1"]);
   };
   it.each<{
     name: string;
@@ -688,24 +522,6 @@ describe("bounded memory", () => {
 
     await reader.stop();
     expect(heldStreams(instance)).toEqual({ sessions: 0, events: 0, readers: 0 });
-  });
-});
-
-describe("idempotent submit", () => {
-  it("does not submit the same requestId twice", async () => {
-    const { faux, instance } = setup();
-    faux.setResponses([fauxAssistantMessage("Once."), fauxAssistantMessage("Twice?")]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    const first = await session.submit({ text: "Hello", requestId: "same" });
-    await readUntil(session, isRunEnd);
-    const second = await session.submit({ text: "Hello", requestId: "same" });
-    expect(second).toEqual(first);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    const items = await readUntil(session, isRunEnd);
-    expect(items.filter((item) => item.event.type === "user")).toHaveLength(1);
-    expect(faux.state.callCount).toBe(1);
-    expect(faux.getPendingResponseCount()).toBe(1);
   });
 });
 

@@ -22,22 +22,6 @@ import {
 } from "./helpers.ts";
 
 describe("the durable runtime's compaction", () => {
-  it("shows a compaction's start, then its summary, then its end", async () => {
-    await withNotes([noted, noted, fauxAssistantMessage("SUMMARY: a note.")], {}, async ({ session }) => {
-      const reading = read(session, (events) => events.at(-1)?.type === "compaction:end");
-      await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
-      await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
-      await read(session, runEnds(2)).done;
-      await session.compact();
-      await reading.done;
-      expect(compactionOf(reading.events)).toEqual([
-        { type: "compaction:start", reason: "manual" },
-        expect.objectContaining({ type: "session:compacted", summary: "SUMMARY: a note." }),
-        { type: "compaction:end" },
-      ]);
-    });
-  });
-
   it("asks for a summary of 1 token or more, even with a reserveTokens of 0", async () => {
     const maxTokens: (number | undefined)[] = [];
     const summary = fauxAssistantMessage("SUMMARY: a note.");

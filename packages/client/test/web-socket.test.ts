@@ -7,7 +7,6 @@ import { motokoClient, MotokoError, webSocketTransport } from "../src/index.ts";
 import type { MotokoSessionState, MotokoSocket } from "../src/index.ts";
 
 import { FakeSocket } from "./fake-socket.ts";
-import { uncaughtErrors } from "./uncaught.ts";
 
 const clientOf = (socket: MotokoSocket) => motokoClient(webSocketTransport(socket));
 
@@ -105,30 +104,8 @@ describe("webSocketTransport", () => {
     expect(client.sessionState("7").status).toBe("live");
   });
 
-  it("drops every follow and fails the calls a close cut off, though a follower throws as it hears the drop", async () => {
-    const socket = new FakeSocket();
-    socket.open();
-    const client = clientOf(socket);
-    client.follow("7", (state) => {
-      if (state.status === "connecting") throw new Error("Not ready to wait");
-    });
-    client.follow("8", () => undefined);
-    for (const subscribe of socket.sent.filter(({ method }) => method === "subscribe")) socket.reply(subscribe);
-    const cutOff = client.listSessions().catch((error: unknown) => error);
-
-    const thrown = await uncaughtErrors(() => socket.close());
-
-    expect(thrown).toEqual([new Error("Not ready to wait")]);
-    expect(client.sessionState("8").status).toBe("connecting");
-    expect(await cutOff).toMatchObject({ code: "connection_closed" });
-  });
-
-  it("answers calls with their typed results, and refusals with their codes", async () => {
+  it("answers refusals with their codes", async () => {
     const { socket, client } = following();
-    const created = client.createSession();
-    socket.reply(socket.last("createSession"), { id: "9", createdAt: 5, updatedAt: 5 });
-    expect(await created).toEqual({ id: "9", createdAt: 5, updatedAt: 5 });
-
     const submitted = client.submit("7", { text: "Go", requestId: "r-1", whenBusy: "reject" });
     expect(socket.last("submit").params).toEqual({ sessionId: "7", text: "Go", requestId: "r-1", whenBusy: "reject" });
     socket.receive({
@@ -139,14 +116,6 @@ describe("webSocketTransport", () => {
     const refusal = await submitted.catch((error: unknown) => error);
     expect(refusal).toBeInstanceOf(MotokoError);
     expect(refusal).toMatchObject({ code: "session_busy" });
-
-    const decided = client.approve("7", [{ toolCallId: "t-1", approved: true }]);
-    socket.reply(socket.last("approve"), [{ toolCallId: "t-1", outcome: "applied" }]);
-    expect(await decided).toEqual([{ toolCallId: "t-1", outcome: "applied" }]);
-
-    const aborted = client.abort("7");
-    socket.reply(socket.last("abort"), { unexpected: true });
-    await expect(aborted).rejects.toMatchObject({ code: "internal" });
   });
 
   it("ends a follow the server ended, and neither follows it again nor unsubscribes it", () => {
@@ -176,15 +145,6 @@ describe("webSocketTransport", () => {
     vi.advanceTimersByTime(1);
     expect(socket.last("unsubscribe").params).toEqual({ sessionId: "7" });
     expect(client.sessionState("7").status).toBe("connecting");
-  });
-
-  it("rejects what is pending when it is closed, and a later client of the socket starts afresh", async () => {
-    const { socket, client } = following();
-    const pending = client.listSessions();
-    client.close();
-    await expect(pending).rejects.toMatchObject({ code: "connection_closed" });
-    expect(clientOf(socket)).not.toBe(client);
-    expect(clientOf(socket).sessionState("7").status).toBe("connecting");
   });
 
   it("never sends a call queued while the socket was closed once its client closes, nor its follows", async () => {

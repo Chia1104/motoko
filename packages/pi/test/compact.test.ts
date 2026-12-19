@@ -1,8 +1,8 @@
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { defineAgent, defineDelegate, SessionOwnedError } from "@chia1104/motoko-core";
+import { defineAgent } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
@@ -60,42 +60,6 @@ const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => it
 const isCompactionEnd = (event: MotokoEvent) => event.type === "compaction:end";
 
 describe("compacting a session", () => {
-  it("summarizes an idle session's older messages: the stream shows it start, the summary, and its end", async () => {
-    const { faux, session } = await chatted();
-    let summarized: string | undefined;
-    faux.setResponses([
-      (context) => {
-        summarized = JSON.stringify(context.messages);
-        return fauxAssistantMessage("The user greeted and asked about apples.");
-      },
-    ]);
-    const reader = follow(session);
-    await reader.until((items) => items.filter((item) => isRunEnd(item.event)).length === 2);
-
-    await session.compact({ instructions: "Keep the colours." });
-    const items = await reader.until((read) => read.some((item) => isCompactionEnd(item.event)));
-    await reader.stop();
-    const compaction = items.slice(items.findIndex((item) => item.event.type === "compaction:start"));
-    expect(compaction.map((item) => item.event)).toEqual([
-      { type: "compaction:start", reason: "manual" },
-      {
-        type: "session:compacted",
-        messageId: expect.any(String),
-        summary: "The user greeted and asked about apples.",
-        at: expect.any(Number),
-      },
-      { type: "compaction:end" },
-    ]);
-    expect(summarized).toContain("Keep the colours.");
-    const view = fold(items);
-    expect(view.compaction).toBeUndefined();
-    expect(view.items.at(-1)).toMatchObject({
-      kind: "compaction",
-      summary: "The user greeted and asked about apples.",
-    });
-    expect(fold(await readUntil(session, (event) => event.type === "session:compacted"))).toEqual(view);
-  });
-
   it("shows why a compaction failed, until one succeeds", async () => {
     const { faux, session } = await chatted();
     faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" })]);
@@ -145,31 +109,13 @@ describe("compacting a session", () => {
 
     release();
     await reader.until((items) => items.some((item) => isCompactionEnd(item.event)));
+    const compaction = reader.items.slice(reader.items.findIndex((item) => item.event.type === "compaction:start"));
+    expect(compaction.map((item) => item.event)).toEqual([
+      { type: "compaction:start", reason: "manual" },
+      { type: "session:compacted", messageId: expect.any(String), summary: "A summary.", at: expect.any(Number) },
+      { type: "compaction:end" },
+    ]);
     await expectEveryResumeFolds(session, reader.items);
     await reader.stop();
-  });
-
-  it("is refused for a child session: its delegate's call owns its context", async () => {
-    const sub = defineAgent({ kind: "sub", instructions: "You help.", tools: [] });
-    const parentAgent = defineAgent({
-      kind: "parent",
-      instructions: "You delegate.",
-      tools: [defineDelegate({ name: "ask", description: "Ask the helper", tier: "read", agent: sub })],
-    });
-    const { faux, models, model } = fauxModels();
-    runtime = createPiRuntime({ agents: [parentAgent], host: memoryHost(), models, ports: {}, defaultModel: model });
-    const instance = runtime.get(parentAgent, "p");
-    const parent = instance.session((await instance.createSession()).id);
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("ask", { task: "Help" }, { id: "d-1" }), { stopReason: "toolUse" }),
-      fauxAssistantMessage("Helped."),
-      fauxAssistantMessage("Done."),
-    ]);
-    await parent.submit({ text: "Go", requestId: "1" });
-    const items = await readUntil(parent, isRunEnd);
-    const end = items.find((item) => item.event.type === "tool:end")?.event;
-    const childId = (end as { details?: { sessionId?: string } } | undefined)?.details?.sessionId;
-    expect(childId).toBeDefined();
-    await expect(instance.session(childId!).compact()).rejects.toBeInstanceOf(SessionOwnedError);
   });
 });

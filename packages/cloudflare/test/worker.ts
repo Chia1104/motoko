@@ -11,7 +11,6 @@ import * as z from "zod";
 import {
   defineAgent,
   defineDeferredTool,
-  defineDelegate,
   defineTool,
   LeaseHeldError,
   ReplyNotPendingError,
@@ -123,10 +122,6 @@ const save = defineTool({
   },
 });
 
-const helper = defineAgent({ kind: "helper", instructions: "You help.", tools: [shout] });
-
-const ask = defineDelegate({ name: "ask", description: "Hand a task to the helper", tier: "read", agent: helper });
-
 const replyAddresses = new Map<string, ReplyAddress>();
 const failingDeliveries = new Map<string, number>();
 const deliveries = new Map<string, string[]>();
@@ -158,7 +153,7 @@ async function deliver(from: string, { to, text, isError }: OutgoingReply) {
 export const assistant = defineAgent({
   kind: "assistant",
   instructions: "You answer.",
-  tools: [shout, save, ask, relay],
+  tools: [shout, save, relay],
   policy: { requiresApproval: ["write"] },
 });
 

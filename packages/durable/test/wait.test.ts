@@ -11,42 +11,6 @@ import type { LiveChannel, LoggedEntry, SessionStore } from "../src/index.ts";
 import { noted, withNotes, read, runEnds, withAsked } from "./helpers.ts";
 
 describe("the durable runtime's wait", () => {
-  it("ends a wait at its signal while it still reads the store, and reads nothing more", async () => {
-    const store = memorySessionStore();
-    let holding = false;
-    let readsAfter = 0;
-    const { promise: read, resolve: reading } = Promise.withResolvers<void>();
-    const { promise: released, resolve: release } = Promise.withResolvers<void>();
-    const slow: SessionStore = {
-      ...store,
-      read: async (scope, id) => {
-        if (holding) {
-          reading();
-          await released;
-        }
-        return store.read(scope, id);
-      },
-      entries: async (scope, id, after) => {
-        if (holding) readsAfter += 1;
-        return store.entries(scope, id, after);
-      },
-    };
-    await withNotes([noted], { store: slow }, async ({ session }) => {
-      const { submissionId } = await session.submit({ text: "Note apples", requestId: "m1" });
-      expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Noted." });
-      holding = true;
-      const controller = new AbortController();
-      const waiting = session.wait(submissionId, { signal: controller.signal });
-      await read;
-      const reason = new Error("No longer needed");
-      controller.abort(reason);
-      release();
-      await expect(waiting).rejects.toBe(reason);
-      await new Promise((resolve) => setImmediate(resolve));
-      expect(readsAfter).toBe(0);
-    });
-  });
-
   it("rejects a wait with SessionNotFoundError for a session deleted while the wait read its entries", async () => {
     const store = memorySessionStore();
     let holding = false;

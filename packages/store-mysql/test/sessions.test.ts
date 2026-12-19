@@ -58,15 +58,6 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
     }
   });
 
-  registerRuntimeConformance({ describe, it }, "the durable runtime", async (use) => {
-    const opened = await open();
-    try {
-      await use((setup) => createDurableRuntime({ ...setup, store: opened.store, ports: {} }));
-    } finally {
-      await opened.close();
-    }
-  });
-
   const durableOn: RuntimeConformanceProvider = async (use) => {
     const opened = await open();
     try {
@@ -75,6 +66,7 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
       await opened.close();
     }
   };
+  registerRuntimeConformance({ describe, it }, "the durable runtime", durableOn);
   registerSnapshotConformance({ describe, it }, "a snapshot of the durable runtime", durableOn, durableOn);
 
   registerRecoveryConformance({ describe, it }, "the durable runtime across a crash", async (use) => {

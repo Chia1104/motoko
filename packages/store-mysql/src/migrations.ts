@@ -86,9 +86,9 @@ async function readJournal(db: Database): Promise<string[] | undefined> {
   }
 }
 
-export type JournalState = SchemaState | "current";
+type JournalState = SchemaState | "current";
 
-export function stateOf(applied: readonly string[], supported: readonly string[]): JournalState {
+function stateOf(applied: readonly string[], supported: readonly string[]): JournalState {
   if (applied.some((name) => !supported.includes(name))) return "newer";
   if (applied.length === 0) return "missing";
   if (supported.some((name) => !applied.includes(name))) return "older";

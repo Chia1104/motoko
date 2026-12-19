@@ -187,30 +187,6 @@ describe("the durable runtime's asks", () => {
     }
   });
 
-  it("gives up delivering an ask's answer a day after its first try, with a last report", async () => {
-    let skew = 0;
-    const realNow = Date.now.bind(Date);
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
-    let calls = 0;
-    const deliverReply: DeliverReply = async () => {
-      if (++calls === 2) skew = 24 * 60 * 60_000;
-      throw new Error("Alice's home cannot be reached");
-    };
-    try {
-      await withAsked({ deliverReply }, async ({ session, reports, pending }) => {
-        await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
-        await pollUntil(() => reports.length === 2);
-        expect(reports.map((report) => report.kind === "reply_failed" && [report.attempt, report.gaveUp])).toEqual([
-          [1, false],
-          [2, true],
-        ]);
-        expect(await pending()).toBeUndefined();
-      });
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
   it("delivers an ask's answer again when it is due while the next run waits for an approval", async () => {
     const deliveries: number[] = [];
     const deliverReply: DeliverReply = async () => {

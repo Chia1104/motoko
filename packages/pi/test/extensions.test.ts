@@ -3,27 +3,13 @@
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseFactory, FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import {
-  defineExtension,
-  defineTask,
-  defineTool as definePiDurableTool,
-  GenerationTask,
-  hook,
-  hookTask,
-  wrapTool,
-} from "@earendil-works/pi-durable";
+import { defineExtension, defineTool as definePiDurableTool, wrapTool } from "@earendil-works/pi-durable";
 import type { JsonObject, ToolRegistration } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import {
-  ApprovalNotPendingError,
-  defineAgent,
-  defineDelegate,
-  defineTool,
-  SessionBusyError,
-} from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, defineAgent, defineDelegate, defineTool } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoSessionView, MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
@@ -310,54 +296,6 @@ describe("app extensions", () => {
     await readUntil(session, isRunEnd);
     expect(offered(requests[0]!)).toEqual(["help", "remove", "tool_search"]);
     expect(offered(requests[1]!)).toEqual(child);
-  });
-
-  it("keeps the session busy after its answer while an `afterRun` task of the app's runs", async () => {
-    const { promise: released, resolve: release } = Promise.withResolvers<void>();
-    const { promise: begun, resolve: began } = Promise.withResolvers<void>();
-    const done = { status: "terminal" as const, outcome: { status: "completed" as const, result: null } };
-    const title = defineTask<null, { phase: "name" }, null>({
-      name: "app.title",
-      version: 1,
-      initial: () => ({ phase: "name" }),
-      phases: {
-        async name(_task, runtime, context) {
-          began();
-          await released;
-          await runtime.commit(async () => done, context);
-        },
-      },
-      async abort(_task, runtime, context) {
-        await runtime.commit(async () => done, context);
-      },
-    });
-    const titles = defineExtension({
-      name: "titles",
-      tasks: [title],
-      hooks: [hook(GenerationTask, { afterRun: () => ({ tasks: [hookTask(title, null)] }) })],
-    });
-    const { faux, instance } = start({ extensions: [{ extension: titles }] });
-    faux.setResponses([fauxAssistantMessage("Hi."), fauxAssistantMessage("Later.")]);
-    const session = instance.session((await instance.createSession()).id);
-    try {
-      await session.submit({ text: "Hi", requestId: "1" });
-      await readUntil(session, isRunEnd);
-      await begun;
-
-      await expect(session.submit({ text: "Now", requestId: "2", whenBusy: "reject" })).rejects.toBeInstanceOf(
-        SessionBusyError,
-      );
-      await session.submit({ text: "Later", requestId: "3" });
-      const waiting = await readUntil(
-        session,
-        (_event, read) => runEnds(read) === 1 && fold(read).queued?.length === 1,
-      );
-      expect(fold(waiting)).toMatchObject({ status: "idle", queued: [{ text: "Later" }] });
-    } finally {
-      release();
-    }
-    const view = fold(await readUntil(session, (_event, read) => runEnds(read) === 2));
-    expect(view.items.filter((item) => item.kind === "assistant")).toMatchObject([{ text: "Hi." }, { text: "Later." }]);
   });
 
   it("asks nothing of an app tool's call that parked on its own work, and takes no decision for it", async () => {

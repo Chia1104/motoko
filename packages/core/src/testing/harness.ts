@@ -390,7 +390,7 @@ export function caseAgent(
   });
 }
 
-export const invoiceSchema = z.object({ vendor: z.string(), amount: z.number(), note: z.string().optional() });
+const invoiceSchema = z.object({ vendor: z.string(), amount: z.number(), note: z.string().optional() });
 
 export function extractorAgent(ran: string[]): AgentDefinition {
   const read = defineTool({

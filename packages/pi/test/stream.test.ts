@@ -1,22 +1,14 @@
 import { createModels } from "@earendil-works/pi-ai/models";
-import {
-  fauxAssistantMessage,
-  fauxProvider,
-  fauxText,
-  fauxThinking,
-  fauxToolCall,
-} from "@earendil-works/pi-ai/providers/faux";
-import type { Wake } from "@earendil-works/pi-durable";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import * as z from "zod";
 
-import { defineAgent, defineTool } from "@chia1104/motoko-core";
+import { defineAgent } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime } from "../src/index.ts";
+import type { PiRuntime } from "../src/index.ts";
 
-import { eventually, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
+import { isRunEnd, memoryHost, readUntil } from "./helpers.ts";
 
 const chat = defineAgent({ kind: "chat", instructions: "Chat.", tools: [] });
 
@@ -60,95 +52,5 @@ describe("streaming", () => {
     ]);
     const stored = events.filter((event) => event.type !== "assistant:start" && event.type !== "assistant:delta");
     expect(foldEvents(stored)).toEqual(view);
-  });
-});
-
-describe("an alarm host", () => {
-  it("arms before work and receives pi-durable's wake changes", async () => {
-    const armed: Wake[] = [];
-    const base = memoryHost();
-    const host: MotokoHost = {
-      ...base,
-      wake: {
-        kind: "alarm",
-        async arm(scope, wake) {
-          expect(scope).toEqual({ kind: "chat", name: "do" });
-          armed.push(wake);
-        },
-      },
-    };
-    const faux = fauxProvider();
-    const models = createModels();
-    models.setProvider(faux.provider);
-    faux.setResponses([fauxAssistantMessage("Hi.")]);
-    runtime = createPiRuntime({
-      agents: [chat],
-      host,
-      models,
-      ports: {},
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    });
-    const instance = runtime.get(chat, "do");
-    const { id } = await instance.createSession();
-    const before = armed.length;
-    await instance.session(id).submit({ text: "x", requestId: "x" });
-    expect(armed[before]).toMatchObject({ active: true });
-    await readUntil(instance.session(id), isRunEnd);
-    await instance.resume();
-    await eventually(() => armed.at(-1)?.active === false);
-    expect(armed.at(-1)).toEqual({ active: false });
-  });
-});
-
-describe("tool progress", () => {
-  it("reaches clients as tool:update while the call runs, and the result replaces it", async () => {
-    const faux = fauxProvider();
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const build = defineTool({
-      name: "build",
-      description: "Build the project",
-      tier: "read",
-      parameters: z.object({}),
-      async execute(_args, { output, update }) {
-        output("compiling...\n");
-        await update({ step: 1 });
-        // Progress is committed on a throttle, so give it time to be committed before the result is.
-        await new Promise((resolve) => setTimeout(resolve, 250));
-        return { text: "built", details: { step: 2 } };
-      },
-    });
-    const agent = defineAgent({ kind: "builder", instructions: "Build.", tools: [build] });
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("build", {}, { id: "b-1" }), { stopReason: "toolUse" }),
-      fauxAssistantMessage("Built."),
-    ]);
-    runtime = createPiRuntime({
-      agents: [agent],
-      host: memoryHost(),
-      models,
-      ports: {},
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    });
-    const instance = runtime.get(agent, "b");
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.submit({ text: "Build", requestId: "b" });
-    const items = await readUntil(session, isRunEnd);
-    const events = items.map((item) => item.event);
-    const updates = events.filter((event) => event.type === "tool:update");
-    expect(updates.length).toBeGreaterThan(0);
-    expect(updates.every((event) => event.toolCallId === "b-1")).toBe(true);
-    expect(updates.some((event) => event.output === "compiling...\n")).toBe(true);
-    expect(updates.some((event) => JSON.stringify(event.details) === JSON.stringify({ step: 1 }))).toBe(true);
-    const running = foldEvents(events.slice(0, events.indexOf(updates.at(-1)!) + 1));
-    expect(running.items.find((item) => item.kind === "tool")).toMatchObject({
-      status: "running",
-      progress: "compiling...\n",
-      details: { step: 1 },
-    });
-    const tool = foldEvents(events).items.find((item) => item.kind === "tool");
-    expect(tool).toMatchObject({ status: "ok", details: { step: 2 } });
-    expect(tool).not.toHaveProperty("progress");
   });
 });
