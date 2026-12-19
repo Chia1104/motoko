@@ -13,7 +13,8 @@ description: 如何從腳本向 agent 提問、用 Node 為每個使用者各配
 伺服器需要 Node 22.19 或更新版本，因為它用到 `node:sqlite`。pi 是 peer dependency，所以 app 要在 Motoko 旁邊一起安裝它。伺服器的工具還需要 `zod` 來定義參數。
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1 zod
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node zod
+npm i -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
 ```
 
 </Step>

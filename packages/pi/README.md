@@ -9,8 +9,8 @@ pi is a peer dependency: install `@earendil-works/pi-durable`, `pi-ai`, `chord` 
 runtime, and import models, providers and storages from them.
 
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-pi \
-  @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 \
+pnpm add @chia1104/motoko-core @chia1104/motoko-pi
+pnpm add -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 \
   @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
 ```
 

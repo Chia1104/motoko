@@ -6,7 +6,8 @@ description: "/durable entry 把 durable runtime 的 session 存在 MySQL store 
 `@chia1104/motoko-store-mysql/durable` 的 `createMysqlSessionStore(pool)` 在這個套件的資料表裡，建立 [`@chia1104/motoko-durable`](/docs/durable) runtime 的 [`SessionStore`](/docs/durable/the-session-store)。store 不擁有這個連線池。這個 entry 既不載入 motoko-pi，也不載入 pi-durable。它和 lease store 一樣，接受一個以 `multipleStatements: true` 建立的專用連線池，其他連線池都會讓它拋出 `TypeError`。[專用的連線池](/docs/store-mysql/a-pool-of-its-own)說明原因。
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-mysql mysql2 @earendil-works/pi-ai@1.9.1
+npm i @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-mysql mysql2
+npm i -E @earendil-works/pi-ai@1.9.1
 ```
 
 <include meta='title="examples/durable-sessions.ts"'>../../../../../packages/store-mysql/examples/durable-sessions.ts</include>

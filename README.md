@@ -98,8 +98,8 @@ For Node.js 22.19 or later with SQLite, install Motoko alongside its pi peer dep
 Your app imports models, providers, and storage directly from pi.
 
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node \
-  @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 \
+pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node
+pnpm add -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 \
   @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
 ```
 

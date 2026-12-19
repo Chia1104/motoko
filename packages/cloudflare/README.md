@@ -9,8 +9,8 @@ The Agents SDK and pi are peers: `agents` within one minor, `>=0.36.0 <0.37.0`, 
 `@earendil-works/*` packages at `1.9.1`.
 
 ```bash
-pnpm add @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.36.0 \
-  @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 \
+pnpm add @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.36.0
+pnpm add -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 \
   @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
 # the browser's side
 pnpm add @chia1104/motoko-client

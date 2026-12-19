@@ -8,7 +8,8 @@ Motoko 的這個 runtime 給已經有 durable 引擎的伺服器使用，例如 
 runtime 需要 pi-ai，不需要 pi-durable。它不使用任何 Node 內建模組，所以引擎的 worker 在哪裡執行，它就能在哪裡執行。由單一行程擁有 instance 狀態時，改用 [`@chia1104/motoko-pi`](/docs/pi) 比較合適，[該選哪個 runtime](/docs/choosing-packages#which-runtime) 有說明。
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-durable @earendil-works/pi-ai@1.9.1
+npm i @chia1104/motoko-core @chia1104/motoko-durable
+npm i -E @earendil-works/pi-ai@1.9.1
 ```
 
 ## Entry [#entries]

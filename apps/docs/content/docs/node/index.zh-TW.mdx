@@ -8,7 +8,8 @@ description: "在長時間執行的 Node 或 Electron 行程裡執行 Motoko 的
 把 SQLite store 傳給 `@chia1104/motoko-pi` 的 `processHost`，它就成為一個 host。之後由 pi-durable 自己的計時器喚醒休眠中的工作。app 開啟一個 instance 時，runtime 會接續前一個行程沒做完的事。它會重新執行 replay-safe 的工具呼叫。其他中斷的工具呼叫，它會告訴模型這些呼叫已中斷。停下來等待核准的呼叫，仍然可以核准或拒絕。
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node
+npm i -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
 ```
 
 ## Entry [#entries]
