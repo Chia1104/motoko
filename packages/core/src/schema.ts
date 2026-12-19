@@ -95,130 +95,185 @@ function resolve(root: JsonObject, ref: string): JsonObject | undefined {
   return at;
 }
 
+/** Schemas that all apply to one value. */
+type Way = readonly JsonObject[];
+
+const product = (ways: readonly Way[], more: readonly Way[]): Way[] =>
+  ways.flatMap((way) => more.map((other) => [...way, ...other]));
+
 /**
- * `schema` and every schema its `$ref`, `allOf`, `anyOf` and `oneOf` reach, each once: the schemas that may apply
- * where `schema` does. Taking all of them, whichever branch a value takes, keeps every null that one of them accepts.
+ * The ways a value may satisfy `schema`, each the schemas that then all apply: `schema`, what its `$ref` and `allOf`
+ * add to it, and one branch of each of its `anyOf` and `oneOf`.
  */
-function reachable(root: JsonObject, schema: JsonObject, seen = new Set<JsonObject>()): JsonObject[] {
-  if (seen.has(schema)) return [];
-  seen.add(schema);
+function waysOf(root: JsonObject, schema: JsonObject, path: ReadonlySet<JsonObject> = new Set()): Way[] {
+  if (path.has(schema)) return [[]];
+  const inner = new Set(path).add(schema);
   const ref = typeof schema.$ref === "string" ? resolve(root, schema.$ref) : undefined;
-  const branches = [
-    ...(ref === undefined ? [] : [ref]),
-    ...objectsOf(schema.allOf),
-    ...objectsOf(schema.anyOf),
-    ...objectsOf(schema.oneOf),
-  ];
-  return [schema, ...branches.flatMap((branch) => reachable(root, branch, seen))];
+  let ways: Way[] = [[schema]];
+  for (const part of [...oneObject(ref), ...objectsOf(schema.allOf)]) ways = product(ways, waysOf(root, part, inner));
+  for (const branches of [objectsOf(schema.anyOf), objectsOf(schema.oneOf)]) {
+    if (branches.length === 0) continue;
+    ways = product(
+      ways,
+      branches.flatMap((branch) => waysOf(root, branch, inner)),
+    );
+  }
+  return ways;
 }
 
-const acceptsNull = (root: JsonObject, schema: JsonObject): boolean =>
-  reachable(root, schema).some(
-    ({ type, const: constant, enum: values }) =>
-      type === "null" ||
-      (Array.isArray(type) && type.includes("null")) ||
-      constant === null ||
-      (asArray(values)?.includes(null) ?? false),
+/** The ways a value may satisfy every one of `schemas` at once. */
+const waysOfAll = (root: JsonObject, schemas: readonly JsonObject[]): Way[] =>
+  schemas.reduce<Way[]>((ways, schema) => product(ways, waysOf(root, schema)), [[]]);
+
+const namesNull = ({ type, const: constant, enum: values }: JsonObject): boolean =>
+  type === "null" ||
+  (Array.isArray(type) && type.includes("null")) ||
+  constant === null ||
+  (asArray(values)?.includes(null) ?? false);
+
+/** A schema that names no type, constant or values constrains `null` no more than it constrains an object. */
+const untyped = (schema: JsonObject): boolean =>
+  schema.type === undefined && !("const" in schema) && schema.enum === undefined;
+
+/** Whether `null` satisfies every one of `schemas`, by a way in which one of them names it and none refuses it. */
+const acceptsNull = (root: JsonObject, schemas: readonly JsonObject[]): boolean =>
+  waysOfAll(root, schemas).some(
+    (way) => way.some(namesNull) && way.every((schema) => namesNull(schema) || untyped(schema)),
   );
 
 const requiredOf = (schema: JsonObject): ReadonlySet<string> =>
   new Set((asArray(schema.required) ?? []).flatMap((key) => (typeof key === "string" ? [key] : [])));
 
-const mapObject = (object: JsonObject, map: (value: JsonValue) => JsonValue): JsonObject =>
-  Object.fromEntries(Object.entries(object).map(([key, value]) => [key, map(value)]));
+/** `schema` and every schema its `$ref` and `allOf` add to it, which apply wherever it does. */
+function conjunctsOf(root: JsonObject, schema: JsonObject, seen = new Set<JsonObject>()): JsonObject[] {
+  if (seen.has(schema)) return [];
+  seen.add(schema);
+  const ref = typeof schema.$ref === "string" ? resolve(root, schema.$ref) : undefined;
+  return [schema, ...[...oneObject(ref), ...objectsOf(schema.allOf)].flatMap((part) => conjunctsOf(root, part, seen))];
+}
 
-/** Where a schema holds the schemas of an object's or an array's members, and of its branches and definitions. */
-const ONE = ["items", "additionalProperties"] as const;
-const LISTS = ["prefixItems", "allOf", "anyOf", "oneOf"] as const;
-const MAPS = ["patternProperties", "$defs", "definitions"] as const;
+const mapValues = (object: JsonObject, map: (value: JsonValue, key: string) => JsonValue): JsonObject =>
+  Object.fromEntries(Object.entries(object).map(([key, value]) => [key, map(value, key)]));
 
-function offerNull(root: JsonObject, schema: JsonObject): JsonObject {
+/**
+ * `schema` with each optional property made nullable, at every depth. A property is optional when no schema that
+ * applies beside it requires it: `required` holds what the schemas around it, which `allOf` and `anyOf` nest it in,
+ * require. A definition a `$ref` points to is offered on its own, as every place that points to it shares it.
+ */
+function offerNull(root: JsonObject, schema: JsonObject, around: ReadonlySet<string> = new Set()): JsonObject {
+  const required = new Set([...around, ...conjunctsOf(root, schema).flatMap((part) => [...requiredOf(part)])]);
   const next: Record<string, JsonValue> = { ...schema };
-  const offer = (value: JsonValue): JsonValue => {
+  const at = (value: JsonValue, inherited?: ReadonlySet<string>): JsonValue => {
     const object = asObject(value);
-    return object === undefined ? value : offerNull(root, object);
+    return object === undefined ? value : offerNull(root, object, inherited);
   };
-  for (const key of ONE) {
-    const object = asObject(schema[key]);
-    if (object) next[key] = offerNull(root, object);
+  for (const key of ["items", "additionalProperties"] as const) {
+    if (schema[key] !== undefined) next[key] = at(schema[key]);
   }
-  for (const key of LISTS) {
-    const list = asArray(schema[key]);
-    if (list) next[key] = list.map(offer);
+  const prefix = asArray(schema.prefixItems);
+  if (prefix) next.prefixItems = prefix.map((item) => at(item));
+  for (const key of ["allOf", "anyOf", "oneOf"] as const) {
+    const branches = asArray(schema[key]);
+    if (branches) next[key] = branches.map((branch) => at(branch, required));
   }
-  for (const key of MAPS) {
+  for (const key of ["patternProperties", "$defs", "definitions"] as const) {
     const map = asObject(schema[key]);
-    if (map) next[key] = mapObject(map, offer);
+    if (map) next[key] = mapValues(map, (value) => at(value));
   }
   const properties = asObject(schema.properties);
   if (properties) {
-    const required = requiredOf(schema);
-    next.properties = Object.fromEntries(
-      Object.entries(properties).map(([key, value]) => {
-        const property = asObject(value);
-        if (!property) return [key, value];
-        const inner = offerNull(root, property);
-        if (required.has(key) || acceptsNull(root, property)) return [key, inner];
-        const { description, default: fallback, ...rest } = inner;
-        return [
-          key,
-          {
-            anyOf: [rest, { type: "null" }],
-            ...(description !== undefined && { description }),
-            ...(fallback !== undefined && { default: fallback }),
-          },
-        ];
-      }),
-    );
+    next.properties = mapValues(properties, (value, key) => {
+      const property = asObject(value);
+      if (!property) return value;
+      const inner = offerNull(root, property);
+      if (required.has(key) || acceptsNull(root, [property])) return inner;
+      const { description, default: fallback, ...rest } = inner;
+      return {
+        anyOf: [rest, { type: "null" }],
+        ...(description !== undefined && { description }),
+        ...(fallback !== undefined && { default: fallback }),
+      };
+    });
   }
   return next;
 }
 
 /**
  * Drops each `null` the model sent for an optional property that `offered` made nullable, through the same members,
- * branches and references `offerNull` follows. It drops a property's `null` when a schema of its place leaves the
- * property optional and none of them accepts `null` there. A record's value keeps its `null`.
+ * branches and references `offerNull` follows. The value may take any way through the schema's branches. A property's
+ * `null` is dropped when a way leaves the property optional and refuses `null`, and no way accepts `null` there or
+ * reads the property as a record's value.
  */
 export function omitOfferedNulls(schema: JsonObject, value: unknown): unknown {
-  return omitNulls(schema, [schema], value);
+  return omitNulls(schema, waysOf(schema, schema), value);
 }
 
-function omitNulls(root: JsonObject, at: readonly JsonObject[], value: unknown): unknown {
-  const schemas = at.flatMap((schema) => reachable(root, schema));
+/** What one way says of a property: its schemas, any a record's value takes, and whether a schema requires it. */
+interface Member {
+  readonly declared: readonly JsonObject[];
+  readonly records: readonly JsonObject[];
+  readonly required: boolean;
+}
+
+function memberOf(way: Way, key: string): Member {
+  const declared: JsonObject[] = [];
+  const records: JsonObject[] = [];
+  let required = false;
+  for (const schema of way) {
+    if (requiredOf(schema).has(key)) required = true;
+    const property = asObject(asObject(schema.properties)?.[key]);
+    if (property) declared.push(property);
+    const patterns = Object.entries(asObject(schema.patternProperties) ?? {}).flatMap(([pattern, of]) =>
+      matches(pattern, key) ? oneObject(of) : [],
+    );
+    records.push(...patterns);
+    const additional = asObject(schema.additionalProperties);
+    if (!property && patterns.length === 0 && additional) records.push(additional);
+  }
+  return { declared, records, required };
+}
+
+function dropsNull(root: JsonObject, members: readonly Member[]): boolean {
+  let optional = false;
+  for (const { declared, records, required } of members) {
+    if (records.length > 0) return false;
+    if (declared.length === 0) continue;
+    if (acceptsNull(root, declared)) return false;
+    if (!required) optional = true;
+  }
+  return optional;
+}
+
+function omitNulls(root: JsonObject, ways: readonly Way[], value: unknown): unknown {
   const list = asArray(value);
   if (list) {
     return list.map((item, index) => {
-      const of = schemas.flatMap((schema) => {
-        const prefix = asArray(schema.prefixItems);
-        return oneObject(prefix !== undefined && index < prefix.length ? prefix[index] : schema.items);
-      });
-      return of.length === 0 ? item : omitNulls(root, of, item);
+      const of = ways.flatMap((way) =>
+        waysOfAll(
+          root,
+          way.flatMap((schema) => {
+            const prefix = asArray(schema.prefixItems);
+            return oneObject(prefix !== undefined && index < prefix.length ? prefix[index] : schema.items);
+          }),
+        ),
+      );
+      return omitNulls(root, of, item);
     });
   }
   const record = asObject(value);
   if (!record) return value;
   const cleaned: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(record)) {
-    const declared: { readonly schema: JsonObject; readonly optional: boolean }[] = [];
-    const others: JsonObject[] = [];
-    for (const schema of schemas) {
-      const property = asObject(asObject(schema.properties)?.[key]);
-      if (property) declared.push({ schema: property, optional: !requiredOf(schema).has(key) });
-      const patterns = Object.entries(asObject(schema.patternProperties) ?? {}).flatMap(([pattern, of]) =>
-        matches(pattern, key) ? oneObject(of) : [],
-      );
-      others.push(...patterns);
-      const additional = asObject(schema.additionalProperties);
-      if (!property && patterns.length === 0 && additional) others.push(additional);
-    }
-    const offered =
-      entry === null &&
-      others.length === 0 &&
-      declared.some(({ optional }) => optional) &&
-      !declared.some(({ schema }) => acceptsNull(root, schema));
-    if (offered) continue;
-    const of = [...declared.map(({ schema }) => schema), ...others];
-    cleaned[key] = entry === null || of.length === 0 ? entry : omitNulls(root, of, entry);
+    const members = ways.map((way) => memberOf(way, key));
+    if (entry === null && dropsNull(root, members)) continue;
+    cleaned[key] =
+      entry === null
+        ? entry
+        : omitNulls(
+            root,
+            members.flatMap(({ declared, records }) => waysOfAll(root, [...declared, ...records])),
+            entry,
+          );
   }
   return cleaned;
 }

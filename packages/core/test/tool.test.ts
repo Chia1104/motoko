@@ -4,7 +4,7 @@ import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineDeferredTool, defineTool, isGated, validated } from "../src/index.ts";
-import type { Schema } from "../src/index.ts";
+import type { JsonObject, JsonValue, Schema } from "../src/index.ts";
 import { ASYNC_SCHEMA, omitOfferedNulls, toolJsonSchema } from "../src/schema.ts";
 
 /** A schema of no library, which implements Standard Schema and Standard JSON Schema itself. */
@@ -103,6 +103,34 @@ describe("tool parameters", () => {
     expect(validated(parameters, cleaned).success).toBe(true);
     // A record's value is no optional property, so its null stays for the schema to refuse.
     expect(omitOfferedNulls(schema, { byName: { y: null } })).toEqual({ byName: { y: null } });
+  });
+
+  it("keeps a property optional in an allOf only while no branch requires it, and in an anyOf in a branch that does not", () => {
+    const branches: JsonValue[] = [
+      { properties: { x: { type: "string" }, y: { type: "string" } } },
+      { properties: { x: { type: "string" } }, required: ["x"] },
+    ];
+    const nullable = { anyOf: [{ type: "string" }, { type: "null" }] };
+    const of = (document: JsonObject): Schema => ({
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate: (value) => ({ value }),
+        jsonSchema: { input: () => document, output: () => document },
+      },
+    });
+    const all = toolJsonSchema("all", of({ type: "object", allOf: branches }));
+    expect(all.offered.allOf).toEqual([
+      { properties: { x: { type: "string" }, y: nullable } },
+      { properties: { x: { type: "string" } }, required: ["x"] },
+    ]);
+    expect(omitOfferedNulls(all.schema, { x: null, y: null })).toEqual({ x: null });
+    const any = toolJsonSchema("any", of({ type: "object", anyOf: branches }));
+    expect(any.offered.anyOf).toEqual([
+      { properties: { x: nullable, y: nullable } },
+      { properties: { x: { type: "string" } }, required: ["x"] },
+    ]);
+    expect(omitOfferedNulls(any.schema, { x: null, y: null })).toEqual({});
   });
 
   it("refuses parameters that are not an object", () => {
