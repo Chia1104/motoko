@@ -32,7 +32,7 @@ app 用 `defineTool` 宣告工具。`parameters` 是 object [schema](#schemas)�
 
 `executionMode` 的預設值是 `parallel`。`parallel` 回合裡的呼叫可以並行執行，並行的程度取決於 runtime 一次能執行多少呼叫。motoko-pi 讓它們同時執行。motoko-durable 一次執行一個。一個回合裡只要有一個呼叫屬於 `executionMode: "sequential"` 的工具，整個回合就依呼叫順序執行，每個呼叫都等前一個結束才開始。這樣就不會有呼叫搶在一個等待操作者決定的較早呼叫之前執行。每個 runtime 都維持這個順序。runtime 在回合開始時，依提供給模型的工具決定順序，所以之後再改 session 的 `tools` 也不會改變它。
 
-runtime 只轉換一次，把 schema 轉成 JSON Schema，pi 用它驗證並轉換參數。模型看到的每個選填參數都是 nullable。模型對其中一個送出 `null` 時，runtime 會在驗證前把它丟掉。schema 本身就是 nullable 的參數會保留它的 `null`。
+runtime 只轉換一次，把 schema 轉成 JSON Schema，pi 用它驗證並轉換參數。模型看到的每個選填參數都是 nullable。模型對其中一個送出 `null` 時，runtime 會在驗證前把它丟掉。schema 本身就是 nullable 的參數會保留它的 `null`。這在 schema 的每一層都成立：object、array 或 tuple 裡，record 的值裡，union 或 intersection 的每個分支裡，以及 `$ref` 指向的定義裡。某個分支裡選填的屬性會失去它的 `null`，除非另一個分支在那裡接受 `null`。record 的值不是選填參數，所以它的 `null` 會保留。
 
 ## Delegate [#delegates]
 

@@ -53,6 +53,58 @@ describe("tool parameters", () => {
     });
   });
 
+  it("offers and drops the nulls of optional parameters in tuples, records, unions and recursive schemas", () => {
+    const leaf = z.object({ note: z.string().optional() });
+    const node = z.object({
+      note: z.string().optional(),
+      get children() {
+        return z.array(node).optional();
+      },
+    });
+    const parameters = z.object({
+      pair: z.tuple([leaf, z.number()]),
+      byName: z.record(z.string(), leaf),
+      shape: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("a"), note: z.string().optional() }),
+        z.object({ kind: z.literal("b"), size: z.number() }),
+      ]),
+      maybe: leaf.nullable(),
+      tree: node,
+    });
+    const { schema, offered } = toolJsonSchema("t", parameters);
+    const nullable = { anyOf: [{ type: "string" }, { type: "null" }] };
+    expect(offered).toMatchObject({
+      properties: {
+        pair: { prefixItems: [{ properties: { note: nullable } }, { type: "number" }] },
+        byName: { additionalProperties: { properties: { note: nullable } } },
+        shape: { oneOf: [{ properties: { note: nullable } }, { required: ["kind", "size"] }] },
+        maybe: { anyOf: [{ properties: { note: nullable } }, { type: "null" }] },
+      },
+    });
+    expect(Object.values(offered.$defs ?? {})).toMatchObject([
+      { properties: { note: nullable, children: { anyOf: [{ type: "array" }, { type: "null" }] } } },
+    ]);
+    const args = {
+      pair: [{ note: null }, 1],
+      byName: { x: { note: null } },
+      shape: { kind: "a", note: null },
+      maybe: null,
+      tree: { note: null, children: [{ note: null, children: null }] },
+    };
+    expect(validated(parameters, args).success).toBe(false);
+    const cleaned = omitOfferedNulls(schema, args);
+    expect(cleaned).toEqual({
+      pair: [{}, 1],
+      byName: { x: {} },
+      shape: { kind: "a" },
+      maybe: null,
+      tree: { children: [{}] },
+    });
+    expect(validated(parameters, cleaned).success).toBe(true);
+    // A record's value is no optional property, so its null stays for the schema to refuse.
+    expect(omitOfferedNulls(schema, { byName: { y: null } })).toEqual({ byName: { y: null } });
+  });
+
   it("refuses parameters that are not an object", () => {
     expect(() =>
       defineTool({

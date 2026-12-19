@@ -47,7 +47,10 @@ later change to the session's `tools` does not change it.
 
 The runtime converts the schema once into the JSON Schema that pi validates and coerces the arguments against.
 The model is offered each optional parameter as nullable. When the model sends `null` for one, the runtime drops it
-before validation. A parameter that is nullable in the schema keeps its `null`.
+before validation. A parameter that is nullable in the schema keeps its `null`. This holds at every depth of the
+schema: in an object, an array or a tuple, in a record's values, in each branch of a union or an intersection, and in
+a definition that a `$ref` points to. A property that one branch leaves optional loses its `null` unless another
+branch accepts `null` there. A record's value is no optional parameter, so its `null` stays.
 
 ## Delegates
 
