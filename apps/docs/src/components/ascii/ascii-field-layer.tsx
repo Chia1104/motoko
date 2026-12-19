@@ -4,8 +4,8 @@ import type { Frame, FrameLoopHandle, Gpu, Target, Texture } from "vgpu";
 
 import { GLYPH_CELL, GLYPH_FONT, glyphMasks } from "../../lib/glyphs.ts";
 
+import cellsShader from "./ascii-cells.wgsl";
 import fieldShader from "./ascii-field.wgsl";
-import trailShader from "./trail.wgsl";
 
 export interface AsciiFieldLayerProps {
   /** The picture the glyphs resolve into, its density in red and its own red in green; `null` leaves the noise. */
@@ -99,20 +99,22 @@ interface FieldState {
 }
 
 /**
- * One canvas's field on the shared device: a surface, the field's effect, and the pointer's trail at a texel a glyph
- * cell, in two targets that take turns being read and written.
+ * One canvas's field on the shared device, in two passes. The first works out each glyph cell's light, a texel a cell,
+ * into two targets that take turns being read and written, so the pointer's trail carries over from frame to frame. The
+ * second draws every pixel of a cell from its texel onto the canvas, so the noise is worked out once a cell rather than
+ * once a pixel.
  */
 function createField(gpu: Gpu, canvas: HTMLCanvasElement, solid: boolean) {
   const view = surface(gpu, canvas, { size: [1, 1], clearColor: [0, 0, 0, 0] });
-  const field = effect(gpu, fieldShader, {
-    label: "ascii-field",
+  const light = effect(gpu, cellsShader, {
+    label: "ascii-cells",
     set: { pictureSampler: sampler(gpu, { minFilter: "linear", magFilter: "linear" }) },
   });
-  const stroke = effect(gpu, trailShader, { label: "ascii-trail" });
+  const field = effect(gpu, fieldShader, { label: "ascii-field" });
   // The shader samples a picture either way; this one is black, with no density and no red.
   let picture = textureOf(gpu, new ImageData(1, 1), PICTURE_FORMAT, "ascii-picture");
   let glyphs: Texture | undefined;
-  let trail: [Target, Target] | undefined;
+  let cells: [Target, Target] | undefined;
   let cell = 0;
   let grid: [number, number] = [1, 1];
   /** Where the pointer is, in cells, and where it was when the trail last drew. */
@@ -124,17 +126,17 @@ function createField(gpu: Gpu, canvas: HTMLCanvasElement, solid: boolean) {
     fit(width: number, height: number, cellPixels: number) {
       const scale = cellPixels / GLYPH_CELL;
       const size: [number, number] = [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
-      const cells: [number, number] = [Math.ceil(size[0] / cellPixels), Math.ceil(size[1] / cellPixels)];
+      const across: [number, number] = [Math.ceil(size[0] / cellPixels), Math.ceil(size[1] / cellPixels)];
 
       view.resize(size);
       grid = [size[0] / cellPixels, size[1] / cellPixels];
 
-      if (trail) {
-        for (const half of trail) half.resize(cells);
+      if (cells) {
+        for (const half of cells) half.resize(across);
       } else {
-        trail = [
-          target(gpu, { size: cells, format: "r16float", label: "ascii-trail" }),
-          target(gpu, { size: cells, format: "r16float", label: "ascii-trail" }),
+        cells = [
+          target(gpu, { size: across, format: "rgba16float", label: "ascii-cells" }),
+          target(gpu, { size: across, format: "rgba16float", label: "ascii-cells" }),
         ];
       }
 
@@ -164,14 +166,17 @@ function createField(gpu: Gpu, canvas: HTMLCanvasElement, solid: boolean) {
     },
     /** Encodes a frame into `current`; `step` is the seconds since the last, which the trail fades by. */
     render(current: Frame, state: FieldState, step: number) {
-      if (!glyphs || !trail) return;
+      if (!glyphs || !cells) return;
 
-      const [previous, next] = trail;
+      const [previous, next] = cells;
       // `point` makes a new position each time, so one that is not the drawn one has moved.
       const moved = pointer !== null && drawnPointer !== null && pointer !== drawnPointer;
 
-      stroke.set({
-        stroke: {
+      light.set({
+        cells: {
+          grid,
+          time: state.time,
+          cover: state.cover,
           tail: drawnPointer ?? [0, 0],
           head: pointer ?? [0, 0],
           radius: TRAIL_RADIUS,
@@ -179,30 +184,22 @@ function createField(gpu: Gpu, canvas: HTMLCanvasElement, solid: boolean) {
           strength: moved ? 1 : 0,
         },
         previous: previous.color,
+        picture,
       });
       field.set({
-        field: {
-          ink: rgbOf(state.ink),
-          lit: rgbOf(state.lit),
-          grid,
-          cell,
-          time: state.time,
-          cover: state.cover,
-          solid: solid ? 1 : 0,
-        },
+        field: { ink: rgbOf(state.ink), lit: rgbOf(state.lit), cell, solid: solid ? 1 : 0 },
         glyphs,
-        picture,
-        trail: next.color,
+        cells: next.color,
       });
-      current.pass(next, stroke);
+      current.pass(next, light);
       current.pass(view, field);
       drawnPointer = pointer;
-      trail = [next, previous];
+      cells = [next, previous];
     },
     dispose() {
       view.dispose();
+      light.dispose();
       field.dispose();
-      stroke.dispose();
       picture.destroy();
       glyphs?.destroy();
     },
