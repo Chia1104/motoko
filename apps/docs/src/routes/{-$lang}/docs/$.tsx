@@ -7,7 +7,7 @@ import { useMDXComponents } from "../../../components/mdx.tsx";
 import { translators, useLocale } from "../../../lib/i18n.ts";
 import { baseOptions } from "../../../lib/layout.tsx";
 import { DEFAULT_LOCALE, localeOf } from "../../../lib/locale.ts";
-import { docs, source } from "../../../lib/source.ts";
+import { docsClient, source } from "../../../lib/source.ts";
 
 // The loader runs in the browser on client-side navigation, so it reads the source there rather than through a
 // server function: the Worker answers no navigation, and the prerender runs on workerd, where a static server
@@ -25,7 +25,7 @@ export const Route = createFileRoute("/{-$lang}/docs/$")({
 
     if (!page) throw notFound();
 
-    await docs.getPage(page.path)?.preload();
+    await docsClient.getPage(page.path)?.preload();
 
     return {
       path: page.path,
@@ -52,8 +52,8 @@ export const Route = createFileRoute("/{-$lang}/docs/$")({
   },
 });
 
-function Content({ path }: { path: string }) {
-  const page = docs.getPage(path);
+function Content({ path, title, description }: { path: string; title: string; description?: string }) {
+  const page = docsClient.getPage(path);
 
   if (!page) throw new Error(`No docs page at ${path}`);
 
@@ -62,8 +62,8 @@ function Content({ path }: { path: string }) {
 
   return (
     <DocsPage toc={toc}>
-      <DocsTitle>{page.title}</DocsTitle>
-      <DocsDescription>{page.description}</DocsDescription>
+      <DocsTitle>{title}</DocsTitle>
+      <DocsDescription>{description}</DocsDescription>
       <DocsBody>
         <MDX components={useMDXComponents()} />
       </DocsBody>
@@ -72,13 +72,13 @@ function Content({ path }: { path: string }) {
 }
 
 function Page() {
-  const { path } = Route.useLoaderData();
+  const data = Route.useLoaderData();
   const locale = useLocale();
 
   return (
     <DocsLayout {...baseOptions(locale)} tree={source.getPageTree(locale)}>
       <Suspense>
-        <Content path={path} />
+        <Content {...data} />
       </Suspense>
     </DocsLayout>
   );

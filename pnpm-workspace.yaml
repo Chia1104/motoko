@@ -30,8 +30,7 @@ catalogs:
     drizzle-orm: 1.0.0-rc.6
   lint:
     "@chiastack/oxlint": ^1.1.0
-  # The docs site's: Fumadocs on TanStack Start, deployed through Void. The default build of Fumadocs' UI is on Base UI;
-  # the plain npm package is its Radix build.
+  # The docs site's: Fumadocs on TanStack Start, deployed through Void.
   docs:
     # The display face, self-hosted so the site loads nothing from another origin.
     "@fontsource-variable/geist-pixel": 5.3.2
@@ -41,9 +40,9 @@ catalogs:
     "@tanstack/react-start": 1.170.1
     "@types/mdx": 2.0.14
     "@vitejs/plugin-react": ^6.3.1
-    fumadocs-core: 16.18.4
-    fumadocs-mdx: 15.5.3
-    fumadocs-ui: npm:@fumadocs/base-ui@16.18.4
+    fumadocs-core: 17.0.2
+    fumadocs-mdx: 16.1.6
+    fumadocs-ui: 17.0.2
     i18next: 27.2.15
     lucide-react: 1.94.0
     react-i18next: 18.0.3
@@ -80,6 +79,8 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - drizzle-kit@1.0.0-rc.6
   - drizzle-orm@1.0.0-rc.6
+  - fumadocs-mdx@16.1.6
+  - shaders@5.1.2
 
 # Every `vite` in the graph is the Vite+ core, so one copy of Vite+ runs the tests and builds.
 overrides:
