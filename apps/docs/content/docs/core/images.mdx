@@ -143,7 +143,8 @@ twice is one object, and no other session or scope shares it.
 
 `r2ImageStore` of [`@chia1104/motoko-cloudflare`](/docs/cloudflare/the-store#images-in-r2) is an image store on an R2
 binding. For S3, GCS or Vercel Blob, an app writes the two methods on its own client, `put` and `get` of one object by
-key.
+key. The app checks such a store with `registerImageStoreConformance`
+([Testing an image store](/docs/core/writing-a-runtime#testing-an-image-store)).
 
 ### Who deletes an image
 
@@ -179,13 +180,3 @@ their references.
   model then reads `IMAGE_UNAVAILABLE` in its place, and `session.image` gives `undefined`. Expire an image only once
   the sessions that show it are done with it.
 </Callout>
-
-### Checking a store
-
-`registerImageStoreConformance` is the suite that an image store runs against itself. It takes the runner shape of
-[`registerRuntimeConformance`](/docs/core/writing-a-runtime#testing-a-runtime). Each case works on keys of its own, so
-one store, such as a shared bucket, may serve them all. The suite checks three things:
-
-- The store gives back exactly the bytes it was given, every byte value and an image of 4.5 MiB included.
-- The store gives `undefined` for a key it never held.
-- The store takes a key again.

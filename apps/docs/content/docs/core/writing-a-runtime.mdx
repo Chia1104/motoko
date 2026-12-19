@@ -1,6 +1,6 @@
 ---
 title: "Writing a runtime"
-description: "The conformance suites a runtime package passes, for the session contract, recovery after a crash and snapshots, and the checks every runtime shares."
+description: "The conformance suites a runtime package passes, for the session contract, recovery after a crash and snapshots, the suite an image store passes, and the checks every runtime shares."
 ---
 
 This page is for the author of a runtime, a host or a store. An app that only uses a runtime needs none of it.
@@ -174,7 +174,7 @@ store-postgres and store-mysql run it on both runtimes over their databases. The
 shared-database store, and motoko-durable on their session store.
 
 An image store has a suite of its own, `registerImageStoreConformance`
-([Checking a store](/docs/core/images#checking-a-store)).
+([Testing an image store](#testing-an-image-store)).
 
 ### Testing recovery
 
@@ -220,7 +220,7 @@ Each runtime's `/testing` makes such runtimes:
   [`recover()`](/docs/pi/recovering-after-a-restart) ([Across a crash](/docs/pi/the-host-contract#across-a-crash)).
 - `crashableDurable(store)` of `@chia1104/motoko-durable` makes runtimes that reach the store through a connection the
   crash cuts. It recovers as the app's [driver](/docs/durable/advance-and-the-driver) does, by starting again every
-  session it was given to drive ([Across a crash](/docs/durable/the-session-store#across-a-crash)).
+  session it was given to drive ([Across a crash](/docs/durable/writing-a-session-store#across-a-crash)).
 
 Each runtime runs the suite on its in-memory storage. store-postgres and store-mysql run it on both runtimes over their
 databases, where a crashed process's lease runs out in the database itself.
@@ -290,6 +290,16 @@ A snapshot goes from any runtime to any other, so the pairs that matter are ever
 other. `@chia1104/motoko-pi` runs the suite from itself into itself, into `@chia1104/motoko-durable`, and from
 motoko-durable back into itself. `@chia1104/motoko-durable` runs it from itself into itself. store-postgres and
 store-mysql run each runtime into itself over their databases.
+
+### Testing an image store
+
+`registerImageStoreConformance` is the suite that an [image store](/docs/core/images#an-image-store) runs against
+itself. It takes the runner shape of [`registerRuntimeConformance`](#testing-a-runtime). Each case works on keys of its
+own, so one store, such as a shared bucket, may serve them all. The suite checks three things:
+
+- The store gives back exactly the bytes it was given, every byte value and an image of 4.5 MiB included.
+- The store gives `undefined` for a key it never held.
+- The store takes a key again.
 
 ## Checks every runtime shares
 

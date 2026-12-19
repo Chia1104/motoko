@@ -23,6 +23,8 @@ drizzle-kit writes `migrations/`. To change the schema:
 3. Add that folder's name to `SHIPPED_MIGRATIONS` in `src/shipped.ts`. `test/schema.test.ts` fails until the two
    agree, and until drizzle-kit reports no pending diff.
 
+Never edit a released migration.
+
 ## Tests
 
 Without `TEST_MYSQL_URL`, `vp run test` checks only the migration files and the CLI's usage. With a server, they run

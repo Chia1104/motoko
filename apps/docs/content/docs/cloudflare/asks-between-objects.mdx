@@ -8,35 +8,9 @@ A deferred tool's call in one object can ask another object's agent, as core's
 methods on its object class. `ask` submits with the asker's reply address. `reply` hands a reply to the instance. The
 asked object returns the answer through `deliverReply`:
 
-```ts
-export class NotesAgent extends Agent<Env> {
-  readonly motoko = new MotokoCapability<NotesPorts>({
-    // ...the options of the Usage example, and the way back to the object that asked:
-    deliverReply: async ({ to, text, isError }) => {
-      const reply = { toolCallId: to.toolCallId, token: to.token, text, isError };
-      await this.env.NOTES.getByName(to.scope.name).reply(to.sessionId, reply);
-    },
-  });
+<include meta='title="examples/asks.ts"'>../../../../../packages/cloudflare/examples/asks.ts</include>
 
-  /** Another object's call asks this agent: the run's answer goes to `replyTo` when the run ends. */
-  async ask(sessionId: string, text: string, requestId: string, replyTo: ReplyAddress): Promise<string> {
-    return (await (await this.motoko.instance()).session(sessionId).submit({ text, requestId, replyTo })).submissionId;
-  }
-
-  /** The asked object's reply. One refused for good resolves, so the asked object stops trying. */
-  async reply(sessionId: string, input: ReplyInput): Promise<string> {
-    try {
-      return (await (await this.motoko.instance()).session(sessionId).reply(input)).outcome;
-    } catch (error) {
-      if (error instanceof ReplyNotPendingError || error instanceof SessionNotFoundError) return "refused";
-      throw error;
-    }
-  }
-}
-```
-
-The asking tool's `start` calls `env.NOTES.getByName(user).ask(sessionId, question, requestId, replyTo)` with the
-`requestId` and `replyTo` of its context.
+The asking tool's `start` calls the asked object's `ask` with the `requestId` and `replyTo` of its context.
 
 The asking object maps the refusals itself, so no error class has to cross RPC. Its `reply` method resolves with
 `"refused"` on `ReplyNotPendingError` or `SessionNotFoundError`, which refuse the reply for good, so the asked object

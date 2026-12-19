@@ -12,18 +12,7 @@ instance resumes therefore runs with the extensions it ran with. If `extensionsF
 The call that opened the instance rejects with that error, and nothing of the instance runs. A call waiting at the
 gate keeps waiting for a later open.
 
-```ts
-import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-
-const runtime = createPiRuntime({
-  // ...
-  extensionsFor: (scope) => [
-    { extension: createToolSearchExtension(), tier: () => "read" },
-    { extension: mcpTools(scope), tier: (name) => (name.startsWith("mcp_github_") ? "network" : undefined) },
-    { extension: traces(scope), agents: ["notes", "researcher"] },
-  ],
-});
-```
+<include meta='title="examples/extensions-for.ts"'>../../../../../packages/pi/examples/extensions-for.ts</include>
 
 ## Tiers
 
@@ -178,23 +167,7 @@ locateInputs(messages: readonly Message[], inputs: readonly RunInput[]): readonl
 interface LocatedInput extends RunInput { index: number | undefined }
 ```
 
-```ts
-const volatile = defineExtension({
-  name: "volatile",
-  hooks: [
-    hook(GenerationTask, {
-      async beforeRequest({ messages }, api, context) {
-        const next = [...messages];
-        // From the last, so each insert leaves the places before it as they are.
-        for (const { index, metadata } of locateInputs(messages, await runInputs(api, context)).toReversed()) {
-          if (index !== undefined && metadata !== undefined) next.splice(index + 1, 0, contextMessage(metadata));
-        }
-        return { messages: next };
-      },
-    }),
-  ],
-});
-```
+<include meta='title="examples/volatile.ts"'>../../../../../packages/pi/examples/volatile.ts</include>
 
 - **Where.** `at` is the timestamp of the input's user message. A boundary gives all the inputs it places one time, so
   inputs in a row may share it. `locateInputs` gives each input the `index` of its user message in `messages`. It

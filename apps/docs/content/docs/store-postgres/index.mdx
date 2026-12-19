@@ -50,20 +50,9 @@ statement, after which an idempotent statement may be sent again.
 
 ## Use
 
-```ts
-import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
-import { createPostgresStore } from "@chia1104/motoko-store-postgres";
-import pg from "pg";
+<include meta='title="examples/server.ts"'>../../../../../packages/store-postgres/examples/server.ts</include>
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const store = createPostgresStore(pool);
-
-const runtime = createPiRuntime({ agents, host: processHost(store), models, ports, closeIdleAfterMs: 60_000 });
-// Take over what a previous process left. Call it again every lease TTL or so, for a process that crashed.
-await runtime.recover();
-```
-
-`store` is a Motoko store. `processHost(store)` of `@chia1104/motoko-pi` makes it the host of a long-lived process in
+`createPostgresStore(pool)` makes a Motoko store. `processHost(store)` of `@chia1104/motoko-pi` makes it the host of a long-lived process in
 Node, Bun or Deno, whose `wake` is `{ kind: "process" }`. To answer a browser, the app mounts `motokoHandler` of
 [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) in its framework.
 

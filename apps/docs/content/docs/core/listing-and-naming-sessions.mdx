@@ -33,15 +33,4 @@ however many sessions there are.
 The wire's `renameSession` call runs `rename`, so a user names a session from the client. A server that names the
 session itself, for example with a small model of its own, calls `rename` with the model's answer:
 
-```ts
-import { titleOf } from "@chia1104/motoko-wire";
-
-const session = instance.session(id);
-const text = "Which of my notes mention the Q3 launch, and what did we decide on pricing?";
-await session.submit({ text, requestId: crypto.randomUUID() });
-// The list shows the start of `text` until then. `summarize` is the app's; titleOf fits its answer on one line.
-const name = titleOf(await summarize(text));
-const listed = (await instance.listSessions()).find((info) => info.id === id);
-// A name the user gave in the meantime stands.
-if (name !== undefined && listed?.title === titleOf(text)) await session.rename(name);
-```
+<include meta='title="examples/naming-sessions.ts"'>../../../../../packages/core/examples/naming-sessions.ts</include>

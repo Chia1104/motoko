@@ -3,6 +3,7 @@
   "pages": [
     "index",
     "events",
+    "the-session-view",
     "the-call-protocol",
     "the-socket-protocol",
     "---Background---",

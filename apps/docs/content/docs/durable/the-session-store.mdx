@@ -1,6 +1,6 @@
 ---
 title: "The session store and the live channel"
-description: "The SessionStore a durable runtime keeps each session's document and log in, the suite a store passes, the live channel that carries streamed events between processes, and cursors."
+description: "The SessionStore a durable runtime keeps each session's document and log in, the live channel that carries streamed events between processes, and cursors."
 ---
 
 The app gives `createDurableRuntime` a `store`, and a `live` channel when its readers and steps run in more than one
@@ -27,8 +27,6 @@ type LiveNotice = { type: "changed" } | { type: "live"; head: number; event: Mot
 memorySessionStore(): SessionStore
 memoryLiveChannel(): LiveChannel
 topicOf(scope, sessionId): string
-registerSessionStoreConformance(runner, name, (use) => ...)  // from @chia1104/motoko-durable/testing
-crashableDurable(store): (setup) => RecoveringRuntime        // from @chia1104/motoko-durable/testing
 ```
 
 A session is one JSON document and one append-only log of entries, numbered from 1.
@@ -68,45 +66,7 @@ into an empty scope, the store lets one write. A `create` that races an import m
 app keeps an instance from being written while it imports. The runtime gives each session it imports a new ID. So a
 call that still names a deleted session never reaches one that an import made.
 
-## Testing a store
-
-<include meta='title="examples/store-conformance.ts"'>../../../../../packages/durable/examples/store-conformance.ts</include>
-
-The suite checks what the runtime relies on:
-
-- A `create` with a `requestId` the scope already knows returns that session as it is now. Of creates that race with
-  one `requestId`, all return one session. Two `requestId`s that differ in any code unit are two requests, a lone
-  surrogate or a NUL included. `create`, `list` and `read` return the `requestId` a session was created with.
-- An `import` makes its sessions in a scope that holds no session, each at version 1 with its document and log. It
-  makes them again once that session is deleted. It writes nothing when the scope holds a session, not even an entry
-  for one with an ID it names. Of imports that race into an empty scope, exactly one writes. One import makes many
-  sessions with long logs.
-- A `commit` lands only while the session is at the version it read, and a new version never repeats an earlier one.
-  Of commits that race at one version, exactly one lands. A refused commit writes neither its document nor its
-  entries.
-- A commit that lands makes its `child` at version 1 with an empty log, after the scope's other sessions. A refused
-  commit makes none. Of commits that race at one version, only the one that lands makes its child.
-- `list` returns a scope's sessions oldest first. Two scopes are kept apart, even for one session id.
-- A scope whose kind and name are as long as a scope allows keeps its sessions. Its kind and name are 1,024 random
-  ideographs each, about 6 KB that do not compress, which is more than an index entry holds on some databases.
-- `delete` takes the session's log with it, and the store refuses a commit to a deleted session.
-- A session id the store never created reads as no session instead of an error, whatever its code units.
-- Documents and entries come back as the JSON they were. The suite checks strings with NUL, lone surrogates and
-  astral characters, numbers, and a string of 100,000 characters.
-
-Each case makes its own scopes, so the store may hold other sessions. `memorySessionStore` passes the suite in the
-package's tests.
-
-### Across a crash
-
-<include meta='title="examples/recovery-conformance.ts"'>../../../../../packages/durable/examples/recovery-conformance.ts</include>
-
-A store runs core's [recovery suite](/docs/core/writing-a-runtime#testing-recovery) on the runtime over it with
-`crashableDurable(store)`. It makes each of the suite's runtimes a process of one app. A process reaches the store
-through a connection that its crash cuts, so nothing it still runs reaches the data. Each process drives its sessions
-on a `memoryDriver`. Recovery starts again every session that a process of the app was given to drive, as the app's
-durable engine does, since the engine outlives a process. store-postgres and store-mysql run the suite on their
-session stores.
+The author of a store checks it with the suites on [Writing a session store](/docs/durable/writing-a-session-store).
 
 ## The live channel
 

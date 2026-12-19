@@ -207,34 +207,7 @@ its code:
 - A session the instance does not hold rejects with `SessionNotFoundError`.
 - An instance that does not open rejects with what opening it rejects with, such as `LeaseHeldError`.
 
-```ts
-import { callErrorOf, runCall } from "@chia1104/motoko-core";
-import { sessionEventStream, statusOf } from "@chia1104/motoko-node/http";
-import { callSchemas } from "@chia1104/motoko-wire";
-
-/** The runtime's errors as the client reads a call's; any other is the app's own. */
-function refusal(error: unknown): Response {
-  const known = callErrorOf(error);
-  if (known === undefined) throw error;
-  return Response.json({ error: known }, { status: statusOf(known.code) });
-}
-
-// Hono: the app's controller of a chat's messages, and of its events. The body is the protocol's, `{ method, params }`.
-app.post("/api/chats/:id/messages", requireUser, async (c) => {
-  const { params } = await c.req.json<{ params: unknown }>();
-  const input = callSchemas.submit.params.safeParse(params);
-  if (!input.success) return c.json({ error: { code: "invalid_request", message: input.error.message } }, 400);
-  // The app's services go here, around the call.
-  const instance = runtime.get(assistant, c.get("user").id);
-  return runCall(instance, { method: "submit", params: input.data }).then((result) => c.json({ result }), refusal);
-});
-app.get("/api/chats/:id/events", requireUser, (c) =>
-  sessionEventStream(runtime.get(assistant, c.get("user").id), c.req.param("id"), {
-    from: c.req.header("last-event-id") ?? c.req.query("from"),
-    signal: c.req.raw.signal,
-  }).catch(refusal),
-);
-```
+<include meta='title="examples/own-routes.ts"'>../../../../../packages/node/examples/own-routes.ts</include>
 
 The client's `httpTransport` sends each call and each follow to the app's paths through its `paths` option
 ([over HTTP](/docs/client/the-client-and-its-transports#over-http)). It reads the answers as it reads the handler's,

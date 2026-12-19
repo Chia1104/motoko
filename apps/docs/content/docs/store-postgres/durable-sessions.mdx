@@ -59,6 +59,6 @@ with it too.
 | `commit`                  | 1, whatever it appends or makes                        |
 | `delete`                  | 1                                                      |
 
-The package's tests run the [store conformance suite](/docs/durable/the-session-store#testing-a-store) on this store, on
+The package's tests run the [store conformance suite](/docs/durable/writing-a-session-store#testing-a-store) on this store, on
 PGlite and on Postgres. They also run three of core's suites on the durable runtime over the store. Those suites check
 [the session contract](/docs/core/writing-a-runtime#testing-a-runtime), recovery across a crash, and snapshots.

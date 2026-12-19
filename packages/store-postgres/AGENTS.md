@@ -21,6 +21,8 @@ drizzle-kit writes `migrations/`. To change the schema:
 3. Add that folder's name to `SHIPPED_MIGRATIONS` in `src/shipped.ts`. `test/schema.test.ts` fails until the two
    agree, and until drizzle-kit reports no pending diff.
 
+Never edit a released migration.
+
 ## Tests
 
 Without `TEST_DATABASE_URL`, tests run on PGlite only, without the cross-connection lease cases. Both run pi-durable's

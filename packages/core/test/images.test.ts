@@ -1,4 +1,5 @@
-// Each test expects what the core docs' "Images" says of an image store.
+// Each test expects what the core docs' "Images" says of an image store, and the suite what "Writing a runtime" says
+// under "Testing an image store".
 
 import type { Message } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vite-plus/test";

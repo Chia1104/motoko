@@ -7,22 +7,7 @@ Declare a deferred tool with `defineDeferredTool` when a call starts work elsewh
 often another instance's run. The call holds no process while it waits. It parks, so an idle close, a restart or an
 evicted Durable Object loses nothing.
 
-```ts
-import { defineDeferredTool } from "@chia1104/motoko-core";
-import type { DeferredContext } from "@chia1104/motoko-core";
-
-const askTeammate = defineDeferredTool({
-  name: "ask_teammate",
-  description: "Ask a teammate's agent a question; it answers when its own run ends.",
-  tier: "read",
-  parameters: z.object({ teammate: z.string(), sessionId: z.string(), question: z.string() }),
-  timeoutMs: 60 * 60_000, // an hour; default 24 hours
-  async start({ teammate, sessionId, question }, { ports, requestId, replyTo }: DeferredContext<TeamPorts>) {
-    // An ask: the teammate's instance answers to `replyTo` when the run this starts ends.
-    await ports.team.submit(teammate, sessionId, { text: question, requestId, replyTo });
-  },
-});
-```
+<include meta='title="examples/deferred-tool.ts"'>../../../../../packages/core/examples/deferred-tool.ts</include>
 
 `timeoutMs` is how long a call waits for its reply. It defaults to 24 hours. `defineDeferredTool` throws a `TypeError`
 for a `timeoutMs` that is not a positive, finite number of milliseconds.

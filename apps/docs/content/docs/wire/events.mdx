@@ -1,10 +1,10 @@
 ---
 title: "Events"
-description: "Every wire event, what steering, compactions and wrap-ups send, the cursor a stream resumes from, and the session view the events fold into."
+description: "Every wire event, what steering, compactions and wrap-ups send, the cursor a stream resumes from, and how a UI follows a delegate's child."
 ---
 
-A client reads a session as a stream of `StreamItem`s, each `{ cursor, event }`, and folds every event into a view
-with `applyEvent`. `cursor` is the position right after `event`. These are the events:
+A client reads a session as a stream of `StreamItem`s, each `{ cursor, event }`, and folds every event into a
+[session view](/docs/wire/the-session-view) with `applyEvent`. `cursor` is the position right after `event`. These are the events:
 
 | Event                      | Fields                                                                            | Meaning                                                                                                                                                                                                                                                                                 |
 | -------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -128,7 +128,7 @@ another process on the same storage, and a cursor whose run has left the log. Th
 
 1. the queue and the compaction state as they are, as a `queue` event and then `compaction:start` or `compaction:end`;
 2. the events of what was committed after `entry`;
-3. the current [in-flight state](#a-resumed-stream) and the [wrap-up state](#wrap-ups);
+3. the current [in-flight state](/docs/wire/the-session-view#a-resumed-stream) and the [wrap-up state](#wrap-ups);
 4. the live stream.
 
 A catch-up sends no `stream:reset`, and replays nothing of the session before `entry`. Its events need not be the ones
@@ -138,74 +138,6 @@ not hold gets `stream:reset` and a full replay. That happens after a restore fro
 This order is motoko-pi's. A motoko-durable cursor has no `epoch` and `seq`, so every resume there is a catch-up, and it
 sends the events committed after `entry` before the queue and the compaction state
 ([its cursors](/docs/durable/the-session-store#cursors)).
-
-## The view
-
-`MotokoSessionView` holds:
-
-- `items`: user and assistant messages, tool calls with their status and approval, compaction notes, and notices of
-  runs that did not finish. A user message that steered its run has `steer: true`.
-- `pendingApprovals`: the ids of the tool calls waiting for a decision, in the order they asked.
-- `status`: `idle`, `running` or `awaiting_approval`.
-- `retrying`: `{ error, at }` while a failed model request waits to be sent again, absent otherwise.
-- `queued`: the inputs waiting for a run, absent while none waits.
-- `compaction`: `{ status: "running", reason }` while a compaction goes on, or `{ status: "failed", error }` after one
-  failed, absent otherwise.
-- `wrappingUp`: `true` from `wrapup:start` to `wrapup:end`, absent otherwise. `run:start` and `run:end` leave it as it
-  is.
-
-`emptySessionView()` is the view before any event. `applyEvent(view, event)` returns the next view, and
-`foldEvents(events, initial)` folds a sequence of events from `initial`, an empty view by default. The reducer is pure,
-so the same events in the same order always give the same view.
-
-Every event that names an item upserts it. An item stays where it was placed. A later event changes the newest items or
-appends one, and only `stream:reset` clears the list. So an item's index is a stable key for the items that have no id
-of their own, such as notices.
-
-A `run:end` closes what its run left open. A call still running, waiting for a decision or waiting for a reply ends
-`aborted`. A draft call and a reply still streaming leave the list. `pendingApprovals` empties, `retrying` goes, and
-`status` turns `idle`. A run that ended any way but `done` adds a notice with its `reason`, `code` and `error`.
-
-A UI asks two questions of every view:
-
-- `isBusy(view)`: a run is going, waits for a decision, or wraps up. A wrap-up counts through `wrappingUp`, while
-  `status` is already `idle`. An input submitted now waits, and `submit` with `whenBusy: "reject"` and `continue` are
-  refused. A compaction going on does not count.
-- `canContinue(view)`: the session is not busy, and its newest item past compaction notes is a notice. `continue`
-  would then carry that run on. A notice with `code: "nothing_to_answer"` does not count, since carrying on would end
-  the same way. A run the user stopped, with `reason: "aborted"`, does count, and the UI chooses whether to offer
-  `continue` then. A child session refuses `continue` whatever its view says.
-
-A tool call's `args` are the ones the model wrote, from `tool:start`, until its `approval:request`. The request's
-`args` replace them. They are the arguments the call runs with, which an app's hook may have rewritten before the gate.
-
-A nested call's question sits in `nestedApprovals` of the call it was made under, in the order the questions came.
-Each question holds its `toolCallId`, `toolName`, `tier` and `args`, and its `approval` once decided. Its id stays in
-`pendingApprovals` until the decision. The call it was made under runs on meanwhile. That call's `tool:end`, or the
-run's end, drops its questions, decided or not. A question for a call the view does not hold, or for a call that
-ended, changes nothing.
-
-A tool call's `status` is `drafting`, `running`, `awaiting_approval` or `awaiting_reply`, or how the call ended: `ok`,
-`error` or `aborted`. While a call runs, `progress` holds the output its latest `tool:update` carried, and the call's
-end clears it. An `awaiting_reply` call is a deferred call parked on its reply. Its `reply:wait` sets that status, with
-the deadline as `replyBy`. Once a reply or the deadline wakes the call, its `tool:update` puts it back to `running` and
-drops `replyBy`. Its `tool:end` ends it. The run stays `running` meanwhile, because the call waits for no operator.
-
-### A resumed stream
-
-A resumed stream sends in-flight state again instead of replaying it. The reducer applies idempotently what a client
-may already hold. A resumed stream sends:
-
-- a stored message or call the client may already hold;
-- `approval:request` for a call still waiting, nested calls' included, and none for a call that ended or was decided;
-- `reply:wait` for a call still parked on its reply;
-- `tool:update` only for a call still running;
-- the reply streamed so far, as `assistant:start` and one delta;
-- `retry:wait` or `retry:end`;
-- `queue`;
-- `compaction:start` or `compaction:end`;
-- `wrapup:start` or `wrapup:end`;
-- `run:end` only while the view shows a run.
 
 ## Following a delegate's child
 

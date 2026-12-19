@@ -43,25 +43,11 @@ statement, after which an idempotent statement may be sent again.
 
 ## Use
 
-```ts
-import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
-import { createMysqlStore } from "@chia1104/motoko-store-mysql";
-import mysql from "mysql2/promise";
+<include meta='title="examples/server.ts"'>../../../../../packages/store-mysql/examples/server.ts</include>
 
-// Motoko's own pool. See "A pool of its own".
-const pool = mysql.createPool({ uri: process.env.DATABASE_URL, multipleStatements: true });
-const store = createMysqlStore(pool);
-
-const runtime = createPiRuntime({ agents, host: processHost(store), models, ports, closeIdleAfterMs: 60_000 });
-// Take over what a previous process left. Call it again every lease TTL or so, for a process that crashed.
-await runtime.recover();
-```
-
-`store` is a Motoko store. `processHost(store)` of `@chia1104/motoko-pi` makes it the host of a long-lived process in
+`createMysqlStore(pool)` makes a Motoko store. `processHost(store)` of `@chia1104/motoko-pi` makes it the host of a long-lived process in
 Node, Bun or Deno, whose `wake` is `{ kind: "process" }`. To answer a browser, the app mounts `motokoHandler` of
 [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) in its framework.
-[`examples/server.ts`](https://github.com/Chia1104/motoko/blob/main/packages/store-mysql/examples/server.ts) is a whole
-server.
 
 The store's lease and storage come only as a pair, as on Postgres. Code that splits the pair, such as
 `processHost({ storage: store.storage })`, does not type-check. In JavaScript it throws a `TypeError` at the first open.

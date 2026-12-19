@@ -1,0 +1,52 @@
+---
+title: "Writing a session store"
+description: "The suites a session store passes, for what the runtime relies on and for the work a crash cuts off."
+---
+
+This page is for the author of a [session store](/docs/durable/the-session-store). An app that only uses a store needs
+none of it.
+
+```ts
+registerSessionStoreConformance(runner, name, (use) => ...)  // from @chia1104/motoko-durable/testing
+crashableDurable(store): (setup) => RecoveringRuntime        // from @chia1104/motoko-durable/testing
+```
+
+## Testing a store
+
+<include meta='title="examples/store-conformance.ts"'>../../../../../packages/durable/examples/store-conformance.ts</include>
+
+The suite checks what the runtime relies on:
+
+- A `create` with a `requestId` the scope already knows returns that session as it is now. Of creates that race with
+  one `requestId`, all return one session. Two `requestId`s that differ in any code unit are two requests, a lone
+  surrogate or a NUL included. `create`, `list` and `read` return the `requestId` a session was created with.
+- An `import` makes its sessions in a scope that holds no session, each at version 1 with its document and log. It
+  makes them again once that session is deleted. It writes nothing when the scope holds a session, not even an entry
+  for one with an ID it names. Of imports that race into an empty scope, exactly one writes. One import makes many
+  sessions with long logs.
+- A `commit` lands only while the session is at the version it read, and a new version never repeats an earlier one.
+  Of commits that race at one version, exactly one lands. A refused commit writes neither its document nor its
+  entries.
+- A commit that lands makes its `child` at version 1 with an empty log, after the scope's other sessions. A refused
+  commit makes none. Of commits that race at one version, only the one that lands makes its child.
+- `list` returns a scope's sessions oldest first. Two scopes are kept apart, even for one session id.
+- A scope whose kind and name are as long as a scope allows keeps its sessions. Its kind and name are 1,024 random
+  ideographs each, about 6 KB that do not compress, which is more than an index entry holds on some databases.
+- `delete` takes the session's log with it, and the store refuses a commit to a deleted session.
+- A session id the store never created reads as no session instead of an error, whatever its code units.
+- Documents and entries come back as the JSON they were. The suite checks strings with NUL, lone surrogates and
+  astral characters, numbers, and a string of 100,000 characters.
+
+Each case makes its own scopes, so the store may hold other sessions. `memorySessionStore` passes the suite in the
+package's tests.
+
+### Across a crash
+
+<include meta='title="examples/recovery-conformance.ts"'>../../../../../packages/durable/examples/recovery-conformance.ts</include>
+
+A store runs core's [recovery suite](/docs/core/writing-a-runtime#testing-recovery) on the runtime over it with
+`crashableDurable(store)`. It makes each of the suite's runtimes a process of one app. A process reaches the store
+through a connection that its crash cuts, so nothing it still runs reaches the data. Each process drives its sessions
+on a `memoryDriver`. Recovery starts again every session that a process of the app was given to drive, as the app's
+durable engine does, since the engine outlives a process. store-postgres and store-mysql run the suite on their
+session stores.

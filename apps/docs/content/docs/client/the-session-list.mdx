@@ -41,18 +41,4 @@ because a session's submissions are keyed apart from the instance's sessions. Af
 step, the app starts again with the same `requestId`. It then gets the session the first call made, and that session's
 one submission:
 
-```tsx
-function Sidebar({ client, open }: { readonly client: MotokoClient; readonly open: (id: string) => void }) {
-  const { sessions, start } = useMotokoSessions(client);
-  return (
-    <>
-      <ul>
-        {sessions?.map(({ id, createdAt, title }) => (
-          <li key={id}>{title ?? new Date(createdAt).toLocaleString()}</li>
-        ))}
-      </ul>
-      <button onClick={() => void start("Hello").then(({ session }) => open(session.id))}>Say hello</button>
-    </>
-  );
-}
-```
+<include meta='title="examples/sidebar.tsx"'>../../../../../packages/client/examples/sidebar.tsx</include>

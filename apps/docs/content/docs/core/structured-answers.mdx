@@ -6,21 +6,7 @@ description: "How an agent with an output schema answers through its answer tool
 Give an agent an `output` schema when a program reads its answer. Such an agent extracts data, runs a step of a
 workflow, or works as a sub-agent whose parent reads its answer.
 
-```ts
-const extractor = defineAgent({
-  kind: "extractor",
-  instructions: "You read invoices.",
-  tools: [readInvoice],
-  output: z.object({ vendor: z.string(), amount: z.number(), currency: z.string() }),
-});
-
-const { submissionId } = await session.submit({ text: "Extract the invoice", requestId: crypto.randomUUID() });
-const outcome = await session.wait(submissionId);
-if (outcome.status === "answered" && outcome.data !== undefined) {
-  const invoice = extractor.output.parse(outcome.data); // typed by the schema
-  console.log(invoice.amount);
-}
-```
+<include meta='title="examples/structured-answer.ts"'>../../../../../packages/core/examples/structured-answer.ts</include>
 
 The `output` must be an object schema, made with `z.object(...)`. `defineAgent` throws a `TypeError` for any other
 schema. The agent then answers by calling a tool of its own, `answer`, whose parameters are the output. `wait` hands
