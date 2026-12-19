@@ -1,6 +1,9 @@
 // MySQL has no RETURNING, so a commit stamps a nonce of its own on the session's row as it updates it, and the
 // statements after the update act only where the row holds that nonce: the update landed exactly then. An import stamps
 // one on the rows it inserts in the same way.
+//
+// A write's rows go as one table value constructor, never as a `UNION ALL` of a select each: MySQL 8.0.24 overruns its
+// thread stack on a union of some 4,000 selects, and 8.0.28 on some 12,000.
 
 import { randomBytes } from "node:crypto";
 
@@ -86,10 +89,10 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
         const request = requestId === undefined ? null : key(requestId);
         assertFits(sessionId, INDEXED_LENGTHS.durableSessionId, "A durable session's ID");
         if (request !== null) assertFits(request, INDEXED_LENGTHS.requestId, "A durable session's request ID");
-        return sql`SELECT ${place} AS place, ${sessionId} AS id, ${request} AS request_id, ${JSON.stringify(doc)} AS doc`;
+        return sql`ROW(${place}, ${sessionId}, ${request}, ${JSON.stringify(doc)})`;
       });
       const logged = sessions.flatMap(({ id, entries }) =>
-        entries.map(({ seq, entry }) => sql`SELECT ${key(id)} AS id, ${seq} AS seq, ${JSON.stringify(entry)} AS entry`),
+        entries.map(({ seq, entry }) => sql`ROW(${key(id)}, ${seq}, ${JSON.stringify(entry)})`),
       );
       // The rows go in only while the scope holds no session, in the order of the sessions, which their positions
       // keep, each stamped with the import's nonce. The first holds the scope's import claim, which a unique key holds
@@ -98,13 +101,13 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
       const insert = sql`INSERT INTO ${t} (scope_kind, scope_name, id, request_id, version, doc, commit_nonce, import_claim)
         SELECT ${scope.kind}, ${scope.name}, made.id, made.request_id, 1, made.doc, ${nonce},
             IF(made.place = 0, TRUE, NULL)
-          FROM (${sql.join(made, sql` UNION ALL `)}) AS made
+          FROM (VALUES ${sql.join(made, sql`, `)}) AS made (place, id, request_id, doc)
           WHERE ${journalCheck.current} AND NOT EXISTS (SELECT 1 FROM ${t} AS s WHERE s.scope_key = ${scopeKey})
           ORDER BY made.place`;
       const ours = sql`s.scope_key = ${scopeKey} AND s.commit_nonce = ${nonce}`;
       const append = sql`INSERT INTO ${e} (session, seq, entry)
         SELECT s.position, logged.seq, logged.entry FROM ${t} AS s
-          JOIN (${sql.join(logged, sql` UNION ALL `)}) AS logged ON s.id = logged.id
+          JOIN (VALUES ${sql.join(logged, sql`, `)}) AS logged (id, seq, entry) ON s.id = logged.id
           WHERE ${ours}`;
       const outcome = sql`SELECT ${journalCheck.applied} AS applied,
         EXISTS (SELECT 1 FROM ${t} AS s WHERE ${ours}) AS committed`;
@@ -147,11 +150,12 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
           s.commit_nonce = ${nonce}
         WHERE s.scope_key = ${scopeKey} AND s.id = ${sessionId} AND s.version = ${version} AND ${journalCheck.current}`;
       const logged = sql.join(
-        entries.map(({ seq, entry }) => sql`SELECT ${seq} AS seq, ${JSON.stringify(entry)} AS entry`),
-        sql` UNION ALL `,
+        entries.map(({ seq, entry }) => sql`ROW(${seq}, ${JSON.stringify(entry)})`),
+        sql`, `,
       );
       const append = sql`INSERT INTO ${e} (session, seq, entry)
-        SELECT s.position, logged.seq, logged.entry FROM ${t} AS s, (${logged}) AS logged WHERE ${ours}`;
+        SELECT s.position, logged.seq, logged.entry FROM ${t} AS s, (VALUES ${logged}) AS logged (seq, entry)
+          WHERE ${ours}`;
       const outcome = sql`SELECT ${journalCheck.applied} AS applied,
         EXISTS (SELECT 1 FROM ${t} AS s WHERE ${ours}) AS committed`;
       const row = await checkedPacket(db, entries.length === 0 ? [update, outcome] : [update, append, outcome]);

@@ -376,18 +376,19 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
 
   async "makes an import of many sessions with long logs in one write"(store) {
     const scope = freshScope("import-large");
+    // More entries than a statement that grows a level for each can take: MySQL 8.0.28 fails a union of 16,000 selects.
     const sessions = Array.from({ length: 40 }, (_session, at) => ({
       id: `s-${at}`,
-      doc: docWith({ head: 100 }),
-      entries: Array.from({ length: 100 }, (_entry, index) => userEntry(index + 1, `${at}: ${"apples ".repeat(40)}`)),
+      doc: docWith({ head: 500 }),
+      entries: Array.from({ length: 500 }, (_entry, index) => userEntry(index + 1, `${at}: ${"apples ".repeat(40)}`)),
     }));
-    expectJson(await store.import(scope, sessions), true, "an import of 40 sessions of 100 entries each");
+    expectJson(await store.import(scope, sessions), true, "an import of 40 sessions of 500 entries each");
     expectJson(
       (await store.list(scope)).map(({ id }) => id),
       sessions.map(({ id }) => id),
       "the sessions it made, in their order",
     );
-    expectJson(await store.entries(scope, "s-39", 98), sessions[39]!.entries.slice(98), "the end of the last log");
+    expectJson(await store.entries(scope, "s-39", 498), sessions[39]!.entries.slice(498), "the end of the last log");
   },
 
   async "writes nothing of an import into a scope that holds a session, and lets one of imports that race write"(

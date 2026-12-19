@@ -23,10 +23,14 @@ jobs:
       matrix:
         include:
           # The docs site builds on Void, which needs Node 24.22 or later, so the oldest Node runs the packages alone.
+          # It runs them on the oldest MySQL store-mysql supports, whose limits the newest lacks: its thread stack is a
+          # quarter of 8.4's.
           - node-version: "22.19"
             projects: --filter './packages/*'
+            mysql: mysql:8.0.24
           - node-version: "26"
             projects: -r
+            mysql: mysql:8.4
     # The stores' real-database cases run on both legs: against these two servers they add seconds, not minutes.
     services:
       postgres:
@@ -40,7 +44,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
       mysql:
-        image: mysql:8.4
+        image: ${{ matrix.mysql }}
         env:
           MYSQL_ROOT_PASSWORD: pw
         ports: ["3306:3306"]
