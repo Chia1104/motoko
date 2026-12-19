@@ -8,15 +8,15 @@ catalogMode: prefer
 catalog:
   "@electric-sql/pglite": ^0.5.17
   "@standard-schema/spec": 1.1.0
-  "@types/node": ^26.6.6
+  "@types/node": ^26.6.12
   "@types/pg": ^8.23.1
   mysql2: ^3.24.6
   pg: ^8.23.1
-  typescript: ^7.0.2
-  vite: npm:@voidzero-dev/vite-plus-core@8.3.8000
-  vite-plus: 1.7.0
+  typescript: ^7.1.2
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite-plus: 1.11.1
   # The vitest Vite+ ships, named for @cloudflare/vitest-plugin's peer, so one copy runs the tests.
-  vitest: 5.1.0
+  vitest: 5.1.2
   zod: 4.6.7
 
 catalogs:
