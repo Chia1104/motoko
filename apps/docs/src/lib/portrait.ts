@@ -52,14 +52,6 @@ async function cellsOf(columns: number): Promise<PortraitCell[] | null> {
   }));
 }
 
-/** The portrait as pictures for the glyph field: its density, and its own red. */
-export interface PortraitImages {
-  /** Bright where the portrait is dark, as a blob URL. */
-  density: string;
-  /** Bright only where the portrait is red (its eyes), black elsewhere, as a blob URL. */
-  red: string;
-}
-
 /** The red's brightness, from which the field picks the ramp's densest glyph. */
 const RED_TONE = 235;
 /** How far, in the picture's pixels, the red reaches past the red pixels, so an eye covers whole glyph cells. */
@@ -90,40 +82,29 @@ function redAround(pixels: ImageData): Uint8Array {
   return red;
 }
 
-async function blobUrlOf(pixels: ImageData): Promise<string | null> {
-  const canvas = document.createElement("canvas");
-  canvas.width = pixels.width;
-  canvas.height = pixels.height;
-  canvas.getContext("2d")?.putImageData(pixels, 0, 0);
-
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-
-  return blob ? URL.createObjectURL(blob) : null;
+/**
+ * The portrait as the glyph field's picture, `size` pixels square: its density in the red channel, and its own red in
+ * the green. The field picks its densest glyphs for the brightest cells, so the density draws the portrait by its darks
+ * there too, where the photo itself, on its light paper, would fill the whole frame with heavy glyphs. The green marks
+ * the portrait's red, its eyes, which the field inks in the iris. `null` when the portrait cannot be read.
+ */
+export async function portraitPicture(size: number): Promise<ImageData | null> {
+  // A picture that cannot be fetched leaves the field on its noise.
+  return pictureOf(size).catch(() => null);
 }
 
-/**
- * The portrait's density, and its red, as pictures. The glyph field picks its densest glyphs for the brightest cells,
- * so the density draws the portrait by its darks there too, where the photo itself, on its light paper, would fill the
- * whole frame with heavy glyphs. The red marks the portrait's own red, its eyes, which the field inks in the iris.
- */
-export async function portraitImages(size: number): Promise<PortraitImages | null> {
+async function pictureOf(size: number): Promise<ImageData | null> {
   const pixels = await pixelsOf(PORTRAIT_URL, size);
 
   if (!pixels) return null;
 
   const ranks = darknessRanks(pixels.data);
   const reds = redAround(pixels);
-  const red = new ImageData(size, size);
+  const picture = new ImageData(size, size);
 
   for (const [index, darkness] of ranks.entries()) {
-    const tone = Math.round(densityOfDarkness(darkness) * 255);
-    const lit = reds[index] ? RED_TONE : 0;
-
-    pixels.data.set([tone, tone, tone, 255], index * 4);
-    red.data.set([lit, lit, lit, 255], index * 4);
+    picture.data.set([Math.round(densityOfDarkness(darkness) * 255), reds[index] ? RED_TONE : 0, 0, 255], index * 4);
   }
 
-  const [densityUrl, redUrl] = await Promise.all([blobUrlOf(pixels), blobUrlOf(red)]);
-
-  return densityUrl && redUrl ? { density: densityUrl, red: redUrl } : null;
+  return picture;
 }

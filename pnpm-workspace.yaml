@@ -39,16 +39,19 @@ catalogs:
     # react-start pins the router exactly; upgrade the two together.
     "@tanstack/react-start": 1.170.1
     "@types/mdx": 2.0.14
+    "@vgpu/wgsl": 0.6.0
+    "@vgpu/wgsl-std": 0.6.0
     "@vitejs/plugin-react": ^6.3.1
+    "@webgpu/types": ^0.1.69
     fumadocs-core: 17.0.2
     fumadocs-mdx: 16.1.6
     fumadocs-ui: 17.0.2
     i18next: 27.2.15
     lucide-react: 1.94.0
     react-i18next: 18.0.3
-    shaders: 5.1.2
     takumi-js: 2.23.2
     tailwindcss: 4.3.5
+    vgpu: 0.6.0
     void: 1.18.1
   # @chia1104/motoko-client/react's. pi and the Agents SDK take React as an optional peer, so the root installs it
   # too: every package then resolves the one instance of them that resolved it, not a second one beside it.
@@ -67,12 +70,15 @@ catalogs:
     "@earendil-works/pi-schema": 1.10.0
 
 # pi-ai's Google SDK and protobufjs only print notices from their install scripts, as does core-js-pure (through
-# the Agents SDK's mail parser). workerd's and esbuild's check the platform binary they run.
+# the Agents SDK's mail parser). workerd's and esbuild's check the platform binary they run. vgpu installs its Node
+# adapter on Dawn (webgpu) for every app; the docs site draws only in the browser, so neither runs its install script.
 allowBuilds:
   "@google/genai": false
+  "@vgpu/adapter-node": false
   protobufjs: false
   core-js-pure: false
   esbuild: true
+  webgpu: false
   workerd: true
 
 # Newer than pnpm's release-age policy allows by default; pinned on purpose.
@@ -80,7 +86,6 @@ minimumReleaseAgeExclude:
   - drizzle-kit@1.0.0-rc.6
   - drizzle-orm@1.0.0-rc.6
   - fumadocs-mdx@16.1.6
-  - shaders@5.1.2
 
 # Every `vite` in the graph is the Vite+ core, so one copy of Vite+ runs the tests and builds.
 overrides:

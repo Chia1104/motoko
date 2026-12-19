@@ -81,13 +81,17 @@ with Fumadocs' own words, which fumadocs-ui ships no preset for in Chinese.
   under reduced motion.
 - ASCII surfaces draw with one ramp, `80o();:~-.`, and the picture rules in `src/lib/glyphs.ts`, ported from
   `@chia/shaders`: a picture is drawn by its darks (darkness rank, density = darkness^1.5, blank under 0.06). They
-  share one grid, `GLYPH_CELL` CSS pixels a cell, and one face, Geist Pixel (`GLYPH_FONT`): a shader field turns the
-  cell into the library's `cellSize` from its box's height, and the 2D surfaces ink their atlases in the face.
+  share one grid, `GLYPH_CELL` CSS pixels a cell, and one face, Geist Pixel (`GLYPH_FONT`): a shader field sizes its
+  canvas so a cell is a whole number of canvas pixels and inks its glyph masks in the face, as the 2D surfaces ink
+  their atlases.
 - The site's icon is an ASCII sphere lit from the upper left (`src/lib/sphere.ts`): the hair's blue on its lit side and
   the iris on its shadow, the dense half of the ramp. The header draws it inline (`SphereIcon`) and `/icon.svg`, the
   favicon, is prerendered from the same glyphs; the favicon carries the two tokens itself, held to the stylesheet's by
   a test.
-- The home page has two glyph fields from `AsciiField` (`createShader` from `shaders/js`). `GlyphStage`, as the hobby
+- The home page has two glyph fields from `AsciiField`, drawn with vgpu by one effect (`ascii-field.wgsl`), which picks
+  each cell's glyph from the noise or the picture and lights the picture's red and the pointer's trail over it, the
+  trail in two cell-sized targets that take turns (`trail.wgsl`). It picks and inks glyphs in linear light: the
+  picture is an sRGB texture, so a middle grey takes a sparse glyph, faintly. `GlyphStage`, as the hobby
   mode's stage, is fixed behind the whole page in the stage's lighter glyph tone, and the sheet and the footer stand on
   paper over it, so it shows down both sides and above; the pointer's trail is lit in the iris. `PortraitField` draws
   the portrait in solid glyphs (an alpha mask, the darkest cells blank) on a dense grid, with only its eyes in the iris;
@@ -97,4 +101,7 @@ with Fumadocs' own words, which fumadocs-ui ships no preset for in Chinese.
   they are on screen, and hold still under reduced motion and on a device that cannot hover. A picture's field stops
   drawing the noise under it once the picture covers it. The stage mounts only from 72rem, where its sides show past
   the 64rem column. The tide steps on a timer at its own 8 frames a second.
-- `Ascii` fetches its default face from Google Fonts, so every field names the self-hosted one.
+- The shared device lives as long as the page, so each field releases what it made on it when it unmounts: its
+  surface, effects and textures. Its trail's targets are vgpu's `target()`s, which nothing else holds, rather than
+  `pingPong()`, whose halves the device keeps until it is disposed. vgpu also installs its Node adapter on Dawn
+  (`webgpu`), whose install scripts `pnpm-workspace.yaml` leaves unrun.
