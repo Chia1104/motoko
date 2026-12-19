@@ -1,6 +1,6 @@
 ---
 title: "The session contract"
-description: "The runtime, instance and session calls every Motoko runtime implements, the conformance suite that checks them, and the checks they share."
+description: "The runtime, instance and session calls every Motoko runtime implements, the conformance suites that check them and what it recovers after a crash, and the checks they share."
 ---
 
 ```ts
@@ -93,8 +93,48 @@ pi-ai's faux provider, so it runs offline. A new session that names no model run
 ports, and `deliverReply` hands an ask's answer to `reply` in the same runtime. Each case works on an instance of its
 own name, so cases never share data, even on a shared database.
 
-A runtime's own lifecycle, such as how it closes or recovers, stays in its own tests: `@chia1104/motoko-pi` runs the
+A runtime's own lifecycle, such as how it closes or opens, stays in its own tests: `@chia1104/motoko-pi` runs the
 suite on an in-memory host that keeps each scope's storage, and `@chia1104/motoko-durable` on its in-memory store.
+
+### Testing recovery
+
+```ts
+import { registerRecoveryConformance } from "@chia1104/motoko-core/testing";
+
+registerRecoveryConformance({ describe, it }, name, async (use) => {
+  const storage = await openStorage();
+  try {
+    await use((setup) => {
+      const runtime = makeRuntime(setup, storage);
+      return {
+        runtime,
+        crash: () => killTheProcess(runtime), // it writes nothing more, and its leases expire
+        recover: () => carryOn(runtime), // as the app does as it starts
+      };
+    });
+  } finally {
+    await storage.drop();
+  }
+});
+```
+
+`registerRecoveryConformance` registers the cases of work a crash cuts off. In each, a runtime crashes in the middle of
+a run, another opens on the same storage and recovers, and the work goes on as the contract says:
+
+- a model request the crash cut off is sent again, and its run ends once;
+- an [unsafe](/docs/core/definitions#tools) call the crash cut off ends as `aborted` without running again, and the
+  run goes on;
+- a call waiting for approval keeps waiting, and runs once it is approved;
+- a [deferred call](/docs/core/deferred-tools) keeps its reply address, and takes the reply sent to it;
+- an ask's answer whose delivery the crash cut off is delivered.
+
+How a runtime recovers depends on where it runs, so the provider says how to crash it and how to recover. A crash is
+not a `close()`: the crashed runtime writes nothing more and lets go of nothing, the requests it has in flight never
+return, and its leases expire at once, so the next runtime may take over. `@chia1104/motoko-pi` runs the suite on a
+host whose storage refuses every call once it crashes and whose leases expire then, and recovers with
+[`recover()`](/docs/pi/recovering-after-a-restart). `@chia1104/motoko-durable` runs it on a store that refuses the
+crashed runtime's calls, and recovers as the app's [driver](/docs/durable/advance-and-the-driver) does, starting again
+every session it was given to drive.
 
 ## Checks every runtime shares
 
