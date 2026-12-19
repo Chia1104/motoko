@@ -64,9 +64,9 @@ models.setProvider(anthropicProvider()); // reads ANTHROPIC_API_KEY
 
 const runtime = createPiRuntime({ agents: [notesAgent], host, models, ports: { notes: new Map() } });
 
-const alice = runtime.get(notesAgent, "alice"); // one named instance: one Harness over its storage
-const { id } = await alice.createSession();
-const session = alice.session(id);
+const fuchikoma = runtime.get(notesAgent, "fuchikoma"); // one named instance: one Harness over its storage
+const { id } = await fuchikoma.createSession();
+const session = fuchikoma.session(id);
 
 await session.submit({ text: "Delete my shopping note", requestId: crypto.randomUUID() });
 

@@ -29,8 +29,8 @@ One file defines an agent, makes the runtime on SQLite, submits a message and wa
 <include meta='title="packages/node/examples/script.ts"'>../../../../packages/node/examples/script.ts</include>
 
 - [`defineAgent`](/docs/core/definitions) declares the agent's kind, instructions, tools and model.
-- [`createPiRuntime`](/docs/pi/the-runtime) on `processHost(sqliteStore(...))` keeps the instance `alice` in
-  `./data/assistant/alice.sqlite`, so its sessions outlive the process ([SQLite storage](/docs/node/sqlite-storage)).
+- [`createPiRuntime`](/docs/pi/the-runtime) on `processHost(sqliteStore(...))` keeps the instance `fuchikoma` in
+  `./data/assistant/fuchikoma.sqlite`, so its sessions outlive the process ([SQLite storage](/docs/node/sqlite-storage)).
 - [`session.wait`](/docs/core/waiting-for-an-answer) resolves once the run that took the message ends. It gives the
   run's answer, or the reason the run has none.
 

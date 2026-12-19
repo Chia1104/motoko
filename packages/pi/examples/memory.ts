@@ -26,7 +26,7 @@ const memories: Memories = {
     return (facts.get(scope.name) ?? []).filter((fact) => words.some((word) => fact.toLowerCase().includes(word)));
   },
   async profile(scope) {
-    return scope.name === "alice" ? "Alice is a designer in Lisbon." : undefined;
+    return scope.name === "fuchikoma" ? "Fuchikoma is a designer in Lisbon." : undefined;
   },
 };
 
@@ -82,8 +82,8 @@ const runtime = createPiRuntime({
   ],
 });
 
-const alice = runtime.get(assistant, "alice");
-const session = alice.session((await alice.createSession({ metadata: { project: "Atlas" } })).id);
+const fuchikoma = runtime.get(assistant, "fuchikoma");
+const session = fuchikoma.session((await fuchikoma.createSession({ metadata: { project: "Atlas" } })).id);
 const { submissionId } = await session.submit({
   text: "What colour scheme do I like?",
   requestId: crypto.randomUUID(),

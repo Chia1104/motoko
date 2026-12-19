@@ -85,8 +85,8 @@ const runtime = createPiRuntime({
   ],
 });
 
-const alice = runtime.get(triage, "alice");
-const session = alice.session((await alice.createSession()).id);
+const fuchikoma = runtime.get(triage, "fuchikoma");
+const session = fuchikoma.session((await fuchikoma.createSession()).id);
 const { submissionId } = await session.submit({ text: "Close every stale issue", requestId: crypto.randomUUID() });
 
 for await (const { event } of session.events()) {

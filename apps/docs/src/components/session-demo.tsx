@@ -24,7 +24,7 @@ export function SessionDemo() {
     <div className="border-fd-foreground bg-fd-card border-2 shadow-[4px_4px_0_var(--color-fd-foreground)]">
       <div className="bg-fd-primary text-fd-primary-foreground flex items-center gap-2 px-4 py-2 font-mono text-sm">
         <Terminal size={16} aria-hidden="true" />
-        assistant/alice
+        assistant/fuchikoma
         <span className="ms-auto text-xs">{t("home.demo.label")}</span>
       </div>
       <div className="p-4 sm:p-5">

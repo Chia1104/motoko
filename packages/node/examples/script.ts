@@ -15,13 +15,13 @@ const assistant = defineAgent({
 const models = createModels();
 models.setProvider(openaiProvider()); // reads OPENAI_API_KEY
 
-// One SQLite file per instance: ./data/assistant/alice.sqlite
+// One SQLite file per instance: ./data/assistant/fuchikoma.sqlite
 const host = processHost(sqliteStore({ directory: "./data" }));
 const runtime = createPiRuntime({ agents: [assistant], host, models, ports: {} });
 
 try {
-  const alice = runtime.get(assistant, "alice");
-  const session = alice.session((await alice.createSession()).id);
+  const fuchikoma = runtime.get(assistant, "fuchikoma");
+  const session = fuchikoma.session((await fuchikoma.createSession()).id);
   const { submissionId } = await session.submit({ text: "What can you help me with?", requestId: crypto.randomUUID() });
   // Give up waiting after a minute. The run itself goes on until the runtime closes.
   const outcome = await session.wait(submissionId, { signal: AbortSignal.timeout(60_000) });

@@ -24,7 +24,7 @@
     },
     "demo": {
       "title": "Inside a session",
-      "lede": "Alice asks her agent to reply to a support ticket. In this simulation, add a detail mid-run and see what happens when the server restarts before Alice approves the reply.",
+      "lede": "Fuchikoma asks their agent to reply to a support ticket. In this simulation, add a detail mid-run and see what happens when the server restarts before Fuchikoma approves the reply.",
       "guide": "Explore the session API",
       "label": "Simulation",
       "request": "Reply to ticket #42.",
@@ -40,7 +40,7 @@
       "approve": "Approve",
       "decline": "Decline",
       "replay": "Try again",
-      "user": "Alice",
+      "user": "Fuchikoma",
       "agent": "Agent"
     },
     "packages": "Packages",

@@ -62,8 +62,8 @@ empty storage at every open. pi-durable is a peer dependency at `1.9.1`, as it i
 `scopeFile(directory, scope)` returns a scope's file, and `scopeFileSegment(value)` returns one segment of its path.
 
 - A segment keeps lowercase ASCII letters, digits, `_` and `-`. It writes every other UTF-8 byte as `%XX`, uppercase
-  letters included. The mapping is therefore one to one on case-insensitive file systems too. `Alice` is
-  `%41lice.sqlite`, and `alice` is `alice.sqlite`.
+  letters included. The mapping is therefore one to one on case-insensitive file systems too. `Fuchikoma` is
+  `%46uchikoma.sqlite`, and `fuchikoma` is `fuchikoma.sqlite`.
 - An encoded segment longer than 120 characters keeps its first 80 characters, then `~` and the first 32 hex digits of
   a SHA-256 digest of the whole value. A digest cannot be read back. When the kind or the name of a file holds a
   digest, `sqliteStorage` writes the scope beside the file, in `<name>.scope.json`. `sqliteScopes` reads the scope

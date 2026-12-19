@@ -16,14 +16,14 @@ The same agent definition runs in Electron, on Node.js, or in a Cloudflare Durab
 
 ## How it works
 
-Define an agent once with `defineAgent`. The agent's kind and a name like `"alice"` identify an
+Define an agent once with `defineAgent`. The agent's kind and a name like `"fuchikoma"` identify an
 **instance**. Each conversation with that instance is a **session**. Sending a message to an idle
 session starts a **run**.
 
 ```ts
-const alice = runtime.get(assistant, "alice");
-const { id } = await alice.createSession();
-const session = alice.session(id);
+const fuchikoma = runtime.get(assistant, "fuchikoma");
+const { id } = await fuchikoma.createSession();
+const session = fuchikoma.session(id);
 
 await session.submit({
   text: "Reply to the latest support ticket.",
@@ -31,12 +31,12 @@ await session.submit({
 });
 ```
 
-While the agent looks up the ticket, Alice adds “Mention the refund.” Submit that message with
+While the agent looks up the ticket, Fuchikoma adds “Mention the refund.” Submit that message with
 `whenBusy: "steer"` and the agent reads it as soon as the current tool round finishes.
 
 If sending the reply requires approval, Motoko saves the pending call. With persistent storage,
-Alice can come back after a server restart and still approve or decline it. Your app reopens the
-conversation with `runtime.get(assistant, "alice").session(id)`.
+Fuchikoma can come back after a server restart and still approve or decline it. Your app reopens the
+conversation with `runtime.get(assistant, "fuchikoma").session(id)`.
 
 See the [complete Node.js example](packages/node/examples/script.ts) for the agent definition,
 SQLite setup, and how to wait for an answer.
