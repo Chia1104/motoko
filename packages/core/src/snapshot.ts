@@ -309,17 +309,37 @@ function refusedSession(
 }
 
 /**
+ * A copy of `value` as JSON holds it: its arrays and objects are new, an object's keys whose value is `undefined` left
+ * out and a `-0` a `0`, as JSON leaves them, and each string is the value's own, since nothing changes a string. So the copy holds none
+ * of a snapshot's images again, as one made through the snapshot's text would. Throws for what JSON does not hold: a
+ * number that is not finite, and anything but plain arrays and objects. A value that holds itself overflows the stack,
+ * which throws too.
+ */
+function jsonCopy(value: unknown): JsonValue {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value === 0 ? 0 : value;
+  // `Array.from` reads a hole as `undefined`, which JSON does not hold.
+  if (Array.isArray(value)) return Array.from(value, (each) => jsonCopy(each));
+  const prototype: unknown = typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
+  if (prototype !== Object.prototype && prototype !== null) throw new TypeError("Not JSON");
+  // `fromEntries` defines each key, so an own key `__proto__` stays one.
+  return Object.fromEntries(
+    Object.entries(value as object).flatMap(([key, each]) => (each === undefined ? [] : [[key, jsonCopy(each)]])),
+  );
+}
+
+/**
  * The snapshot `value` is, checked as an import takes it. Throws `InvalidRequestError` for anything else: a value that
  * is not a snapshot of this format and version, two sessions of one id or created with one `requestId`, and a session
  * `refusedSession` refuses, such as one with a run that has not ended.
  *
- * It is a copy of `value` as JSON, every key of its metadata and of a call's details kept, so nothing that changes
- * `value` afterwards changes what an import digests and writes.
+ * It is a copy of `value` as JSON (`jsonCopy`), every key of its metadata and of a call's details kept, so nothing
+ * that changes `value` afterwards changes what an import digests and writes.
  */
 export function parseSnapshot(value: unknown): InstanceSnapshot {
   let copy: unknown;
   try {
-    copy = JSON.parse(JSON.stringify(value));
+    copy = jsonCopy(value);
   } catch {
     throw new InvalidRequestError("Not an instance snapshot: it is not JSON");
   }
@@ -359,12 +379,23 @@ function canonicalJson(value: unknown): string {
 }
 
 /**
- * What identifies a snapshot to an import: the SHA-256, in hex, of its scope and sessions as canonical JSON. Two exports
- * of an instance that did not change between them have one digest, whenever they were made. An import keeps it with
- * every session it makes, so it tells the same snapshot run again from another.
+ * What identifies a snapshot to an import: the SHA-256, in hex, of its format, version, scope and sessions as canonical
+ * JSON, each history entry in it by the SHA-256 of its own canonical JSON. Two exports of an instance that did not
+ * change between them have one digest, whenever they were made, and a later version of the format never shares one
+ * with this. An import keeps it with every session it makes, so it tells the same snapshot run again from another.
+ *
+ * The entries are hashed one at a time, so the text held at once is one entry's with its images, never the snapshot's
+ * with every image of every session.
  */
-function snapshotDigest(snapshot: InstanceSnapshot): Promise<string> {
-  return sha256(canonicalJson({ scope: snapshot.scope, sessions: snapshot.sessions }));
+async function snapshotDigest(snapshot: InstanceSnapshot): Promise<string> {
+  const sessions: unknown[] = [];
+  for (const session of snapshot.sessions) {
+    const history: string[] = [];
+    for (const entry of session.history) history.push(await sha256(canonicalJson(entry)));
+    sessions.push({ ...session, history });
+  }
+  const { format, version, scope } = snapshot;
+  return sha256(canonicalJson({ format, version, scope, sessions }));
 }
 
 /** A snapshot an import checked, with what the import goes by. */
