@@ -16,7 +16,6 @@ import type {
   ToolExecutionApi,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
-import * as z from "zod";
 
 import type {
   AgentDefinition,
@@ -34,6 +33,7 @@ import {
   PortsUnavailableError,
   omitOfferedNulls,
   resultImages,
+  validated,
 } from "@chia1104/motoko-core";
 
 import { isPiTool } from "../tools.ts";
@@ -75,8 +75,8 @@ function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed 
     ...pi,
     prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args, api, context: Context) {
-      const parsed = tool.parameters.safeParse(args);
-      if (!parsed.success) throw new Error(z.prettifyError(parsed.error));
+      const parsed = validated(tool.parameters, args);
+      if (!parsed.success) throw new Error(parsed.error);
       const signal = context.abortSignal ?? NEVER;
       const target: PortsTarget = {
         scope,
@@ -131,8 +131,8 @@ function toAnswer(tool: AppToolDefinition): ToolRegistration {
     replay: "safe",
     prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args) {
-      const parsed = tool.parameters.safeParse(args);
-      if (!parsed.success) throw new Error(z.prettifyError(parsed.error));
+      const parsed = validated(tool.parameters, args);
+      if (!parsed.success) throw new Error(parsed.error);
       return { output: [{ type: "text", text: "Answered." }], control: { terminate: true } };
     },
   });
@@ -171,8 +171,8 @@ function toDelegate(
     ...(tool.executionMode !== undefined && { executionMode: tool.executionMode }),
     prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args, api, context: Context) {
-      const parsed = tool.parameters.safeParse(args);
-      if (!parsed.success) throw new Error(z.prettifyError(parsed.error));
+      const parsed = validated(tool.parameters, args);
+      if (!parsed.success) throw new Error(parsed.error);
       const settled = await api.readSignal(SubmissionSettled, ANSWERED, context);
       if (settled !== undefined) return delegateResult(settled, api, agent, context);
       const requestId = `delegate:${api.callId}`;
@@ -270,8 +270,8 @@ function toDeferred(tool: DeferredDefinition, { scope, ports: portsOf, portsFail
     ...(tool.executionMode !== undefined && { executionMode: tool.executionMode }),
     prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args, api, context: Context) {
-      const parsed = tool.parameters.safeParse(args);
-      if (!parsed.success) throw new Error(z.prettifyError(parsed.error));
+      const parsed = validated(tool.parameters, args);
+      if (!parsed.success) throw new Error(parsed.error);
       const reply = await api.readSignal(ReplySignal, REPLY_KEY, context);
       if (reply?.kind === "value") {
         return { output: text(reply.value.text), ...(reply.value.isError && { isError: true }) };
@@ -301,7 +301,7 @@ function toDeferred(tool: DeferredDefinition, { scope, ports: portsOf, portsFail
     },
     async cancel(args, api, context: Context) {
       const waiting = await api.memo<Waiting>("runtime.deferred", context);
-      const parsed = tool.parameters.safeParse(args);
+      const parsed = validated(tool.parameters, args);
       if (tool.cancel === undefined || waiting === undefined || !parsed.success) return;
       const deferred = await contextOf(api, waiting, context.abortSignal ?? NEVER);
       if (deferred instanceof PortsUnavailableError) return;

@@ -186,6 +186,9 @@ catalogs:
     '@electric-sql/pglite':
       specifier: ^0.5.17
       version: 0.5.17
+    '@standard-schema/spec':
+      specifier: 1.1.0
+      version: 1.1.0
     '@types/node':
       specifier: ^26.6.6
       version: 26.6.6
@@ -570,6 +573,9 @@ importers:
       '@chia1104/motoko-wire':
         specifier: workspace:*
         version: link:../wire
+      '@standard-schema/spec':
+        specifier: 'catalog:'
+        version: 1.1.0
       zod:
         specifier: 'catalog:'
         version: 4.6.7

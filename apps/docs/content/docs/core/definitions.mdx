@@ -9,8 +9,8 @@ description: "What defineTool, defineDelegate, defineDeferredTool and defineAgen
 defineTool({ name, description, label?, tier, replay?, executionMode?, parameters, execute })
 ```
 
-An app declares a tool with `defineTool`. `parameters` is a zod object schema. The runtime calls
-`execute(args, context)` with the arguments parsed by that schema. `execute` returns `{ text, images?, details? }`.
+An app declares a tool with `defineTool`. `parameters` is an object [schema](#schemas). The runtime calls
+`execute(args, context)` with the arguments that schema validated. `execute` returns `{ text, images?, details? }`.
 The model reads `text` and the [images](/docs/core/images). Clients read `details`, which is JSON. When `execute`
 throws, the model reads an error result with the thrown message.
 
@@ -29,7 +29,7 @@ throws, the model reads an error result with the thrown message.
 
 - `name` does not match `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`.
 - `tier` is empty.
-- `parameters` is not an object schema, made with `z.object(...)`.
+- `parameters` is not an object schema, one whose JSON Schema has `type: "object"`.
 
 `label` is what clients show, and it defaults to `name`.
 
@@ -45,9 +45,17 @@ the one before it ends. No call then runs ahead of an earlier call that waits fo
 runtime keeps this order. The runtime fixes the order as the round starts, from the tools the model was offered, so a
 later change to the session's `tools` does not change it.
 
-The runtime converts the zod schema once into the JSON Schema that pi validates and coerces the arguments against.
+The runtime converts the schema once into the JSON Schema that pi validates and coerces the arguments against.
 The model is offered each optional parameter as nullable. When the model sends `null` for one, the runtime drops it
-before validation. A parameter that is nullable in the schema keeps its `null`.
+before validation. A parameter that is nullable in the schema keeps its `null`. This holds at every depth of the
+schema: in an object, an array or a tuple, in a record's values, in each branch of a union or an intersection, and in
+a definition that a `$ref` within the schema points to. Every branch of an intersection applies, so a property that
+one of them requires is not optional. A property that one branch of a union leaves optional loses its `null`, unless
+another branch that the object may take accepts `null` there. An object may take a branch unless one of its properties
+holds a string, a number or a boolean that the branch's `const` or `enum` for that property refuses, so the
+discriminator of a discriminated union leaves one branch. An object that no branch takes is read by all of them. A
+record's value is no optional parameter, so its `null` stays. Nothing else of the arguments changes: every other key
+and value reaches validation as the model sent it.
 
 ## Delegates
 
@@ -106,7 +114,7 @@ listing can import it.
   operator's approval. Without a `policy`, no tier needs approval.
 - `model` is a pi-durable `ModelRef` of the form `{ provider, modelId }`, never a key. A new session uses it unless
   the session names its own.
-- `output` is the schema of the agent's answer, and it must be an object schema. The agent gives its answer with a
+- `output` is the [schema](#schemas) of the agent's answer, and it must be an object schema. The agent gives its answer with a
   tool of its own, `answer` ([Structured answers](/docs/core/structured-answers)). `defineAgent` throws a `TypeError`
   for an `output` that is not an object schema, and for an agent with an `output` that also declares a tool named
   `answer`.
@@ -115,3 +123,26 @@ A runtime reads the definition as it is now. A deploy that changes the definitio
 an instance already holds. Their next model request tells the model the new `instructions` and tools. Their next call
 meets the new `policy`, unless the session set an approval rule of its own
 ([What a session runs with](/docs/core/what-a-session-runs-with)).
+
+## Schemas
+
+A tool's `parameters`, an agent's `output` and a pi tool's `structuredOutput` are schemas of any library that
+implements both [Standard Schema](https://standardschema.dev) and
+[Standard JSON Schema](https://standardschema.dev/json-schema). The schemas of `zod` implement both, and Motoko's
+examples use them. Those of `zod/mini` implement Standard Schema alone. Core types such a schema as `Schema`, and a
+value it validated as `SchemaOutput<typeof schema>`.
+
+- The definition converts the schema once, through Standard JSON Schema, to JSON Schema of draft 2020-12. The model is
+  offered the schema's input side. `defineTool` and `defineAgent` throw a `TypeError` for a schema without
+  `~standard.jsonSchema`. What the schema throws when a type of it has no JSON Schema, as zod does for a date, reaches
+  the caller as it is.
+- The runtime validates each call's arguments with the schema's Standard Schema `validate`. `execute` gets the value
+  it gives, with the schema's transforms applied.
+- A call whose arguments fail validation ends with an error result that the model reads. The result holds a line for
+  each issue, as `path: message`.
+- The schema must validate synchronously. A call whose `validate` returns a promise fails, with an error result that
+  says so. zod returns one for a schema that validates synchronously too, when a check or a transform of it throws, so
+  report a failure there as an issue instead of throwing. When `validate` itself throws, the error result holds the
+  thrown message.
+
+A library whose schemas lack either interface, such as TypeBox, fits through an adapter that adds what they lack.

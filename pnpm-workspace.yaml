@@ -7,6 +7,7 @@ catalogMode: prefer
 # The default catalog holds the Vite+ toolchain: `overrides` and `vp upgrade` both target it.
 catalog:
   "@electric-sql/pglite": ^0.5.17
+  "@standard-schema/spec": 1.1.0
   "@types/node": ^26.6.6
   "@types/pg": ^8.23.1
   mysql2: ^3.24.6

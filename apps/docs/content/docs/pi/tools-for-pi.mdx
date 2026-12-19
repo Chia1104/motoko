@@ -37,7 +37,7 @@ of pi at runtime, so a client may import an agent that has a pi tool. The tool's
       default: "pi-durable's",
     },
     structuredOutput: {
-      type: "zod schema",
+      type: "Schema",
       description: "The schema of the structuredOutput that every successful call returns, which programs get.",
     },
   }}
@@ -49,8 +49,8 @@ of pi at runtime, so a client may import an agent that has a pi tool. The tool's
 - `callers: ["tools"]` keeps a tool from the model. Only a tool that calls it through pi-durable's `executeTool()`,
   such as a code mode script, can call it. `callers: ["model"]` keeps a tool from scripts. `definePiTool` throws a
   `TypeError` for a `callers` that is empty or names anything other than `"model"` and `"tools"`.
-- `structuredOutput` is a zod schema. `definePiTool` converts it once to the JSON Schema that pi-durable checks each
-  call's `structuredOutput` against.
+- `structuredOutput` is a [schema](/docs/core/definitions#schemas). `definePiTool` converts its output side once to the
+  JSON Schema that pi-durable checks each call's `structuredOutput` against.
 - A script that calls a tool with a schema gets the tool's `structuredOutput`, and the model reads `text`. A script
   that calls a tool without a schema gets the tool's text.
 - A pi tool is one of its agent's tools like any other. A session's [`tools`](/docs/core/what-a-session-runs-with)

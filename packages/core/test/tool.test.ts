@@ -1,8 +1,35 @@
-import { describe, expect, it } from "vite-plus/test";
-import * as z from "zod";
+// Each test expects what the core docs' "Definitions" says.
 
-import { defineAgent, defineDeferredTool, defineTool, isGated } from "../src/index.ts";
-import { omitOfferedNulls, toolJsonSchema } from "../src/json-schema.ts";
+import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import * as z from "zod";
+import * as zm from "zod/mini";
+
+import { defineAgent, defineDeferredTool, defineTool, isGated, validated } from "../src/index.ts";
+import type { JsonObject, JsonValue, Schema } from "../src/index.ts";
+import { ASYNC_SCHEMA, omitOfferedNulls, toolJsonSchema } from "../src/schema.ts";
+
+/** A schema of no library, which implements Standard Schema and Standard JSON Schema itself. */
+const point = (validate: Schema<{ x: number }>["~standard"]["validate"]): Schema<{ x: number }> => ({
+  "~standard": {
+    version: 1,
+    vendor: "test",
+    validate,
+    jsonSchema: {
+      input: () => ({
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: { x: { type: "number" } },
+        required: ["x"],
+      }),
+      output: () => ({ type: "object", properties: { x: { type: "number" } }, required: ["x"] }),
+    },
+  },
+});
+
+const checkX = (value: unknown) =>
+  typeof value === "object" && value !== null && typeof (value as { x?: unknown }).x === "number"
+    ? { value: value as { x: number } }
+    : { issues: [{ message: "Expected a number", path: [{ key: "x" }] }] };
 
 describe("tool parameters", () => {
   it("offers optional parameters as nullable and drops a null the model sends", () => {
@@ -27,6 +54,177 @@ describe("tool parameters", () => {
     });
   });
 
+  it("offers and drops the nulls of optional parameters in tuples, records, unions and recursive schemas", () => {
+    const leaf = z.object({ note: z.string().optional() });
+    const node = z.object({
+      note: z.string().optional(),
+      get children() {
+        return z.array(node).optional();
+      },
+    });
+    const parameters = z.object({
+      pair: z.tuple([leaf, z.number()]),
+      byName: z.record(z.string(), leaf),
+      shape: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("a"), note: z.string().optional() }),
+        z.object({ kind: z.literal("b"), size: z.number() }),
+      ]),
+      maybe: leaf.nullable(),
+      tree: node,
+    });
+    const { schema, offered } = toolJsonSchema("t", parameters);
+    const nullable = { anyOf: [{ type: "string" }, { type: "null" }] };
+    expect(offered).toMatchObject({
+      properties: {
+        pair: { prefixItems: [{ properties: { note: nullable } }, { type: "number" }] },
+        byName: { additionalProperties: { properties: { note: nullable } } },
+        shape: { oneOf: [{ properties: { note: nullable } }, { required: ["kind", "size"] }] },
+        maybe: { anyOf: [{ properties: { note: nullable } }, { type: "null" }] },
+      },
+    });
+    expect(Object.values(offered.$defs ?? {})).toMatchObject([
+      { properties: { note: nullable, children: { anyOf: [{ type: "array" }, { type: "null" }] } } },
+    ]);
+    const args = {
+      pair: [{ note: null }, 1],
+      byName: { x: { note: null } },
+      shape: { kind: "a", note: null },
+      maybe: null,
+      tree: { note: null, children: [{ note: null, children: null }] },
+    };
+    expect(validated(parameters, args).success).toBe(false);
+    const cleaned = omitOfferedNulls(schema, args);
+    expect(cleaned).toEqual({
+      pair: [{}, 1],
+      byName: { x: {} },
+      shape: { kind: "a" },
+      maybe: null,
+      tree: { children: [{}] },
+    });
+    expect(validated(parameters, cleaned).success).toBe(true);
+    // A record's value is no optional property, so its null stays for the schema to refuse.
+    expect(omitOfferedNulls(schema, { byName: { y: null } })).toEqual({ byName: { y: null } });
+  });
+
+  it("keeps a property optional in an allOf only while no branch requires it, and in an anyOf in a branch that does not", () => {
+    const branches: JsonValue[] = [
+      { properties: { x: { type: "string" }, y: { type: "string" } } },
+      { properties: { x: { type: "string" } }, required: ["x"] },
+    ];
+    const nullable = { anyOf: [{ type: "string" }, { type: "null" }] };
+    const of = (document: JsonObject): Schema => ({
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate: (value) => ({ value }),
+        jsonSchema: { input: () => document, output: () => document },
+      },
+    });
+    const all = toolJsonSchema("all", of({ type: "object", allOf: branches }));
+    expect(all.offered.allOf).toEqual([
+      { properties: { x: { type: "string" }, y: nullable } },
+      { properties: { x: { type: "string" } }, required: ["x"] },
+    ]);
+    expect(omitOfferedNulls(all.schema, { x: null, y: null })).toEqual({ x: null });
+    const any = toolJsonSchema("any", of({ type: "object", anyOf: branches }));
+    expect(any.offered.anyOf).toEqual([
+      { properties: { x: nullable, y: nullable } },
+      { properties: { x: { type: "string" } }, required: ["x"] },
+    ]);
+    expect(omitOfferedNulls(any.schema, { x: null, y: null })).toEqual({});
+  });
+
+  it("drops the nulls of a deep value of a recursive union in time its depth does not multiply", () => {
+    const node: z.ZodType = z.union([
+      z.object({
+        kind: z.literal("a"),
+        note: z.string().optional(),
+        get children() {
+          return z.array(node).optional();
+        },
+      }),
+      z.object({
+        kind: z.literal("b"),
+        get children() {
+          return z.array(node).optional();
+        },
+      }),
+    ]);
+    const { schema } = toolJsonSchema("t", z.object({ tree: node }));
+    const tree = (depth: number, note?: null): JsonValue => ({
+      kind: "a",
+      ...(note === null && { note }),
+      ...(depth > 0 && { children: [tree(depth - 1, note)] }),
+    });
+    expect(omitOfferedNulls(schema, { tree: tree(200, null) })).toEqual({ tree: tree(200) });
+  });
+
+  it("drops the nulls of a long list of a wide recursive union in time its branches do not multiply", () => {
+    const node: z.ZodType = z.union(
+      Array.from({ length: 40 }, () =>
+        z.object({
+          note: z.string().optional(),
+          get children() {
+            return z.array(node.describe("A child")).optional();
+          },
+        }),
+      ),
+    );
+    const { schema } = toolJsonSchema("t", z.object({ tree: node }));
+    const children = (note?: null) => Array.from({ length: 2000 }, () => ({ ...(note === null && { note }) }));
+    expect(omitOfferedNulls(schema, { tree: { children: children(null) } })).toEqual({
+      tree: { children: children() },
+    });
+  });
+
+  it("drops a null by the branches of a union that the object's const and enum properties leave open", () => {
+    const parameters = z.object({
+      shape: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("a"), note: z.string().optional() }),
+        z.object({ kind: z.enum(["b", "c"]), note: z.string().nullable() }),
+      ]),
+    });
+    const { schema } = toolJsonSchema("t", parameters);
+    const cleaned = omitOfferedNulls(schema, { shape: { kind: "a", note: null } });
+    expect(cleaned).toEqual({ shape: { kind: "a" } });
+    expect(validated(parameters, cleaned).success).toBe(true);
+    expect(omitOfferedNulls(schema, { shape: { kind: "c", note: null } })).toEqual({
+      shape: { kind: "c", note: null },
+    });
+    // No branch takes the object, so every branch reads it: one of them accepts the null.
+    expect(omitOfferedNulls(schema, { shape: { kind: "z", note: null } })).toEqual({
+      shape: { kind: "z", note: null },
+    });
+  });
+
+  it("follows a $ref to a definition whose name holds a percent sign, written as it is or percent-encoded", () => {
+    const leaf = z.object({ note: z.string().optional() }).meta({ id: "50%off" });
+    const { schema, offered } = toolJsonSchema("t", z.object({ x: leaf, y: leaf }));
+    expect(schema.properties).toMatchObject({ x: { $ref: "#/$defs/50%off" } });
+    expect(offered.$defs).toMatchObject({ "50%off": { properties: { note: { anyOf: [{}, { type: "null" }] } } } });
+    expect(omitOfferedNulls(schema, { x: { note: null }, y: {} })).toEqual({ x: {}, y: {} });
+    const encoded: JsonObject = {
+      type: "object",
+      properties: { x: { $ref: "#/$defs/a%20b" } },
+      $defs: { "a b": { type: "object", properties: { note: { type: "string" } } } },
+    };
+    expect(omitOfferedNulls(encoded, { x: { note: null } })).toEqual({ x: {} });
+  });
+
+  it("keeps a __proto__ key the model sends as a key, which sets nothing the arguments inherit", () => {
+    const parameters = z.object({ data: z.record(z.string(), z.unknown()), opt: z.string().optional() });
+    const { schema } = toolJsonSchema("t", parameters);
+    const args: unknown = JSON.parse('{"data":{"__proto__":{"a":1},"b":2},"__proto__":{"opt":"smuggled"},"opt":null}');
+    const cleaned = omitOfferedNulls(schema, args) as { data: object; opt?: string };
+    expect(Object.keys(cleaned)).toEqual(["data", "__proto__"]);
+    expect(Object.keys(cleaned.data)).toEqual(["__proto__", "b"]);
+    expect([Object.getPrototypeOf(cleaned), Object.getPrototypeOf(cleaned.data)]).toEqual([
+      Object.prototype,
+      Object.prototype,
+    ]);
+    expect(cleaned.opt).toBeUndefined();
+  });
+
   it("refuses parameters that are not an object", () => {
     expect(() =>
       defineTool({
@@ -36,7 +234,72 @@ describe("tool parameters", () => {
         parameters: z.string(),
         execute: async () => ({ text: "" }),
       }),
-    ).toThrow(/object of parameters/);
+    ).toThrow(/parameters must be an object schema/);
+  });
+
+  it("refuses a schema without Standard JSON Schema, and lets a schema's own refusal to convert through", () => {
+    const tool = { name: "bad", description: "", tier: "read", execute: async () => ({ text: "" }) };
+    // SAFETY: a cast is how such a schema passes the types.
+    const validatesOnly = zm.object({ x: zm.number() }) as unknown as Schema<{ x: number }>;
+    expect(() => defineTool({ ...tool, parameters: validatesOnly })).toThrow(
+      /Tool `bad`'s parameters must implement Standard JSON Schema/,
+    );
+    expect(() => defineAgent({ kind: "a", instructions: "", tools: [], output: validatesOnly })).toThrow(
+      /Agent `a`'s output must implement Standard JSON Schema/,
+    );
+    const dated = z.object({ at: z.date() });
+    expect(() => defineTool({ ...tool, parameters: dated })).toThrow(/Date cannot be represented/);
+    expect(() => defineAgent({ kind: "a", instructions: "", tools: [], output: dated })).toThrow(
+      /Date cannot be represented/,
+    );
+  });
+
+  it("takes a schema of any library that implements Standard Schema and Standard JSON Schema", () => {
+    const plot = defineTool({
+      name: "plot",
+      description: "Plot a point",
+      tier: "read",
+      parameters: point(checkX),
+      async execute({ x }) {
+        return { text: String(x) };
+      },
+    });
+    expectTypeOf<Parameters<typeof plot.execute>[0]>().toEqualTypeOf<{ x: number }>();
+    expect(plot.jsonSchema.schema).toEqual({ type: "object", properties: { x: { type: "number" } }, required: ["x"] });
+    expect(validated(plot.parameters, { x: 1 })).toEqual({ success: true, data: { x: 1 } });
+    expect(validated(plot.parameters, { x: "one" })).toEqual({ success: false, error: "x: Expected a number" });
+  });
+
+  it("gives a schema's issues a line each, at their paths, with the schema's output", () => {
+    const search = z.object({ query: z.string(), tags: z.array(z.string()), limit: z.string().transform(Number) });
+    const failed = validated(search, { query: 1, tags: ["a", 2], limit: "3" });
+    expect(failed.success ? [] : failed.error.split("\n")).toEqual([
+      expect.stringMatching(/^query: ./),
+      expect.stringMatching(/^tags\.1: ./),
+    ]);
+    expect(validated(search, { query: "q", tags: [], limit: "3" })).toEqual({
+      success: true,
+      data: { query: "q", tags: [], limit: 3 },
+    });
+  });
+
+  it("fails every value of a schema that validates asynchronously", () => {
+    expect(
+      validated(
+        point(async (value) => checkX(value)),
+        { x: 1 },
+      ),
+    ).toEqual({ success: false, error: ASYNC_SCHEMA });
+  });
+
+  it("fails a value with what a validation throws, and with the promise a zod check or transform that throws returns", () => {
+    const thrown = point(() => {
+      throw new Error("No such point");
+    });
+    expect(validated(thrown, { x: 1 })).toEqual({ success: false, error: "No such point" });
+    const parsing = z.object({ json: z.string().transform((text): unknown => JSON.parse(text)) });
+    expect(validated(parsing, { json: "{}" })).toEqual({ success: true, data: { json: {} } });
+    expect(validated(parsing, { json: "{" })).toEqual({ success: false, error: ASYNC_SCHEMA });
   });
 
   it("refuses a deferred tool deadline that is not a positive number of milliseconds", () => {

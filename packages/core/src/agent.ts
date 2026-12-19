@@ -1,6 +1,5 @@
-import type * as z from "zod";
-
 import { ANSWER_TOOL, answerTool } from "./answer.ts";
+import type { Schema } from "./schema.ts";
 import { scopePartProblem } from "./scope.ts";
 import type { AppToolDefinition, ToolDefinition } from "./tool.ts";
 
@@ -32,12 +31,12 @@ export interface AgentInputBase<Ports> {
  * What `defineAgent` takes. `Output` is the schema of the agent's answer, which the input then holds, or `undefined`
  * for an agent that answers in text alone.
  */
-export type AgentDefinitionInput<Ports, Output extends z.ZodType | undefined = undefined> = AgentInputBase<Ports> &
-  ([Output] extends [z.ZodType]
+export type AgentDefinitionInput<Ports, Output extends Schema | undefined = undefined> = AgentInputBase<Ports> &
+  ([Output] extends [Schema]
     ? {
         /**
-         * The schema of the agent's answer, an object schema (`z.object(...)`). The agent then answers by calling the
-         * tool `answer`, whose parameters it is, and `wait` hands back the answer as `data`.
+         * The schema of the agent's answer, an object schema. The agent then answers by calling the tool `answer`,
+         * whose parameters it is, and `wait` hands back the answer as `data`.
          */
         readonly output: Output;
       }
@@ -56,7 +55,7 @@ export interface AgentDefinition<Ports = any> {
   readonly policy: AgentPolicy;
   readonly model?: ModelRef;
   /** The schema of the agent's answer. */
-  readonly output?: z.ZodType;
+  readonly output?: Schema;
   /**
    * The tool the agent answers with when it has an `output`: `answer`, whose parameters are the output. It is no tool
    * of `tools`: every session offers it, no approval gates it, and a round that calls it alone ends the run.
@@ -66,8 +65,8 @@ export interface AgentDefinition<Ports = any> {
   tool(name: string): ToolDefinition<Ports> | undefined;
 }
 
-/** An agent with an `output`, which keeps the output's type, so `output.parse` gives the answer's. */
-export type AnsweringAgent<Ports, Output extends z.ZodType> = AgentDefinition<Ports> & {
+/** An agent with an `output`, which keeps the output's type, so the app validates an answer's `data` with it. */
+export type AnsweringAgent<Ports, Output extends Schema> = AgentDefinition<Ports> & {
   readonly output: Output;
   readonly answer: AppToolDefinition;
 };
@@ -77,12 +76,12 @@ export type AnsweringAgent<Ports, Output extends z.ZodType> = AgentDefinition<Po
  * output's type would be lost, so such an agent names its ports in its tools (`ToolContext<Ports>`) or names both.
  */
 // No defaults: a call that names `Ports` alone infers no schema, so it takes the overload without one.
-export function defineAgent<Ports, Output extends z.ZodType>(
+export function defineAgent<Ports, Output extends Schema>(
   input: AgentDefinitionInput<Ports, Output>,
 ): AnsweringAgent<Ports, Output>;
 export function defineAgent<Ports = unknown>(input: AgentDefinitionInput<Ports>): AgentDefinition<Ports>;
 export function defineAgent<Ports>(
-  input: AgentInputBase<Ports> & { readonly output?: z.ZodType | undefined },
+  input: AgentInputBase<Ports> & { readonly output?: Schema | undefined },
 ): AgentDefinition<Ports> {
   const problem = scopePartProblem(input.kind);
   if (problem !== undefined) throw new TypeError(`An agent's kind ${problem}`);
@@ -99,11 +98,7 @@ export function defineAgent<Ports>(
         `Agent \`${input.kind}\` has an output, so it answers with tool \`${ANSWER_TOOL}\` and may not declare one`,
       );
     }
-    try {
-      answer = answerTool(output);
-    } catch {
-      throw new TypeError(`Agent \`${input.kind}\`'s output must be an object schema (z.object(...))`);
-    }
+    answer = answerTool(input.kind, output);
   }
   const rule = input.policy?.requiresApproval ?? [];
   const requiresApproval: AgentPolicy["requiresApproval"] =

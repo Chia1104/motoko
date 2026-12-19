@@ -5,7 +5,7 @@ import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { ANSWER_INSTRUCTIONS, defineAgent, defineTool, instructionsOf, isGated, replyAnswer } from "../src/index.ts";
-import type { AgentDefinition, AgentDefinitionInput, AnsweringAgent } from "../src/index.ts";
+import type { AgentDefinition, AgentDefinitionInput, AnsweringAgent, Schema } from "../src/index.ts";
 
 const invoice = z.object({ vendor: z.string(), amount: z.number(), note: z.string().optional() });
 const look = defineTool({
@@ -57,7 +57,7 @@ describe("an agent's output", () => {
       note?: string | undefined;
     }>();
     expectTypeOf(defineAgent({ kind: "plain", instructions: "", tools: [] }).output).toEqualTypeOf<
-      z.ZodType | undefined
+      Schema | undefined
     >();
   });
 
@@ -68,7 +68,7 @@ describe("an agent's output", () => {
     const named = defineAgent<Ports, typeof invoice>({ kind: "named", instructions: "", tools: [], output: invoice });
     expectTypeOf<ReturnType<typeof named.output.parse>>().toEqualTypeOf<z.output<typeof invoice>>();
     expectTypeOf(defineAgent<Ports>({ kind: "plain", instructions: "", tools: [look] }).output).toEqualTypeOf<
-      z.ZodType | undefined
+      Schema | undefined
     >();
     // @ts-expect-error -- naming `Ports` alone would lose the output's type
     defineAgent<Ports>({ kind: "partial", instructions: "", tools: [], output: invoice });

@@ -1,10 +1,9 @@
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
-import type * as z from "zod";
 
 import type { AgentDefinition } from "./agent.ts";
-import { omitOfferedNulls } from "./json-schema.ts";
 import type { JsonValue } from "./json.ts";
-import { defineTool } from "./tool.ts";
+import { omitOfferedNulls, toolJsonSchema, validated } from "./schema.ts";
+import type { Schema } from "./schema.ts";
 import type { AppToolDefinition } from "./tool.ts";
 
 /** The name of the tool an agent with an `output` answers with. */
@@ -14,9 +13,13 @@ export const ANSWER_TOOL = "answer";
 export const ANSWER_INSTRUCTIONS =
   "Give your final answer by calling the `answer` tool, alone, with the answer as its arguments, never as text. The run ends with it.";
 
-/** The tool an agent with `output` answers with: its parameters are the output, and a call of it alone ends the run. */
-export function answerTool(output: z.ZodType): AppToolDefinition {
-  return defineTool({
+/**
+ * The tool the agent of `kind` answers with: its parameters are the agent's `output`, and a call of it alone ends the
+ * run. A refusal of the schema names the agent's output, since the app declared no such tool.
+ */
+export function answerTool(kind: string, output: Schema): AppToolDefinition {
+  return Object.freeze({
+    kind: "app",
     name: ANSWER_TOOL,
     description:
       "Give your final answer as this tool's arguments. Call it alone, once you have the answer: the run ends with it.",
@@ -24,6 +27,7 @@ export function answerTool(output: z.ZodType): AppToolDefinition {
     tier: ANSWER_TOOL,
     replay: "safe",
     parameters: output,
+    jsonSchema: toolJsonSchema(`Agent \`${kind}\`'s output`, output),
     async execute() {
       return { text: "Answered." };
     },
@@ -59,7 +63,7 @@ export function replyAnswer(
   const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
   const tool = agent.answer;
   if (tool === undefined) return { text };
-  const fits = (value: unknown): value is JsonValue => value !== undefined && tool.parameters.safeParse(value).success;
+  const fits = (value: unknown): value is JsonValue => value !== undefined && validated(tool.parameters, value).success;
   const calls = message.content.flatMap((part) => (part.type === "toolCall" && part.name === tool.name ? [part] : []));
   for (const call of calls.toReversed()) {
     const data = omitOfferedNulls(tool.jsonSchema.schema, call.arguments);
