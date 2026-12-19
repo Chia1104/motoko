@@ -1,4 +1,3 @@
-// With React: the instance's sessions, and a new chat started with its first message.
 import type { MotokoClient } from "@chia1104/motoko-client";
 import { useMotokoSessions } from "@chia1104/motoko-client/react";
 

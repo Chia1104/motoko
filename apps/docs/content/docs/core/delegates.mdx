@@ -11,7 +11,7 @@ until the child's run ends, then returns the sub-agent's answer as its result.
 
 The model calls `research` with `{ task }`. In one commit, the call creates the child session, which the call owns.
 The same commit configures the child to run `researcher` alone, with the sub-agent's tools, its instructions, and its
-model when it names one. The call then submits the task to the child and parks.
+model when it names one. A sub-agent that names no model runs on the parent session's model. The call then submits the task to the child and parks.
 
 A rerun after a crash finds the same child and the same submission, so no crash makes a second of either. Each call
 makes a child of its own. This holds too for a call of a later round that the model gave an earlier call's id.

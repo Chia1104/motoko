@@ -1,4 +1,3 @@
-// pi is the app's own dependency: its models, storages and extensions come from it directly.
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { MemoryStorage } from "@earendil-works/pi-durable";

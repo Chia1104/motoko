@@ -194,8 +194,8 @@ export type Call<M extends CallMethod = CallMethod> = {
 /** The errors a call is answered with. `internal` carries no detail, because the server reports it. */
 export const callErrorCodeSchema = z.enum([
   /**
-   * A call that does not parse: an unknown method, a missing field, a cursor of another session, a `withdraw` of an
-   * input the session does not hold or of an ask's, or a title `renameSession` refuses.
+   * A call that does not parse: an unknown method, a missing field, a `withdraw` of an input the session does not hold
+   * or of an ask's, or a title `renameSession` refuses.
    */
   "invalid_request",
   "session_not_found",

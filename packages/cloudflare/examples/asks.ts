@@ -1,5 +1,3 @@
-// One object per user, whose agent may ask another user's agent: a deferred tool's call in one object asks the other
-// object over RPC, and the asked object's `deliverReply` brings the answer back.
 import { createModels } from "@earendil-works/pi-ai/models";
 import { Agent } from "agents";
 import { createAI } from "agents/models/pi-ai";
@@ -50,7 +48,6 @@ export class NotesAgent extends Agent<Env> {
     models: modelsOf(this.#ai),
     defaultModel: { provider: this.#model.provider, modelId: this.#model.id },
     ports: { users: this.env.NOTES },
-    // The way back to the object that asked: its own `reply` method.
     deliverReply: async ({ to, text, isError }) => {
       const reply = { toolCallId: to.toolCallId, token: to.token, text, isError };
       await this.env.NOTES.getByName(to.scope.name).reply(to.sessionId, reply);
@@ -62,12 +59,10 @@ export class NotesAgent extends Agent<Env> {
     this.lifecycle.use(this.motoko);
   }
 
-  /** Another object's call asks this agent: the run's answer goes to `replyTo` when the run ends. */
   async ask(sessionId: string, text: string, requestId: string, replyTo: ReplyAddress): Promise<string> {
     return (await (await this.motoko.instance()).session(sessionId).submit({ text, requestId, replyTo })).submissionId;
   }
 
-  /** The asked object's reply. One refused for good resolves, so the asked object stops trying. */
   async reply(sessionId: string, input: ReplyInput): Promise<string> {
     try {
       return (await (await this.motoko.instance()).session(sessionId).reply(input)).outcome;

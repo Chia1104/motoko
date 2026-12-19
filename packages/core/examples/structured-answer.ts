@@ -25,12 +25,11 @@ export const extractor = defineAgent({
   output: z.object({ vendor: z.string(), amount: z.number(), currency: z.string() }),
 });
 
-/** A session of an `extractor` instance, on any runtime. */
 export async function extractInvoice(session: MotokoSession): Promise<void> {
   const { submissionId } = await session.submit({ text: "Extract the invoice", requestId: crypto.randomUUID() });
   const outcome = await session.wait(submissionId);
   if (outcome.status === "answered" && outcome.data !== undefined) {
-    const invoice = extractor.output.parse(outcome.data); // typed by the schema
+    const invoice = extractor.output.parse(outcome.data);
     console.log(invoice.amount);
   }
 }

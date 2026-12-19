@@ -45,8 +45,12 @@ statement, after which an idempotent statement may be sent again.
 
 <include meta='title="examples/server.ts"'>../../../../../packages/store-mysql/examples/server.ts</include>
 
-`createMysqlStore(pool)` makes a Motoko store. `processHost(store)` of `@chia1104/motoko-pi` makes it the host of a long-lived process in
-Node, Bun or Deno, whose `wake` is `{ kind: "process" }`. To answer a browser, the app mounts `motokoHandler` of
+`createMysqlStore(pool)` makes a Motoko store. `processHost(store)` of `@chia1104/motoko-pi` makes it the host of a
+long-lived process in Node, Bun or Deno, whose `wake` is `{ kind: "process" }`. The example calls
+`runtime.recover()` as it starts, to carry on what a stopped or crashed process left. It calls it again every lease
+TTL, so the work of a process that crashed later carries on once that process's lease expires. `instance.open()`
+rejects with `LeaseHeldError` while another server process holds the instance. The app routes the request to that
+process, or retries once its lease expires. To answer a browser, the app mounts `motokoHandler` of
 [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) in its framework.
 
 The store's lease and storage come only as a pair, as on Postgres. Code that splits the pair, such as

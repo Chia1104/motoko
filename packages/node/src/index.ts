@@ -187,7 +187,7 @@ export function sqliteStorage(options: SqliteStorageOptions): StorageFactory {
  * The complete store on SQLite files. Its storage is `sqliteStorage(options)` under `options.lease`, which defaults to
  * `processLeases`. It erases deleted sessions from their files with `eraseSqliteConversations`. With `directory`, it
  * gives `runtime.recover()` every scope it keeps a file for, through `sqliteScopes`. `processHost(sqliteStore(options))`,
- * with `processHost` from `@chia1104/motoko-core`, is its host.
+ * with `processHost` from `@chia1104/motoko-pi`, is its host.
  */
 export function sqliteStore(options: SqliteStorageOptions & { readonly lease?: LeaseProvider }): MotokoStore {
   const fileFor = fileOf(options);

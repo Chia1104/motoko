@@ -171,9 +171,9 @@ export type PiModelsOption =
       /**
        * The model access of one instance, from its scope, which is what `models` would be for it. It may be async. The
        * runtime resolves it when the instance opens, also when it reopens after a restart or an idle close. It resolves
-       * it again before every `submit`, `approve` and `resume`, and on `refreshModels()`. pi-durable reads the newest
-       * result at each model request. A throw or rejection is reported as `models_failed`, and every model request
-       * fails with `ModelsUnavailableError` until a later resolution succeeds.
+       * it again before every `submit`, `continue`, `approve`, `compact` and `resume`, and on `refreshModels()`.
+       * pi-durable reads the newest result at each model request. A throw or rejection is reported as `models_failed`,
+       * and every model request fails with `ModelsUnavailableError` until a later resolution succeeds.
        */
       readonly modelsFor: ModelsResolver;
       readonly models?: never;
