@@ -6,11 +6,11 @@ catalogMode: prefer
 
 # The default catalog holds the Vite+ toolchain: `overrides` and `vp upgrade` both target it.
 catalog:
-  "@electric-sql/pglite": ^0.5.17
+  "@electric-sql/pglite": ^0.6.3
   "@standard-schema/spec": 1.1.0
   "@types/node": ^26.6.12
   "@types/pg": ^8.23.1
-  mysql2: ^3.24.6
+  mysql2: ^3.27.0
   pg: ^8.23.1
   typescript: ^7.1.2
   vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
@@ -22,8 +22,8 @@ catalog:
 catalogs:
   # The Agents SDK names the pi minors it supports as its peer range; 0.37 supports pi ~1.9.0 and ~1.10.0.
   cloudflare:
-    "@cloudflare/vitest-plugin": 1.9.0
-    "@cloudflare/workers-types": 5.20261121.1
+    "@cloudflare/vitest-plugin": 1.13.0
+    "@cloudflare/workers-types": 5.20261217.1
     agents: 0.37.1
   drizzle:
     drizzle-kit: 1.0.0-rc.6
@@ -54,7 +54,7 @@ catalogs:
   # @chia1104/motoko-client/react's. pi and the Agents SDK take React as an optional peer, so the root installs it
   # too: every package then resolves the one instance of them that resolved it, not a second one beside it.
   react:
-    "@types/react": 19.3.0
+    "@types/react": 19.3.4
     "@types/react-dom": 19.3.0
     react: 19.3.1
     react-dom: 19.3.1
