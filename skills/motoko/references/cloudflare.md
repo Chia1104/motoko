@@ -5,7 +5,7 @@
 browsers reach the instance over the object's WebSockets.
 
 Packages: `@chia1104/motoko-cloudflare`, `@chia1104/motoko-core`, `agents` within the range the docs name
-(`>=0.36.0 <0.37.0` today), and pi at the exact version the docs name. The browser takes `@chia1104/motoko-client`.
+(`>=0.37.0 <0.38.0` today), and pi at the exact version the docs name. The browser takes `@chia1104/motoko-client`.
 
 ## Read, in this order
 

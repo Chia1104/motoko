@@ -7,7 +7,7 @@ description: "Motoko 以 Drizzle 實作的 MySQL store，把許多 agent instanc
 
 ```npm
 npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-mysql mysql2
-npm i -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+npm i -E @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 @earendil-works/chord@1.10.0 @earendil-works/pi-schema@1.10.0
 ```
 
 app 把一個 mysql2 連線池傳給 store。store 不擁有這個連線池，所以由 app 結束它。連線池是 `mysql2/promise` 的連線池，或 callback 連線池的 `.promise()`。app 專為 Motoko 建立這個連線池，並設定 `multipleStatements: true`。連線池沒有這個設定時，`createMysqlStore` 會拋出 `TypeError`。[專用的連線池](/docs/store-mysql/a-pool-of-its-own)說明原因。連線池的連線字元集是 `utf8mb4`，這是 mysql2 的預設值。`drizzle-orm` 是這個套件自己的依賴，所以不論 app 用哪個 Drizzle 版本，store 都能運作。

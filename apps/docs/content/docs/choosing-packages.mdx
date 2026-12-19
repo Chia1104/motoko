@@ -25,7 +25,7 @@ their durability from an engine, such as Vercel Workflow, Temporal, Inngest or a
 
 ```npm
 npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node
-npm i -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+npm i -E @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 @earendil-works/chord@1.10.0 @earendil-works/pi-schema@1.10.0
 ```
 
 The [Quickstart](/docs/quickstart) builds this setup.
@@ -40,7 +40,7 @@ answers the browser in any framework that speaks `Request` and `Response`.
 
 ```npm
 npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @chia1104/motoko-store-postgres pg
-npm i -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+npm i -E @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 @earendil-works/chord@1.10.0 @earendil-works/pi-schema@1.10.0
 ```
 
 On MySQL 8.0.24 or later, install `@chia1104/motoko-store-mysql` and `mysql2` in place of the Postgres store and `pg`.
@@ -54,8 +54,8 @@ When several servers share one database, each server forwards a call to the inst
 object's SQLite and alarm. It serves the browser on the object's WebSockets.
 
 ```npm
-npm i @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.36.0
-npm i -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+npm i @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.37.0
+npm i -E @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 @earendil-works/chord@1.10.0 @earendil-works/pi-schema@1.10.0
 ```
 
 </Tab>
@@ -68,7 +68,7 @@ driver. The runtime needs pi-ai, not pi-durable. The `/durable` entry of
 
 ```npm
 npm i @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-postgres pg
-npm i -E @earendil-works/pi-ai@1.9.1
+npm i -E @earendil-works/pi-ai@1.10.0
 ```
 
 On MySQL, install `@chia1104/motoko-store-mysql` and `mysql2` in place of the Postgres store and `pg`. To answer the
@@ -79,7 +79,7 @@ beside it:
 
 ```npm
 npm i @chia1104/motoko-node
-npm i -E @earendil-works/pi-durable@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+npm i -E @earendil-works/pi-durable@1.10.0 @earendil-works/chord@1.10.0 @earendil-works/pi-schema@1.10.0
 ```
 
 </Tab>
@@ -97,14 +97,14 @@ browser's code stays the same whichever host serves it. React `^19` is an option
 ## The pi version
 
 Each Motoko package takes every `@earendil-works/*` package it uses as a peer, at exactly the version Motoko is tested
-on. For this release that version is `1.9.1`, as the install commands above name it. pi changes its API even in a patch
+on. For this release that version is `1.10.0`, as the install commands above name it. pi changes its API even in a patch
 release, so a version range would admit pi versions Motoko never ran on. A plain install saves a range such as
-`^1.9.1`. The install commands therefore save pi with `-E`, which writes the exact version into the app's
+`^1.10.0`. The install commands therefore save pi with `-E`, which writes the exact version into the app's
 `package.json`. To upgrade, install a Motoko release and the pi version it names together.
 
-[`@chia1104/motoko-cloudflare`](/docs/cloudflare) also takes the Agents SDK as a peer, at `>=0.36.0 <0.37.0`. Each
-Agents SDK release supports one pi minor version, so Motoko moves to a new pi minor once an Agents SDK release
-supports it.
+[`@chia1104/motoko-cloudflare`](/docs/cloudflare) also takes the Agents SDK as a peer, at `>=0.37.0 <0.38.0`. The
+Agents SDK names the pi minor versions it supports in its own peer range, so Motoko moves to a new pi minor once an
+Agents SDK release supports it.
 
 <Callout type="warn" title="Upgrade forward only">
   pi can change what it stores in a release, and an older pi then blocks the tasks a newer pi wrote. Do not move a

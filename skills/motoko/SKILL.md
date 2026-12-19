@@ -60,8 +60,8 @@ Every app also takes `@chia1104/motoko-core` for its definitions. A browser take
 server it talks to: [references/browser-client.md](references/browser-client.md).
 
 pi (`@earendil-works/*`) is the app's own dependency. Every Motoko package takes it as a peer at exactly the version
-Motoko was tested on, `1.9.1` today, because pi changes its API even in patch releases. A plain install saves a range
-such as `^1.9.1`, which a later update moves past. So install the pi packages as the docs' commands do, with `-E`
+Motoko was tested on, `1.10.0` today, because pi changes its API even in patch releases. A plain install saves a range
+such as `^1.10.0`, which a later update moves past. So install the pi packages as the docs' commands do, with `-E`
 (`--save-exact`), and never move a database back to an older pi.
 
 ## How an app fits together

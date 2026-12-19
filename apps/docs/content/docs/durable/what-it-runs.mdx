@@ -124,7 +124,7 @@ states for. Past that, it frees the least recently used, as a request goes and a
 whose sessions are deleted elsewhere keeps a bounded number of them. A freed provider session that is still in use
 connects again at its next request.
 
-What a cleanup frees is up to pi-ai's providers. pi-ai 1.9.1's Codex adapter, for one, keeps a session's websocket
+What a cleanup frees is up to pi-ai's providers. pi-ai 1.10.0's Codex adapter, for one, keeps a session's websocket
 statistics and its fallback to server-sent events. A cleanup that throws changes nothing of any session's. It is
 reported as `cleanup_failed` to the runtime that sent the provider session's latest request. Once that runtime
 closes, the report goes to another runtime that sent its requests.

@@ -7,7 +7,7 @@ pi-ai, not pi-durable, and uses no Node built-ins.
 
 ```bash
 pnpm add @chia1104/motoko-core @chia1104/motoko-durable
-pnpm add -E @earendil-works/pi-ai@1.9.1
+pnpm add -E @earendil-works/pi-ai@1.10.0
 ```
 
 Read the [durable runtime docs](https://motoko.chia1104.dev/docs/durable) for usage, the driver's promises and every

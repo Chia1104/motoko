@@ -43,7 +43,7 @@ rejects. Each file opens in WAL mode, so a commit survives a process crash. Each
 
 Any other pi-durable storage works as a `StorageFactory` as it is. For tests and demos, use
 `storage: async () => new MemoryStorage()` with `MemoryStorage` from `@earendil-works/pi-durable`. It gives a fresh,
-empty storage at every open. pi-durable is a peer dependency at `1.9.1`, as it is for `@chia1104/motoko-pi`.
+empty storage at every open. pi-durable is a peer dependency at `1.10.0`, as it is for `@chia1104/motoko-pi`.
 
 ## Files per scope
 

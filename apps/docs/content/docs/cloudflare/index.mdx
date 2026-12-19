@@ -19,12 +19,13 @@ on top. The same client runs over HTTP to a Node server, so the browser code sta
 
 ## Install
 
-The Agents SDK and pi are peers. `agents` must be within one minor, `>=0.36.0 <0.37.0`. Each minor of the SDK supports
-one pi minor, and 0.36 supports pi 1.9. The `@earendil-works/*` packages must be exactly `1.9.1`.
+The Agents SDK and pi are peers. `agents` must be within one minor, `>=0.37.0 <0.38.0`. The SDK names the pi minors it
+supports in its own peer range, and 0.37 supports pi 1.9 and 1.10. The `@earendil-works/*` packages must be exactly
+`1.10.0`.
 
 ```npm
-npm i @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.36.0
-npm i -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+npm i @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.37.0
+npm i -E @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 @earendil-works/chord@1.10.0 @earendil-works/pi-schema@1.10.0
 ```
 
 The browser installs the client:

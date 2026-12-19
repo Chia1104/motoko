@@ -75,7 +75,7 @@ runtime 的 `close` 會放掉它送過請求的 provider session。同一行程�
 
 這份紀錄最多保存 10,000 個沒有請求正在進行的 provider session，和 pi-ai 保存 Anthropic thread 狀態的數量相同。超過時，它會在請求送出和回傳時釋放最久沒用的那些。所以 session 在別處刪除的長壽 worker，保存的數量有上限。已經釋放但仍在使用的 provider session，會在下一次請求時重新連線。
 
-cleanup 釋放什麼，由 pi-ai 的 provider 決定。以 pi-ai 1.9.1 的 Codex adapter 為例，它會保留 session 的 websocket 統計資料，以及它改用 server-sent events 的備援。丟出錯誤的 cleanup 不會改變任何 session。它會以 `cleanup_failed` 回報給送出該 provider session 最近一次請求的 runtime。那個 runtime 關閉後，報告改送給另一個送過它請求的 runtime。
+cleanup 釋放什麼，由 pi-ai 的 provider 決定。以 pi-ai 1.10.0 的 Codex adapter 為例，它會保留 session 的 websocket 統計資料，以及它改用 server-sent events 的備援。丟出錯誤的 cleanup 不會改變任何 session。它會以 `cleanup_failed` 回報給送出該 provider session 最近一次請求的 runtime。那個 runtime 關閉後，報告改送給另一個送過它請求的 runtime。
 
 ## 時間上限 [#time-limit]
 

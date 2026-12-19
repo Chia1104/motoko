@@ -15,11 +15,11 @@ holds Motoko's contract and no runtime. Its entries are:
 The package never imports pi-durable, so code that defines agents or drives sessions depends on this package alone.
 It uses no Node built-ins, so it runs in a browser, in Electron or in a Durable Object.
 
-Its one pi peer is `@earendil-works/pi-ai` at `1.9.1`, which it takes for types:
+Its one pi peer is `@earendil-works/pi-ai` at `1.10.0`, which it takes for types:
 
 ```npm
 npm i @chia1104/motoko-core
-npm i -E @earendil-works/pi-ai@1.9.1
+npm i -E @earendil-works/pi-ai@1.10.0
 ```
 
 A runtime runs the definitions. [`@chia1104/motoko-pi`](/docs/pi) is Motoko's runtime on pi-durable.

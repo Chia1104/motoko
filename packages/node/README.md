@@ -11,8 +11,8 @@ over HTTP, and each session's events as server-sent events.
 
 ```bash
 pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node
-pnpm add -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 \
-  @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+pnpm add -E @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 \
+  @earendil-works/chord@1.10.0 @earendil-works/pi-schema@1.10.0
 ```
 
 Read the [node docs](https://motoko.chia1104.dev/docs/node) for usage, the HTTP protocol, forwarding and the SQLite host.

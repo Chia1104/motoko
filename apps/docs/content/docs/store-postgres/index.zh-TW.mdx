@@ -7,7 +7,7 @@ description: "Motoko 以 Drizzle 實作的 Postgres store，把許多 agent inst
 
 ```npm
 npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-postgres pg
-npm i -E @earendil-works/pi-durable@1.9.1 @earendil-works/pi-ai@1.9.1 @earendil-works/chord@1.9.1 @earendil-works/pi-schema@1.9.1
+npm i -E @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 @earendil-works/chord@1.10.0 @earendil-works/pi-schema@1.10.0
 ```
 
 app 把它已有的 `pg` `Pool` 傳給 store。store 不擁有這個連線池，所以由 app 結束它。`drizzle-orm` 是這個套件自己的依賴，所以不論 app 用哪個 Drizzle 版本，store 都能運作。
