@@ -32,7 +32,7 @@ app 用 `defineTool` 宣告工具。`parameters` 是 object [schema](#schemas)�
 
 `executionMode` 的預設值是 `parallel`。`parallel` 回合裡的呼叫可以並行執行，並行的程度取決於 runtime 一次能執行多少呼叫。motoko-pi 讓它們同時執行。motoko-durable 一次執行一個。一個回合裡只要有一個呼叫屬於 `executionMode: "sequential"` 的工具，整個回合就依呼叫順序執行，每個呼叫都等前一個結束才開始。這樣就不會有呼叫搶在一個等待操作者決定的較早呼叫之前執行。每個 runtime 都維持這個順序。runtime 在回合開始時，依提供給模型的工具決定順序，所以之後再改 session 的 `tools` 也不會改變它。
 
-runtime 只轉換一次，把 schema 轉成 JSON Schema，pi 用它驗證並轉換參數。模型看到的每個選填參數都是 nullable。模型對其中一個送出 `null` 時，runtime 會在驗證前把它丟掉。schema 本身就是 nullable 的參數會保留它的 `null`。這在 schema 的每一層都成立：object、array 或 tuple 裡，record 的值裡，union 或 intersection 的每個分支裡，以及 schema 內的 `$ref` 指向的定義裡。intersection 的每個分支都會套用，所以任一分支要求的屬性就不是選填。union 某個分支裡選填的屬性會失去它的 `null`，除非另一個分支在那裡接受 `null`。record 的值不是選填參數，所以它的 `null` 會保留。
+runtime 只轉換一次，把 schema 轉成 JSON Schema，pi 用它驗證並轉換參數。模型看到的每個選填參數都是 nullable。模型對其中一個送出 `null` 時，runtime 會在驗證前把它丟掉。schema 本身就是 nullable 的參數會保留它的 `null`。這在 schema 的每一層都成立：object、array 或 tuple 裡，record 的值裡，union 或 intersection 的每個分支裡，以及 schema 內的 `$ref` 指向的定義裡。intersection 的每個分支都會套用，所以任一分支要求的屬性就不是選填。union 某個分支裡選填的屬性會失去它的 `null`，除非 object 可能走的另一個分支在那裡接受 `null`。只要 object 沒有任何屬性的字串、數字或布林值被分支對該屬性的 `const` 或 `enum` 拒絕，它就可能走那個分支，所以 discriminated union 的 discriminator 只會留下一個分支。沒有任何分支接受的 object，則由所有分支一起讀取。record 的值不是選填參數，所以它的 `null` 會保留。參數的其他部分都不會改變：其餘每個 key 和值都照模型送來的樣子進入驗證。
 
 ## Delegate [#delegates]
 
@@ -85,11 +85,11 @@ runtime 讀取的是定義現在的樣子。所以改變定義的部署，會影
 
 ## Schema [#schemas]
 
-工具的 `parameters`、agent 的 `output` 和 pi 工具的 `structuredOutput`，都是 schema，可以來自任何同時實作 [Standard Schema](https://standardschema.dev) 和 [Standard JSON Schema](https://standardschema.dev/json-schema) 的套件。zod 兩者都有實作，Motoko 的範例也用它。core 把這種 schema 的型別寫成 `Schema`，把它驗證過的值的型別寫成 `SchemaOutput<typeof schema>`。
+工具的 `parameters`、agent 的 `output` 和 pi 工具的 `structuredOutput`，都是 schema，可以來自任何同時實作 [Standard Schema](https://standardschema.dev) 和 [Standard JSON Schema](https://standardschema.dev/json-schema) 的套件。`zod` 的 schema 兩者都有實作，Motoko 的範例也用它。`zod/mini` 的 schema 只實作 Standard Schema。core 把這種 schema 的型別寫成 `Schema`，把它驗證過的值的型別寫成 `SchemaOutput<typeof schema>`。
 
-- 定義只轉換一次，透過 Standard JSON Schema 把 schema 轉成 draft 2020-12 的 JSON Schema。模型看到的是 schema 的輸入端。
+- 定義只轉換一次，透過 Standard JSON Schema 把 schema 轉成 draft 2020-12 的 JSON Schema。模型看到的是 schema 的輸入端。schema 沒有 `~standard.jsonSchema` 時，`defineTool` 和 `defineAgent` 會拋出 `TypeError`。schema 的某個型別沒有對應的 JSON Schema 時，schema 自己拋出的錯誤會原樣傳給呼叫端，例如 zod 遇到 date 時。
 - runtime 用 schema 的 Standard Schema `validate` 驗證每次呼叫的參數。`execute` 拿到它給出的值，並已套用 schema 的 transform。
 - 參數沒通過驗證的呼叫，會以模型讀得到的錯誤結果結束。結果中每個問題各占一行，格式是 `path: message`。
-- schema 必須同步驗證。`validate` 回傳 promise 的 schema，每次呼叫都會失敗，錯誤結果會說明原因。
+- schema 必須同步驗證。`validate` 回傳 promise 的那次呼叫會失敗，錯誤結果會說明原因。同步驗證的 zod schema，在它的 check 或 transform 拋出錯誤時，也會回傳 promise，所以在那裡要把失敗回報成 issue，不要拋出錯誤。`validate` 本身拋出錯誤時，錯誤結果的內容是拋出的訊息。
 
 schema 缺少其中一個介面的套件，例如 TypeBox，可以透過補上缺少部分的 adapter 接入。

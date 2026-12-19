@@ -98,11 +98,7 @@ export function defineAgent<Ports>(
         `Agent \`${input.kind}\` has an output, so it answers with tool \`${ANSWER_TOOL}\` and may not declare one`,
       );
     }
-    try {
-      answer = answerTool(output);
-    } catch {
-      throw new TypeError(`Agent \`${input.kind}\`'s output must be an object schema`);
-    }
+    answer = answerTool(input.kind, output);
   }
   const rule = input.policy?.requiresApproval ?? [];
   const requiresApproval: AgentPolicy["requiresApproval"] =

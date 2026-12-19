@@ -31,28 +31,41 @@ export interface ToolJsonSchema {
   readonly offered: JsonObject;
 }
 
-export function toolJsonSchema(name: string, parameters: Schema): ToolJsonSchema {
-  const json = asObject(parameters["~standard"].jsonSchema.input({ target: JSON_SCHEMA_TARGET }));
-  if (json?.type !== "object") {
-    throw new TypeError(`Tool \`${name}\`'s parameters must be an object schema`);
+/** `subject` is what a refusal calls the schema, such as a tool's parameters or an agent's output. */
+export function toolJsonSchema(subject: string, parameters: Schema): ToolJsonSchema {
+  // A schema that plain JavaScript or a cast handed over may lack what its type names.
+  const converter: Partial<StandardJSONSchemaV1.Converter> | undefined = parameters["~standard"].jsonSchema;
+  if (typeof converter?.input !== "function") {
+    throw new TypeError(`${subject} must implement Standard JSON Schema, as \`~standard.jsonSchema\``);
   }
+  const json = asObject(converter.input({ target: JSON_SCHEMA_TARGET }));
+  if (json?.type !== "object") throw new TypeError(`${subject} must be an object schema`);
   const { $schema: _dialect, ...schema } = json;
   return { schema, offered: offerNull(schema, schema) };
 }
 
-/** What a schema reads when its validation returns a promise. */
+/**
+ * What a schema reads when its validation returns a promise. A schema that validates synchronously may still return
+ * one: zod's does when a check or a transform throws, and the promise then rejects with what was thrown.
+ */
 export const ASYNC_SCHEMA =
-  "The schema validates asynchronously, and Motoko takes only schemas that validate synchronously";
+  "The schema's validation returned a promise, and Motoko takes only what a schema validates synchronously. Either the schema validates asynchronously, or one of its checks or transforms threw";
 
 /**
  * `value` as `schema` validated it: the schema's output, or its issues as the error the model reads, a line each. A
- * schema whose validation returns a promise fails every value, since every runtime validates synchronously.
+ * validation that throws fails the value with the thrown message, and one that returns a promise fails it with
+ * `ASYNC_SCHEMA`, since every runtime validates synchronously.
  */
 export function validated<S extends Schema>(
   schema: S,
   value: unknown,
 ): { readonly success: true; readonly data: SchemaOutput<S> } | { readonly success: false; readonly error: string } {
-  const result = schema["~standard"].validate(value);
+  let result: StandardSchemaV1.Result<unknown> | Promise<StandardSchemaV1.Result<unknown>>;
+  try {
+    result = schema["~standard"].validate(value);
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) };
+  }
   if ("then" in result) {
     result.then(undefined, () => undefined);
     return { success: false, error: ASYNC_SCHEMA };
@@ -84,13 +97,30 @@ const oneObject = (value: JsonValue | undefined): JsonObject[] => {
 
 const objectsOf = (value: JsonValue | undefined): JsonObject[] => (asArray(value) ?? []).flatMap(oneObject);
 
-/** The schema a `$ref` within the document points to, by its JSON Pointer. */
+/** What `object` itself holds at `key`, so a key such as `__proto__` reads nothing it inherits. */
+const own = (object: JsonObject | undefined, key: string): JsonValue | undefined =>
+  object !== undefined && Object.hasOwn(object, key) ? object[key] : undefined;
+
+const unescaped = (part: string): string => part.replaceAll("~1", "/").replaceAll("~0", "~");
+
+function percentDecoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+/**
+ * The schema a `$ref` within the document points to, by its JSON Pointer. A part names a key as it is written, which
+ * is how zod writes one, or else percent-encoded, which is how RFC 6901 writes a pointer in a fragment.
+ */
 function resolve(root: JsonObject, ref: string): JsonObject | undefined {
   if (ref === "#") return root;
   if (!ref.startsWith("#/")) return undefined;
   let at: JsonObject | undefined = root;
   for (const part of ref.slice(2).split("/")) {
-    at = asObject(at?.[decodeURIComponent(part).replaceAll("~1", "/").replaceAll("~0", "~")]);
+    at = asObject(own(at, unescaped(part)) ?? own(at, unescaped(percentDecoded(part))));
   }
   return at;
 }
@@ -98,32 +128,108 @@ function resolve(root: JsonObject, ref: string): JsonObject | undefined {
 /** Schemas that all apply to one value. */
 type Way = readonly JsonObject[];
 
-const product = (ways: readonly Way[], more: readonly Way[]): Way[] =>
-  ways.flatMap((way) => more.map((other) => [...way, ...other]));
+const schemaIds = new WeakMap<JsonObject, number>();
+let schemaCount = 0;
+
+/** A number for `schema` that no other schema has, by which ways compare. */
+function idOf(schema: JsonObject): number {
+  let id = schemaIds.get(schema);
+  if (id === undefined) {
+    id = schemaCount++;
+    schemaIds.set(schema, id);
+  }
+  return id;
+}
 
 /**
- * The ways a value may satisfy `schema`, each the schemas that then all apply: `schema`, what its `$ref` and `allOf`
- * add to it, and one branch of each of its `anyOf` and `oneOf`.
+ * Each way once, holding each of its schemas once. The ways of a place are then as many as its schema's branches
+ * combine into, however many ways the places around it had, so a value's depth never multiplies them.
  */
-function waysOf(root: JsonObject, schema: JsonObject, path: ReadonlySet<JsonObject> = new Set()): Way[] {
+function distinct(ways: readonly Way[]): Way[] {
+  const known = new Map<string, Way>();
+  for (const way of ways) {
+    const schemas = [...new Set(way)];
+    const key = schemas
+      .map(idOf)
+      .sort((a, b) => a - b)
+      .join(" ");
+    if (!known.has(key)) known.set(key, schemas);
+  }
+  return [...known.values()];
+}
+
+const product = (ways: readonly Way[], more: readonly Way[]): Way[] =>
+  distinct(ways.flatMap((way) => more.map((other) => [...way, ...other])));
+
+/** `schema`'s ways within `path`, the schemas it is reached through, which a schema that recurs adds nothing to. */
+function expand(root: JsonObject, schema: JsonObject, path: ReadonlySet<JsonObject>): Way[] {
   if (path.has(schema)) return [[]];
   const inner = new Set(path).add(schema);
   const ref = typeof schema.$ref === "string" ? resolve(root, schema.$ref) : undefined;
   let ways: Way[] = [[schema]];
-  for (const part of [...oneObject(ref), ...objectsOf(schema.allOf)]) ways = product(ways, waysOf(root, part, inner));
+  for (const part of [...oneObject(ref), ...objectsOf(schema.allOf)]) ways = product(ways, expand(root, part, inner));
   for (const branches of [objectsOf(schema.anyOf), objectsOf(schema.oneOf)]) {
     if (branches.length === 0) continue;
     ways = product(
       ways,
-      branches.flatMap((branch) => waysOf(root, branch, inner)),
+      branches.flatMap((branch) => expand(root, branch, inner)),
     );
   }
+  return ways;
+}
+
+/** The ways of each schema of a document, by the document, which a tool keeps for as long as it is defined. */
+const knownWays = new WeakMap<JsonObject, WeakMap<JsonObject, Way[]>>();
+
+/**
+ * The ways a value may satisfy `schema`, each the schemas that then all apply: `schema`, what its `$ref` and `allOf`
+ * add to it, and one branch of each of its `anyOf` and `oneOf`. They are worked out once for a schema.
+ */
+function waysOf(root: JsonObject, schema: JsonObject): Way[] {
+  let known = knownWays.get(root);
+  if (known === undefined) knownWays.set(root, (known = new WeakMap()));
+  let ways = known.get(schema);
+  if (ways === undefined) known.set(schema, (ways = expand(root, schema, new Set())));
   return ways;
 }
 
 /** The ways a value may satisfy every one of `schemas` at once. */
 const waysOfAll = (root: JsonObject, schemas: readonly JsonObject[]): Way[] =>
   schemas.reduce<Way[]>((ways, schema) => product(ways, waysOf(root, schema)), [[]]);
+
+/** The keywords this module reads off a schema, but `$ref`. */
+const READ = [
+  "type",
+  "const",
+  "enum",
+  "required",
+  "properties",
+  "patternProperties",
+  "additionalProperties",
+  "prefixItems",
+  "items",
+  "allOf",
+  "anyOf",
+  "oneOf",
+] as const;
+
+/** The schema `schema` stands for: the one its `$ref` points to, while it holds nothing else that is read here. */
+function standsFor(root: JsonObject, schema: JsonObject, seen = new Set<JsonObject>()): JsonObject {
+  if (typeof schema.$ref !== "string" || seen.has(schema) || READ.some((key) => key in schema)) return schema;
+  const target = resolve(root, schema.$ref);
+  return target === undefined ? schema : standsFor(root, target, seen.add(schema));
+}
+
+/**
+ * The ways a value may take that satisfies every schema of one of `alternatives`. Alternatives that stand for the same
+ * schemas count once, so many places that point to one definition add its ways once.
+ */
+const waysOfAny = (root: JsonObject, alternatives: readonly Way[]): Way[] =>
+  distinct(
+    distinct(alternatives.map((schemas) => schemas.map((schema) => standsFor(root, schema)))).flatMap((schemas) =>
+      waysOfAll(root, schemas),
+    ),
+  );
 
 const namesNull = ({ type, const: constant, enum: values }: JsonObject): boolean =>
   type === "null" ||
@@ -200,9 +306,9 @@ function offerNull(root: JsonObject, schema: JsonObject, around: ReadonlySet<str
 
 /**
  * Drops each `null` the model sent for an optional property that `offered` made nullable, through the same members,
- * branches and references `offerNull` follows. The value may take any way through the schema's branches. A property's
- * `null` is dropped when a way leaves the property optional and refuses `null`, and no way accepts `null` there or
- * reads the property as a record's value.
+ * branches and references `offerNull` follows. An object takes the ways through the schema's branches that its
+ * properties leave open. A property's `null` is dropped when such a way leaves the property optional and refuses
+ * `null`, and none accepts `null` there or reads the property as a record's value. Everything else stays as it is.
  */
 export function omitOfferedNulls(schema: JsonObject, value: unknown): unknown {
   return omitNulls(schema, waysOf(schema, schema), value);
@@ -220,8 +326,8 @@ function memberOf(way: Way, key: string): Member {
   const records: JsonObject[] = [];
   let required = false;
   for (const schema of way) {
-    if (requiredOf(schema).has(key)) required = true;
-    const property = asObject(asObject(schema.properties)?.[key]);
+    if (asArray(schema.required)?.includes(key)) required = true;
+    const property = asObject(own(asObject(schema.properties), key));
     if (property) declared.push(property);
     const patterns = Object.entries(asObject(schema.patternProperties) ?? {}).flatMap(([pattern, of]) =>
       matches(pattern, key) ? oneObject(of) : [],
@@ -244,38 +350,67 @@ function dropsNull(root: JsonObject, members: readonly Member[]): boolean {
   return optional;
 }
 
+const refuses = (schema: JsonObject, entry: JsonValue): boolean =>
+  ("const" in schema && schema.const !== entry) || (Array.isArray(schema.enum) && !schema.enum.includes(entry));
+
+/**
+ * Whether `record` may take `way`: no property of it holds a string, number or boolean that the way's `const` or
+ * `enum` for the property refuses. So the discriminator of a discriminated union leaves one branch open.
+ */
+const takes = (root: JsonObject, way: Way, record: JsonObject): boolean =>
+  way.every((schema) =>
+    Object.entries(asObject(schema.properties) ?? {}).every(([key, value]) => {
+      const entry = own(record, key);
+      const property = asObject(value);
+      if (!property || entry === undefined || entry === null || typeof entry === "object") return true;
+      return conjunctsOf(root, property).every((part) => !refuses(part, entry));
+    }),
+  );
+
+/** The ways the item at `index` may take, of an array that may take `ways`. */
+const itemWays = (root: JsonObject, ways: readonly Way[], index: number): Way[] =>
+  waysOfAny(
+    root,
+    ways.map((way) =>
+      way.flatMap((schema) => {
+        const prefix = asArray(schema.prefixItems);
+        return oneObject(prefix !== undefined && index < prefix.length ? prefix[index] : schema.items);
+      }),
+    ),
+  );
+
 function omitNulls(root: JsonObject, ways: readonly Way[], value: unknown): unknown {
+  // No schema says anything of what lies below, so nothing there is dropped.
+  if (ways.every((way) => way.length === 0)) return value;
   const list = asArray(value);
   if (list) {
-    return list.map((item, index) => {
-      const of = ways.flatMap((way) =>
-        waysOfAll(
-          root,
-          way.flatMap((schema) => {
-            const prefix = asArray(schema.prefixItems);
-            return oneObject(prefix !== undefined && index < prefix.length ? prefix[index] : schema.items);
-          }),
-        ),
-      );
-      return omitNulls(root, of, item);
-    });
+    // Every item past the longest `prefixItems` takes the same ways.
+    const prefixed = Math.max(
+      0,
+      ...ways.flatMap((way) => way.map((schema) => asArray(schema.prefixItems)?.length ?? 0)),
+    );
+    let rest: Way[] | undefined;
+    return list.map((item, index) =>
+      omitNulls(root, index < prefixed ? itemWays(root, ways, index) : (rest ??= itemWays(root, ways, index)), item),
+    );
   }
   const record = asObject(value);
   if (!record) return value;
-  const cleaned: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(record)) {
-    const members = ways.map((way) => memberOf(way, key));
-    if (entry === null && dropsNull(root, members)) continue;
-    cleaned[key] =
-      entry === null
-        ? entry
-        : omitNulls(
-            root,
-            members.flatMap(({ declared, records }) => waysOfAll(root, [...declared, ...records])),
-            entry,
-          );
-  }
-  return cleaned;
+  // An object that no way may take is read by every way, and the schema then refuses it.
+  const open = ways.filter((way) => takes(root, way, record));
+  const taken = open.length > 0 ? open : ways;
+  // `Object.fromEntries` defines each key, so `__proto__` stays a key as it is in the parsed JSON.
+  return Object.fromEntries(
+    Object.entries(record).flatMap(([key, entry]): [string, unknown][] => {
+      const members = taken.map((way) => memberOf(way, key));
+      if (entry === null) return dropsNull(root, members) ? [] : [[key, entry]];
+      const below = waysOfAny(
+        root,
+        members.map(({ declared, records }) => [...declared, ...records]),
+      );
+      return [[key, omitNulls(root, below, entry)]];
+    }),
+  );
 }
 
 function matches(pattern: string, key: string): boolean {

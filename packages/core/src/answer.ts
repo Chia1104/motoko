@@ -2,9 +2,8 @@ import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 
 import type { AgentDefinition } from "./agent.ts";
 import type { JsonValue } from "./json.ts";
-import { omitOfferedNulls, validated } from "./schema.ts";
+import { omitOfferedNulls, toolJsonSchema, validated } from "./schema.ts";
 import type { Schema } from "./schema.ts";
-import { defineTool } from "./tool.ts";
 import type { AppToolDefinition } from "./tool.ts";
 
 /** The name of the tool an agent with an `output` answers with. */
@@ -14,9 +13,13 @@ export const ANSWER_TOOL = "answer";
 export const ANSWER_INSTRUCTIONS =
   "Give your final answer by calling the `answer` tool, alone, with the answer as its arguments, never as text. The run ends with it.";
 
-/** The tool an agent with `output` answers with: its parameters are the output, and a call of it alone ends the run. */
-export function answerTool(output: Schema): AppToolDefinition {
-  return defineTool({
+/**
+ * The tool the agent of `kind` answers with: its parameters are the agent's `output`, and a call of it alone ends the
+ * run. A refusal of the schema names the agent's output, since the app declared no such tool.
+ */
+export function answerTool(kind: string, output: Schema): AppToolDefinition {
+  return Object.freeze({
+    kind: "app",
     name: ANSWER_TOOL,
     description:
       "Give your final answer as this tool's arguments. Call it alone, once you have the answer: the run ends with it.",
@@ -24,6 +27,7 @@ export function answerTool(output: Schema): AppToolDefinition {
     tier: ANSWER_TOOL,
     replay: "safe",
     parameters: output,
+    jsonSchema: toolJsonSchema(`Agent \`${kind}\`'s output`, output),
     async execute() {
       return { text: "Answered." };
     },

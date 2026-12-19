@@ -51,7 +51,11 @@ before validation. A parameter that is nullable in the schema keeps its `null`. 
 schema: in an object, an array or a tuple, in a record's values, in each branch of a union or an intersection, and in
 a definition that a `$ref` within the schema points to. Every branch of an intersection applies, so a property that
 one of them requires is not optional. A property that one branch of a union leaves optional loses its `null`, unless
-another branch accepts `null` there. A record's value is no optional parameter, so its `null` stays.
+another branch that the object may take accepts `null` there. An object may take a branch unless one of its properties
+holds a string, a number or a boolean that the branch's `const` or `enum` for that property refuses, so the
+discriminator of a discriminated union leaves one branch. An object that no branch takes is read by all of them. A
+record's value is no optional parameter, so its `null` stays. Nothing else of the arguments changes: every other key
+and value reaches validation as the model sent it.
 
 ## Delegates
 
@@ -124,16 +128,21 @@ meets the new `policy`, unless the session set an approval rule of its own
 
 A tool's `parameters`, an agent's `output` and a pi tool's `structuredOutput` are schemas of any library that
 implements both [Standard Schema](https://standardschema.dev) and
-[Standard JSON Schema](https://standardschema.dev/json-schema). zod implements both, and Motoko's examples use it.
-Core types such a schema as `Schema`, and a value it validated as `SchemaOutput<typeof schema>`.
+[Standard JSON Schema](https://standardschema.dev/json-schema). The schemas of `zod` implement both, and Motoko's
+examples use them. Those of `zod/mini` implement Standard Schema alone. Core types such a schema as `Schema`, and a
+value it validated as `SchemaOutput<typeof schema>`.
 
 - The definition converts the schema once, through Standard JSON Schema, to JSON Schema of draft 2020-12. The model is
-  offered the schema's input side.
+  offered the schema's input side. `defineTool` and `defineAgent` throw a `TypeError` for a schema without
+  `~standard.jsonSchema`. What the schema throws when a type of it has no JSON Schema, as zod does for a date, reaches
+  the caller as it is.
 - The runtime validates each call's arguments with the schema's Standard Schema `validate`. `execute` gets the value
   it gives, with the schema's transforms applied.
 - A call whose arguments fail validation ends with an error result that the model reads. The result holds a line for
   each issue, as `path: message`.
-- The schema must validate synchronously. A schema whose `validate` returns a promise fails every call, with an error
-  result that says so.
+- The schema must validate synchronously. A call whose `validate` returns a promise fails, with an error result that
+  says so. zod returns one for a schema that validates synchronously too, when a check or a transform of it throws, so
+  report a failure there as an issue instead of throwing. When `validate` itself throws, the error result holds the
+  thrown message.
 
 A library whose schemas lack either interface, such as TypeBox, fits through an adapter that adds what they lack.

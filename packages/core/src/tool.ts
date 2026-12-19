@@ -226,11 +226,11 @@ export function defineTool<Ports = unknown, Params extends Schema = Schema, Deta
     kind: "app",
     label: spec.label ?? spec.name,
     replay: spec.replay ?? "unsafe",
-    jsonSchema: toolJsonSchema(spec.name, spec.parameters),
+    jsonSchema: toolJsonSchema(`Tool \`${spec.name}\`'s parameters`, spec.parameters),
   });
 }
 
-const delegateJsonSchema = toolJsonSchema("delegate", delegateParameters);
+const delegateJsonSchema = toolJsonSchema("A delegate's parameters", delegateParameters);
 
 /**
  * Declares a delegate, a tool whose call runs `agent` in a child session of the caller's session with the task the
@@ -274,6 +274,6 @@ export function defineDeferredTool<Ports = unknown, Params extends Schema = Sche
     label: spec.label ?? spec.name,
     replay: "safe",
     timeoutMs,
-    jsonSchema: toolJsonSchema(spec.name, spec.parameters),
+    jsonSchema: toolJsonSchema(`Tool \`${spec.name}\`'s parameters`, spec.parameters),
   });
 }

@@ -339,7 +339,8 @@ Every runtime checks a call's arguments the same way, with what core exports:
   nullable. `schema` is the tool's `jsonSchema.schema`.
 - `validated(schema, value)` validates a value with a tool's [schema](/docs/core/definitions#schemas). It gives
   `{ success: true, data }` with the schema's output, or `{ success: false, error }` with the text the model reads. A
-  schema that validates asynchronously fails every value.
+  validation that throws fails the value with the thrown message, and one that returns a promise fails it too, since
+  a runtime validates synchronously.
 - `JSON_SCHEMA_TARGET` is the dialect core converts every schema to, `draft-2020-12`. A runtime package converts a
   schema of its own tool options to it too, as motoko-pi's `definePiTool` converts `structuredOutput`.
 

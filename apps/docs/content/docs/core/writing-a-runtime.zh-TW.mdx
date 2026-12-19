@@ -261,7 +261,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 每個 runtime 用 core 匯出的函式，以相同的方式檢查呼叫的參數：
 
 - `omitOfferedNulls(schema, args)` 丟掉模型對選填參數送出的 `null`，模型看到的這些參數都是 nullable。`schema` 是工具的 `jsonSchema.schema`。
-- `validated(schema, value)` 用工具的 [schema](/docs/core/definitions#schemas) 驗證一個值。成功時給出 `{ success: true, data }`，`data` 是 schema 的輸出；失敗時給出 `{ success: false, error }`，`error` 是模型讀到的文字。非同步驗證的 schema 對每個值都會失敗。
+- `validated(schema, value)` 用工具的 [schema](/docs/core/definitions#schemas) 驗證一個值。成功時給出 `{ success: true, data }`，`data` 是 schema 的輸出；失敗時給出 `{ success: false, error }`，`error` 是模型讀到的文字。拋出錯誤的驗證會讓那個值失敗，`error` 是拋出的訊息；回傳 promise 的驗證也會失敗，因為 runtime 是同步驗證的。
 - `JSON_SCHEMA_TARGET` 是 core 轉換每個 schema 時使用的 dialect，即 `draft-2020-12`。runtime 套件把自己工具選項的 schema 也轉成這個 dialect，例如 motoko-pi 的 `definePiTool` 轉換 `structuredOutput`。
 
 ### 回答 [#answers]

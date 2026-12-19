@@ -32,7 +32,7 @@ npm i @chia1104/motoko-core @chia1104/motoko-pi @earendil-works/pi-durable@1.9.1
 
 Motoko 匯出它加上的東西：
 
-- `defineTool`，它接受 zod 參數、ports 和 tier，以及 `defineDelegate`、`defineDeferredTool` 和 `defineAgent`，還有用 pi-durable 自己的選項定義工具的 `definePiTool`；
+- `defineTool`，它接受 [schema](/docs/core/definitions#schemas) 參數、ports 和 tier，以及 `defineDelegate`、`defineDeferredTool` 和 `defineAgent`，還有用 pi-durable 自己的選項定義工具的 `definePiTool`；
 - host 契約，包括 `assertScope`、`scopeKey`、`inProcessLeases`、`processHost` 和 `@chia1104/motoko-pi/testing` 的 suite；
 - `createPiRuntime`，以及 session、核准、回覆和復原的 API；
 - `defineContext`，它把 app 的 context 放進 session 的請求，以及給 app 的 hook 使用的 `runInputs` 和 `locateInputs`；
