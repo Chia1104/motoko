@@ -34,6 +34,11 @@ Chia1104 design system's ruled sheet and hobby mode's ASCII glyphs, in the palet
 - Every page is prerendered into the build, so a route that needs a server per request does not belong here. A loader
   reads what it needs where it runs, in the browser on client-side navigation, never through a server function.
   Search downloads the index `/api/search` exports and runs in the browser.
+- Agents read the docs as Markdown. `/llms.txt` lists every English page, and a page's Markdown is its URL with `.md`
+  added (`/docs.md` for the introduction). `src/lib/llms.ts` compiles the English pages a second time with their
+  Markdown, `<include>`d examples inlined, and only those server routes import it, so no page the browser loads carries
+  the Markdown. `/{-$lang}/docs/$` leaves a path ending in `.md` to `/docs/{$}.md`, which it would otherwise match
+  first.
 - The site builds on Void, which needs Node 24.22 or later, so CI builds and tests it only on the Node 26 leg.
   `void.config.ts` holds the Worker's settings, including its one domain `motoko.chia1104.dev`; `void.lock.json`,
   which pins the account and the Worker, is committed beside it. Every push to `main` that changes what the site is

@@ -5,9 +5,10 @@ import { I18nextProvider } from "react-i18next";
 
 import { StaticSearchDialog } from "../components/search.tsx";
 import { translators, uiTranslationsByLocale, useLocale } from "../lib/i18n.ts";
+import { SITE_URL } from "../lib/links.ts";
 import appCss from "../styles/app.css?url";
 
-const SOCIAL_IMAGE = "https://motoko.chia1104.dev/og.png";
+const SOCIAL_IMAGE = `${SITE_URL}/og.png`;
 const SOCIAL_IMAGE_ALT = "Motoko. A portable, durable runtime for interactive AI agents.";
 
 export const Route = createRootRoute({

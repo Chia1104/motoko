@@ -13,6 +13,8 @@ import { docs, source } from "../../../lib/source.ts";
 // server function: the Worker answers no navigation, and the prerender runs on workerd, where a static server
 // function cannot write its results to files.
 export const Route = createFileRoute("/{-$lang}/docs/$")({
+  // A path ending in `.md` is a page's Markdown, which `/docs/{$}.md` serves; this route would match it first.
+  params: { parse: (params) => (params._splat?.endsWith(".md") ? false : params) },
   component: Page,
   loader: async ({ params }) => {
     const locale = localeOf(params.lang);

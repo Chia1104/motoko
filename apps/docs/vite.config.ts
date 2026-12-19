@@ -16,8 +16,9 @@ const docsUrl = createGetUrl("/docs");
 const docsDir = join(import.meta.dirname, "content/docs");
 
 // The crawler only follows links, and the language switcher is a button, so every page in every locale is listed
-// for the prerender. A translated page is `name.<locale>.mdx`, whose URL takes the locale's prefix.
-const pages: { path: string }[] = [{ path: "/api/search" }, { path: "/icon.svg" }];
+// for the prerender. A translated page is `name.<locale>.mdx`, whose URL takes the locale's prefix. Each English page
+// also has its Markdown for agents at its URL with `.md` added, which `/llms.txt` links.
+const pages: { path: string }[] = [{ path: "/api/search" }, { path: "/icon.svg" }, { path: "/llms.txt" }];
 
 for (const locale of Object.values(Locale)) pages.push({ path: localePath(locale, "/") });
 
@@ -26,6 +27,7 @@ for await (const file of glob("**/*.mdx", { cwd: docsDir })) {
   const url = docsUrl(getSlugs(`${name}.mdx`));
 
   pages.push({ path: locale ? `/${locale}${url}` : url });
+  if (!locale) pages.push({ path: `${url}.md` });
 }
 
 export default defineConfig({
