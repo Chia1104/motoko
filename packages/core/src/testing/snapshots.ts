@@ -27,6 +27,7 @@ import {
   PIXEL,
   readUntil,
   runEnds,
+  showsChild,
 } from "./harness.ts";
 import type { AgentChange, TestImageStore } from "./harness.ts";
 
@@ -567,6 +568,89 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await readAlike({ script, requests }, [session, imported], "what the next request read");
   },
 
+  async "links a delegate's call that an abort cut off to the child it made"({ instance, imported, script }) {
+    script([callTool("research", { task: "Wait" }, "d-1"), callTool("wait", {}, "w-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Research", requestId: "m1" });
+    const childId = childOf(await readUntil(session, showsChild), "d-1");
+    const child = instance.session(childId);
+    await readUntil(child, (event) => event.type === "tool:start");
+    await session.abort();
+    await readUntil(session, isRunEnd);
+    await readUntil(child, isRunEnd);
+    const snapshot = await settledExport(instance);
+    // The call never got its sub-agent's answer, and its child session is still the instance's.
+    assertEqual(
+      snapshot.sessions.find((each) => each.id === id)?.history.filter((entry) => entry.type === "delegate"),
+      [{ type: "delegate", toolCallId: "d-1", sessionId: childId, agent: "conformance-researcher" }],
+      "the delegate's entry of the call the abort cut off",
+    );
+    const { sessionIds } = await imported.import(snapshot);
+    assertEqual(Object.keys(sessionIds).toSorted(), [id, childId].toSorted(), "the sessions the import made");
+  },
+
+  async "carries no submission of a child session, whose delegate's call gave it its input"({
+    instance,
+    imported,
+    script,
+  }) {
+    await fill(instance, script);
+    const snapshot = await instance.export();
+    // A runtime names that input by a requestId of its own, which no call of the app's ever names.
+    assertEqual(
+      snapshot.sessions.flatMap((session) => (session.parent === undefined ? [] : [session.submissions])),
+      [[]],
+      "the submissions of the child session",
+    );
+    await imported.import(snapshot);
+  },
+
+  async "settles an export while a run that started as it exported goes on, and never waits for that run"({
+    instance,
+    script,
+    images,
+  }) {
+    script([fauxAssistantMessage("A pixel.")]);
+    const first = instance.session((await instance.createSession()).id);
+    await first.wait((await first.submit({ text: "What is this?", images: [PIXEL], requestId: "m1" })).submissionId);
+    const second = instance.session((await instance.createSession()).id);
+    script([callTool("wait", {}, "w-1")]);
+    // An input arrives for the second session as the export reads the first's image, and its run waits in a tool
+    // that never ends.
+    images.beforeGet = async () => {
+      await second.submit({ text: "Wait", requestId: "m1" });
+      await readUntil(second, (event) => event.type === "tool:start");
+    };
+    const exported = instance.export().then(
+      (snapshot) => parseSnapshot(snapshot).sessions.length,
+      (error: unknown) => error,
+    );
+    const waited = new Promise<"waited">((resolve) => setTimeout(resolve, 2_000, "waited"));
+    const outcome = await Promise.race([exported, waited]);
+    await second.abort();
+    // The sessions as they were, or a refusal: the app runs the export again once it sends the instance nothing.
+    if (outcome !== 2 && !(outcome instanceof SessionUnsettledError)) {
+      fail(`the export while the run goes on: ${String(outcome)}`);
+    }
+  },
+
+  async "makes nothing of a snapshot without sessions, which an instance with a session still refuses"({
+    instance,
+    imported,
+  }) {
+    const empty = await instance.export();
+    assertEqual(empty.sessions, [], "the sessions of an instance that made none");
+    assertEqual(await imported.import(empty), { sessionIds: {} }, "an import of it");
+    assertEqual(await imported.listSessions(), [], "the sessions the instance holds then");
+    await imported.createSession();
+    await assertRejects(
+      () => imported.import(empty),
+      InvalidRequestError,
+      "an import of it into an instance with a session",
+    );
+  },
+
   async "carries the answer a continue after an answer round gave the model, which reads it after the move"({
     source,
     target,
@@ -916,6 +1000,17 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
       [
         "a child session created with a requestId",
         { ...snapshot, sessions: [root, { ...child, agent: "conformance-researcher", requestId: "public" }] },
+      ],
+      // No call sets a child session's tools: it runs all of its sub-agent's.
+      [
+        "a child session that selects tools",
+        {
+          ...snapshot,
+          sessions: [
+            root,
+            { ...child, agent: "conformance-researcher", settings: { ...root.settings, tools: ["lookup"] } },
+          ],
+        },
       ],
       ["a title rename would refuse", { ...snapshot, sessions: [{ ...root, title: "x".repeat(101) }] }],
       // A runtime reads what a reply used as it shows the reply, so one without it could not be read.

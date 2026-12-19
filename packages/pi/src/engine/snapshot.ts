@@ -295,7 +295,10 @@ async function childrenByTask(opened: Opened, conversationId: ConversationId): P
   return owned;
 }
 
-/** The submissions a session admitted, settled each, with those an import carried. */
+/**
+ * The submissions a session admitted, settled each, with those an import carried. Throws `SessionUnsettledError` for
+ * one that has not settled, as one admitted since the export found the instance settled: its run is not waited for.
+ */
 async function submissionsOf(
   opened: Opened,
   conversation: Conversation,
@@ -315,9 +318,11 @@ async function submissionsOf(
     const { items, next } = await storage.scanSubmissions({ conversationId: conversation.id }, PAGE, cursor, context);
     for (const item of items) {
       if (item.requestId === undefined || item.type === "write") continue;
-      const settled = await (await harness.submission(item.id, context))?.wait(context);
-      if (settled === undefined || settled.type === "write") continue;
-      const outcome = await outcomeOf(harness, conversation, agent, settled);
+      if (item.status !== "done" && item.status !== "unanswered") {
+        const waiting = item.status === "queued" ? "an input waits for a run" : "a run is going on";
+        throw new SessionUnsettledError(String(conversation.id), waiting);
+      }
+      const outcome = await outcomeOf(harness, conversation, agent, item);
       // A `submit` returns the title the session had as it admitted the input, which a continue and an ask do not.
       const title = titles[String(item.id)];
       // An ask's submission notifies its courier as it settles.
@@ -381,7 +386,8 @@ async function sessionOf(
       home.scope,
       historyOf(transcribed, await entriesOf(conversation), delegateOf),
     ),
-    submissions: await submissionsOf(opened, conversation, agent),
+    // A child session's one submission is its delegate's, by a requestId of the runtime's own, which stays behind.
+    submissions: record.parent === undefined ? await submissionsOf(opened, conversation, agent) : [],
     ownUsage: await sessionsSpent(harness, [id]),
   };
 }
@@ -459,6 +465,10 @@ export async function importSessions(
   const { snapshot, digest, agents } = prepared;
   const { harness } = opened;
   const resultOf = (ids: ReadonlyMap<string, string>): ImportResult => ({ sessionIds: Object.fromEntries(ids) });
+  // A snapshot without sessions writes nothing, and an instance that holds a session still refuses it.
+  if (snapshot.sessions.length === 0) {
+    return resultOf(heldOf(home, prepared, (await opened.readSessions())?.sessions ?? {}));
+  }
   const made = await harness.commit(async (tx) => {
     const doc = await tx.doc(SessionsDoc);
     const held = heldOf(home, prepared, doc.sessions);

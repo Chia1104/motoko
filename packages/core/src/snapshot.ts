@@ -65,7 +65,10 @@ export interface SessionSnapshot {
   readonly requestId?: string;
   readonly settings: SnapshotSettings;
   readonly history: readonly HistoryEntry[];
-  /** In `requestId` order, by code unit, whatever order the runtime kept them in. */
+  /**
+   * In `requestId` order, by code unit, whatever order the runtime kept them in. A child session's are left out: its
+   * delegate's call gave it its input, by a `requestId` of the runtime's own.
+   */
   readonly submissions: readonly SnapshotSubmission[];
   /** What its own model requests spent, without its child sessions'. */
   readonly ownUsage: Spent;
@@ -286,6 +289,10 @@ function refusedSession(
   // A `createSession` retried with it would get the child, which no `listSessions` shows.
   if (parent !== undefined && session.requestId !== undefined) {
     return `Child session ${id} names a requestId, but its delegate's call made it`;
+  }
+  // No call sets a child session's tools, so no runtime has a selection of a sub-agent's tools to keep.
+  if (parent !== undefined && session.settings.tools !== undefined) {
+    return `Child session ${id} selects tools, but runs all of its agent's`;
   }
   const twice = repeated(session.submissions.map(({ requestId }) => requestId));
   if (twice !== undefined) return `Session ${id} admitted requestId ${twice} twice`;
