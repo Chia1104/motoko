@@ -120,6 +120,31 @@ A host that serves one scope alone, as a Durable Object's serves the object's ow
 serves, `use(host, scope)`; the cases run on that scope, and in place of keeping two scopes apart the host must refuse
 every other scope with a `TypeError`.
 
+### Across a crash
+
+```ts
+import { registerRecoveryConformance } from "@chia1104/motoko-core/testing";
+import { crashablePi } from "@chia1104/motoko-pi/testing";
+
+registerRecoveryConformance({ describe, it }, "my host", async (use) => {
+  const database = await openDatabase(); // fresh for each case
+  try {
+    await use(crashablePi(() => myHost(database), (scope) => expireLease(database, scope)));
+  } finally {
+    await database.drop();
+  }
+});
+```
+
+A host runs core's [recovery suite](/docs/core/the-session-contract#testing-recovery) with `crashablePi(open, expire)`,
+which makes each of the suite's runtimes a process of one app, on the host `open` makes for it. A crash closes the
+process's storages, which refuse every call from then on, and calls `expire(scope, lease)` for each lease it held, which
+ends the lease as its time running out would, so the next process takes the scope at once. Recovery is
+`runtime.recover()`, which must open every scope whose lease the crashed process held, each of which the suite crashes
+in the middle of its work, find no scope of an agent it does not have, and leave none held or failed. So a host whose
+`unfinished()` leaves out a scope the crash cut off fails the suite, even where a later call would open the scope and
+carry its work on.
+
 ## Shared-database stores
 
 `@chia1104/motoko-pi/store` is what every store that keeps many scopes in one database has in common, whatever its SQL
@@ -157,3 +182,7 @@ cut a connection, run something between a commit's read and its write, count a s
 
 A target without `otherProcess` (a database of one connection) passes the case that needs another process without
 running it.
+
+store-postgres and store-mysql also run core's suites on the pi runtime over their stores: [the session
+contract's](/docs/core/the-session-contract#testing-a-runtime), snapshots', and recovery's with `crashablePi`, where
+a crashed process's lease runs out in the database and the next process finds its scope in `unfinished()`.

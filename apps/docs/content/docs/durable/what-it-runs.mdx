@@ -92,7 +92,8 @@ With `maxRunMs`, a run may spend that many milliseconds in model requests and ap
 its session's document. A model request's time includes reading its images from the
 [image store](/docs/core/images#an-image-store), the waits between a read's tries too. The request or call going on
 when the time runs out is stopped, a read of images before its request is sent, the round's calls that have not ended
-end as `aborted`, and the run ends as `error` with the code `time_limit`.
+end as `aborted`, a delegate's with the details that name its child, and the run ends as `error` with the code
+`time_limit`.
 
 Waits for an operator's decision, a deferred call's reply, a child session or a retry of a model request do not count,
 and neither do a compaction's summary request and a deferred call's `start`. A call that ignores its signal and returns late keeps its
@@ -121,11 +122,11 @@ the runtime was given, so a sub-agent has no instances of its own.
 
 The call takes three kinds of step after the gate:
 
-1. It makes the child with `create` and the request ID `delegate:<session>:<round>:<call>`, where `<round>` is the
-   seq of the reply that made the call, then commits a `delegate` entry with the child's ID and sub-agent. The stream
-   shows the entry as the call's `tool:update` with `{ sessionId, agent }` in its details. A step that runs again,
-   after a crash or on a second worker, gets the same child from `create`, and only one entry lands, while a call of a
-   later round that the model gave the same ID makes a child of its own.
+1. It commits a `delegate` entry with the child's ID and sub-agent, and that commit makes the child
+   ([The session store](/docs/durable/the-session-store)). The stream shows the entry as the call's `tool:update` with
+   `{ sessionId, agent }` in its details. Of steps that take this one at once, after a crash or on a second worker, one
+   commit lands, so the call has one child, and a step whose commit lost makes none: one whose run an `abort` ended
+   first leaves no child behind. A call of a later round that the model gave the same ID makes a child of its own.
 2. It submits the task to the child with the request ID `delegate:<call>`, so the child takes it once.
 3. Until the child's run ends, it returns `park` and commits nothing. The parent stays active, since its driver is
    still responsible for it. The child's next step after the run ends starts the parent's driver before the child

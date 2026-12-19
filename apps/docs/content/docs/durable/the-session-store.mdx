@@ -10,7 +10,7 @@ interface SessionStore {
   list(scope): Promise<StoredSession[]>                           // oldest first
   read(scope, id): Promise<StoredSession | undefined>
   entries(scope, id, after): Promise<LoggedEntry[]>               // the log after seq `after`, in order
-  commit(scope, id, { version, doc, entries }): Promise<boolean>  // atomic; false when the version moved on
+  commit(scope, id, { version, doc, entries, child? }): Promise<boolean> // atomic; false when the version moved on
   delete(scope, id): Promise<void>
 }
 interface StoredSession { id: string; version: number; doc: SessionDoc; requestId?: string }
@@ -23,6 +23,7 @@ memorySessionStore(): SessionStore
 memoryLiveChannel(): LiveChannel
 topicOf(scope, sessionId): string
 registerSessionStoreConformance(runner, name, (use) => ...)  // from @chia1104/motoko-durable/testing
+crashableDurable(store): (setup) => RecoveringRuntime        // from @chia1104/motoko-durable/testing
 ```
 
 A session is one JSON document and one append-only log of entries, numbered from 1.
@@ -48,6 +49,9 @@ grows with the session's context, not with its whole log, and `entries` reads a 
 The store saves the document and the entries as JSON and returns them unchanged. It never reads into
 them. Every write to a session is a `commit`, which replaces the document and appends the entries in
 one atomic write while the session is still at `version`. So the store needs no lock and no lease.
+A commit with a `child`, `{ id, doc }`, also makes that session in the same write, at version 1 with
+an empty log: the commit of a [delegate's](/docs/durable/what-it-runs#delegates) entry makes the child
+session the entry names, so a child exists only with the entry of the call that owns it.
 An [import](/docs/core/moving-an-instance) makes its sessions with one `import`, which writes them
 with their logs in one atomic write while the scope holds no session, or nothing when it holds one.
 Of imports that race into an empty scope, the store lets one write. A `create` that races an
@@ -76,6 +80,9 @@ The suite checks what the runtime relies on:
 - A `commit` lands only while the session is at the version it read, and a new version never
   repeats an earlier one. Of commits that race at one version, exactly one lands. A refused commit
   writes neither its document nor its entries.
+- A commit that lands makes its `child` at version 1 with an empty log, after the scope's other
+  sessions. A refused commit makes none, and of commits that race at one version, only the one that
+  lands makes its child.
 - `list` returns a scope's sessions oldest first. Two scopes are kept apart, even for one session
   id.
 - `delete` takes the session's log with it, and a commit to a deleted session is refused.
@@ -86,6 +93,16 @@ The suite checks what the runtime relies on:
 
 Each case makes its own scopes, so the store may hold other sessions. `memorySessionStore` passes
 it in the package's tests.
+
+### Across a crash
+
+<include meta='title="examples/recovery-conformance.ts"'>../../../../../packages/durable/examples/recovery-conformance.ts</include>
+
+A store runs core's [recovery suite](/docs/core/the-session-contract#testing-recovery) on the runtime over it with
+`crashableDurable(store)`, which makes each of the suite's runtimes a process of one app. A process reaches the store
+through a connection that its crash cuts, so nothing it still runs reaches the data, and drives its sessions on a
+`memoryDriver`. Recovery starts again every session a process of the app was given to drive, as the app's durable
+engine, which outlives a process, does. store-postgres and store-mysql run it on their session stores.
 
 ## The live channel
 

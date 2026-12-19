@@ -1,4 +1,4 @@
-import { getCurrentTools } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
@@ -184,5 +184,95 @@ export const persistenceCases: Record<string, RuntimeCase> = {
     script([fauxAssistantMessage("Hello there.")]);
     const { submissionId } = await session.submit({ text: "Hi", requestId: "m1" });
     assertEqual(await session.wait(submissionId), { status: "answered", text: "Hello there." }, "the answer");
+  },
+
+  async "gates an existing session's calls by the agent's policy as deployed, unless the session listed its own tiers"({
+    instance,
+    script,
+    ran,
+    deployed,
+    extractor,
+    reopen,
+  }) {
+    const followed = await instance.createSession();
+    const layered = await instance.createSession({ requiresApproval: { remove: ["write"] } });
+    const listed = await instance.createSession({ requiresApproval: ["write"] });
+    // The policy the agent was deployed with gated "write" alone, so a call of lookup, a "read", waited for nothing.
+    const { instance: reopened } = await reopen([deployed({ requiresApproval: ["read", "write"] }), extractor]);
+    const waited: Record<string, boolean> = {};
+    for (const [key, id] of [
+      ["followed", followed.id],
+      ["layered", layered.id],
+      ["listed", listed.id],
+    ] as const) {
+      script([callTool("lookup", { key }, `call-${key}`), fauxAssistantMessage("Done.")]);
+      const session = reopened.session(id);
+      await session.submit({ text: `Look up ${key}`, requestId: "m1" });
+      const items = await readUntil(session, (event) => event.type === "approval:request" || isRunEnd(event));
+      waited[key] = typesOf(items).includes("approval:request");
+      if (waited[key]) await session.approve([{ toolCallId: `call-${key}`, approved: true }]);
+      await readUntil(session, isRunEnd);
+    }
+    assertEqual(
+      waited,
+      { followed: true, layered: true, listed: false },
+      "which sessions' calls of lookup waited for approval",
+    );
+    assertEqual(ran, ["lookup followed", "lookup layered", "lookup listed"], "what the tools ran");
+    assertEqual(
+      [
+        (await reopened.session(followed.id).settings()).requiresApproval,
+        (await reopened.session(layered.id).settings()).requiresApproval,
+        (await reopened.session(listed.id).settings()).requiresApproval,
+      ],
+      [undefined, { remove: ["write"] }, ["write"]],
+      "the sessions' rules after a deploy",
+    );
+  },
+
+  async "tells an existing session's model the agent's instructions as deployed, and keeps its settings and requestIds"({
+    instance,
+    script,
+    deployed,
+    extractor,
+    reopen,
+  }) {
+    const prompts: string[] = [];
+    const telling =
+      (step: FauxResponseStep): FauxResponseStep =>
+      (...args) => {
+        prompts.push(getCurrentSystemPrompt(args[0].messages));
+        return typeof step === "function" ? step(...args) : step;
+      };
+    script([telling(fauxAssistantMessage("Noted."))]);
+    const created = await instance.createSession({
+      requestId: "s1",
+      budget: { maxTokens: 1_000_000 },
+      metadata: { project: "p" },
+    });
+    const session = instance.session(created.id);
+    const submitted = await session.submit({ text: "Note a", requestId: "m1" });
+    await session.wait(submitted.submissionId);
+    const settings = await session.settings();
+
+    const { instance: reopened } = await reopen([deployed({ instructions: "You file reports." }), extractor]);
+    assertEqual((await reopened.createSession({ requestId: "s1" })).id, created.id, "the session a retry returns");
+    const again = reopened.session(created.id);
+    assertEqual(await again.settings(), settings, "the session's settings after a deploy");
+    assertEqual(await again.submit({ text: "Note a", requestId: "m1" }), submitted, "the submission a retry returns");
+    script([telling(fauxAssistantMessage("Reported."))]);
+    const next = await again.submit({ text: "Report", requestId: "m2" });
+    assertEqual(await again.wait(next.submissionId), { status: "answered", text: "Reported." }, "the answer");
+    assertEqual(
+      prompts.map((prompt) => ({
+        notes: prompt.includes("You keep notes."),
+        reports: prompt.includes("You file reports."),
+      })),
+      [
+        { notes: true, reports: false },
+        { notes: false, reports: true },
+      ],
+      "the instructions each model request told the model",
+    );
   },
 };

@@ -1,11 +1,15 @@
 import mysql from "mysql2/promise";
 import { describe, expect, it } from "vite-plus/test";
 
-import { registerRuntimeConformance, registerSnapshotConformance } from "@chia1104/motoko-core/testing";
+import {
+  registerRecoveryConformance,
+  registerRuntimeConformance,
+  registerSnapshotConformance,
+} from "@chia1104/motoko-core/testing";
 import type { RuntimeConformanceProvider } from "@chia1104/motoko-core/testing";
 import { createDurableRuntime } from "@chia1104/motoko-durable";
 import type { SessionStore } from "@chia1104/motoko-durable";
-import { registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
+import { crashableDurable, registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
 
 import { createMysqlSessionStore, migrate, MIGRATIONS_TABLE, SchemaVersionError } from "../src/durable.ts";
 
@@ -72,6 +76,15 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
     }
   };
   registerSnapshotConformance({ describe, it }, "a snapshot of the durable runtime", durableOn, durableOn);
+
+  registerRecoveryConformance({ describe, it }, "the durable runtime across a crash", async (use) => {
+    const opened = await open();
+    try {
+      await use(crashableDurable(opened.store));
+    } finally {
+      await opened.close();
+    }
+  });
 
   it("costs one round trip for each read and write, a transaction for each write", async () => {
     const opened = await open();

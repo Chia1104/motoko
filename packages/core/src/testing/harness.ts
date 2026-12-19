@@ -167,7 +167,10 @@ interface Case {
   readonly delivered: OutgoingReply[];
   /** The image store, which the runtime keeps images in only in the cases of the image store. */
   readonly images: TestImageStore;
-  /** The case's agent as a new deployment defines it: with the tools of `add` after its own, and without `remove`. */
+  /**
+   * The case's agent as a new deployment defines it: with the tools of `add` after its own, without `remove`, and with
+   * other `instructions` or tiers its policy gates.
+   */
   deployed(change: AgentChange): AgentDefinition;
   /**
    * Closes the runtime and opens another on the same storage, with `agents` in place of the suite's, as an app does
@@ -187,11 +190,15 @@ interface Case {
 export interface AgentChange {
   readonly add?: readonly ToolDefinition[];
   readonly remove?: readonly string[];
+  readonly instructions?: string;
+  /** The tiers whose calls the agent's policy gates. */
+  readonly requiresApproval?: readonly string[];
 }
 
 /**
  * An image store a case watches and breaks: what it holds, how many of the next puts and gets fail, whether a put
- * keeps nothing, as a store whose objects expired at once, and what runs as the next put starts, which it waits for.
+ * keeps nothing, as a store whose objects expired at once, and what runs as the next put or get starts, which it waits
+ * for.
  */
 export interface TestImageStore extends ImageStore {
   readonly objects: Map<string, Uint8Array>;
@@ -200,6 +207,8 @@ export interface TestImageStore extends ImageStore {
   losePuts: boolean;
   /** Runs once, as the next put starts, which waits for it: a case's way to act while a call waits on the store. */
   beforePut?: (() => Promise<void>) | undefined;
+  /** Runs once, as the next get starts, which waits for it. */
+  beforeGet?: (() => Promise<void>) | undefined;
 }
 
 export function testImageStore(): TestImageStore {
@@ -220,6 +229,9 @@ export function testImageStore(): TestImageStore {
       if (!store.losePuts) objects.set(key, bytes.slice());
     },
     async get(key) {
+      const before = store.beforeGet;
+      store.beforeGet = undefined;
+      await before?.();
       if (store.failGets > 0) {
         store.failGets -= 1;
         throw new Error("The image store is down");
@@ -372,9 +384,9 @@ export function caseAgent(
   ];
   return defineAgent({
     kind: "conformance",
-    instructions: "You keep notes.",
+    instructions: change.instructions ?? "You keep notes.",
     tools: [...tools.filter((tool) => change.remove?.includes(tool.name) !== true), ...(change.add ?? [])],
-    policy: { requiresApproval: ["write"] },
+    policy: { requiresApproval: change.requiresApproval ?? ["write"] },
   });
 }
 

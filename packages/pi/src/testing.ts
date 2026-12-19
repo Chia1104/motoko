@@ -1,13 +1,15 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import type { Storage } from "@earendil-works/pi-durable";
 import { commitWrites, createExpectAssertions } from "@earendil-works/pi-durable/testing";
 import type { StorageConformanceRunner } from "@earendil-works/pi-durable/testing";
 
-import { defineAgent, LeaseHeldError } from "@chia1104/motoko-core";
+import { defineAgent, LeaseHeldError, scopeKey } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
+import type { RecoveringRuntime, RuntimeConformanceSetup } from "@chia1104/motoko-core/testing";
 
-import type { MotokoHost } from "./host.ts";
+import type { Lease, MotokoHost } from "./host.ts";
 import type { InstanceReport } from "./options.ts";
 import { createPiRuntime } from "./runtime.ts";
 
@@ -259,4 +261,99 @@ export function registerSingleScopeHostConformance(
       runner.it(title, () => withHost((host, scope) => run(host, () => scope)));
     }
   });
+}
+
+const crashed = () => new Error("The process crashed");
+
+/**
+ * Makes pi runtimes for core's `registerRecoveryConformance`, each as one process of an app, on a host `open` makes for
+ * it. `crash` kills the process: each storage it opened closes and refuses every call from then on, so nothing it still
+ * runs reaches the data, and `expire` ends each lease it held, as a lease whose time runs out ends, so that another
+ * process may take the scope at once. `recover` is `runtime.recover()`, which must open every scope whose lease the
+ * process held when it crashed, each of which a case crashes in the middle of its work, find none of an agent it does
+ * not have, and leave none held or failed. So a host whose `unfinished` leaves out a scope fails, even where a later
+ * call would open the scope and carry its work on.
+ */
+export function crashablePi(
+  open: () => MotokoHost,
+  expire: (scope: StorageScope, lease: Lease) => Promise<void>,
+): (setup: RuntimeConformanceSetup) => RecoveringRuntime {
+  // The scopes whose leases the last process to crash held, which the next to recover must open.
+  let cutOff: StorageScope[] = [];
+  return (setup) => {
+    const base = open();
+    let alive = true;
+    const leases: { scope: StorageScope; lease: Lease; lost: AbortController; released: boolean }[] = [];
+    // The store's own lease for each lease the process holds, which a store that fences its commits needs.
+    const own = new WeakMap<Lease, Lease>();
+    const connections = new Set<Storage>();
+    const host: MotokoHost = {
+      wake: base.wake,
+      async lease(scope) {
+        if (!alive) throw crashed();
+        const lease = await base.lease(scope);
+        const lost = new AbortController();
+        const kept = { scope, lease, lost, released: false };
+        leases.push(kept);
+        const held: Lease = {
+          signal: AbortSignal.any([lease.signal, lost.signal]),
+          release: async (wake) => {
+            if (!alive) return;
+            kept.released = true;
+            await lease.release(wake);
+          },
+        };
+        own.set(held, lease);
+        return held;
+      },
+      async storage(scope, lease) {
+        if (!alive) throw crashed();
+        const storage = await base.storage(scope, own.get(lease) ?? lease);
+        connections.add(storage);
+        return new Proxy(storage, {
+          get(object, property) {
+            const value: unknown = Reflect.get(object, property, object);
+            if (typeof value !== "function") return value;
+            return (...args: unknown[]) => {
+              if (!alive) throw crashed();
+              if (property === "close") connections.delete(storage);
+              return Reflect.apply(value, object, args);
+            };
+          },
+        });
+      },
+      ...(base.unfinished !== undefined && { unfinished: () => base.unfinished!() }),
+      ...(base.erase !== undefined && {
+        erase: (scope, lease, conversations) => {
+          if (!alive) throw crashed();
+          return base.erase!(scope, own.get(lease) ?? lease, conversations);
+        },
+      }),
+    };
+    const runtime = createPiRuntime({ ...setup, host, ports: {} });
+    return {
+      runtime,
+      async crash() {
+        alive = false;
+        const cut = new Map(leases.filter(({ released }) => !released).map(({ scope }) => [scopeKey(scope), scope]));
+        cutOff = [...cut.values()];
+        // A dead process's connections close with it, and its leases run out.
+        for (const storage of connections) await storage.close(context);
+        connections.clear();
+        for (const { scope, lease, lost } of leases) {
+          lost.abort(crashed());
+          await expire(scope, lease);
+        }
+      },
+      async recover() {
+        const { opened, held, unknown, failed } = await runtime.recover();
+        const found = new Set(opened.map(scopeKey));
+        const missed = cutOff.filter((scope) => !found.has(scopeKey(scope)));
+        cutOff = [];
+        if (missed.length > 0 || held.length > 0 || unknown.length > 0 || failed.length > 0) {
+          throw new Error(`recover() left ${JSON.stringify({ missed, held, unknown, failed })}`);
+        }
+      },
+    };
+  };
 }

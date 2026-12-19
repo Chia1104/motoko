@@ -68,6 +68,10 @@ defineAgent({ kind, instructions, tools, policy?, model?, output? })
 
 An agent definition holds no ports or credentials, so a client or a capability listing can import it.
 
+A runtime reads the definition as it is now, so a deploy that changes it reaches the sessions an instance already
+holds: their next model request tells the model the new `instructions` and tools, and their next call meets the new
+`policy`, unless the session set rules of its own ([What a session runs with](/docs/core/what-a-session-runs-with)).
+
 - `policy.requiresApproval` is a list of tiers or a function of `(tier, toolName)`.
 - `model` is a pi-durable `ModelRef` (`{ provider, modelId }`), never a key.
 - `output` is the schema of the agent's answer, an object schema, which it gives with a tool of its own, `answer`

@@ -12,7 +12,7 @@ import {
 import type { AgentDefinition, SessionInfo, Spent, StoredImage, SubmitResult } from "@chia1104/motoko-core";
 
 import { answerOf, startsRun } from "../log.ts";
-import type { EndEntry, Entry, LoggedEntry, ResultEntry } from "../log.ts";
+import type { EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry } from "../log.ts";
 import type {
   CompactionState,
   PendingReply,
@@ -22,10 +22,14 @@ import type {
   StoredSubmission,
 } from "../store.ts";
 
-/** What a commit changes: the document as it becomes, and the entries it appends to the log. */
+/**
+ * What a commit changes: the document as it becomes, the entries it appends to the log, and the child session it
+ * makes as it lands, for the commit of a `delegate` entry.
+ */
 export interface Change {
   readonly doc: SessionDoc;
   readonly entries?: readonly Entry[];
+  readonly child?: { readonly id: string; readonly doc: SessionDoc };
 }
 
 /** What a call reads to build its change: the session as stored, and its whole log if the call asks for it. */
@@ -201,6 +205,19 @@ export function resultEntry(
     at: Date.now(),
   };
 }
+
+/**
+ * The result of an open call that its run's end cut off, which the model reads as `text`. A delegate's call that made
+ * its child session still names it in its details, as the result of its sub-agent's answer does.
+ */
+export const cutOffResult = ({ call, delegate }: OpenCall, text: string): ResultEntry =>
+  resultEntry(
+    call.id,
+    call.name,
+    "aborted",
+    text,
+    delegate && { sessionId: delegate.sessionId, agent: delegate.agent },
+  );
 
 /**
  * The inputs a run takes from the queue and what the queue keeps. At its start a run takes the first steer and the

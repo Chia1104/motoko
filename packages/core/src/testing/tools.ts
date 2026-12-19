@@ -300,11 +300,15 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const { id } = await instance.createSession();
     const session = instance.session(id);
     await session.submit({ text: "Research", requestId: "m1" });
-    const child = instance.session(childOf(await readUntil(session, showsChild), "d-1"));
+    const childId = childOf(await readUntil(session, showsChild), "d-1");
+    const child = instance.session(childId);
     await readUntil(child, (event) => event.type === "tool:start");
     await session.abort();
-    assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "aborted", "the parent's run's end");
+    const ended = await readUntil(session, isRunEnd);
+    assertEqual(runEndsOf(ended)[0]?.reason, "aborted", "the parent's run's end");
     assertEqual(runEndsOf(await readUntil(child, isRunEnd))[0]?.reason, "aborted", "the child's run's end");
+    // The call's end keeps its details, so a reader that comes after the abort still finds the child.
+    assertEqual(childOf(ended, "d-1"), childId, "the child the call names once the abort ended it");
   },
 
   async "waits in the child session for a call its sub-agent gates, which the child's approve decides, and never gates the delegate's call once it started"({

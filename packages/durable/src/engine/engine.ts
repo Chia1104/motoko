@@ -380,7 +380,9 @@ export class Engine {
 
   async #commit(ref: SessionRef, stored: StoredSession, change: Change, restart = false): Promise<boolean> {
     const { doc, entries } = applied(stored.doc, change);
-    if (!(await this.store.commit(ref.scope, ref.sessionId, { version: stored.version, doc, entries }))) return false;
+    const { child } = change;
+    const commit = { version: stored.version, doc, entries, ...(child !== undefined && { child }) };
+    if (!(await this.store.commit(ref.scope, ref.sessionId, commit))) return false;
     this.publish(ref, { type: "changed" });
     if (doc.active && (restart || !stored.doc.active)) await this.start(ref);
     return true;

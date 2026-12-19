@@ -59,8 +59,10 @@ await instance.session(id).configure({
 
 - `model` is pi's `ModelRef`; `null` puts back the model a new session gets, the agent's, else the
   runtime's `defaultModel`, and rejects with a `TypeError` when there is neither. `thinkingLevel` is
-  pi-ai's `ModelThinkingLevel`; `null` puts back pi-durable's default. A change to either applies from
-  the run's next model request.
+  pi-ai's `ModelThinkingLevel`; `null` puts back the runtime's level. A session that sets none runs
+  at the runtime's level as it is then: motoko-durable's `thinkingLevel` option, so a deploy that
+  changes it reaches the session, or else pi-durable's default. A change to either applies from the
+  run's next model request.
 - `maxTurns` bounds the tool rounds of one run: the round that reaches it runs its tools, then the run
   ends without an answer (`run:end` with `reason: "error"`, `code: "turn_limit"` and `error: "1 turn"`
   or `"N turns"`), and [`continue`](/docs/core/continuing-a-run) carries it on. It is an integer, 1 or more;
@@ -76,7 +78,9 @@ await instance.session(id).configure({
   name the agent no longer has selects nothing. The offer changes from the run's next model request.
 - `requiresApproval` is a list of tiers, exactly the calls of those wait, or `{ add, remove }`: the
   agent's policy with `add` tiers gated as well and `remove` tiers not. It applies to every call that
-  reaches the gate after the change. A call already waiting keeps waiting, and its decision decides
+  reaches the gate after the change. The policy is the agent's as it is then, so when the agent is
+  deployed with another, a session with no rule or with `{ add, remove }` follows it, and a list keeps
+  its tiers. A call already waiting keeps waiting, and its decision decides
   it whatever the rule says by then: a declined call never runs, and its question stays visible.
 - `budget` is how much the session may spend before it takes no more input
   ([Usage and budgets](/docs/core/usage-and-budgets)): `configure({ budget })` replaces it whole, and `null` takes it

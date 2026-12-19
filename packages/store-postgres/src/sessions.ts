@@ -155,8 +155,19 @@ export function createSessionStore(db: Database): SessionStore {
       );
       return rows.map(({ seq, entry }): LoggedEntry => ({ seq, entry: JSON.parse(entry) as LoggedEntry["entry"] }));
     },
-    async commit(scope, id, { version, doc, entries }) {
+    async commit(scope, id, { version, doc, entries, child }) {
       const e = durableEntries;
+      // The child's row goes in only where the update landed, after the scope's others, as its position keeps.
+      const made =
+        child === undefined
+          ? sql``
+          : sql`, made AS (
+          INSERT INTO ${t} (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.scopeKey)}, ${name(t.id)},
+              ${name(t.version)}, ${name(t.doc)})
+            SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, ${key(child.id)}::text, 1,
+                ${JSON.stringify(child.doc)}::text
+              FROM committed
+        )`;
       const { committed } = await checkedWrite<{ committed: unknown }>(
         db,
         (current) => sql`, committed AS (
@@ -168,7 +179,7 @@ export function createSessionStore(db: Database): SessionStore {
             SELECT committed.position, logged.seq, logged.entry FROM committed,
               unnest(${sql.param(entries.map(({ seq }) => seq))}::bigint[],
                 ${sql.param(entries.map(({ entry }) => JSON.stringify(entry)))}::text[]) AS logged (seq, entry)
-        )
+        )${made}
         SELECT journal.applied, (SELECT count(*) FROM committed) AS committed FROM journal`,
       );
       return Number(committed) === 1;

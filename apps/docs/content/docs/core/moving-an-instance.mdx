@@ -32,7 +32,8 @@ A snapshot is JSON. It holds, for each session, oldest first and each child sess
   of a request, such as motoko-pi's answer after a [structured answer](/docs/core/structured-answers)'s round. It
   leaves out how its runtime worked, such as a call's claim or a deferred call's reply token;
 - the submissions it admitted, in `requestId` order, each with how it settled, and an ask marked as one, so `withdraw`
-  refuses it after the move as it did before;
+  refuses it after the move as it did before. A child session's are left out: its delegate's call gave it its input,
+  by a `requestId` of the runtime's own;
 - what its own model requests spent, without its child sessions'.
 
 Its images go in by their bytes, and the runtime that imports them keeps them in its own
@@ -49,7 +50,8 @@ Export and import move data: the app moves where the instance is served.
 1. Stop sending the instance anything, and let every session settle: no run going on, no input waiting, no call
    waiting for a decision or a reply, no ask's answer to deliver, no compaction under way. `export` rejects with
    `SessionUnsettledError`, naming the session and what it waits for, while one has work left, and exports nothing.
-   `abort` ends a run, and the work it did stays.
+   It never waits for the work to end: a session that gets an input as it exports is refused the same way, or
+   exported as it was before the input. `abort` ends a run, and the work it did stays.
 2. `export`, then `import` into an instance of the new runtime that holds no session. Send that instance nothing until
    the import resolves: an import refuses an instance that holds a session, but a session created while it writes may
    land beside the sessions it makes.
@@ -63,19 +65,22 @@ Export and import move data: the app moves where the instance is served.
 - Each session gets a new id of the runtime's own, never one a deleted session had, which `sessionIds` maps from its id
   in the snapshot. A delegate's call names its child by its new id, and the details of every other call stay as its
   tool gave them. A stream's cursor is the old runtime's, so a client reads a moved session from its start.
+- It copies the snapshot before it reads or writes anything, so a value that changes while it imports changes nothing
+  of what it writes. A key whose value is `undefined` counts as left out, as JSON leaves it.
 - Nothing runs as it imports: no model request, no tool and no delivery. The model's next request reads the history as
   the old runtime would have sent it, its newest compaction's summary and what that kept, and the runtime tells the
   model its agent's instructions and tools again, as after a compaction.
 - A `createSession` or `submit` retried with a `requestId` the old runtime took returns what it returned there, the
   title it had then included, and `wait` gives how it settled, so a request whose reply was lost in the move starts
   nothing. A submission has a new id, as a session does, which the retried `submit` returns.
+- A snapshot of an instance without sessions makes nothing.
 - The sessions land together or not at all. An import that fails before it writes them, such as one whose images the
   image store cannot keep, leaves the instance as it was, ready for the same snapshot or another; images it put stay in
   the image store, for the app to keep or delete as any other. An import that rejects without saying whether it wrote,
   as when the store's answer was lost, is run again with the same snapshot, which makes the sessions or resolves the
   ones that landed.
-- Every session it makes keeps the snapshot's digest: a hash of its scope and sessions, so two exports of an instance
-  that did not change between them are the same snapshot. An import of a snapshot whose sessions landed already, run
+- Every session it makes keeps the snapshot's digest: a hash of its format, scope and sessions, so two exports of an
+  instance that did not change between them are the same snapshot. An import of a snapshot whose sessions landed already, run
   again or racing the import that landed them, makes nothing and resolves the ids they have. Of imports of two
   snapshots that race into an empty instance, one lands and the other is refused, and an import of another snapshot
   into an instance an import made, such as a later export of the old instance, is refused before it writes anything.
@@ -88,12 +93,14 @@ Export and import move data: the app moves where the instance is served.
   [store-mysql's session store](/docs/store-mysql/durable-sessions), the server's `max_allowed_packet`. One that is
   too large rejects, and writes nothing.
 - It rejects with `InvalidRequestError`, and makes nothing, for:
-  - a value that is not a snapshot of this format and version, or one with two sessions created with one `requestId`,
-    a session that admitted one `requestId` twice, a child session created with a `requestId`, a title `rename` would
-    refuse, or a reply without what the runtime reads of it, such as what it used;
+  - a value that JSON does not hold, such as one with a date or a number that is not finite, or that is not a snapshot
+    of this format and version, or one with two sessions created with one `requestId`, a session that admitted one
+    `requestId` twice, a child session created with a `requestId`, a title `rename` would refuse, or a reply without
+    what the runtime reads of it, such as what it used;
   - a history with a run that has not ended, which the runtime would take up again with the next input;
   - a snapshot of an instance of another agent, a root session that names an agent, since it runs the instance's own,
-    and a child session of an agent that is not the instance's or one of its sub-agents;
+    a child session of an agent that is not the instance's or one of its sub-agents, and a child session that selects
+    tools, since no call sets them and it runs all of its agent's;
   - an instance that holds a session the snapshot did not make, another snapshot's included;
   - an instance that holds only some of the snapshot's sessions, as after deleting the rest.
 

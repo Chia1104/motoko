@@ -25,6 +25,8 @@ drizzle-kit writes `migrations/`. To change the schema:
 
 Without `TEST_DATABASE_URL`, tests run on PGlite only, without the cross-connection lease cases. Both run pi-durable's
 storage conformance suite unmodified, Motoko's host suite, and the shared-database store suite of
-`@chia1104/motoko-pi/store/testing`; `test/sessions.test.ts` runs motoko-durable's store suite and core's runtime suite
-on the session store. Against a real Postgres each test file creates and drops a database of its own.
-After `vp run build`, `vp run check:package` checks the built package as an app sees it.
+`@chia1104/motoko-pi/store/testing`. `test/runtime-conformance.test.ts` runs core's runtime, snapshot and recovery
+suites on the pi runtime over the store, and `test/sessions.test.ts` motoko-durable's store suite and the same three of
+core's on the session store. Against a real Postgres each test file creates and drops a database of its own, and each
+case of core's suites one of its own too. After `vp run build`, `vp run check:package` checks the built package as an
+app sees it.

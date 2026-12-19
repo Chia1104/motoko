@@ -3,12 +3,13 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
 
-import { defineAgent, defineTool } from "@chia1104/motoko-core";
+import { defineAgent, defineTool, scopeKey } from "@chia1104/motoko-core";
 import type { MotokoInstance } from "@chia1104/motoko-core";
-import type { ConformanceRunner } from "@chia1104/motoko-core/testing";
+import type { ConformanceRunner, RecoveringRuntime, RuntimeConformanceSetup } from "@chia1104/motoko-core/testing";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoSessionView, MotokoEvent } from "@chia1104/motoko-wire";
 
+import { memoryDriver } from "./driver.ts";
 import type { Advance, SessionRef } from "./driver.ts";
 import type { LoggedEntry } from "./log.ts";
 import { createDurableRuntime } from "./runtime.ts";
@@ -375,18 +376,19 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
 
   async "makes an import of many sessions with long logs in one write"(store) {
     const scope = freshScope("import-large");
+    // More entries than a statement that grows a level for each can take: MySQL 8.0.28 fails a union of 16,000 selects.
     const sessions = Array.from({ length: 40 }, (_session, at) => ({
       id: `s-${at}`,
-      doc: docWith({ head: 100 }),
-      entries: Array.from({ length: 100 }, (_entry, index) => userEntry(index + 1, `${at}: ${"apples ".repeat(40)}`)),
+      doc: docWith({ head: 500 }),
+      entries: Array.from({ length: 500 }, (_entry, index) => userEntry(index + 1, `${at}: ${"apples ".repeat(40)}`)),
     }));
-    expectJson(await store.import(scope, sessions), true, "an import of 40 sessions of 100 entries each");
+    expectJson(await store.import(scope, sessions), true, "an import of 40 sessions of 500 entries each");
     expectJson(
       (await store.list(scope)).map(({ id }) => id),
       sessions.map(({ id }) => id),
       "the sessions it made, in their order",
     );
-    expectJson(await store.entries(scope, "s-39", 98), sessions[39]!.entries.slice(98), "the end of the last log");
+    expectJson(await store.entries(scope, "s-39", 498), sessions[39]!.entries.slice(498), "the end of the last log");
   },
 
   async "writes nothing of an import into a scope that holds a session, and lets one of imports that race write"(
@@ -573,6 +575,74 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     expectJson(await store.entries(scope, "s-1", 0), [userEntry(1, winner), userEntry(2, winner)], "the log");
   },
 
+  async "makes a commit's child session as the commit lands, and none for a commit it refuses"(store) {
+    const scope = freshScope("commit-child");
+    const created = await store.create(scope, { id: "s-1", doc: docWith() });
+    await store.create(scope, { id: "s-2", doc: docWith() });
+    const child = { id: "c-1", doc: docWith({ title: AWKWARD, agent: "helper" }) };
+    const stale = await store.commit(scope, "s-1", {
+      version: created.version + 1,
+      doc: docWith({ head: 1 }),
+      entries: [userEntry(1, "stale")],
+      child,
+    });
+    if (stale) throw new Error("A commit at a version the session is not at landed");
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["s-1", "s-2"],
+      "the sessions after the refused commit",
+    );
+    const gone = await store.commit(scope, "never", { version: 1, doc: docWith(), entries: [], child });
+    if (gone) throw new Error("A commit to a session the scope lacks landed");
+    expectJson(await store.read(scope, "c-1"), undefined, "the child of a commit to a session the scope lacks");
+    const landed = await store.commit(scope, "s-1", {
+      version: created.version,
+      doc: docWith({ head: 1 }),
+      entries: [userEntry(1, "one")],
+      child,
+    });
+    if (!landed) throw new Error("The commit at the created version was refused");
+    expectJson(await store.read(scope, "c-1"), { ...child, version: 1 }, "the child the commit made");
+    expectJson(await store.entries(scope, "c-1", 0), [], "the child's log");
+    expectJson(await store.entries(scope, "s-1", 0), [userEntry(1, "one")], "the log of the session committed to");
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["s-1", "s-2", "c-1"],
+      "the sessions, the child after the others",
+    );
+    const committed = await store.commit(scope, "c-1", {
+      version: 1,
+      doc: docWith({ head: 1 }),
+      entries: [userEntry(1, "task")],
+    });
+    if (!committed) throw new Error("A commit to the child was refused");
+    expectJson(await store.entries(scope, "c-1", 0), [userEntry(1, "task")], "the child's log after a commit");
+    expectJson(await store.list(freshScope("commit-child")), [], "another scope");
+  },
+
+  async "makes the child of the one commit that lands, of commits that race at one version"(store) {
+    const scope = freshScope("commit-child-race");
+    const created = await store.create(scope, { id: "s-1", doc: docWith() });
+    const writers = ["w-1", "w-2", "w-3", "w-4", "w-5"];
+    const landed = await Promise.all(
+      writers.map((writer) =>
+        store.commit(scope, "s-1", {
+          version: created.version,
+          doc: docWith({ title: writer, head: 1 }),
+          entries: [userEntry(1, writer)],
+          child: { id: `child of ${writer}`, doc: docWith({ title: writer }) },
+        }),
+      ),
+    );
+    const winners = writers.filter((_, index) => landed[index]);
+    if (winners.length !== 1) throw new Error(`The writers ${winners.join(", ") || "none"} landed`);
+    expectJson(
+      (await store.list(scope)).map(({ id }) => id),
+      ["s-1", `child of ${winners[0]}`],
+      "the sessions after the race",
+    );
+  },
+
   async "deletes a session with its log and refuses a commit to it"(store) {
     const scope = freshScope("delete");
     const gone = await store.create(scope, { id: "gone", doc: docWith(), requestId: "r-gone" });
@@ -668,4 +738,54 @@ export function registerSessionStoreConformance(
   runner.describe(name, () => {
     for (const [title, run] of Object.entries(sessionStoreCases)) runner.it(title, () => provider(run));
   });
+}
+
+const crashed = () => Promise.reject(new Error("The process crashed"));
+
+/**
+ * Makes durable runtimes on `store` for core's `registerRecoveryConformance`, each as one process of an app. A process
+ * reaches `store` through a connection that `crash` cuts, so nothing it still runs reaches the data, and drives its
+ * sessions on a `memoryDriver`. `recover` starts again every session a process of the app was given to drive, as the
+ * app's durable engine, which outlives a process, does.
+ */
+export function crashableDurable(store: SessionStore): (setup: RuntimeConformanceSetup) => RecoveringRuntime {
+  // The sessions the app's durable engine was given to drive, which it keeps across a crash, as a job queue does.
+  const driven = new Map<string, SessionRef>();
+  return (setup) => {
+    let alive = true;
+    const connection: SessionStore = {
+      create: (scope, session) => (alive ? store.create(scope, session) : crashed()),
+      import: (scope, sessions) => (alive ? store.import(scope, sessions) : crashed()),
+      list: (scope) => (alive ? store.list(scope) : crashed()),
+      read: (scope, id) => (alive ? store.read(scope, id) : crashed()),
+      entries: (scope, id, after) => (alive ? store.entries(scope, id, after) : crashed()),
+      commit: (scope, id, change) => (alive ? store.commit(scope, id, change) : crashed()),
+      delete: (scope, id) => (alive ? store.delete(scope, id) : crashed()),
+    };
+    const driver = memoryDriver((ref) => runtime.advance(ref));
+    const runtime = createDurableRuntime({
+      ...setup,
+      store: connection,
+      ports: {},
+      start(ref) {
+        driven.set(JSON.stringify([scopeKey(ref.scope), ref.sessionId]), ref);
+        driver.start(ref);
+      },
+    });
+    return {
+      runtime: {
+        get: (agent, name) => runtime.get(agent, name),
+        async close() {
+          await runtime.close();
+          await driver.close();
+        },
+      },
+      async crash() {
+        alive = false;
+      },
+      async recover() {
+        for (const ref of driven.values()) driver.start(ref);
+      },
+    };
+  };
 }

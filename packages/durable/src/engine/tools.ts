@@ -26,7 +26,7 @@ import type { DeferEntry, Entry, OpenCall, ResultEntry, Step } from "../log.ts";
 import type { SessionDoc } from "../store.ts";
 
 import { aborted, submitted } from "./calls.ts";
-import { CALL_ENDED, compacting, ended, ownSubmission, resultEntry, spend, timeLimit } from "./doc.ts";
+import { CALL_ENDED, compacting, cutOffResult, ended, ownSubmission, resultEntry, spend, timeLimit } from "./doc.ts";
 import { CONTINUE, PARK } from "./engine.ts";
 import type { Engine } from "./engine.ts";
 
@@ -50,7 +50,7 @@ export async function callTools(
   ref: SessionRef,
   agent: AgentDefinition,
   doc: SessionDoc,
-  { run, round, sequential, calls }: Extract<Step, { kind: "tools" }>,
+  { run, sequential, calls }: Extract<Step, { kind: "tools" }>,
 ): Promise<AdvanceResult> {
   const time = engine.timeLeft(ref, doc);
   if (time !== undefined && time.left <= 0) return timeUp(engine, ref, agent, doc.head, calls, time.limit);
@@ -115,7 +115,7 @@ export async function callTools(
   }
   if (tool.kind === "delegate") {
     const { task } = tool.parameters.parse(parsed.data);
-    return delegate(engine, ref, doc, round, next, tool, task, (status, text, details) =>
+    return delegate(engine, ref, doc, next, tool, task, (status, text, details) =>
       finish(doc.head, status, text, details),
     );
   }
@@ -220,7 +220,7 @@ async function timeUp(
     ended(
       fresh,
       timeLimit(limit),
-      open.map(({ call }) => resultEntry(call.id, call.name, "aborted", CALL_ENDED.timedOut)),
+      open.map((call) => cutOffResult(call, CALL_ENDED.timedOut)),
     ),
   );
   return CONTINUE;
@@ -283,7 +283,6 @@ async function delegate(
   engine: Engine,
   ref: SessionRef,
   doc: SessionDoc,
-  round: number,
   { call, delegate }: OpenCall,
   tool: DelegateDefinition,
   task: string,
@@ -292,27 +291,27 @@ async function delegate(
   const { agent } = tool;
   if (delegate === undefined) {
     const at = Date.now();
-    const child = await engine.store.create(ref.scope, {
-      id: crypto.randomUUID(),
-      doc: {
-        createdAt: at,
-        updatedAt: at,
-        agent: agent.kind,
-        parent: { sessionId: ref.sessionId, toolCallId: call.id },
-        model: agent.model ?? doc.model,
-        providerSessionId: crypto.randomUUID(),
-        head: 0,
-        active: false,
-        queue: [],
-        submissions: {},
-      },
-      // The round's reply and the call's id name the call: a crash's step makes its child once, and a later round's
-      // call given the same id makes a child of its own.
-      requestId: `delegate:${ref.sessionId}:${round}:${call.id}`,
-    });
+    const id = crypto.randomUUID();
+    // The commit of the entry makes the child it names, so a child session is always its call's: a step that runs
+    // again, after a crash or on a second worker, or one whose run an abort ended first, leaves none behind.
     await engine.commitAt(ref, doc.head, (fresh) => ({
       doc: fresh,
-      entries: [{ type: "delegate", toolCallId: call.id, sessionId: child.id, agent: agent.kind }],
+      entries: [{ type: "delegate", toolCallId: call.id, sessionId: id, agent: agent.kind }],
+      child: {
+        id,
+        doc: {
+          createdAt: at,
+          updatedAt: at,
+          agent: agent.kind,
+          parent: { sessionId: ref.sessionId, toolCallId: call.id },
+          model: agent.model ?? fresh.model,
+          providerSessionId: crypto.randomUUID(),
+          head: 0,
+          active: false,
+          queue: [],
+          submissions: {},
+        },
+      },
     }));
     return CONTINUE;
   }

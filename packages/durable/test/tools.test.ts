@@ -174,6 +174,60 @@ describe("the durable runtime's tool calls", () => {
     }
   });
 
+  it("makes no child session for a delegate's call whose run an abort ended as the call made it", async () => {
+    const researcher = defineAgent({ kind: "researcher", instructions: "You research.", tools: [] });
+    const research = defineDelegate({ name: "research", description: "Research", tier: "read", agent: researcher });
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [research] });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("research", { task: "Look" }, { id: "d-1" }), { stopReason: "toolUse" }),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const memory = memorySessionStore();
+    const { promise: making, resolve: makes } = Promise.withResolvers<void>();
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    // One worker's commit of the call's `delegate` entry waits until another has ended the run.
+    const store: SessionStore = {
+      ...memory,
+      async commit(scope, id, change) {
+        if (change.child !== undefined) {
+          makes();
+          await released;
+        }
+        return memory.commit(scope, id, change);
+      },
+    };
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      // The test takes each step itself.
+      start: () => undefined,
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      await instance.session(id).submit({ text: "Research", requestId: "m1" });
+      const ref = { scope: instance.scope, sessionId: id };
+      await runtime.advance(ref);
+      const step = runtime.advance(ref);
+      await making;
+      await instance.session(id).abort();
+      await runtime.advance(ref);
+      release();
+      await step;
+      expect((await memory.list(instance.scope)).map((session) => session.id)).toEqual([id]);
+      const log = await memory.entries(instance.scope, id, 0);
+      expect(log.map(({ entry }) => entry.type).slice(-3)).toEqual(["assistant", "result", "end"]);
+      expect((await instance.export()).sessions.map((session) => session.id)).toEqual([id]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("starts a delegate's child session again when its start failed after the task's submission landed", async () => {
     const researcher = defineAgent({ kind: "researcher", instructions: "You research.", tools: [] });
     const research = defineDelegate({ name: "research", description: "Research", tier: "read", agent: researcher });
