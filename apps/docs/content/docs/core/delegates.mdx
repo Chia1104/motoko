@@ -63,8 +63,9 @@ A child session is followed, decided in and aborted like any session, under its 
 - Only its delegate submits to it: the child's `submit()`, `continue()`, `withdraw()`, `configure()`,
   `compact()`, `rename()` and `delete()` reject with `SessionOwnedError` (`session_owned`).
   `listSessions()` leaves it out.
-- Aborting the parent aborts the child, through pi-durable's ownership. Aborting the child ends its
-  run, and the parent's call returns an error result.
+- Aborting the parent aborts the child, through pi-durable's ownership, and the call ends as `aborted`
+  with its details as they were, so a reader that comes later still finds the child. Aborting the
+  child ends its run, and the parent's call returns an error result.
 - Deleting the parent deletes its child sessions in the same commit: their readers end, their calls
   reject with `SessionNotFoundError`, and the host erases them with the parent.
 

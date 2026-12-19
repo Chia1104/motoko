@@ -12,7 +12,7 @@ import {
 import type { AgentDefinition, SessionInfo, Spent, StoredImage, SubmitResult } from "@chia1104/motoko-core";
 
 import { answerOf, startsRun } from "../log.ts";
-import type { EndEntry, Entry, LoggedEntry, ResultEntry } from "../log.ts";
+import type { EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry } from "../log.ts";
 import type {
   CompactionState,
   PendingReply,
@@ -201,6 +201,19 @@ export function resultEntry(
     at: Date.now(),
   };
 }
+
+/**
+ * The result of an open call that its run's end cut off, which the model reads as `text`. A delegate's call that made
+ * its child session still names it in its details, as the result of its sub-agent's answer does.
+ */
+export const cutOffResult = ({ call, delegate }: OpenCall, text: string): ResultEntry =>
+  resultEntry(
+    call.id,
+    call.name,
+    "aborted",
+    text,
+    delegate && { sessionId: delegate.sessionId, agent: delegate.agent },
+  );
 
 /**
  * The inputs a run takes from the queue and what the queue keeps. At its start a run takes the first steer and the

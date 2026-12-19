@@ -587,7 +587,11 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
       "the delegate's entry of the call the abort cut off",
     );
     const { sessionIds } = await imported.import(snapshot);
-    assertEqual(Object.keys(sessionIds).toSorted(), [id, childId].toSorted(), "the sessions the import made");
+    assertEqual(
+      childOf(await streamOf(imported.session(sessionIds[id]!), 1), "d-1"),
+      sessionIds[childId],
+      "the child the call names after the move",
+    );
   },
 
   async "carries no submission of a child session, whose delegate's call gave it its input"({

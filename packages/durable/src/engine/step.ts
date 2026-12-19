@@ -22,6 +22,7 @@ import {
   budgetStop,
   CALL_ENDED,
   compacting,
+  cutOffResult,
   ended,
   nextReply,
   resultEntry,
@@ -73,7 +74,7 @@ async function takeStep(
         const { abort: _abort, ...rest } = fresh;
         return { doc: rest };
       }
-      const stopped = open.map(({ call }) => resultEntry(call.id, call.name, "aborted", CALL_ENDED.stopped));
+      const stopped = open.map((call) => cutOffResult(call, CALL_ENDED.stopped));
       const held = fresh.compaction?.status === "running" && fresh.compaction.holds?.run === fresh.run;
       return ended(held ? withCompaction(fresh, undefined) : fresh, { reason: "aborted", code: "aborted" }, stopped);
     });

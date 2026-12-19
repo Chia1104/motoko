@@ -26,7 +26,7 @@ import type { DeferEntry, Entry, OpenCall, ResultEntry, Step } from "../log.ts";
 import type { SessionDoc } from "../store.ts";
 
 import { aborted, submitted } from "./calls.ts";
-import { CALL_ENDED, compacting, ended, ownSubmission, resultEntry, spend, timeLimit } from "./doc.ts";
+import { CALL_ENDED, compacting, cutOffResult, ended, ownSubmission, resultEntry, spend, timeLimit } from "./doc.ts";
 import { CONTINUE, PARK } from "./engine.ts";
 import type { Engine } from "./engine.ts";
 
@@ -220,7 +220,7 @@ async function timeUp(
     ended(
       fresh,
       timeLimit(limit),
-      open.map(({ call }) => resultEntry(call.id, call.name, "aborted", CALL_ENDED.timedOut)),
+      open.map((call) => cutOffResult(call, CALL_ENDED.timedOut)),
     ),
   );
   return CONTINUE;
