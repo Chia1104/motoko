@@ -1,6 +1,12 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
-import type { JsonObject, ModelRef, StorageScope, StoredApprovalRule } from "@chia1104/motoko-core";
+import type {
+  JsonObject,
+  ModelRef,
+  StorageScope,
+  StoredApprovalRule,
+  StoredToolSelection,
+} from "@chia1104/motoko-core";
 import { scopeKey } from "@chia1104/motoko-core";
 import type { MotokoEvent, CompactionReason, ReplyAddress, Spent, StoredImage } from "@chia1104/motoko-wire";
 
@@ -85,8 +91,12 @@ export interface SessionDoc {
   readonly providerSessionId?: string;
   readonly thinkingLevel?: ModelThinkingLevel;
   readonly maxTurns?: number;
-  /** The tools it may use, when not all of its agent's. */
-  readonly tools?: readonly string[];
+  /**
+   * Which of its agent's tools it may use, as `createSession` or `configure` selected them, when not all of them. The
+   * runtime resolves it against the agent's tools at each use, so a list leaves out a tool the agent gains later, and
+   * `{ remove }` keeps it. A document written before the runtime kept the form holds a list.
+   */
+  readonly tools?: StoredToolSelection;
   readonly requiresApproval?: StoredApprovalRule;
   /** How much it may spend, its child sessions' spending included. */
   readonly budget?: { readonly maxCost?: number; readonly maxTokens?: number };
@@ -123,6 +133,8 @@ export interface StoredSession {
   readonly id: string;
   readonly version: number;
   readonly doc: SessionDoc;
+  /** The `requestId` the session was created with, if any. */
+  readonly requestId?: string;
 }
 
 export interface SessionCommit {
@@ -142,7 +154,7 @@ export interface SessionCommit {
 export interface SessionStore {
   /**
    * Creates a session at version 1 with an empty log. With `requestId`, a session of the scope already created with it
-   * is returned instead, as it is now.
+   * is returned instead, as it is now. Every read returns the `requestId` a session was created with.
    */
   create(
     scope: StorageScope,
@@ -209,6 +221,7 @@ export function memorySessionStore(): SessionStore {
     id,
     version: session.version,
     doc: copy(session.doc),
+    ...(session.requestId !== undefined && { requestId: session.requestId }),
   });
   return {
     async create(scope, { id, doc, requestId }) {

@@ -95,17 +95,18 @@ export {
 } from "./replies.ts";
 export type { ReplyRetry } from "./replies.ts";
 export {
+  enabledTools,
   isGated,
   refusedAsk,
   refusedImages,
   refusedTitle,
   resultImages,
-  selectedTools,
   sessionModel,
   storedRule,
+  storedTools,
   submittedImages,
 } from "./settings.ts";
-export type { StoredApprovalRule } from "./settings.ts";
+export type { StoredApprovalRule, StoredToolSelection } from "./settings.ts";
 export { defineDeferredTool, defineDelegate, defineTool } from "./tool.ts";
 export type {
   AppToolDefinition,

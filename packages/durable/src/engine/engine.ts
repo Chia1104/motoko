@@ -5,6 +5,7 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import {
   agentsOf,
   backoffMs,
+  enabledTools,
   holdsImageRefs,
   runtimeImages,
   InstanceClosedError,
@@ -169,9 +170,9 @@ export class Engine {
     return agent;
   }
 
-  /** The agent's tools the session offers the model, in the agent's order. */
+  /** The agent's tools the session offers the model, in the agent's order, as its selection leaves them now. */
   toolsOf(agent: AgentDefinition, doc: SessionDoc): ToolDefinition[] {
-    const names = new Set(doc.tools ?? agent.tools.map((tool) => tool.name));
+    const names = new Set(enabledTools(agent, doc.tools));
     return agent.tools.filter((tool) => names.has(tool.name));
   }
 

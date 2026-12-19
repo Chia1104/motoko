@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createRegistry } from "@earendil-works/pi-durable";
+import { configure, createRegistry } from "@earendil-works/pi-durable";
 import type {
   AgentChange,
   Conversation,
@@ -10,8 +10,8 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 
-import { SessionNotFoundError, SessionOwnedError, storedRule } from "@chia1104/motoko-core";
-import type { AgentDefinition, ApprovalRule, StoredApprovalRule } from "@chia1104/motoko-core";
+import { enabledTools, SessionNotFoundError, SessionOwnedError, storedRule } from "@chia1104/motoko-core";
+import type { AgentDefinition, ApprovalRule, StoredApprovalRule, StoredToolSelection } from "@chia1104/motoko-core";
 
 import type { Lease } from "../host.ts";
 import { idFromString } from "../ids.ts";
@@ -79,14 +79,47 @@ export class Opened {
     if (this.sessions?.sessions[sessionId]?.parent !== undefined) throw new SessionOwnedError(sessionId);
   }
 
+  /** The names of the tools of the instance's own agent. */
+  toolNames(): string[] {
+    return [...this.tools.keys()];
+  }
+
   /**
-   * The change to pi-durable's agent that leaves a session only the named tools of its agent's, or `null` all. The
-   * agent's `answer` is no tool a selection names, and stays.
+   * The change to pi-durable's agent that leaves a session the tools of its agent's that its selection enables now, or
+   * `null` all of them. It removes the agent's other tools by name, so the tools of app extensions stay. The agent's
+   * `answer` is no tool a selection names, and stays.
    */
-  toolsChange(agent: AgentDefinition, names: readonly string[] | null): Pick<AgentChange, "tools"> {
-    if (names === null) return { tools: null };
-    const enabled = new Set([...names, ...(agent.answer === undefined ? [] : [agent.answer.name])]);
+  toolsChange(agent: AgentDefinition, selection: StoredToolSelection | null): Pick<AgentChange, "tools"> {
+    if (selection === null) return { tools: null };
+    const enabled = new Set([
+      ...enabledTools(agent, selection),
+      ...(agent.answer === undefined ? [] : [agent.answer.name]),
+    ]);
     return { tools: { remove: [...this.tools.values()].filter((tool) => !enabled.has(tool.name)) } };
+  }
+
+  /**
+   * Applies each session's list of tools to pi-durable's filter again once the agent's tools have changed since they
+   * were applied, so that a list leaves out a tool the agent gained. A `{ remove }` selection needs nothing: pi-durable
+   * keeps it as it is. The instance calls it as it opens, before anything of it runs, since an agent's tools change only
+   * with a runtime made from new definitions.
+   */
+  async matchTools(agent: AgentDefinition): Promise<void> {
+    const names = this.toolNames();
+    const applied = (await this.readSessions())?.agentTools;
+    if (applied === undefined || (applied.length === names.length && applied.every((name, i) => name === names[i]))) {
+      return;
+    }
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(SessionsDoc);
+      for (const [sessionId, record] of Object.entries(doc.sessions)) {
+        const id = idFromString<ConversationId>(sessionId);
+        if (id !== undefined && Array.isArray(record.tools))
+          await configure(tx, id, this.toolsChange(agent, record.tools));
+      }
+      doc.agentTools = names;
+    }, context);
+    await this.readSessions();
   }
 
   /** An approval rule checked against the tiers the agent's tools have now, app extensions' included. */

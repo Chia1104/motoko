@@ -12,7 +12,7 @@ import type { AgentDefinition, ModelRef } from "../agent.ts";
 import type { ImageStore } from "../images.ts";
 import type { MotokoInstance, MotokoRuntime, MotokoSession, OutgoingReply } from "../session.ts";
 import { defineDeferredTool, defineDelegate, defineTool } from "../tool.ts";
-import type { DeferredContext } from "../tool.ts";
+import type { DeferredContext, ToolDefinition } from "../tool.ts";
 
 const TIMEOUT_MS = 10_000;
 
@@ -158,6 +158,19 @@ interface Case {
   readonly delivered: OutgoingReply[];
   /** The image store, which the runtime keeps images in only in the cases of the image store. */
   readonly images: TestImageStore;
+  /** The case's agent as a new deployment defines it: with the tools of `add` after its own, and without `remove`. */
+  deployed(change: AgentChange): AgentDefinition;
+  /**
+   * Closes the runtime and opens another on the same storage, with `agents` in place of the suite's, as an app does
+   * after a restart or a deploy. It resolves the new runtime and the case's instance in it.
+   */
+  reopen(agents?: readonly AgentDefinition[]): Promise<{ runtime: MotokoRuntime; instance: MotokoInstance }>;
+}
+
+/** What a deployment changes of the case's agent. */
+export interface AgentChange {
+  readonly add?: readonly ToolDefinition[];
+  readonly remove?: readonly string[];
 }
 
 /**
@@ -208,7 +221,12 @@ export interface Asking {
   onStart?: (asked: Asked) => Promise<void>;
 }
 
-export function caseAgent(ran: string[], released: Promise<void>, asking: Asking): AgentDefinition {
+export function caseAgent(
+  ran: string[],
+  released: Promise<void>,
+  asking: Asking,
+  change: AgentChange = {},
+): AgentDefinition {
   const lookup = defineTool({
     name: "lookup",
     description: "Look up a note",
@@ -303,25 +321,26 @@ export function caseAgent(ran: string[], released: Promise<void>, asking: Asking
     tools: [lookup, remove, wait],
     policy: { requiresApproval: ["write"] },
   });
+  const tools: ToolDefinition[] = [
+    lookup,
+    remove,
+    wait,
+    hold,
+    report,
+    snapshot,
+    defineDelegate({
+      name: "research",
+      description: "Hand a task to the researcher",
+      tier: "read",
+      agent: researcher,
+    }),
+    defineDeferredTool(ask),
+    defineDeferredTool({ ...ask, name: "ask_briefly", description: "Ask a teammate for 200 ms", timeoutMs: 200 }),
+  ];
   return defineAgent({
     kind: "conformance",
     instructions: "You keep notes.",
-    tools: [
-      lookup,
-      remove,
-      wait,
-      hold,
-      report,
-      snapshot,
-      defineDelegate({
-        name: "research",
-        description: "Hand a task to the researcher",
-        tier: "read",
-        agent: researcher,
-      }),
-      defineDeferredTool(ask),
-      defineDeferredTool({ ...ask, name: "ask_briefly", description: "Ask a teammate for 200 ms", timeoutMs: 200 }),
-    ],
+    tools: [...tools.filter((tool) => change.remove?.includes(tool.name) !== true), ...(change.add ?? [])],
     policy: { requiresApproval: ["write"] },
   });
 }

@@ -73,13 +73,11 @@ for (const backend of backends) {
     }
   });
 
-  registerRuntimeConformance({ describe, it }, `the durable runtime on ${backend.name}`, async (setup, use) => {
+  registerRuntimeConformance({ describe, it }, `the durable runtime on ${backend.name}`, async (use) => {
     const opened = await backend.open();
-    const runtime = createDurableRuntime({ ...setup, store: opened.store, ports: {} });
     try {
-      await use(runtime);
+      await use((setup) => createDurableRuntime({ ...setup, store: opened.store, ports: {} }));
     } finally {
-      await runtime.close();
       await opened.close();
     }
   });

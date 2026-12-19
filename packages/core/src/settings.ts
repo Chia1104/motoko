@@ -40,9 +40,17 @@ export function storedRule(kind: string, tiers: ReadonlySet<string>, rule: Appro
   };
 }
 
-/** The agent's tools a selection leaves, in the agent's order. Throws a `TypeError` for a name the agent lacks. */
-export function selectedTools(agent: AgentDefinition, selection: ToolSelection): string[] {
-  const names = isList(selection)
+/** A `ToolSelection` as a runtime stores it: checked, and copied into plain JSON. */
+export type StoredToolSelection = string[] | { remove: string[] };
+
+/**
+ * Checks a session's tool selection against its agent's tools, and copies it in the form it was given, so that it
+ * keeps its meaning when the agent's tools change. Throws a `TypeError` for a selection that is not one, or that names a
+ * tool the agent lacks.
+ */
+export function storedTools(agent: AgentDefinition, selection: ToolSelection): StoredToolSelection {
+  const list = isList(selection);
+  const names = list
     ? stringsOf(selection, "`tools`")
     : typeof selection === "object" && selection !== null && "remove" in selection
       ? stringsOf(selection.remove, "`tools.remove`")
@@ -51,8 +59,20 @@ export function selectedTools(agent: AgentDefinition, selection: ToolSelection):
   for (const name of names) {
     if (agent.tool(name) === undefined) throw new TypeError(`Agent \`${agent.kind}\` has no tool \`${name}\``);
   }
-  const named = new Set(names);
-  return agent.tools.map((tool) => tool.name).filter((name) => named.has(name) === isList(selection));
+  return list ? names : { remove: names };
+}
+
+/**
+ * The agent's tools a stored selection leaves now, in the agent's order: every one without a selection, only those a
+ * list names, or every one but those `remove` names. So a tool the agent gained since the selection is left out by a
+ * list and kept by `{ remove }`, and a name the agent no longer has leaves nothing.
+ */
+export function enabledTools(agent: AgentDefinition, selection: StoredToolSelection | undefined): string[] {
+  const names = agent.tools.map((tool) => tool.name);
+  if (selection === undefined) return names;
+  const list = isList(selection);
+  const named = new Set(list ? selection : selection.remove);
+  return names.filter((name) => named.has(name) === list);
 }
 
 /**

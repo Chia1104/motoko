@@ -70,9 +70,10 @@ await instance.session(id).configure({
   model is offered only the session's tools, and a call of another one ends with an error result
   without running, a call the model made before the change included. It chooses among the agent's own
   tools: the tools of [app extensions](/docs/pi/app-extensions) stay on whatever it says, and
-  `settings().tools` never lists them, so it is not the whole of what the session may call. It is
-  pi-durable's per-conversation tool selection, which the runtime stores as the agent's tools to
-  remove; the offer changes from the run's next model request.
+  `settings().tools` never lists them, so it is not the whole of what the session may call. The
+  session keeps the selection in the form it was given, so it keeps its meaning when the agent is
+  deployed with other tools: a list leaves out a tool the agent gains, and `{ remove }` offers it. A
+  name the agent no longer has selects nothing. The offer changes from the run's next model request.
 - `requiresApproval` is a list of tiers, exactly the calls of those wait, or `{ add, remove }`: the
   agent's policy with `add` tiers gated as well and `remove` tiers not. It applies to every call that
   reaches the gate after the change. A call already waiting keeps waiting, and its decision decides

@@ -2,7 +2,12 @@ import { isJsonValue } from "@earendil-works/chord/json";
 import { defineDoc } from "@earendil-works/pi-durable";
 import type { JsonObject } from "@earendil-works/pi-durable";
 
-import type { JsonObject as MetadataObject, SessionInfo, StoredApprovalRule } from "@chia1104/motoko-core";
+import type {
+  JsonObject as MetadataObject,
+  SessionInfo,
+  StoredApprovalRule,
+  StoredToolSelection,
+} from "@chia1104/motoko-core";
 import { titleOf } from "@chia1104/motoko-wire";
 
 import type { EpochMs } from "./calls.ts";
@@ -17,20 +22,34 @@ export type SessionRecord = {
   firstMessage?: string;
   metadata?: JsonObject;
   requiresApproval?: StoredApprovalRule;
+  /**
+   * The `tools` selection as `createSession` or `configure` gave it. pi-durable keeps it as the agent's tools to remove,
+   * which a list must be worked out again from once the agent's tools change (`Opened.matchTools`). A record written
+   * before the runtime kept it has none, and keeps pi-durable's filter as it is.
+   */
+  tools?: StoredToolSelection;
   budget?: { maxCost?: number; maxTokens?: number };
   requestId?: string;
   agent?: string;
   parent?: { sessionId: string; toolCallId: string };
 };
 
-export const SessionsDoc = defineDoc<{ sessions: Record<string, SessionRecord>; erasing: number[] }>({
+// oxlint-disable-next-line typescript/consistent-type-definitions
+type Sessions = {
+  sessions: Record<string, SessionRecord>;
+  erasing: number[];
+  /** The names of the agent's tools when the sessions' lists of tools were last applied to pi-durable's filters. */
+  agentTools?: string[];
+};
+
+export const SessionsDoc = defineDoc<Sessions>({
   kind: "runtime.sessions",
-  version: 2,
+  version: 3,
   scope: "session",
   initial: () => ({ sessions: {}, erasing: [] }),
-  // Version 2 gave a record its `budget`.
-  // SAFETY: a record of version 1 has no budget, so it is a record of version 2 as it is.
-  migrate: (value) => value as { sessions: Record<string, SessionRecord>; erasing: number[] },
+  // Version 2 gave a record its `budget`, and version 3 its `tools` and the document its `agentTools`.
+  // SAFETY: a document of an earlier version has none of them, so it is a document of version 3 as it is.
+  migrate: (value) => value as Sessions,
   // A change that removes a session is stored whole, and pi-durable then drops the document's earlier revisions, since a
   // session-scoped document keeps only its current state. So the removed record's title, first message and metadata
   // leave storage in the commit that deletes it.
@@ -42,6 +61,7 @@ export const SessionsDoc = defineDoc<{ sessions: Record<string, SessionRecord>; 
 export interface SessionsState {
   readonly sessions: Readonly<Record<string, Readonly<SessionRecord>>>;
   readonly erasing: readonly number[];
+  readonly agentTools?: readonly string[];
 }
 
 export function withChildren(sessions: Readonly<Record<string, SessionRecord>>, sessionId: string): string[] {

@@ -47,13 +47,11 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
     }
   });
 
-  registerRuntimeConformance({ describe, it }, "the durable runtime", async (setup, use) => {
+  registerRuntimeConformance({ describe, it }, "the durable runtime", async (use) => {
     const opened = await open();
-    const runtime = createDurableRuntime({ ...setup, store: opened.store, ports: {} });
     try {
-      await use(runtime);
+      await use((setup) => createDurableRuntime({ ...setup, store: opened.store, ports: {} }));
     } finally {
-      await runtime.close();
       await opened.close();
     }
   });

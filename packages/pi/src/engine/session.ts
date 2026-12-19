@@ -21,10 +21,10 @@ import {
   refusedTitle,
   replyAnswer,
   submittedImages,
-  selectedTools,
   SessionBusyError,
   SessionNotFoundError,
   storedBudget,
+  storedTools,
   storeImages,
   untilAborted,
 } from "@chia1104/motoko-core";
@@ -46,6 +46,7 @@ import type {
   Spent,
   StorageScope,
   StoredImage,
+  StoredToolSelection,
   SubmissionOutcome,
   SubmitInput,
   SubmitResult,
@@ -375,12 +376,12 @@ export class Session implements MotokoSession {
     const home = this.#home;
     const sessionId = this.id;
     let model: ModelRef | undefined;
-    let tools: string[] | null | undefined;
+    let tools: StoredToolSelection | null | undefined;
     let budget: SessionRecord["budget"] | null | undefined;
     const { metadata } = change;
     try {
       if (change.model !== undefined) model = home.modelOf(change.model ?? undefined);
-      if (change.tools !== undefined) tools = change.tools === null ? null : selectedTools(home.agent, change.tools);
+      if (change.tools !== undefined) tools = change.tools === null ? null : storedTools(home.agent, change.tools);
       if (change.budget !== undefined) budget = change.budget === null ? null : storedBudget(change.budget);
       if (metadata !== undefined && metadata !== null && !isJsonObject(metadata)) {
         throw new TypeError("`metadata` is not a JSON object");
@@ -406,11 +407,15 @@ export class Session implements MotokoSession {
       // One commit, so pi-durable's `RangeError` for a bad `maxTurns` discards the whole change.
       await opened.harness.commit(async (tx) => {
         if (agentChanges) await configure(tx, conversation.id, agentChange);
-        if (rule === undefined && metadata === undefined && budget === undefined) return;
-        const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
+        if (rule === undefined && tools === undefined && metadata === undefined && budget === undefined) return;
+        const doc = await tx.doc(SessionsDoc);
+        const record = doc.sessions[sessionId];
         if (record === undefined) throw new SessionNotFoundError(sessionId);
         if (rule === null) delete record.requiresApproval;
         else if (rule !== undefined) record.requiresApproval = rule;
+        if (tools === null) delete record.tools;
+        else if (tools !== undefined) record.tools = tools;
+        if (Array.isArray(tools)) doc.agentTools = opened.toolNames();
         if (metadata === null) delete record.metadata;
         else if (metadata !== undefined) record.metadata = metadata;
         if (budget === null) delete record.budget;

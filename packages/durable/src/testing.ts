@@ -298,9 +298,10 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     expectJson(await store.read(scope, "s-2"), undefined, "read of another id");
   },
 
-  async "returns the session a requestId created, as it is now, and only within its scope"(store) {
+  async "returns the session a requestId created, as it is now, and only within its scope, with its requestId"(store) {
     const scope = freshScope("request");
     const first = await store.create(scope, { id: "s-1", doc: docWith(), requestId: "r-1" });
+    expectJson(first.requestId, "r-1", "the requestId a create returns");
     const changed = docWith({ title: "Renamed", head: 1 });
     if (!(await store.commit(scope, "s-1", { version: first.version, doc: changed, entries: [userEntry(1, "hi")] }))) {
       throw new Error("The first commit was refused");
@@ -309,9 +310,10 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     const now = await store.read(scope, "s-1");
     expectJson(again, now, "a create retried with its requestId");
     expectJson(again.doc, changed, "the retried create's document");
+    expectJson(now?.requestId, "r-1", "the requestId a read returns");
     expectJson(
-      (await store.list(scope)).map(({ id }) => id),
-      ["s-1"],
+      (await store.list(scope)).map(({ id, requestId }) => [id, requestId]),
+      [["s-1", "r-1"]],
       "the sessions after the retry",
     );
     const other = freshScope("request");
@@ -319,6 +321,7 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     expectJson(elsewhere.id, "s-3", "the same requestId in another scope");
     const unnamed = await store.create(scope, { id: "s-4", doc: docWith() });
     expectJson(unnamed.id, "s-4", "a create without a requestId");
+    expectJson((await store.read(scope, "s-4"))?.requestId, undefined, "the requestId of a session created without");
   },
 
   async "creates one session when two creates with one requestId race"(store) {
@@ -346,6 +349,11 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
       const again = await store.create(scope, { id: "s-new", doc: docWith(), requestId });
       expectJson(again.id, `s-${index}`, `the retried create with requestId ${JSON.stringify(requestId)}`);
     }
+    expectJson(
+      (await store.list(scope)).map(({ requestId }) => requestId),
+      ids,
+      "the requestIds the sessions were created with",
+    );
   },
 
   async "keeps the sessions of a scope whose kind and name are as long as a scope allows"(store) {
@@ -540,6 +548,7 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     }
     expectJson((await store.read(scope, "s-1"))?.doc, doc, "the read document");
     expectJson((await store.list(scope))[0]?.doc, doc, "the listed document");
+    expectJson((await store.read(scope, "s-1"))?.requestId, AWKWARD, "the read requestId");
     expectJson(await store.entries(scope, "s-1", 0), entries, "the log");
     expectJson((await store.create(scope, { id: "s-2", doc: docWith(), requestId: AWKWARD })).id, "s-1", "the retry");
   },
@@ -547,7 +556,7 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
 
 /**
  * Registers the guarantees of a `SessionStore` under `name`: a create is idempotent by its requestId within a scope,
- * also when two race; a commit lands only at the version it read, and of commits racing at one version exactly one
+ * also when two race, and every read returns the requestId; a commit lands only at the version it read, and of commits racing at one version exactly one
  * lands; scopes are kept apart; a delete takes the log with it; and documents and entries come back as the JSON they
  * were, whatever their strings hold.
  */

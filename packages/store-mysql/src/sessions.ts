@@ -18,14 +18,22 @@ import { durableEntries, durableSessions, INDEXED_LENGTHS } from "./schema.ts";
 /** An indexed string is its JSON encoding, so a NUL or a lone surrogate is kept and compared as it is. */
 const key = (value: string) => JSON.stringify(value);
 
-const storedOf = (row: { id: string; version: unknown; doc: string }): StoredSession => ({
+const storedOf = (row: { id: string; version: unknown; doc: string; requestId: string | null }): StoredSession => ({
   id: JSON.parse(row.id) as string,
   version: Number(row.version),
   doc: JSON.parse(row.doc) as SessionDoc,
+  ...(row.requestId !== null && { requestId: JSON.parse(row.requestId) as string }),
 });
 
 // oxlint-disable-next-line typescript/consistent-type-definitions
-type Outcome = { applied: unknown; id: string | null; version: unknown; doc: string | null; committed: unknown };
+type Outcome = {
+  applied: unknown;
+  id: string | null;
+  version: unknown;
+  doc: string | null;
+  request_id: string | null;
+  committed: unknown;
+};
 
 async function checkedPacket(db: PoolDatabase, statements: readonly SQL[]): Promise<Outcome> {
   const results = await missingOrOlderSchemaAsVersionError(db, () => packet(db, statements));
@@ -41,7 +49,11 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
   const theSession = (scope: StorageScope, id: string) => and(inScope(scope), eq(t.id, key(id)));
   const read = (where: SQL | undefined) =>
     missingOrOlderSchemaAsVersionError(db, () =>
-      db.select({ id: t.id, version: t.version, doc: t.doc }).from(t).where(where).orderBy(asc(t.position)),
+      db
+        .select({ id: t.id, version: t.version, doc: t.doc, requestId: t.requestId })
+        .from(t)
+        .where(where)
+        .orderBy(asc(t.position)),
     );
   return {
     async create(scope, { id, doc, requestId }) {
@@ -55,12 +67,12 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
               ${request} AS request_id, 1 AS version, ${JSON.stringify(doc)} AS doc) AS a
             WHERE ${journalCheck.current}
           ON DUPLICATE KEY UPDATE position = ${t}.position`,
-        sql`SELECT ${journalCheck.applied} AS applied, s.id, s.version, s.doc FROM (SELECT 1) AS one
+        sql`SELECT ${journalCheck.applied} AS applied, s.id, s.version, s.doc, s.request_id FROM (SELECT 1) AS one
           LEFT JOIN ${t} AS s ON s.scope_key = ${scopeKeyOf(scope.kind, scope.name)}
             AND ${request === null ? sql`s.id = ${sessionId}` : sql`s.request_id = ${request}`}`,
       ]);
       if (row.id === null || row.doc === null) throw new Error(`The session ${sessionId} was not created`);
-      return storedOf({ id: row.id, version: row.version, doc: row.doc });
+      return storedOf({ id: row.id, version: row.version, doc: row.doc, requestId: row.request_id });
     },
     async list(scope) {
       return (await read(inScope(scope))).map(storedOf);
