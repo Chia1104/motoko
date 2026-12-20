@@ -121,6 +121,12 @@ the app's database, such as `@chia1104/motoko-node`'s SQLite files or `@chia1104
       description: "How an ask's answer reaches its asker.",
       typeDescriptionLink: "/docs/core/deferred-tools#asks",
     },
+    autoApprove: {
+      type: "(call) => boolean | Promise<boolean>",
+      description: "Decides a call the session's rule or the agent's policy gates, before an operator is asked.",
+      default: "none: an operator decides every gated call",
+      typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",
+    },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
       description: "How the runtime tries again to deliver an ask's answer that failed to be delivered.",
@@ -223,7 +229,7 @@ type InstanceReport =
       kind: "listener_error" | "close_failed" | "lease_release_failed" | "arm_failed" | "models_failed"
         | "reopen_failed" | "erase_failed" }
   | { source: "runtime"; scope: StorageScope; error: unknown;
-      kind: "ports_failed"; sessionId: string; toolCallId: string; toolName: string }
+      kind: "ports_failed" | "auto_approve_failed"; sessionId: string; toolCallId: string; toolName: string }
   | { source: "runtime"; scope: StorageScope;
       kind: "task_blocked"; sessionId: string; taskKind: string;
       reason: "missing_task" | "task_too_old" | "migration_failed" }
@@ -247,6 +253,9 @@ faulted or a storage failure. The runtime's own kinds mean the following:
 - `erase_failed`: the host failed to erase deleted sessions. The runtime tries again at the instance's next close.
 - `ports_failed`: `portsFor` failed for the tool call it names, and that call ended with an error result
   ([`portsFor(call)`](/docs/pi/models-and-ports-per-caller#portsforcall)).
+- `auto_approve_failed`: `autoApprove` threw or rejected for the call it names, which waits for an operator, or the
+  runtime could not commit the approval of a call `autoApprove` let run
+  ([Durable approval](/docs/pi/durable-approval#calls-autoapprove-decides)).
 
 `image_missing` names an image the image store no longer holds. The model read it as text instead.
 `image_read_failed` names an image the store failed to give after the tries that its `retry` allows. The model read

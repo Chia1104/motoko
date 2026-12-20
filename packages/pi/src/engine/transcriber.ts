@@ -12,7 +12,6 @@ import type {
   ConversationView,
   EntryRecord,
   InboxState,
-  JsonObject,
   LiveState,
   NestedToolSlot,
   RunFailure,
@@ -32,7 +31,7 @@ import type {
 } from "@chia1104/motoko-wire";
 
 import { NO_DECISION_IN_TIME } from "./approvals.ts";
-import type { Decisions } from "./approvals.ts";
+import type { Decisions, GateMemo } from "./approvals.ts";
 import { startedCall } from "./calls.ts";
 import type { Calls } from "./calls.ts";
 import { historyOfRecord, HistoryRecord } from "./history.ts";
@@ -70,14 +69,15 @@ export interface History {
   entry(id: number): Promise<EntryRecord | undefined>;
   runStart(at: number): Promise<number | undefined>;
   decisions(): Promise<Decisions>;
-  gateArgs(taskId: TaskId): Promise<JsonObject | undefined>;
+  gate(taskId: TaskId): Promise<GateMemo | undefined>;
   calls(): Promise<Calls>;
   endings(): Promise<Endings>;
   /** The error of the run a budget stopped, if it stopped the run that took one of `inputs`. */
   budgetStop(inputs: readonly number[]): Promise<string | undefined>;
 }
 
-type GateArgs = ReadonlyMap<string, JsonObject>;
+/** What the gate memoized on each call it holds, by call id. */
+type GateArgs = ReadonlyMap<string, GateMemo>;
 const NO_GATE_ARGS: GateArgs = new Map();
 
 type RunEnd = MotokoEventOf<"run:end">;
@@ -251,6 +251,7 @@ function nestedOf(live: LiveState | undefined): { slot: NestedToolSlot; call: As
 interface Answer {
   readonly approved: boolean;
   readonly comment?: string;
+  readonly auto?: true;
 }
 
 const lapsed = (slot: NestedToolSlot): Answer | undefined =>
@@ -476,8 +477,8 @@ export class Transcriber {
     if (waiting.length === 0) return NO_GATE_ARGS;
     const read = await Promise.all(
       waiting.map(async ({ callId, taskId }) => {
-        const args = taskId === undefined ? undefined : await this.#history.gateArgs(taskId);
-        return args === undefined ? [] : [[callId, args] as const];
+        const gate = taskId === undefined ? undefined : await this.#history.gate(taskId);
+        return gate === undefined ? [] : [[callId, gate] as const];
       }),
     );
     return new Map(read.flat());
@@ -651,25 +652,28 @@ export class Transcriber {
     decision: Answer | undefined = decisions[toolCallId],
   ) {
     if (decision === undefined || this.#resolved.has(toolCallId)) return;
-    this.#ask(toolCallId, call, decisions);
+    // The app's `autoApprove` decided the call before any operator was asked, so no question comes before it.
+    if (decision.auto !== true) this.#ask(toolCallId, call, decisions);
     this.#resolved.add(toolCallId);
     this.#emit({
       type: "approval:resolved",
       toolCallId,
       approved: decision.approved,
       ...(decision.comment !== undefined && { comment: decision.comment }),
+      ...(decision.auto === true && { auto: true as const }),
     });
   }
 
   #ask(toolCallId: string, call: Asking | undefined, decisions: Decisions, gateArgs = NO_GATE_ARGS) {
     if (call === undefined || this.#asked.has(toolCallId) || this.#resolved.has(toolCallId)) return;
+    if (gateArgs.get(toolCallId)?.held === true) return;
     this.#asked.add(toolCallId);
     this.#emit({
       type: "approval:request",
       toolCallId,
       toolName: call.name,
       tier: this.#info(call.name).tier,
-      args: decisions[toolCallId]?.args ?? gateArgs.get(toolCallId) ?? call.args,
+      args: decisions[toolCallId]?.args ?? gateArgs.get(toolCallId)?.args ?? call.args,
       ...(call.parent !== undefined && { parentToolCallId: call.parent }),
     });
   }

@@ -48,7 +48,8 @@ import { idFromNumber } from "../ids.ts";
 import { nestedApprovalTimeoutOf } from "../options.ts";
 import type { InstanceReport, PiReportKind, PiRuntimeOptions } from "../options.ts";
 
-import { ruleOf } from "./approvals.ts";
+import { approveAuto, ruleOf } from "./approvals.ts";
+import type { GateAuto } from "./approvals.ts";
 import { askCourier } from "./asks.ts";
 import type { Courier } from "./asks.ts";
 import { agentExtensions } from "./bind.ts";
@@ -196,6 +197,32 @@ export class Instance implements PiInstance, SessionHome {
     });
   };
 
+  /** What the gate asks the app's `autoApprove` with, and how it approves a call that `autoApprove` let run. */
+  #gateAuto(harness: Promise<Harness>): GateAuto | undefined {
+    const { autoApprove } = this.#options;
+    if (autoApprove === undefined) return undefined;
+    const failed = (call: { sessionId: string; toolCallId: string; toolName: string }, error: unknown) =>
+      this.#report({ source: "runtime", scope: this.scope, kind: "auto_approve_failed", ...call, error });
+    return {
+      scope: this.scope,
+      async check(call, signal) {
+        try {
+          const approved = (await autoApprove({ ...call, signal })) === true;
+          return signal.aborted ? undefined : approved;
+        } catch (error) {
+          if (signal.aborted) return undefined;
+          failed(call, error);
+          return false;
+        }
+      },
+      approve(conversationId, taskId, call) {
+        void harness
+          .then((opened) => approveAuto(opened, conversationId, taskId, call.toolCallId))
+          .catch((error: unknown) => failed({ sessionId: String(conversationId), ...call }, error));
+      },
+    };
+  }
+
   #agentOf(opened: Opened, conversationId: ConversationId): AgentDefinition {
     const kind = opened.sessions?.sessions[String(conversationId)]?.agent;
     if (kind === undefined) return this.agent;
@@ -286,6 +313,7 @@ export class Instance implements PiInstance, SessionHome {
       portsFailed: this.#portsFailed,
       app: () => app.current,
       nestedApprovalTimeoutMs: nestedApprovalTimeoutOf(this.#options),
+      auto: this.#gateAuto(harness),
       budgetGate: budgetGate(harness),
       imageHooks: imageHooks({
         scope: this.scope,

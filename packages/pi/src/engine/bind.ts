@@ -41,6 +41,7 @@ import { isPiTool } from "../tools.ts";
 import { answerOf } from "./answers.ts";
 import type { Settled } from "./answers.ts";
 import { approvalGate } from "./approvals.ts";
+import type { GateAuto } from "./approvals.ts";
 import { CallsDoc, startedCall } from "./calls.ts";
 import type { AppExtensions } from "./extensions.ts";
 import { resolveInput } from "./inputs.ts";
@@ -57,6 +58,8 @@ interface BindOptions {
   readonly portsFailed: (target: PortsTarget, error: unknown) => void;
   readonly app: () => AppExtensions;
   readonly nestedApprovalTimeoutMs: number;
+  /** Asks the app's `autoApprove` about the calls the gate holds, when the runtime has one. */
+  readonly auto?: GateAuto | undefined;
   /** Stops a run of a session that spent its budget, before its first request. */
   readonly budgetGate: HookRegistration;
   /** Keep the images of tool results in the image store, and read them for each model request. */
@@ -338,7 +341,12 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
       // Untagged, under a key no tagged section of an app's can take, as a tag holds no `:`.
       sections: [section("runtime:agent", () => instructionsOf(agent), { tag: false })],
       hooks: [
-        approvalGate(agent, (name) => options.app().catalog.tool(agent.kind, name), options.nestedApprovalTimeoutMs),
+        approvalGate(
+          agent,
+          (name) => options.app().catalog.tool(agent.kind, name),
+          options.nestedApprovalTimeoutMs,
+          options.auto,
+        ),
         options.budgetGate,
         ...options.imageHooks,
       ],

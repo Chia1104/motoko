@@ -36,8 +36,11 @@ A `continue` places an entry of its own where its run starts, and the waiting in
 The runtime runs a round's tool calls one at a time. It parks a gated call until an operator decides it. A call is
 gated by the session's rule, else the agent's policy, and by the tiers the run's inputs add. Each input keeps its rule
 in its log entry. A `continue` entry keeps the tiers of the run it carries on, which it reads from the log once, so a
-step still reads the log only from its run's start. A round whose calls are all parallel runs the calls that need no
-decision first. A round with a
+step still reads the log only from its run's start. With an
+[`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides), the step that would park a call the
+session's rule or the agent's policy gates asks it first. A call it lets run gets a `decision` entry with `auto: true`
+and no `ask` entry, and a call it declines parks. A step cut off while it asks writes neither, and the next step asks
+again. A round whose calls are all parallel runs the calls that need no decision first. A round with a
 [sequential](/docs/core/definitions#tools) call runs in call order, as pi-durable's does, so a call waits for the
 decision on an earlier one. The round's reply entry records the order, so a later change to the session's `tools`
 leaves it alone.

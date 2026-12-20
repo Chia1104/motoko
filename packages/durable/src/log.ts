@@ -115,6 +115,8 @@ export interface DecisionEntry {
   readonly toolCallId: string;
   readonly approved: boolean;
   readonly comment?: string;
+  /** The app's `autoApprove` decided it, and no question came before it. */
+  readonly auto?: true;
 }
 
 /**

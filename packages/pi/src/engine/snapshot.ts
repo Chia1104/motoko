@@ -145,6 +145,8 @@ function historyOf(
     answered = undefined;
   };
   const asked = new Set<string>();
+  // The model's calls, whose `autoApprove` decisions a history keeps, though no question came before them.
+  const started = new Set<string>();
   const read = (event: MotokoEvent, entry: EntryRecord | undefined) => {
     const source = entry?.id ?? sources.at(-1) ?? 0;
     switch (event.type) {
@@ -200,14 +202,18 @@ function historyOf(
           source,
         );
         break;
+      case "tool:start":
+        started.add(event.toolCallId);
+        break;
       case "approval:resolved":
-        if (!asked.has(event.toolCallId)) break;
+        if (!asked.has(event.toolCallId) && !(event.auto === true && started.has(event.toolCallId))) break;
         keep(
           {
             type: "decision",
             toolCallId: event.toolCallId,
             approved: event.approved,
             ...(event.comment !== undefined && { comment: event.comment }),
+            ...(event.auto === true && { auto: true as const }),
           },
           source,
         );

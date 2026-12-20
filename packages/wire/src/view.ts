@@ -32,6 +32,13 @@ export interface MessageItem {
   readonly steer?: true;
 }
 
+/** A decision on a call: an operator's, or the app's `autoApprove`'s with `auto`. */
+export interface Approval {
+  readonly approved: boolean;
+  readonly comment?: string;
+  readonly auto?: true;
+}
+
 export type ToolStatus = "drafting" | "running" | "awaiting_approval" | "awaiting_reply" | ToolEndStatus;
 
 /** A call that was asked about, made by a tool call through pi-durable's `executeTool()`, as a code mode script does. */
@@ -42,7 +49,7 @@ export interface NestedApproval {
   /** The arguments it runs with. */
   readonly args: unknown;
   /** The decision, once made; until then it waits for one. */
-  readonly approval?: { readonly approved: boolean; readonly comment?: string };
+  readonly approval?: Approval;
 }
 
 export interface ToolItem {
@@ -57,7 +64,7 @@ export interface ToolItem {
   readonly progress?: string;
   readonly details?: unknown;
   readonly error?: string;
-  readonly approval?: { readonly approved: boolean; readonly comment?: string };
+  readonly approval?: Approval;
   /** A deferred call's deadline in epoch milliseconds, while it waits for its reply. */
   readonly replyBy?: number;
   /** The calls it made that were asked about, in the order they asked, while it runs. They end with it. */
@@ -233,13 +240,19 @@ function nestedRequest(view: MotokoSessionView, event: MotokoEventOf<"approval:r
   return settle(view, items, pending);
 }
 
+const approvalOf = (event: MotokoEventOf<"approval:resolved">): Approval => ({
+  approved: event.approved,
+  ...(event.comment !== undefined && { comment: event.comment }),
+  ...(event.auto === true && { auto: true }),
+});
+
 function nestedDecision(items: SessionViewItem[], event: MotokoEventOf<"approval:resolved">): void {
   const index = items.findIndex(
     (item) => item.kind === "tool" && item.nestedApprovals?.some((nested) => nested.toolCallId === event.toolCallId),
   );
   const parent = items[index];
   if (parent?.kind !== "tool" || parent.nestedApprovals === undefined) return;
-  const approval = { approved: event.approved, ...(event.comment !== undefined && { comment: event.comment }) };
+  const approval = approvalOf(event);
   items[index] = {
     ...parent,
     nestedApprovals: parent.nestedApprovals.map((nested) =>
@@ -409,10 +422,7 @@ export function applyEvent(view: MotokoSessionView, event: MotokoEvent): MotokoS
       if (tool?.kind === "tool") {
         items[index] = {
           ...tool,
-          approval: {
-            approved: event.approved,
-            ...(event.comment !== undefined && { comment: event.comment }),
-          },
+          approval: approvalOf(event),
           status: tool.status === "awaiting_approval" ? "running" : tool.status,
         };
       } else {

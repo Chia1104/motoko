@@ -42,6 +42,9 @@ A UI asks two questions of every view:
   the same way. A run the user stopped, with `reason: "aborted"`, does count, and the UI chooses whether to offer
   `continue` then. A child session refuses `continue` whatever its view says.
 
+A call's `approval` is `{ approved, comment?, auto? }`, with `auto: true` for a call the app's `autoApprove` let run.
+Such a call never waited, so it was never in `pendingApprovals`.
+
 A tool call's `args` are the ones the model wrote, from `tool:start`, until its `approval:request`. The request's
 `args` replace them. They are the arguments the call runs with, which an app's hook may have rewritten before the gate.
 

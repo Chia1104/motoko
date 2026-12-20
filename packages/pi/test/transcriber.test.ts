@@ -880,7 +880,7 @@ describe("inputs placed by a generation", () => {
       entry: async (id) => entries.find((entry) => entry.id === id),
       runStart: async () => undefined,
       decisions: async () => ({}),
-      gateArgs: async () => undefined,
+      gate: async () => undefined,
       calls: async () => ({}),
       budgetStop: async () => undefined,
       endings: async () => endings,

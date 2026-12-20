@@ -73,6 +73,9 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 帶有 `requiresApproval` 的排隊 input，把關它開始的 run，它在等的 run 則不把關；
 - 接續某個 run 的 `continue`，那個 run 的 input 帶有 `requiresApproval` 時，`continue` 的 run 也要把關；
 - 不是由 agent 的 tier 組成的 `{ add }` 的 `requiresApproval`，被拒絕，什麼都不接受；
+- `autoApprove` 放行的呼叫，以 `auto` 核准且沒有問題，live 和重播都一樣，以及檢查被問到的內容；
+- `autoApprove` 不放行或丟出錯誤的呼叫，由操作者決定，以及沒有規則把關的呼叫，不會問檢查；
+- input 的 `requiresApproval` 把關的呼叫，不會問 `autoApprove`，由操作者決定；
 - 含有循序呼叫的一輪會依呼叫順序執行，所以沒有呼叫會越過等待決定的呼叫；
 - `configure` 移除設定這個順序的循序工具之後，那一輪仍保留呼叫順序。
 
@@ -152,7 +155,8 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 以不同工具部署的 agent。`tools` 清單不包含 agent 新增的工具，而 `{ remove }` 和沒有選擇任何工具的 session 會提供它，不論是透過 `createSession` 還是 `configure`；
 - agent 不再有 session 清單指定的某個工具。清單選擇其餘工具，重試列出該清單的 `createSession` 會回傳那個 session；
 - 以不同核准 policy 部署的 agent，會把關沒有規則或規則是 `{ add, remove }` 的 session 的呼叫，而列出自己 tier 的 session 則保留它們；
-- 以不同 instructions 部署的 agent，既有 session 的下一次模型請求會告訴模型新的 instructions。session 保留它的設定、budget 和 metadata，以部署前接受過的 `requestId` 重試的 `createSession` 或 `submit` 會回傳它當時的結果。
+- 以不同 instructions 部署的 agent，既有 session 的下一次模型請求會告訴模型新的 instructions。session 保留它的設定、budget 和 metadata，以部署前接受過的 `requestId` 重試的 `createSession` 或 `submit` 會回傳它當時的結果；
+- 重啟前被 `autoApprove` 拒絕放行的呼叫，重啟後不會再問它。
 
 runtime 自己的生命週期，例如它如何關閉或開啟，留在它自己的測試裡。`@chia1104/motoko-pi` 在一個保存每個 scope 儲存空間的記憶體內 host 上執行這個 suite。`@chia1104/motoko-durable` 在它的記憶體內 store 上執行。store-postgres 和 store-mysql 在它們的資料庫上對兩個 runtime 都執行它。它們在共用資料庫的 store 上執行 motoko-pi，在它們的 session store 上執行 motoko-durable。
 
@@ -221,6 +225,7 @@ suite 會檢查每個 resolve 的 import。匯出 import 建立的 instance，�
 - metadata，包括巢狀的 `__proto__` 鍵，以及訊息的 details；
 - input 的 `requiresApproval` 把關的 tier，和 input 一起留在它的歷史紀錄裡；
 - 搬移之後，接續某個 run 的 `continue`，若那個 run 的 input 帶有 `requiresApproval`，會像那個 run 一樣把關；排在它後面的訊息自己的 run 則不會；
+- `autoApprove` 做出的決定，前面沒有問題；
 - 模型的下一次請求，讀起來和第一個 runtime 會送出的相同。這在以下情況都成立：compaction 之後；兩則回覆以同一個 id 呼叫、每個呼叫保留自己的結果時；以失敗的 run 留下的 input 由 `continue` 開始的 run 之後；以及 `continue` 發現 session 已被結構化回答那一輪回答之後；
 - 圖片，依位元組讀回，以及 store 已不再持有的圖片，以遺失的形式帶過去，讓模型讀到那裡曾經有一張圖片；
 - 呼叫的 details，維持工具給的樣子，包括像 delegate 那樣指稱 session 的 details，以及沿用 delegate 呼叫 id 的之後呼叫，它的 details 指稱 delegate 的 child；
@@ -265,6 +270,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `sessionModel(agent, named, fallback)` 是 session 的模型：指定的模型，否則是 agent 的，再否則是 runtime 的預設值。都沒有時會丟出錯誤。
 - `agentsOf(roots)` 依 kind 給出 roots 能觸及的每個 agent，包括 sub-agent。兩個定義用了同一個 kind 時會丟出錯誤。
 - `assertRunnable(agents, name, runtime)` 拒絕帶有 `runtime` 以外某個 runtime 選項的工具的 agent。用 motoko-pi 的 `definePiTool` 宣告、卻在其他 runtime 上執行的工具就是一例。
+- `gateOf(agent, tool, rule, inputs)` 說明是什麼讓呼叫等待：`operator` 表示它的 run 的 input 加上的 tier，或是不明的 tier，只有操作者能決定；`policy` 表示 session 的規則或 agent 的 policy，`autoApprove` 可以決定。
 - `isGated(agent, tool, rule, inputs)` 說明呼叫在 session 的規則下是否要等待決定，沒有規則時則依 agent 的 policy，而它的 run 的 input 加上的 tier 不論兩者怎麼說都要等待。tier 不明的工具一律等待，agent 的 `answer` 則從不等待。
 
 ### 工具參數 [#tool-arguments]

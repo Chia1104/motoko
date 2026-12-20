@@ -108,6 +108,9 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
   whole or not at all. A message from somewhere the operator does not watch, such as another device, gates its own run
   with `submit({ requiresApproval: { add } })`
   ([An input's rule](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md#an-inputs-approval-rule)).
+  To let some gated calls run unasked, such as in an auto mode, give the runtime `autoApprove`, never a listener that
+  calls `approve`: the decision then shows as `auto`
+  ([Calls the app decides](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md#calls-the-app-decides)).
 - **Say what a message does to a busy session.** `whenBusy: "queue"`, the default, starts the next run after this one
   answers. `"steer"` joins the run going on at its next tool round. `"reject"` throws `SessionBusyError`.
 - **A long-lived process carries on unfinished work.** Call `await runtime.recover()` as it starts, set

@@ -10,7 +10,14 @@ import type { MotokoEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-wir
 import { defineAgent } from "../agent.ts";
 import type { AgentDefinition, ModelRef } from "../agent.ts";
 import type { ImageStore } from "../images.ts";
-import type { MotokoInstance, MotokoRuntime, MotokoSession, OutgoingReply } from "../session.ts";
+import type {
+  ApprovalCall,
+  AutoApprove,
+  MotokoInstance,
+  MotokoRuntime,
+  MotokoSession,
+  OutgoingReply,
+} from "../session.ts";
 import { defineDeferredTool, defineDelegate, defineTool } from "../tool.ts";
 import type { DeferredContext, ToolDefinition } from "../tool.ts";
 
@@ -164,6 +171,10 @@ interface Case {
   readonly asked: Asked[];
   readonly cancelled: Asked[];
   whenAsked(onStart: (asked: Asked) => Promise<void>): void;
+  /** The calls the runtime's `autoApprove` was asked about, in order. */
+  readonly checked: ApprovalCall[];
+  /** Decides, as the runtime's `autoApprove`, the calls it is asked about from now on. Until then, it says `false`. */
+  autoApprove(check: AutoApprove): void;
   readonly delivered: OutgoingReply[];
   /** The image store, which the runtime keeps images in only in the cases of the image store. */
   readonly images: TestImageStore;

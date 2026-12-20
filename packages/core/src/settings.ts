@@ -103,9 +103,34 @@ export function refusedTitle(title: unknown): string | undefined {
 }
 
 /**
- * Whether a call of `tool` waits for an operator's decision under a session's rule, or else the agent's policy, with
- * the tiers its run's inputs `add` gated whatever those say. A tool of no known tier always waits, and the agent's
- * `answer` never does.
+ * What makes a call of `tool` wait for a decision. `operator` is a tier its run's inputs `add`, or a tier that is not
+ * known, and only an operator decides it. `policy` is the session's rule, or else the agent's policy, and the app's
+ * `autoApprove` may decide it before an operator is asked. `undefined` lets the call run. The agent's `answer` never
+ * waits.
+ */
+export function gateOf(
+  agent: AgentDefinition,
+  tool: { readonly name: string; readonly tier?: string | undefined },
+  rule?: ApprovalRule,
+  inputs: readonly InputApprovalRule[] = [],
+): "operator" | "policy" | undefined {
+  const { tier, name } = tool;
+  if (name === agent.answer?.name) return undefined;
+  if (tier === undefined || inputs.some(({ add }) => add.includes(tier))) return "operator";
+  return ruled(agent, tier, name, rule) ? "policy" : undefined;
+}
+
+function ruled(agent: AgentDefinition, tier: string, name: string, rule: ApprovalRule | undefined): boolean {
+  if (rule === undefined) return agent.policy.requiresApproval(tier, name);
+  if (isList(rule)) return rule.includes(tier);
+  const { add, remove } = rule as Exclude<ApprovalRule, readonly string[]>;
+  if (remove?.includes(tier)) return false;
+  return add?.includes(tier) === true || agent.policy.requiresApproval(tier, name);
+}
+
+/**
+ * Whether a call of `tool` waits for a decision under a session's rule, or else the agent's policy, with the tiers its
+ * run's inputs `add` gated whatever those say, as `gateOf` says why.
  */
 export function isGated(
   agent: AgentDefinition,
@@ -113,15 +138,7 @@ export function isGated(
   rule?: ApprovalRule,
   inputs: readonly InputApprovalRule[] = [],
 ): boolean {
-  const { tier, name } = tool;
-  if (name === agent.answer?.name) return false;
-  if (tier === undefined) return true;
-  if (inputs.some(({ add }) => add.includes(tier))) return true;
-  if (rule === undefined) return agent.policy.requiresApproval(tier, name);
-  if (isList(rule)) return rule.includes(tier);
-  const { add, remove } = rule as Exclude<ApprovalRule, readonly string[]>;
-  if (remove?.includes(tier)) return false;
-  return add?.includes(tier) === true || agent.policy.requiresApproval(tier, name);
+  return gateOf(agent, tool, rule, inputs) !== undefined;
 }
 
 /**

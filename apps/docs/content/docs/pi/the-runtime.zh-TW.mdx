@@ -116,6 +116,12 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       description: "ask 的回答如何送到提問者手上。",
       typeDescriptionLink: "/docs/core/deferred-tools#asks",
     },
+    autoApprove: {
+      type: "(call) => boolean | Promise<boolean>",
+      description: "在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。",
+      default: "無：每個要把關的呼叫都由操作者決定",
+      typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",
+    },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
       description: "ask 的回答送達失敗時，runtime 如何重試送達。",
@@ -187,7 +193,7 @@ type InstanceReport =
       kind: "listener_error" | "close_failed" | "lease_release_failed" | "arm_failed" | "models_failed"
         | "reopen_failed" | "erase_failed" }
   | { source: "runtime"; scope: StorageScope; error: unknown;
-      kind: "ports_failed"; sessionId: string; toolCallId: string; toolName: string }
+      kind: "ports_failed" | "auto_approve_failed"; sessionId: string; toolCallId: string; toolName: string }
   | { source: "runtime"; scope: StorageScope;
       kind: "task_blocked"; sessionId: string; taskKind: string;
       reason: "missing_task" | "task_too_old" | "migration_failed" }
@@ -208,6 +214,7 @@ type InstanceReport =
 - `reopen_failed`：為到期的睡眠重新開啟失敗（[睡眠中的工作](/docs/pi/closing-idle-instances#sleeping-work)）。
 - `erase_failed`：host 抹除已刪除的 session 失敗。runtime 會在 instance 下一次關閉時重試。
 - `ports_failed`：`portsFor` 對它指名的工具呼叫失敗，那次呼叫以錯誤結果結束（[`portsFor(call)`](/docs/pi/models-and-ports-per-caller#portsforcall)）。
+- `auto_approve_failed`：`autoApprove` 對它指名的呼叫丟出錯誤或 reject，這個呼叫改為等待操作者；或是 runtime 無法 commit `autoApprove` 放行的呼叫的核准（[持久核准](/docs/pi/durable-approval#calls-autoapprove-decides)）。
 
 `image_missing` 指出 image store 已經不再保有的圖片。模型改以文字讀取它。`image_read_failed` 指出 store 在 `retry` 允許的嘗試次數之後，仍無法提供的圖片。模型同樣改以文字讀取這張圖片（[image store](/docs/core/images#an-image-store)）。
 

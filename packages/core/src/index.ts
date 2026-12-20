@@ -59,8 +59,10 @@ export type {
   MotokoInstance,
   MotokoRuntime,
   MotokoSession,
+  ApprovalCall,
   ApprovalDecision,
   ApprovalOutcome,
+  AutoApprove,
   ApprovalRule,
   CompactOptions,
   ContinueInput,
@@ -98,6 +100,7 @@ export {
 export type { ReplyRetry } from "./replies.ts";
 export {
   enabledTools,
+  gateOf,
   isGated,
   refusedAsk,
   refusedDetails,

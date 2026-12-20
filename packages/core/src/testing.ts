@@ -7,7 +7,7 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { ReplyNotPendingError, SessionNotFoundError } from "./errors.ts";
 import type { ImageStoreOptions } from "./images.ts";
-import type { MotokoRuntime, DeliverReply, OutgoingReply } from "./session.ts";
+import type { ApprovalCall, AutoApprove, MotokoRuntime, DeliverReply, OutgoingReply } from "./session.ts";
 import { answersCases } from "./testing/answers.ts";
 import { fail, show, caseAgent, extractorAgent, testImageStore } from "./testing/harness.ts";
 import type { AgentChange, Asking, RuntimeCase } from "./testing/harness.ts";
@@ -40,6 +40,11 @@ export interface RuntimeConformanceSetup {
   readonly models: Models;
   readonly defaultModel: ModelRef;
   readonly deliverReply: DeliverReply;
+  /**
+   * Decides the calls that the session's rule or the agent's policy gates, as the runtime's `autoApprove` option says.
+   * The session contract's cases give one that asks the operator until a case decides otherwise.
+   */
+  readonly autoApprove?: AutoApprove;
   /**
    * Given in the cases of the image store alone: the runtime keeps the images of messages and tool results in its
    * store, as its `images` option says.
@@ -155,6 +160,8 @@ export function registerSnapshotConformance(
           defaultModel,
           // An ask's answer reaches its asker, which no case holds.
           deliverReply: async () => undefined,
+          // A call with the key `auto` runs without an operator, so a case can carry the decision.
+          autoApprove: ({ args }) => args.key === "auto",
           // No image is kept in memory, so a runtime reads an image its store lost as lost.
           images: { store: images, retry: { firstMs: 1, maxMs: 1 }, cacheBytes: 0 },
         };
@@ -247,11 +254,17 @@ async function runCase(
     }
   };
   const images = testImageStore();
+  const checked: ApprovalCall[] = [];
+  let check: AutoApprove = () => false;
   const setup: RuntimeConformanceSetup = {
     agents: [agent, extractor],
     models,
     defaultModel,
     deliverReply,
+    autoApprove: (call) => {
+      checked.push(call);
+      return check(call);
+    },
     // Retries a millisecond apart, so a case of a failing store takes no longer than one of a working store.
     ...(withImages && { images: { store: images, retry: { firstMs: 1, maxMs: 1 } } }),
   };
@@ -279,6 +292,10 @@ async function runCase(
         cancelled: asking.cancelled,
         whenAsked: (onStart) => {
           asking.onStart = onStart;
+        },
+        checked,
+        autoApprove: (next) => {
+          check = next;
         },
         delivered,
         images,

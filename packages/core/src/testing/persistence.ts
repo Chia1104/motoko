@@ -275,4 +275,33 @@ export const persistenceCases: Record<string, RuntimeCase> = {
       "the instructions each model request told the model",
     );
   },
+
+  async "asks autoApprove once a call, and keeps what it said across a restart"({
+    instance,
+    script,
+    ran,
+    checked,
+    autoApprove,
+    reopen,
+  }) {
+    autoApprove(() => false);
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(instance.session(id), (event) => event.type === "approval:request");
+    autoApprove(() => true);
+    const { instance: reopened } = await reopen();
+    const session = reopened.session(id);
+    const asked = await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(eventOf(asked, "approval:request")?.toolCallId, "rm-1", "the question after the restart");
+    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "approval:resolved")?.auto, undefined, "the decision");
+    assertEqual(
+      checked.map(({ toolCallId }) => toolCallId),
+      ["rm-1"],
+      "the calls autoApprove was asked about",
+    );
+    assertEqual(ran, ["remove a"], "what the tools ran");
+  },
 };

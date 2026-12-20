@@ -2,6 +2,7 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 
 import {
   deferredRequestId,
+  gateOf,
   isGated,
   newReplyToken,
   omitOfferedNulls,
@@ -17,6 +18,7 @@ import type {
   DeferredDefinition,
   DelegateDefinition,
   Image,
+  JsonObject,
 } from "@chia1104/motoko-core";
 import type { MotokoEventOf, StoredImage } from "@chia1104/motoko-wire";
 
@@ -39,6 +41,43 @@ type Outcome = Pick<ResultEntry, "status" | "details"> & {
 };
 
 type Finish = (status: ResultEntry["status"], text: string, details?: ResultEntry["details"]) => Promise<AdvanceResult>;
+
+/**
+ * Whether the app's `autoApprove` lets a call the session's rule or the agent's policy gates run without an operator,
+ * or `undefined` when the run stopped or the runtime closed while it was asked, which leaves the call for a later step.
+ */
+async function autoApproved(
+  engine: Engine,
+  ref: SessionRef,
+  run: number,
+  doc: SessionDoc,
+  call: ToolCall,
+  tier: string,
+): Promise<boolean | undefined> {
+  const work = engine.work(ref, run);
+  try {
+    const approved = await engine.autoApproved(
+      {
+        scope: ref.scope,
+        sessionId: ref.sessionId,
+        ...(doc.metadata !== undefined && { metadata: doc.metadata }),
+        toolCallId: call.id,
+        toolName: call.name,
+        tier,
+        // SAFETY: a call's arguments are the JSON object the model wrote.
+        args: call.arguments as JsonObject,
+      },
+      ref,
+      work.signal,
+    );
+    return work.signal.aborted ? undefined : approved;
+  } catch (error) {
+    if (work.signal.aborted) return undefined;
+    throw error;
+  } finally {
+    work.end();
+  }
+}
 
 /**
  * The step of a run whose model called tools: it takes one open call one move on. It parks the run at a call that
@@ -84,6 +123,19 @@ export async function callTools(
   if (gated(next)) {
     if (next.decision === undefined) {
       if (!next.asked) {
+        const approved =
+          gateOf(agent, tool, doc.requiresApproval, inputs) === "policy"
+            ? await autoApproved(engine, ref, run, doc, call, tool.tier)
+            : false;
+        if (approved === undefined) return CONTINUE;
+        if (approved) {
+          await engine.commitAt(ref, doc.head, (fresh) =>
+            fresh.abort === undefined
+              ? { doc: fresh, entries: [{ type: "decision", toolCallId: call.id, approved: true, auto: true }] }
+              : undefined,
+          );
+          return CONTINUE;
+        }
         const parked = await engine.commitAt(ref, doc.head, (fresh) =>
           fresh.abort === undefined && !compacting(fresh)
             ? {

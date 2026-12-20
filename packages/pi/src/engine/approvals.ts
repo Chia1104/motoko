@@ -4,8 +4,15 @@ import { defineDoc, defineSignal, hook, LiveDoc, ToolTask } from "@earendil-work
 import type { ConversationId, Harness, HookRegistration, JsonObject, TaskId } from "@earendil-works/pi-durable";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 
-import type { AgentDefinition, ApprovalDecision, ApprovalOutcome, ApprovalRule } from "@chia1104/motoko-core";
-import { ApprovalNotPendingError, isGated } from "@chia1104/motoko-core";
+import type {
+  AgentDefinition,
+  ApprovalCall,
+  ApprovalDecision,
+  ApprovalOutcome,
+  ApprovalRule,
+  StorageScope,
+} from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, gateOf } from "@chia1104/motoko-core";
 
 import { callsOf, startedCall } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
@@ -29,6 +36,8 @@ type StoredDecision = {
   approved: boolean;
   comment?: string;
   args?: JsonObject;
+  /** The app's `autoApprove` decided it, and no question came before it. */
+  auto?: true;
   at: EpochMs;
 };
 
@@ -59,6 +68,14 @@ const GATE_ARGS = "motoko.gate.args";
 
 const GATE_UNTIL = "motoko.gate.until";
 
+const NEVER = new AbortController().signal;
+
+/** Set when the call goes to the app's `autoApprove` before an operator is asked. */
+const GATE_CHECK = "motoko.gate.check";
+
+/** What the app's `autoApprove` said of the call: `true` lets it run, `false` asks the operator. */
+const GATE_AUTO = "motoko.gate.auto";
+
 export const NO_DECISION_IN_TIME = "No decision arrived in time.";
 
 const isList = (value: ModelJsonValue): value is readonly ModelJsonValue[] => Array.isArray(value);
@@ -76,9 +93,37 @@ function sameJson(a: ModelJsonValue | undefined, b: ModelJsonValue | undefined):
   );
 }
 
-export async function gateArgsOf(harness: Harness, taskId: TaskId): Promise<JsonObject | undefined> {
-  const args = (await harness.getTask(taskId, context))?.memos?.[GATE_ARGS];
-  return isObject(args) ? args : undefined;
+/**
+ * What the gate memoized on a call it holds: the arguments the call is asked about, and whether it is `held` from the
+ * operator, because the app's `autoApprove` has not answered yet or let it run and its approval has not landed yet.
+ */
+export interface GateMemo {
+  readonly args: JsonObject;
+  readonly held: boolean;
+}
+
+export async function gateOfTask(harness: Harness, taskId: TaskId): Promise<GateMemo | undefined> {
+  const memos = (await harness.getTask(taskId, context))?.memos;
+  const args = memos?.[GATE_ARGS];
+  if (!isObject(args)) return undefined;
+  return { args, held: memos?.[GATE_CHECK] === true && memos[GATE_AUTO] !== false };
+}
+
+/** What the gate hands the app's `autoApprove`, and how it approves a call that `autoApprove` let run. */
+export interface GateAuto {
+  /** The instance the gate's calls run in. */
+  readonly scope: StorageScope;
+  /**
+   * Asks the app's `autoApprove` about a call: `false` for a throw or rejection, which it reports, and `undefined` when
+   * `signal` aborted first, so the gate asks again when it runs again.
+   */
+  check(call: Omit<ApprovalCall, "signal">, signal: AbortSignal): Promise<boolean | undefined>;
+  /** Approves, as `auto`, a call `autoApprove` let run, in a commit of its own, which the gate does not wait for. */
+  approve(
+    conversationId: ConversationId,
+    taskId: TaskId,
+    call: { readonly toolCallId: string; readonly toolName: string },
+  ): void;
 }
 
 function declineText(comment: string | undefined): string {
@@ -91,6 +136,7 @@ export function approvalGate(
   agent: AgentDefinition,
   toolOf: (name: string) => GatedTool,
   nestedTimeoutMs: number,
+  auto?: GateAuto,
 ): HookRegistration {
   return hook(ToolTask, {
     async beforeTool(call, api, context) {
@@ -109,10 +155,37 @@ export function approvalGate(
       }
       const own = (await api.snapshot(SessionsDoc, context))?.sessions[String(api.conversationId)];
       const inputs = own?.inputRules === true ? await runRules(api, context, own.carried) : [];
-      if (!isGated(agent, toolOf(call.name), own?.requiresApproval, inputs)) return undefined;
+      const tool = toolOf(call.name);
+      const gate = gateOf(agent, tool, own?.requiresApproval, inputs);
+      if (gate === undefined) return undefined;
       // SAFETY: pi-ai's JSON arguments differ from pi-durable's JSON only in typing their arrays readonly.
-      await api.memo(GATE_ARGS, call.arguments as JsonObject, context);
+      const args = await api.memo(GATE_ARGS, call.arguments as JsonObject, context);
       const signals = [ApprovalSignal.key(call.id)];
+      if (gate === "policy" && auto !== undefined && tool.tier !== undefined) {
+        await api.memo(GATE_CHECK, true, context);
+        let approved = await api.memo<boolean>(GATE_AUTO, context);
+        if (approved === undefined) {
+          const metadata = own?.metadata;
+          const verdict = await auto.check(
+            {
+              scope: auto.scope,
+              sessionId: String(api.conversationId),
+              // SAFETY: the runtime checked the metadata was a JSON object. A copy, as a document is pi-durable's proxy.
+              ...(metadata !== undefined && { metadata: JSON.parse(JSON.stringify(metadata)) as JsonObject }),
+              toolCallId: call.id,
+              toolName: call.name,
+              tier: tool.tier,
+              args: JSON.parse(JSON.stringify(args)) as JsonObject,
+              ...(call.parent !== undefined && { parentToolCallId: call.parent.callId }),
+            },
+            context.abortSignal ?? NEVER,
+          );
+          // Cut off before it answered: the call waits, and the gate asks again when it runs again.
+          if (verdict === undefined) return { sleep: { signals } };
+          approved = await api.memo(GATE_AUTO, verdict, context);
+        }
+        if (approved) auto.approve(api.conversationId, api.taskId, { toolCallId: call.id, toolName: call.name });
+      }
       if (call.parent === undefined) return { sleep: { signals } };
       const until = await api.memo(GATE_UNTIL, api.now() + nestedTimeoutMs, context);
       return api.now() < until ? { sleep: { signals, until } } : { block: NO_DECISION_IN_TIME };
@@ -209,6 +282,27 @@ export async function decide(
     if (error instanceof Refused) throw new ApprovalNotPendingError(error.toolCallId);
     throw error;
   }
+}
+
+/**
+ * Approves a call the app's `autoApprove` let run, as `auto`, in one commit: it delivers the approval to the call's
+ * task, which the gate parks on, and records it with the arguments the gate memoized. A call that a decision reached
+ * first keeps that decision.
+ */
+export async function approveAuto(
+  harness: Harness,
+  conversationId: ConversationId,
+  taskId: TaskId,
+  toolCallId: string,
+): Promise<void> {
+  await harness.commit(async (tx) => {
+    const doc = await tx.doc(ApprovalsDoc, conversationId);
+    // Read before any write, because a transaction reads no table after its first write.
+    const args = (await tx.task(taskId))?.memos?.[GATE_ARGS];
+    const delivered = await tx.signal(taskId, ApprovalSignal, toolCallId, { approved: true });
+    if (delivered !== "delivered") return;
+    doc.decisions[toolCallId] = { approved: true, ...(isObject(args) && { args }), auto: true, at: Date.now() };
+  }, context);
 }
 
 export async function decisionsOf(harness: Harness, conversationId: ConversationId): Promise<Decisions> {
