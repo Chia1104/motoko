@@ -12,6 +12,7 @@ export type {
   InputContextResolver,
 } from "./engine/extensions.ts";
 export { defineContext } from "./context.ts";
+export { approvedBy } from "./engine/approvals.ts";
 export type { ContextSpec, SystemContext } from "./context.ts";
 export { locateInputs, runInputs } from "./engine/inputs.ts";
 export type { LocatedInput, RunInput } from "./engine/inputs.ts";

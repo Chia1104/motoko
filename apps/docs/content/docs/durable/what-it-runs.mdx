@@ -40,7 +40,8 @@ once, so a step still reads the log only from its run's start. With an
 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides), the step that would park a call the
 session's rule or the agent's policy gates asks it first. A call it lets run gets a `decision` entry with `auto: true`
 and no `ask` entry, and a call it declines parks. A step cut off while it asks writes neither, and the next step asks
-again. A round whose calls are all parallel runs the calls that need no decision first. A round with a
+again. A tool's `approvedBy` comes from its call's `decision` entry: `auto` with `auto: true`, else `operator`. A
+round whose calls are all parallel runs the calls that need no decision first. A round with a
 [sequential](/docs/core/definitions#tools) call runs in call order, as pi-durable's does, so a call waits for the
 decision on an earlier one. The round's reply entry records the order, so a later change to the session's `tools` leaves
 it alone.

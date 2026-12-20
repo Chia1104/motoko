@@ -1,11 +1,20 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue as ModelJsonValue } from "@earendil-works/pi-ai";
 import { defineDoc, defineSignal, hook, LiveDoc, ToolTask } from "@earendil-works/pi-durable";
-import type { ConversationId, Harness, HookRegistration, JsonObject, TaskId } from "@earendil-works/pi-durable";
+import type {
+  ConversationId,
+  Harness,
+  HookRegistration,
+  JsonObject,
+  TaskId,
+  ToolExecutionApi,
+} from "@earendil-works/pi-durable";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 
 import type {
   AgentDefinition,
+  ApprovedBy,
   ApprovalCall,
   ApprovalDecision,
   ApprovalOutcome,
@@ -307,4 +316,18 @@ export async function approveAuto(
 
 export async function decisionsOf(harness: Harness, conversationId: ConversationId): Promise<Decisions> {
   return (await harness.snapshot(ApprovalsDoc, conversationId, context))?.decisions ?? {};
+}
+
+/**
+ * Who approved the call a tool runs, as its `api` names it: `operator` or `auto` for a call that waited for a decision,
+ * and `undefined` for one that waited for none. It reads the stored decision, so a call that runs again after a restart
+ * reads the same. An app extension's tool calls it in its `execute`, as the runtime does for the agent's own tools.
+ */
+export async function approvedBy(
+  api: Pick<ToolExecutionApi, "conversationId" | "callId" | "snapshot">,
+  context: Context,
+): Promise<ApprovedBy | undefined> {
+  const decision = (await api.snapshot(ApprovalsDoc, api.conversationId, context))?.decisions[api.callId];
+  if (decision?.approved !== true) return undefined;
+  return decision.auto === true ? "auto" : "operator";
 }

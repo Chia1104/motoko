@@ -20,6 +20,11 @@ throws, the model reads an error result with the thrown message.
 - `signal`, which aborts when the call is stopped because the session is aborted or the instance closes.
 - `scope`, the instance the call runs in, and `sessionId`.
 - `toolCallId`, the model's ID for the call. A replay after a restart keeps the same ID.
+- `approvedBy`, who approved a call that waited for a decision: `operator` for an operator's `approve`, or `auto` for
+  the app's [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides). It is absent for a call that
+  waited for no decision. The runtime reads it from the stored decision, so a safe call that runs again after a crash
+  reads the same. A tool that must run only on a person's word, such as one that lets code touch a live account,
+  checks for `operator` here rather than keeping its own record of the decision.
 - `output(text)`, which appends running output. Clients see it as `tool:update` while the call runs. The runtime
   commits it at most every 100 ms, and a crash may lose it.
 - `update(details)`, which replaces the running details that clients see as `tool:update`. The result's `details`

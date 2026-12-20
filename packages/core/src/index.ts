@@ -118,6 +118,7 @@ export type { StoredApprovalRule, StoredToolSelection } from "./settings.ts";
 export { defineDeferredTool, defineDelegate, defineTool } from "./tool.ts";
 export type {
   AppToolDefinition,
+  ApprovedBy,
   DeferredContext,
   DeferredDefinition,
   DeferredSpec,

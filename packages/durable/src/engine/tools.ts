@@ -14,6 +14,7 @@ import {
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
+  ApprovedBy,
   DeferredContext,
   DeferredDefinition,
   DelegateDefinition,
@@ -24,7 +25,7 @@ import type { MotokoEventOf, StoredImage } from "@chia1104/motoko-wire";
 
 import type { AdvanceResult, SessionRef } from "../driver.ts";
 import { answerOf } from "../log.ts";
-import type { DeferEntry, Entry, OpenCall, ResultEntry, Step } from "../log.ts";
+import type { DecisionEntry, DeferEntry, Entry, OpenCall, ResultEntry, Step } from "../log.ts";
 import type { SessionDoc } from "../store.ts";
 
 import { aborted, submitted } from "./calls.ts";
@@ -41,6 +42,10 @@ type Outcome = Pick<ResultEntry, "status" | "details"> & {
 };
 
 type Finish = (status: ResultEntry["status"], text: string, details?: ResultEntry["details"]) => Promise<AdvanceResult>;
+
+/** Who approved a call, by its decision in the log: `undefined` for a call that waited for none. */
+const approvedBy = (decision: DecisionEntry | undefined): ApprovedBy | undefined =>
+  decision?.approved === true ? (decision.auto === true ? "auto" : "operator") : undefined;
 
 /**
  * Whether the app's `autoApprove` lets a call the session's rule or the agent's policy gates run without an operator,
@@ -216,12 +221,14 @@ export async function callTools(
             head: at,
             event: { type: "tool:update", toolCallId: call.id, ...event },
           });
+        const approver = approvedBy(next.decision);
         const result = await tool.execute(parsed.data, {
           ports,
           signal: work.signal,
           scope: ref.scope,
           sessionId: ref.sessionId,
           toolCallId: call.id,
+          ...(approver !== undefined && { approvedBy: approver }),
           output(text) {
             output += text;
             void update({ output });

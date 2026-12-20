@@ -39,6 +39,9 @@ export interface PortsTarget {
  */
 export type PortsResolver<Ports> = (target: PortsTarget) => Ports | Promise<Ports>;
 
+/** Who approved a call that waited for a decision: an operator's `approve`, or the app's `autoApprove`. */
+export type ApprovedBy = "operator" | "auto";
+
 /** What one call's `execute` gets besides its arguments. */
 export interface ToolContext<Ports = unknown> {
   /** The app's ports, which are the runtime's `ports` or what its `portsFor` resolved for this call. */
@@ -50,6 +53,11 @@ export interface ToolContext<Ports = unknown> {
   readonly sessionId: string;
   /** The model's id for the call. It stays the same across a replay after a restart. */
   readonly toolCallId: string;
+  /**
+   * Who approved the call, for a call that waited for a decision: `operator` or `auto`. Absent for a call that waited
+   * for none. It comes from the stored decision, so a call that runs again after a restart reads the same.
+   */
+  readonly approvedBy?: ApprovedBy;
   /**
    * Appends running output that clients see as `tool:update` while the call runs. Progress is committed at most every
    * 100 ms and may be lost in a crash. The result is what the model reads.

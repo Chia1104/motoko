@@ -104,6 +104,36 @@ export const recoveryCases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["remove a"], "what the tools ran");
   },
 
+  async "tells a safe call a crash cut off who approved it again when it runs once more"({
+    instance,
+    script,
+    ran,
+    approvals,
+    release,
+    crash,
+  }) {
+    script([callTool("erase", { key: "a" }, "call-1"), fauxAssistantMessage("Erased.")]);
+    const { id } = await instance.createSession();
+    const { submissionId } = await instance.session(id).submit({ text: "Erase a", requestId: "m1" });
+    await readUntil(instance.session(id), (event) => event.type === "approval:request");
+    await instance.session(id).approve([{ toolCallId: "call-1", approved: true }]);
+    await eventually(() => ran.includes("erase a"), "the call of erase");
+
+    const { instance: recovered } = await crash();
+    release();
+    const session = recovered.session(id);
+    assertEqual(await session.wait(submissionId), { status: "answered", text: "Erased." }, "the answer");
+    assertEqual(ran, ["erase a", "erase a"], "what the tools ran");
+    assertEqual(
+      approvals,
+      [
+        { toolCallId: "call-1", approvedBy: "operator" },
+        { toolCallId: "call-1", approvedBy: "operator" },
+      ],
+      "who approved the call, as each of its runs read it",
+    );
+  },
+
   async "keeps a deferred call's reply address across a crash, and takes the reply sent to it"({
     instance,
     script,

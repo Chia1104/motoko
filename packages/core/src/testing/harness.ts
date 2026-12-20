@@ -19,7 +19,7 @@ import type {
   OutgoingReply,
 } from "../session.ts";
 import { defineDeferredTool, defineDelegate, defineTool } from "../tool.ts";
-import type { DeferredContext, ToolDefinition } from "../tool.ts";
+import type { ApprovedBy, DeferredContext, ToolDefinition } from "../tool.ts";
 
 const TIMEOUT_MS = 10_000;
 
@@ -173,6 +173,8 @@ interface Case {
   whenAsked(onStart: (asked: Asked) => Promise<void>): void;
   /** The calls the runtime's `autoApprove` was asked about, in order. */
   readonly checked: ApprovalCall[];
+  /** Each run of a call of `lookup`, `remove` or `erase`, in order, with who approved it. */
+  readonly approvals: Approval[];
   /** Decides, as the runtime's `autoApprove`, the calls it is asked about from now on. Until then, it says `false`. */
   autoApprove(check: AutoApprove): void;
   readonly delivered: OutgoingReply[];
@@ -265,19 +267,29 @@ export interface Asking {
   onStart?: (asked: Asked) => Promise<void>;
 }
 
+/** A run of a call, with who approved it, which is absent for a call that waited for no decision. */
+export interface Approval {
+  readonly toolCallId: string;
+  readonly approvedBy?: ApprovedBy;
+}
+
 export function caseAgent(
   ran: string[],
   released: Promise<void>,
   asking: Asking,
+  approvals: Approval[],
   change: AgentChange = {},
 ): AgentDefinition {
+  const approved = (toolCallId: string, approvedBy: ApprovedBy | undefined) =>
+    approvals.push({ toolCallId, ...(approvedBy !== undefined && { approvedBy }) });
   const lookup = defineTool({
     name: "lookup",
     description: "Look up a note",
     tier: "read",
     parameters: z.object({ key: z.string() }),
-    async execute({ key }) {
+    async execute({ key }, { toolCallId, approvedBy }) {
       ran.push(`lookup ${key}`);
+      approved(toolCallId, approvedBy);
       return { text: key === "" ? "" : `note ${key}: apples` };
     },
   });
@@ -286,9 +298,24 @@ export function caseAgent(
     description: "Delete a note",
     tier: "write",
     parameters: z.object({ key: z.string() }),
-    async execute({ key }) {
+    async execute({ key }, { toolCallId, approvedBy }) {
       ran.push(`remove ${key}`);
+      approved(toolCallId, approvedBy);
       return { text: `deleted ${key}` };
+    },
+  });
+  // A write that may run again, so a crash that cuts it off runs it once more.
+  const erase = defineTool({
+    name: "erase",
+    description: "Erase a note for good, once released",
+    tier: "write",
+    replay: "safe",
+    parameters: z.object({ key: z.string() }),
+    async execute({ key }, { toolCallId, approvedBy }) {
+      ran.push(`erase ${key}`);
+      approved(toolCallId, approvedBy);
+      await released;
+      return { text: `erased ${key}` };
     },
   });
   const wait = defineTool({
@@ -379,6 +406,7 @@ export function caseAgent(
   const tools: ToolDefinition[] = [
     lookup,
     remove,
+    erase,
     wait,
     hold,
     report,

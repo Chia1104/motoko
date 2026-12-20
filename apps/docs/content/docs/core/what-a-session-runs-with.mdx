@@ -141,7 +141,8 @@ const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
 
 - A call the check lets run is approved as `auto`. Its stream shows no `approval:request`, only an `approval:resolved`
   with `auto: true`, live and replayed alike. An instance [moved](/docs/core/moving-an-instance) to another runtime
-  carries the decision.
+  carries the decision. Its tool reads `approvedBy: "auto"` ([Tools](/docs/core/definitions#tools)), and a call an
+  operator approved reads `"operator"`.
 - A call the check declines waits for the operator, as any gated call does. So does a call the check throws or rejects
   for, which the runtime reports as `auto_approve_failed`.
 - The runtime asks once a call and keeps the answer, so a restart asks nothing again. Only a crash that cut the check

@@ -447,6 +447,36 @@ export const toolsCases: Record<string, RuntimeCase> = {
     );
   },
 
+  async "tells a call's tool who approved it: the operator, autoApprove, or no one for a call that waited for none"({
+    instance,
+    script,
+    approvals,
+    autoApprove,
+  }) {
+    autoApprove(({ toolCallId }) => toolCallId === "auto-1");
+    script([
+      callTool("remove", { key: "a" }, "op-1"),
+      callTool("remove", { key: "b" }, "auto-1"),
+      callTool("lookup", { key: "c" }, "read-1"),
+      fauxAssistantMessage("Done."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Tidy up", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.approve([{ toolCallId: "op-1", approved: true }]);
+    await readUntil(session, isRunEnd);
+    assertEqual(
+      approvals,
+      [
+        { toolCallId: "op-1", approvedBy: "operator" },
+        { toolCallId: "auto-1", approvedBy: "auto" },
+        { toolCallId: "read-1" },
+      ],
+      "who approved each call, as its tool read it",
+    );
+  },
+
   async "runs a call the app's autoApprove lets run without asking an operator, and shows its decision as auto"({
     instance,
     script,
