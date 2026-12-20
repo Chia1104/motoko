@@ -4,12 +4,20 @@ import {
   addSpent,
   BudgetExceededError,
   DROPPED_ASK_ANSWER,
+  mergedChange,
   nothingSpent,
   overBudget,
   sumSpent,
   totalsOf,
 } from "@chia1104/motoko-core";
-import type { AgentDefinition, SessionInfo, Spent, StoredImage, SubmitResult } from "@chia1104/motoko-core";
+import type {
+  AgentDefinition,
+  SessionInfo,
+  Spent,
+  StoredImage,
+  StoredInputChange,
+  SubmitResult,
+} from "@chia1104/motoko-core";
 import type { RunStatus } from "@chia1104/motoko-wire";
 
 import { answerOf, nextStep, startsRun } from "../log.ts";
@@ -239,7 +247,7 @@ export const cutOffResult = ({ call, delegate }: OpenCall, text: string): Result
 export function takeInputs(
   queue: readonly QueuedInput[],
   at: "start" | "round",
-): { entries: Entry[]; queue: QueuedInput[] } {
+): { entries: Entry[]; queue: QueuedInput[]; change?: StoredInputChange } {
   const steer = queue.findIndex((input) => input.whenBusy === "steer");
   const next = at === "start" ? queue.findIndex((input) => input.whenBusy === "queue") : -1;
   const taken = [steer, next].filter((index) => index !== -1).toSorted((a, b) => a - b);
@@ -259,7 +267,31 @@ export function takeInputs(
       ...(input.ask === true && { ask: true }),
     };
   });
-  return { entries, queue: queue.filter((_, index) => !taken.includes(index)) };
+  const change = mergedChange(taken.map((index) => queue[index]!.configure));
+  return {
+    entries,
+    queue: queue.filter((_, index) => !taken.includes(index)),
+    ...(change !== undefined && { change }),
+  };
+}
+
+/** The document with what an input's `configure` changes, as `configure` changes it. */
+export function withChange(doc: SessionDoc, change: StoredInputChange | undefined): SessionDoc {
+  if (change === undefined) return doc;
+  const { thinkingLevel, maxTurns, tools, ...rest } = doc;
+  const pick = <T>(value: T | null | undefined, kept: T | undefined) => (value === null ? undefined : (value ?? kept));
+  const next = {
+    thinkingLevel: pick(change.thinkingLevel, thinkingLevel),
+    maxTurns: pick(change.maxTurns, maxTurns),
+    tools: pick(change.tools, tools),
+  };
+  return {
+    ...rest,
+    ...(change.model !== undefined && { model: change.model }),
+    ...(next.thinkingLevel !== undefined && { thinkingLevel: next.thinkingLevel }),
+    ...(next.maxTurns !== undefined && { maxTurns: next.maxTurns }),
+    ...(next.tools !== undefined && { tools: next.tools }),
+  };
 }
 
 /**
@@ -321,6 +353,6 @@ export function ended(doc: SessionDoc, ending: Ending, before: readonly Entry[] 
   if (doc.abort !== undefined && doc.abort === doc.run) ending = { reason: "aborted", code: "aborted" };
   const end: Entry = { type: "end", ...ending, at: Date.now() };
   if (ending.reason !== "done" && ending.reason !== "aborted") return { doc, entries: [...before, end] };
-  const { entries, queue } = takeInputs(doc.queue, "start");
-  return { doc: { ...doc, queue }, entries: [...before, end, ...entries] };
+  const { entries, queue, change } = takeInputs(doc.queue, "start");
+  return { doc: withChange({ ...doc, queue }, change), entries: [...before, end, ...entries] };
 }

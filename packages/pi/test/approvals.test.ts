@@ -21,6 +21,7 @@ import type { AgentDefinition, AgentDefinitionInput, ApprovalDecision, ToolConte
 
 import { decide, decisionsOf } from "../src/engine/approvals.ts";
 import { agentExtensions } from "../src/engine/bind.ts";
+import { applyChangeOf, inputChanges } from "../src/engine/changes.ts";
 import { appExtensions } from "../src/engine/extensions.ts";
 import { budgetGate } from "../src/engine/usage.ts";
 
@@ -114,6 +115,11 @@ async function conversationOf(
     nestedApprovalTimeoutMs,
     budgetGate: budgetGate(opening.promise),
     imageHooks: [],
+    inputChanges: inputChanges(
+      agent,
+      applyChangeOf(agent, () => new Map()),
+      () => "one-at-a-time",
+    ).hooks,
   });
   for (const extension of [...more, own]) registry.install(extension);
   const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);

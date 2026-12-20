@@ -15,8 +15,8 @@ instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, 
 instance.usage()                                // { total, models }: what its sessions spent
 instance.export()                               // its sessions as a snapshot, once every one has settled
 instance.import(snapshot)                       // { sessionIds }: makes a snapshot's sessions in an instance that holds none; safe to run again
-session.submit({ text, images?, requestId, whenBusy?, replyTo?, metadata?, details?, requiresApproval? })  // { submissionId, title? }; idempotent on requestId; replyTo makes an ask
-session.continue({ requestId, requiresApproval? })  // carries on a run that ended without an answer; idempotent
+session.submit({ text, images?, requestId, whenBusy?, replyTo?, metadata?, details?, requiresApproval?, configure? })  // { submissionId, title? }; idempotent on requestId; replyTo makes an ask
+session.continue({ requestId, requiresApproval?, configure? })  // carries on a run that ended without an answer; idempotent
 session.withdraw(submissionId)                  // { outcome: "withdrawn" | "already_placed" | "settled" }
 session.wait(submissionId, { signal? })         // { status: "answered", text, data? } or { status: "unanswered", reason, code?, error? }
 session.events({ from?, live?, signal? })       // AsyncIterable<{ cursor, event }>; live: false ends at the newest commit

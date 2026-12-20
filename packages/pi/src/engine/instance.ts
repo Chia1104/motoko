@@ -8,6 +8,7 @@ import type {
   Storage,
   TaskGraph,
   TaskId,
+  ToolRegistration,
   Wake,
 } from "@earendil-works/pi-durable";
 
@@ -55,6 +56,8 @@ import type { GateAuto } from "./approvals.ts";
 import { askCourier } from "./asks.ts";
 import type { Courier } from "./asks.ts";
 import { agentExtensions } from "./bind.ts";
+import { applyChangeOf, inputChanges, placedChanges } from "./changes.ts";
+import type { InputChanges } from "./changes.ts";
 import { appExtensions } from "./extensions.ts";
 import type { AppExtensions } from "./extensions.ts";
 import { imageHooks } from "./images.ts";
@@ -139,6 +142,10 @@ export class Instance implements PiInstance, SessionHome {
   /** Sessions a `deleteSession` is deleting: its abort settles their inputs, whose waits reject as deleted. */
   readonly #deleting = new Set<string>();
   #starting = 0;
+  /** The agent's own tool registrations, which its extension holds once it is made. */
+  #ownTools: ReadonlyMap<string, ToolRegistration> = new Map();
+  /** Applies a queued input's `configure` at the end of the run going on. */
+  readonly #changes: InputChanges;
 
   constructor(agent: AgentDefinition, name: string, runtime: RuntimeCore) {
     this.scope = Object.freeze({ kind: agent.kind, name });
@@ -161,6 +168,14 @@ export class Instance implements PiInstance, SessionHome {
       hold: () => runtime.hold(this),
       letGo: () => runtime.letGo(this),
     });
+    this.#changes = inputChanges(
+      agent,
+      applyChangeOf(agent, () => this.#ownTools),
+      () => {
+        const { settings } = runtime.options;
+        return (typeof settings === "function" ? settings() : settings)?.followUpMode ?? "one-at-a-time";
+      },
+    );
   }
 
   get closed(): boolean {
@@ -331,14 +346,23 @@ export class Instance implements PiInstance, SessionHome {
         readFailed: (sessionId, { ref, error }) =>
           this.#report({ source: "runtime", scope: this.scope, kind: "image_read_failed", sessionId, ref, error }),
       }),
+      inputChanges: this.#changes.hooks,
     });
+    this.#ownTools = new Map((own.tools ?? []).map((tool) => [tool.name, tool]));
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
+    registry.install(this.#changes.extension);
     const { courier, extension: asks } = askCourier({
       agent: this.agent,
       contexts: () => app.current.contextsOf(this.agent.kind),
       deliver: this.#options.deliverReply,
       retry: this.#replyRetry,
       failed: (failure) => this.#report({ source: "runtime", scope: this.scope, kind: "reply_failed", ...failure }),
+      placed: (tx, conversationId) =>
+        placedChanges(
+          tx,
+          conversationId,
+          applyChangeOf(this.agent, () => this.#ownTools),
+        ),
     });
     registry.install(asks);
     return { registry, own, courier };
@@ -539,6 +563,10 @@ export class Instance implements PiInstance, SessionHome {
 
   get takesAsks(): boolean {
     return this.#options.deliverReply !== undefined;
+  }
+
+  get defaultModel(): ModelRef | undefined {
+    return this.#options.defaultModel;
   }
 
   run<R>(call: (opened: Opened) => Promise<R>): Promise<R> {
@@ -791,7 +819,8 @@ export class Instance implements PiInstance, SessionHome {
   }
 
   async #appExtensions(): Promise<AppExtensions> {
-    return appExtensions(this.scope, this.#agents, (await this.#options.extensionsFor?.(this.scope)) ?? []);
+    const app = (await this.#options.extensionsFor?.(this.scope)) ?? [];
+    return appExtensions(this.scope, this.#agents, app, this.#changes.wrapOnYield);
   }
 
   async #refreshExtensions(opened: Opened): Promise<void> {

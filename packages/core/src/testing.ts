@@ -10,7 +10,7 @@ import type { ImageStoreOptions } from "./images.ts";
 import type { ApprovalCall, AutoApprove, MotokoRuntime, DeliverReply, OutgoingReply } from "./session.ts";
 import { answersCases } from "./testing/answers.ts";
 import { fail, show, caseAgent, extractorAgent, testImageStore } from "./testing/harness.ts";
-import type { AgentChange, Approval, Asking, RuntimeCase } from "./testing/harness.ts";
+import type { AgentChange, Approval, Asking, Requested, RuntimeCase } from "./testing/harness.ts";
 import { imagesCases } from "./testing/images.ts";
 import { inputsCases } from "./testing/inputs.ts";
 import { persistenceCases } from "./testing/persistence.ts";
@@ -192,20 +192,27 @@ export function registerSnapshotConformance(
 }
 
 /**
- * pi-ai model access whose replies a case scripts: the text of the newest message of each request, and each request's
- * messages but its system prompt and tools, as a provider sends them, without their times.
+ * pi-ai model access whose replies a case scripts, with a second model that reasons: the text of the newest message of
+ * each request, the model and thinking level of each, and each request's messages but its system prompt and tools, as a
+ * provider sends them, without their times.
  */
 function scripted() {
-  const faux = fauxProvider();
+  const faux = fauxProvider({ models: [{ id: "faux-1" }, { id: "faux-reasoning", reasoning: true }] });
   const models = createModels();
   models.setProvider(faux.provider);
   const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
+  const reasoningModel = { provider: faux.provider.id, modelId: "faux-reasoning" };
   const lastMessages: string[] = [];
+  const requested: Requested[] = [];
   const requests: Message[][] = [];
   const script = (steps: readonly FauxResponseStep[]) =>
     faux.setResponses(
       steps.map((step): FauxResponseStep => async (context, options, state, model) => {
         lastMessages.push(show(context.messages.at(-1)));
+        requested.push({
+          modelId: model.id,
+          ...(options?.reasoning !== undefined && { reasoning: options.reasoning }),
+        });
         requests.push(
           context.messages.flatMap((message): Message[] => {
             if (message.role === "system") return [];
@@ -221,7 +228,7 @@ function scripted() {
         return typeof step === "function" ? step(context, options, state, model) : step;
       }),
     );
-  return { models, defaultModel, script, lastMessages, requests };
+  return { models, defaultModel, reasoningModel, script, lastMessages, requested, requests };
 }
 
 type Opened = Partial<RecoveringRuntime> & Pick<RecoveringRuntime, "runtime">;
@@ -232,7 +239,7 @@ async function runCase(
   withRuntime: (use: (open: (setup: RuntimeConformanceSetup) => Opened) => Promise<void>) => Promise<void>,
   run: RuntimeCase,
 ): Promise<void> {
-  const { models, defaultModel, script, lastMessages } = scripted();
+  const { models, defaultModel, reasoningModel, script, lastMessages, requested } = scripted();
   const ran: string[] = [];
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
   const asking: Asking = { asked: [], cancelled: [] };
@@ -288,7 +295,9 @@ async function runCase(
         ran,
         script,
         lastMessages,
+        requested,
         defaultModel,
+        reasoningModel,
         release,
         asked: asking.asked,
         cancelled: asking.cancelled,

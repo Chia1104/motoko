@@ -10,13 +10,14 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 
-import { enabledTools, SessionNotFoundError, SessionOwnedError, storedRule } from "@chia1104/motoko-core";
+import { SessionNotFoundError, SessionOwnedError, storedRule } from "@chia1104/motoko-core";
 import type { AgentDefinition, ApprovalRule, StoredApprovalRule, StoredToolSelection } from "@chia1104/motoko-core";
 
 import type { Lease } from "../host.ts";
 import { idFromString } from "../ids.ts";
 
 import type { Courier } from "./asks.ts";
+import { toolsChangeOf } from "./changes.ts";
 import type { AppExtensions } from "./extensions.ts";
 import type { ModelAccess } from "./models.ts";
 import { SessionsDoc } from "./sessions.ts";
@@ -90,12 +91,7 @@ export class Opened {
    * `answer` is no tool a selection names, and stays.
    */
   toolsChange(agent: AgentDefinition, selection: StoredToolSelection | null): Pick<AgentChange, "tools"> {
-    if (selection === null) return { tools: null };
-    const enabled = new Set([
-      ...enabledTools(agent, selection),
-      ...(agent.answer === undefined ? [] : [agent.answer.name]),
-    ]);
-    return { tools: { remove: [...this.tools.values()].filter((tool) => !enabled.has(tool.name)) } };
+    return toolsChangeOf(this.tools, agent, selection);
   }
 
   /**

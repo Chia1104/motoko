@@ -217,6 +217,30 @@ other input with `metadata` as `motoko.input` ([Input metadata](/docs/pi/app-ext
 pi-durable's `steeringMode` and `followUpMode` in `settings` say whether a boundary takes the first waiting steer or
 follow-up, or all of them.
 
+A waiting input's `configure` ([A message's change](/docs/core/what-a-session-runs-with#a-messages-change)) waits in a
+`runtime.input-changes` document. When a run answers while an input with a change waits, the agent's `onYield` hook
+asks for a `runtime.input-changes` task. The task's commit applies the changes of the inputs that pi-durable places
+next, before it places them, and `followUpMode` says which inputs those are. The stream shows the task as a wrap-up
+([`afterRun`](/docs/pi/app-extensions#afterrun)). When an app's `onYield` hook decides with tasks, the runtime adds its
+task to them. When the app's hook decides that the run continues, the runtime asks for its task in place of the
+continue, and the task hands the continuation back. pi-durable takes the continuation in the commit after the task,
+unless a message waits then, which it places instead. A round of the agent's `answer`, which ends the run too, asks for
+the task from the `afterTools` hook, and the stream shows no wrap-up for it. A run that ends any other way leaves its
+inputs to the next `submit`, `continue` or ask, whose commit applies their changes as it places them.
+
+pi-durable places some inputs with no commit of the runtime's before it:
+
+- the inputs a failed run leaves waiting, when `settings` sets `afterFailedRun` to `"continue"`;
+- an input submitted after the run's `onYield` hooks were asked, while the answer commits or while an app's `afterRun`
+  wrap-up goes on.
+
+The change of such an input applies at the next round or the answer of the run that takes it, or in the commit of the
+next `submit`, `continue` or ask, whichever comes first. The session keeps it after, as it keeps any other, and the
+change of an input submitted later still applies over it.
+
+The task applies a change before pi-durable places its input. An input withdrawn, or dropped by `abort`, between the
+two leaves its change applied. That time is short, unless an app's `onYield` tasks or `afterRun` wrap-up run in it.
+
 ## Reports
 
 `onReport` receives an `InstanceReport` for each failure that fails no call of the app's. The runtime ignores a throw

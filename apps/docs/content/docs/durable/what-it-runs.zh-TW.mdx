@@ -19,6 +19,8 @@ session 的 stream 送出 [wire 的 event](/docs/wire/events)。不論讀取端�
 
 app 用 `submit` 交給 session 一個 input。它的 `whenBusy` 決定把 input 排入佇列、當作 steer，或拒絕它，和 [pi](/docs/pi/the-runtime#inputs-to-a-busy-session) 一樣。`continue` 讓 run 繼續下去。runtime 在 `maxTurns` 停下 run，錯誤碼是 `turn_limit`。模型請求因暫時性原因失敗時，runtime 會在退避後重送，如 [`retry` 選項](/docs/durable/the-runtime)所述。`abort` 停下 run，並丟棄等待中的 input。
 
+等待中的 input 把它的 `configure` 留在佇列裡，把它放進 run 的 commit 會套用它，就像 `configure` 一樣。`continue` 把自己的變更排在加入它的 run 的 input 的變更之後套用。
+
 失敗的 run 會把等待中的 input 留給下一次 `submit` 或 `continue`，和 pi-durable 的 `afterFailedRun: "keep"` 一樣。[budget](/docs/core/usage-and-budgets) 停下的 run 是例外，它會丟棄這些 input。
 
 `continue` 在它的 run 開始處放一個自己的 entry，等待中的 input 加入這次 run。所以 [`wait`](/docs/core/waiting-for-an-answer) 能在日誌裡找到這次 continue。stream 顯示這次 run 的方式和其他 run 相同，先是 `run:start`，再是它的 input。

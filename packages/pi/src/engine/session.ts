@@ -18,6 +18,7 @@ import {
   isGated,
   ownsImage,
   refusedAsk,
+  refusedConfigure,
   refusedDetails,
   refusedImages,
   refusedInputRule,
@@ -28,6 +29,7 @@ import {
   SessionBusyError,
   SessionNotFoundError,
   storedBudget,
+  storedInputChange,
   storedTools,
   storeImages,
   untilAborted,
@@ -50,6 +52,7 @@ import type {
   Spent,
   StorageScope,
   StoredImage,
+  StoredInputChange,
   StoredToolSelection,
   SubmissionOutcome,
   SubmitInput,
@@ -64,6 +67,7 @@ import { idFromString } from "../ids.ts";
 
 import { decide, ruleOf } from "./approvals.ts";
 import { ask } from "./asks.ts";
+import { applyChangeOf, keepChange, placedChanges } from "./changes.ts";
 import { ImportedDoc } from "./history.ts";
 import { contextSession, inputEntry, ownContent, resolveInput } from "./inputs.ts";
 import type { ResolvedInput, UnresolvedInput } from "./inputs.ts";
@@ -101,6 +105,8 @@ export interface SessionHome {
   readonly agent: AgentDefinition;
   /** Whether the runtime has a `deliverReply`, so that a session takes asks. */
   readonly takesAsks: boolean;
+  /** The model a session gets when neither it nor its agent names one. */
+  readonly defaultModel: ModelRef | undefined;
   modelOf(requested: ModelRef | undefined): ModelRef;
   /** Runs a call on the instance, which it opens first if it has to. */
   run<R>(call: (opened: Opened) => Promise<R>): Promise<R>;
@@ -117,6 +123,28 @@ export interface SessionHome {
   /** The session's status as a list shows it, after `readSessions`. */
   statusOf(opened: Opened, sessionId: string): Promise<RunStatus>;
   deleteSession(sessionId: string): Promise<void>;
+}
+
+/**
+ * The input's `configure` as the session keeps it until a run takes it, or `undefined` for none, and for a retry of a
+ * request admitted already, which returns the first submission whatever its `configure` says now, as after a deploy.
+ * Throws for a change `configure` refuses.
+ */
+async function checkedChange(
+  home: SessionHome,
+  agent: AgentDefinition,
+  harness: Opened["harness"],
+  conversationId: ConversationId,
+  input: SubmitInput | ContinueInput,
+): Promise<StoredInputChange | undefined> {
+  if (input.configure === undefined) return undefined;
+  try {
+    return storedInputChange(agent, input.configure, home.defaultModel);
+  } catch (error) {
+    const known = await harness.commit((tx) => tx.submissionByRequest(conversationId, input.requestId), context);
+    if (known === undefined) throw error;
+    return undefined;
+  }
 }
 
 /** A call that a session a delegate's call owns refuses. */
@@ -282,10 +310,11 @@ export class Session implements MotokoSession {
     const { replyTo } = input;
     const refused =
       replyTo === undefined
-        ? (refusedMetadata(input) ?? refusedDetails(input) ?? refusedImages(input))
+        ? (refusedMetadata(input) ?? refusedDetails(input) ?? refusedImages(input) ?? refusedConfigure(input))
         : refusedAsk(input, this.#home.takesAsks);
     if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
     const sessionId = this.id;
+    const home = this.#home;
     return this.#serve(OWN, ({ opened, conversation, agent, starting }) =>
       starting("refresh", async () => {
         const { harness } = opened;
@@ -294,6 +323,7 @@ export class Session implements MotokoSession {
         if (refusedRule !== undefined) throw new InvalidRequestError(refusedRule);
         const carried = await carriedResult(harness, conversation.id, requestId);
         if (carried !== undefined) return carried;
+        const change = await checkedChange(home, agent, harness, conversation.id, input);
         const steer = input.whenBusy === "steer";
         const rule = inputRule(input);
         await refuseOverBudget(harness, opened.sessions, conversation.id, requestId);
@@ -307,13 +337,25 @@ export class Session implements MotokoSession {
           steer,
         });
         if (replyTo !== undefined) {
-          const submissionId = await ask(harness, conversation, opened.courier, { text, requestId, replyTo }, resolved);
+          const placed = (tx: Tx) =>
+            placedChanges(
+              tx,
+              conversation.id,
+              applyChangeOf(agent, () => opened.tools),
+            );
+          const asked = { text, requestId, replyTo };
+          const submissionId = await ask(harness, conversation, opened.courier, asked, resolved, placed);
           return { submissionId: String(submissionId) };
         }
         try {
           const id = await harness.commit(async (tx) => {
             // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
             const known = await tx.submissionByRequest(conversation.id, requestId);
+            const applyPlaced = await placedChanges(
+              tx,
+              conversation.id,
+              applyChangeOf(agent, () => opened.tools),
+            );
             // pi's `followUp`, its default, is what `queue` asks for. A steer to an idle session starts a run.
             const admitted = await conversation.admit(tx, {
               type: "input",
@@ -323,6 +365,10 @@ export class Session implements MotokoSession {
               ...(input.whenBusy === "reject" && { whenBusy: "reject" as const }),
               ...(resolved.entry !== undefined && { entry: resolved.entry }),
             });
+            if (known === undefined && change !== undefined) {
+              await keepChange(tx, conversation.id, admitted, change);
+            }
+            await applyPlaced();
             const { titles } = await tx.doc(TitlesDoc, conversation.id);
             if (known === undefined) {
               const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
@@ -343,12 +389,14 @@ export class Session implements MotokoSession {
 
   continue(input: ContinueInput): Promise<SubmitResult> {
     const sessionId = this.id;
+    const home = this.#home;
     return this.#serve(OWN, ({ opened, conversation, agent, starting }) =>
       starting("refresh", async () => {
         const refusedRule = refusedInputRule(agent.kind, opened.app.current.catalog.tiers(agent.kind), input);
         if (refusedRule !== undefined) throw new InvalidRequestError(refusedRule);
         const carried = await carriedResult(opened.harness, conversation.id, input.requestId);
         if (carried !== undefined) return { submissionId: carried.submissionId };
+        const change = await checkedChange(home, agent, opened.harness, conversation.id, input);
         await refuseOverBudget(opened.harness, opened.sessions, conversation.id, input.requestId);
         const rule = inputRule(input);
         try {
@@ -359,7 +407,16 @@ export class Session implements MotokoSession {
             const answered = known === undefined ? await answeredReply(tx, conversation.id, agent) : undefined;
             // The admission ends pi-durable's record of the failed run, whose inputs name the run the continue carries on.
             const failed = (await tx.doc(LiveDoc, conversation.id)).runFailure?.inputs.map(Number);
+            const applyPlaced = await placedChanges(
+              tx,
+              conversation.id,
+              applyChangeOf(agent, () => opened.tools),
+            );
             const admitted = await conversation.admit(tx, { type: "continue", requestId });
+            if (known === undefined && change !== undefined) {
+              await keepChange(tx, conversation.id, admitted, change);
+            }
+            await applyPlaced();
             const alone = (await tx.doc(LiveDoc, conversation.id)).run?.inputs.length === 1;
             if (known === undefined && alone) {
               await tx.appendEntry(ContinueEntry, conversation.id, {

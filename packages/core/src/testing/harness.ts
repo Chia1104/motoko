@@ -181,8 +181,12 @@ interface Case {
   readonly ran: string[];
   script(steps: readonly FauxResponseStep[]): void;
   readonly lastMessages: string[];
+  /** Each model request's model and thinking level, in order. */
+  readonly requested: Requested[];
   release(): void;
   readonly defaultModel: ModelRef;
+  /** A second model of the scripted provider, which reasons, so a request to it carries its thinking level. */
+  readonly reasoningModel: ModelRef;
   readonly asked: Asked[];
   readonly cancelled: Asked[];
   whenAsked(onStart: (asked: Asked) => Promise<void>): void;
@@ -280,6 +284,12 @@ export interface Asking {
   readonly asked: Asked[];
   readonly cancelled: Asked[];
   onStart?: (asked: Asked) => Promise<void>;
+}
+
+/** A model request's model, and the thinking level a request to a model that reasons carries. */
+export interface Requested {
+  readonly modelId: string;
+  readonly reasoning?: string;
 }
 
 /** A run of a call, with who approved it, which is absent for a call that waited for no decision. */

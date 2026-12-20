@@ -1,6 +1,6 @@
 ---
 title: "session 的執行設定"
-description: "session 的模型、思考層級、回合上限、工具和核准規則，app 為每個 session 選擇它們，並用 configure 修改。"
+description: "session 的模型、思考層級、回合上限、工具和核准規則，app 為每個 session 選擇它們，並用 configure 或訊息修改。"
 ---
 
 app 呼叫 `createSession()` 時選擇 session 的設定。設定包括模型、思考層級、回合上限、session 可以用 agent 的哪些工具，以及它的哪些呼叫要等核准。`session.configure()` 在一次 commit 裡修改其中任何一項，`session.settings()` 把它們讀回來。在 `configure` 呼叫裡，省略的欄位保留原值，`null` 換回 agent 的設定。runtime 把設定和 session 存在一起，所以重啟後設定仍然有效。
@@ -87,6 +87,27 @@ await session.continue({ requestId, requiresApproval: { add: ["write", "trade"] 
 
 這個規則只會增加要等待的呼叫，所以不接受 `remove`，也不會改變 session 的設定。它的 tier 是 agent 工具的 tier，在 motoko-pi 上，app extension 工具的 tier 也算在內。ask 不接受規則，wire 的 `submit` 也不接受，因為信任哪些訊息由 app 的伺服器決定。delegate 的 child session 依它 sub-agent 自己的 policy 執行，所以規則不會延伸到它。想讓操作者決定 sub-agent 到底要不要執行的 app，就把 delegate 自己的 tier 加進去。[搬移](/docs/core/moving-an-instance)到另一個 runtime 的 instance 會帶著每則訊息和每個 `continue` 的規則。所以搬移之後的 `continue`，會像它接續的那個 run 一樣擋下呼叫。
 
+## 訊息帶的變更 [#a-messages-change]
+
+app 在 `submit` 帶上 `configure`，從接手這則訊息的 run 開始改變 session 的執行設定，例如使用者送出前選的模型。它接受 `configure` 的 `model`、`thinkingLevel`、`maxTurns` 和 `tools`，接受方式和 `configure` 相同。沒寫的欄位保留原值，`null` 換回預設值。
+
+```ts
+// The user picked a stronger model while a run goes on: that run keeps its model, and the message's run takes it.
+await session.submit({
+  text,
+  requestId,
+  configure: { model: { provider: "anthropic", modelId: "claude-opus-5" }, thinkingLevel: "high" },
+});
+```
+
+- 變更在 run 接手這則訊息的 commit 裡生效。開始 run 的訊息立刻生效，等待中的訊息則等進行中的 run 結束才生效。`configure()` 則是從 run 的下一次模型請求開始生效，所以在等待中的訊息之前送出的 `configure()`，會改變進行中的 run。
+- 這則訊息的 run 結束後，變更仍然是 session 的設定，所以之後的訊息也用它執行。run 接手這則訊息後，`settings()` 就讀得到它。
+- 同一次 run 接手的多則訊息，依送出的順序套用各自的變更，後面訊息的欄位蓋過前面的。在 run 接手之前就被收回或丟棄的訊息，不會改變任何設定。
+- `continue` 也接受 `configure`。它在開始 continue 的 run 的 commit 裡生效，排在失敗的 run 留下來等待的訊息的變更之後。
+- 在 motoko-pi 上，帶有變更的訊息在等待時，以回覆回答的 run 會在 pi-durable 放入這則訊息之前多一個 commit，用來套用變更。stream 把這個 commit 顯示為這次 run 的 `wrapup:start` 和 `wrapup:end`。由 `answer` 呼叫結束的 run，在那一輪的 commit 裡套用變更，沒有收尾。少數訊息要到接手它們的 run 的下一輪或回答時，才套用變更；在 run 接手之前的那一刻被收回或丟棄的訊息，它的變更可能仍然生效（[送給忙碌 session 的 input](/docs/pi/the-runtime#inputs-to-a-busy-session)）。
+
+`submit` 和 `continue` 會拒絕 `configure` 拒絕的變更，錯誤也相同，而且什麼都不接受。以它們接受過的 `requestId` 重試時，回傳第一次回傳的結果，不拒絕任何變更，即使 `configure` 這時會拒絕它。steer 加入進行中的 run，所以不接受 `configure`，ask 也不接受。wire 的 `submit` 同樣不接受，因為 session 的執行設定由 app 的伺服器選擇。
+
 ## 由 app 決定的呼叫 [#calls-the-app-decides]
 
 runtime 的 `autoApprove` 選項，在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。它收到的呼叫是一個 `ApprovalCall`，包含 instance 的 `scope`、`sessionId` 和 session 的 `metadata`、呼叫的 `toolCallId`、`toolName` 和 `tier`、呼叫執行時使用的 `args`、巢狀呼叫的 `parentToolCallId`，以及 run 停止或 instance 關閉時會中止的 `signal`。它回傳 `true` 讓呼叫執行，回傳 `false` 則去問操作者，也可以是 async。
@@ -111,6 +132,7 @@ const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
 - `tools` 指定了 agent 沒有的工具時，以 `TypeError` reject。
 - `requiresApproval` 指定了 agent 的工具都沒有的 tier 時，以 `TypeError` reject。在 motoko-pi 上，app extension 工具的 tier 也算在內。
 - `submit` 或 `continue` 的 `requiresApproval` 不是由這些 tier 組成的 `{ add }` 時，以 `InvalidRequestError` reject，什麼都不接受。
+- 帶有 `whenBusy: "steer"` 或 `replyTo` 的 `submit` 又帶了 `configure` 時，以 `InvalidRequestError` reject，什麼都不接受。
 - 對 child session 呼叫 `configure` 時，以 `SessionOwnedError` reject，因為它的執行設定是由它的 delegate 選的。
 
 wire 的 `createSession` 呼叫不接受這些設定，因為 session 的執行設定由 app 選擇。

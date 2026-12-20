@@ -2,6 +2,7 @@ import {
   ApprovalNotPendingError,
   inputRule,
   InvalidRequestError,
+  mergedChange,
   ReplyNotPendingError,
   sameReplyToken,
   SessionBusyError,
@@ -24,6 +25,7 @@ import type {
   SessionChange,
   SessionOptions,
   StoredImage,
+  StoredInputChange,
   SubmitInput,
   SubmitResult,
   WithdrawResult,
@@ -34,7 +36,7 @@ import { carriedRule } from "../log.ts";
 import type { Entry } from "../log.ts";
 import type { CompactionState, PendingReply, QueuedInput, SessionDoc, StoredSession } from "../store.ts";
 
-import { compacting, ownSubmission, takeInputs, withCompaction, withoutQueue } from "./doc.ts";
+import { compacting, ownSubmission, takeInputs, withChange, withCompaction, withoutQueue } from "./doc.ts";
 import type { Build } from "./doc.ts";
 
 function refuseOwned({ id, doc }: StoredSession): void {
@@ -86,6 +88,7 @@ export function submitted(
   input: SubmitInput,
   delegated = false,
   images: readonly StoredImage[] = submittedImages(input),
+  change?: StoredInputChange,
 ): Build<SubmitResult> {
   const { replyTo } = input;
   return ({ stored }) => {
@@ -106,6 +109,7 @@ export function submitted(
       ...(input.metadata !== undefined && { metadata: input.metadata }),
       ...(input.details !== undefined && { details: input.details }),
       ...(rule !== undefined && { requiresApproval: rule }),
+      ...(change !== undefined && { configure: change }),
       ...(replyTo !== undefined && { ask: true }),
     };
     let admitted: SessionDoc;
@@ -130,13 +134,15 @@ export function submitted(
       };
     }
     if (doc.run !== undefined) return { result, change: { doc: { ...admitted, queue: [...doc.queue, queued] } } };
-    const { entries, queue } = takeInputs([...doc.queue, queued], "start");
+    const taken = takeInputs([...doc.queue, queued], "start");
     // A session waiting to deliver an ask's answer again is active already, and its driver sleeps until then.
-    return { result, change: { doc: { ...admitted, queue, active: true }, entries }, restart: true };
+    const started = withChange({ ...admitted, queue: taken.queue, active: true }, taken.change);
+    return { result, change: { doc: started, entries: taken.entries }, restart: true };
   };
 }
 
-export function continued(input: ContinueInput): Build<SubmitResult> {
+/** `change` is the continue's `configure`, which the run it starts takes after the changes of the inputs that join it. */
+export function continued(input: ContinueInput, change?: StoredInputChange): Build<SubmitResult> {
   return async ({ stored, log }) => {
     const { doc } = stored;
     refuseOwned(stored);
@@ -152,16 +158,17 @@ export function continued(input: ContinueInput): Build<SubmitResult> {
     const joining = taken.entries.map((entry) =>
       entry.type === "user" && entry.joined === undefined ? { ...entry, joined: "start" as const } : entry,
     );
+    const started = {
+      ...doc,
+      updatedAt: at,
+      queue: taken.queue,
+      active: true,
+      submissions: { ...doc.submissions, [input.requestId]: result },
+    };
     return {
       result,
       change: {
-        doc: {
-          ...doc,
-          updatedAt: at,
-          queue: taken.queue,
-          active: true,
-          submissions: { ...doc.submissions, [input.requestId]: result },
-        },
+        doc: withChange(started, mergedChange([taken.change, change])),
         entries: [
           {
             type: "continue",

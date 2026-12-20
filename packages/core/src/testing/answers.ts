@@ -40,6 +40,35 @@ export const answersCases: Record<string, RuntimeCase> = {
     );
   },
 
+  async "changes what the run of an input queued behind a run its answer call ends runs with, by the input's configure"({
+    runtime,
+    extractor,
+    script,
+    requested,
+    reasoningModel,
+  }) {
+    const instance = runtime.get(extractor, crypto.randomUUID());
+    script([
+      callTool("read_invoice", {}, "r-1"),
+      answerCall({ vendor: "Acme", amount: 12 }, "a-1"),
+      answerCall({ vendor: "Acme", amount: 13 }, "a-2"),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Extract it", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    const configure = { model: reasoningModel, thinkingLevel: "high" } as const;
+    await session.submit({ text: "Again", requestId: "m2", configure });
+    await session.approve([{ toolCallId: "r-1", approved: true }]);
+    await readUntil(session, runEnds(2));
+    assertEqual(
+      requested.map(({ modelId }) => modelId),
+      [requested[0]!.modelId, requested[0]!.modelId, reasoningModel.modelId],
+      "the models of the requests",
+    );
+    assertEqual(requested.at(-1)?.reasoning, "high", "the thinking level of the queued input's run");
+  },
+
   async "hands back a call of answer that the output refuses as an error, and answers with the model's next call"({
     runtime,
     extractor,

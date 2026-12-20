@@ -1,7 +1,8 @@
 import type { Context } from "@earendil-works/chord/context";
-import { ToolTask } from "@earendil-works/pi-durable";
+import { GenerationTask, ToolTask } from "@earendil-works/pi-durable";
 import type {
   Extension,
+  GenerationHooks,
   HookRegistration,
   JsonObject,
   ToolExecutionApi,
@@ -128,13 +129,26 @@ function appToolHooks(extension: string, registration: HookRegistration): HookRe
   return { ...registration, handlers: hooks };
 }
 
-const installable = (extension: Extension): Extension => ({
+/** Wraps an app extension's `onYield` handler, so the runtime still runs what the end of a run owes. */
+export type OnYieldWrapper = (handler: GenerationHooks["onYield"]) => GenerationHooks["onYield"];
+
+function appGenerationHooks(registration: HookRegistration, wrapOnYield: OnYieldWrapper): HookRegistration {
+  // SAFETY: a registration for the generation task holds its hooks, as `hook(GenerationTask, ...)` types them.
+  const handlers = registration.handlers as Partial<GenerationHooks>;
+  const { onYield } = handlers;
+  if (onYield === undefined) return registration;
+  return { ...registration, handlers: { ...handlers, onYield: wrapOnYield(onYield.bind(handlers)) } };
+}
+
+const installable = (extension: Extension, wrapOnYield: OnYieldWrapper): Extension => ({
   ...extension,
   ...(extension.tools !== undefined && { tools: extension.tools.map(withParksRecorded) }),
   ...(extension.hooks !== undefined && {
-    hooks: extension.hooks.map((registration) =>
-      registration.task === ToolTask.definition.name ? appToolHooks(extension.name, registration) : registration,
-    ),
+    hooks: extension.hooks.map((registration) => {
+      if (registration.task === ToolTask.definition.name) return appToolHooks(extension.name, registration);
+      if (registration.task === GenerationTask.definition.name) return appGenerationHooks(registration, wrapOnYield);
+      return registration;
+    }),
   }),
 });
 
@@ -146,6 +160,7 @@ export function appExtensions(
   scope: StorageScope,
   agents: ReadonlyMap<string, AgentDefinition>,
   app: readonly AppExtension[],
+  wrapOnYield: OnYieldWrapper = (handler) => handler,
 ): AppExtensions {
   if (!Array.isArray(app)) throw new TypeError("`extensionsFor` must return a list of app extensions");
   const agentTools = new Map<string, string>();
@@ -187,7 +202,7 @@ export function appExtensions(
   }
 
   const selects = (entry: AppExtension, kind: string) => (entry.agents ?? [scope.kind]).includes(kind);
-  const installed = app.map((entry) => ({ entry, extension: installable(entry.extension) }));
+  const installed = app.map((entry) => ({ entry, extension: installable(entry.extension, wrapOnYield) }));
 
   const kinds = new Map<string, { tools: Map<string, GatedTool>; tiers: Set<string> }>();
   for (const agent of agents.values()) {
