@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import {
   configure,
@@ -25,6 +26,8 @@ import type {
   SubmissionId,
   ToolRegistration,
   Tx,
+  UserInput,
+  YieldDecision,
 } from "@earendil-works/pi-durable";
 
 import { enabledTools, mergedChange } from "@chia1104/motoko-core";
@@ -128,23 +131,52 @@ async function applyIn(
 }
 
 /**
- * Applies the changes of the inputs the run going on took, in the order submitted, in a commit that may have placed
- * them, such as the one that admits an input to a session no run holds. It writes only documents, so it comes after
- * the commit's admission.
+ * Sorts out the kept changes of inputs that neither the run going on holds nor the inbox, by their submissions: it
+ * forgets those of inputs withdrawn or dropped before a run took them, and gives those of inputs a run took without
+ * applying them, such as a run that failed before any round. A transaction reads no table after its first write, so it
+ * comes before any.
  */
-export async function applyPlaced(tx: Tx, conversationId: ConversationId, apply: ApplyChange): Promise<void> {
-  const kept = await tx.doc(InputChangesDoc, conversationId);
-  if (Object.keys(kept.changes).length === 0) return;
+async function takenBefore(
+  tx: Tx,
+  conversationId: ConversationId,
+  kept: { changes: Record<string, KeptChange> },
+): Promise<Set<string>> {
+  const ids = Object.keys(kept.changes);
+  if (ids.length === 0) return new Set();
   const { run } = await tx.doc(LiveDoc, conversationId);
-  const placed = (run?.inputs ?? []).map(String).filter((id) => Object.hasOwn(kept.changes, id));
-  await applyIn(tx, conversationId, apply, kept, placed);
+  const { items } = await tx.doc(InboxDoc, conversationId);
+  const held = new Set([...(run?.inputs ?? []), ...items.map((item) => item.id)].map(String));
+  const gone = ids.filter((id) => !held.has(id));
+  // SAFETY: a kept change's key is the id of the submission that admitted its input.
+  const records = await Promise.all(gone.map((id) => tx.submission(Number(id) as SubmissionId)));
+  const taken = new Set(gone.filter((_, index) => records[index]?.entry !== undefined));
+  for (const id of gone) if (!taken.has(id)) delete kept.changes[id];
+  return taken;
+}
+
+/**
+ * Readies a commit that admits an input, such as one to a session no run holds, to apply the changes of the inputs the
+ * run going on took and of those a run took before without applying them, in the order submitted. It reads their
+ * submissions, so it comes before the commit's admission, and what it returns applies the changes after it.
+ */
+export async function placedChanges(
+  tx: Tx,
+  conversationId: ConversationId,
+  apply: ApplyChange,
+): Promise<() => Promise<void>> {
+  const kept = await tx.doc(InputChangesDoc, conversationId);
+  const taken = await takenBefore(tx, conversationId, kept);
+  return async () => {
+    const { run } = await tx.doc(LiveDoc, conversationId);
+    const placed = new Set((run?.inputs ?? []).map(String));
+    const due = Object.keys(kept.changes).filter((id) => placed.has(id) || taken.has(id));
+    await applyIn(tx, conversationId, apply, kept, due);
+  };
 }
 
 /**
  * Applies, in the commit of the task the hooks ask for, the changes of the inputs the run going on took, of those a
- * run took before without applying them, and, with `boundary`, of those the run's final boundary places next. It
- * forgets the changes of inputs withdrawn or dropped before a run took them, by their submissions, which it reads
- * before anything is written.
+ * run took before without applying them, and, with `boundary`, of those the run's final boundary places next.
  */
 async function applyDue(
   tx: Tx,
@@ -154,20 +186,13 @@ async function applyDue(
   boundary: boolean,
 ): Promise<void> {
   const kept = await tx.doc(InputChangesDoc, conversationId);
-  const ids = Object.keys(kept.changes);
-  if (ids.length === 0) return;
+  const taken = await takenBefore(tx, conversationId, kept);
   const { run } = await tx.doc(LiveDoc, conversationId);
   const { items } = await tx.doc(InboxDoc, conversationId);
   const placed = new Set((run?.inputs ?? []).map(String));
-  const queued = new Set(items.map((item) => String(item.id)));
   const next = new Set(boundary ? nextPlaced(items, mode) : []);
-  const gone = ids.filter((id) => !placed.has(id) && !queued.has(id));
-  // Read before any write, because a transaction reads no table after its first write.
-  // SAFETY: a kept change's key is the id of the submission that admitted its input.
-  const records = await Promise.all(gone.map((id) => tx.submission(Number(id) as SubmissionId)));
-  const taken = new Set(gone.filter((_, index) => records[index]?.entry !== undefined));
-  for (const id of gone) if (!taken.has(id)) delete kept.changes[id];
-  await applyIn(tx, conversationId, apply, kept, [...ids.filter((id) => placed.has(id) || next.has(id)), ...taken]);
+  const due = Object.keys(kept.changes).filter((id) => placed.has(id) || next.has(id) || taken.has(id));
+  await applyIn(tx, conversationId, apply, kept, due);
 }
 
 /** Whether every call of the round is the agent's `answer` and ended well, which ends the run as its answer. */
@@ -207,26 +232,30 @@ export interface InputChanges {
  * The hooks that apply the changes of inputs at the end of the run going on, through a task whose commit applies them
  * before pi-durable places the inputs. The agent's `onYield` hook asks at a final answer, and its `afterTools` hook at
  * a round of its `answer`, which ends the run too. pi-durable asks only the first `onYield` hook with a decision, and
- * an app extension's comes before the agent's, so `wrapOnYield` adds the task to a decision of the app's. At any round
- * or answer, the hooks also ask for the changes of inputs a run took without applying them, such as one placed in the
- * moment after the hooks of the run before were asked. A hook that asks for nothing leaves the run as it is.
+ * an app extension's comes before the agent's, so `wrapOnYield` adds the task to a decision of the app's, or hands an
+ * app's continuation to pi-durable through it. At any round or answer, the hooks also ask for the changes of inputs a
+ * run took without applying them, such as one placed in the moment after the hooks of the run before were asked. A
+ * hook that asks for nothing leaves the run as it is.
  */
 export function inputChanges(agent: AgentDefinition, apply: ApplyChange, mode: () => QueueMode): InputChanges {
-  const task = defineTask<{ boundary: boolean }, { phase: "apply" }, null>({
+  // `continue` is the continuation of an app's `onYield` hook, which the task hands back for pi-durable to take or not.
+  const task = defineTask<{ boundary: boolean; continue?: JsonValue }, { phase: "apply" }, YieldDecision | null>({
     name: "runtime.input-changes",
     version: 1,
     initial: () => ({ phase: "apply" }),
     phases: {
       apply: async ({ input }, runtime, ctx) => {
-        await runtime.commit(async (tx): Promise<NextTaskState<{ phase: "apply" }, null>> => {
+        await runtime.commit(async (tx): Promise<NextTaskState<{ phase: "apply" }, YieldDecision | null>> => {
           await applyDue(tx, runtime.conversationId, apply, mode(), input.boundary);
-          return { status: "terminal", outcome: { status: "completed", result: null } };
+          // SAFETY: `continue` is the `UserInput` an app's `onYield` decided, as JSON, and pi-durable checks it again.
+          const result = input.continue === undefined ? null : { continue: input.continue as UserInput };
+          return { status: "terminal", outcome: { status: "completed", result } };
         }, ctx);
       },
     },
     abort: async (_task, runtime, ctx) => {
       await runtime.commit(
-        async (): Promise<NextTaskState<{ phase: "apply" }, null>> => ({
+        async (): Promise<NextTaskState<{ phase: "apply" }, YieldDecision | null>> => ({
           status: "terminal",
           outcome: { status: "aborted" },
         }),
@@ -235,41 +264,39 @@ export function inputChanges(agent: AgentDefinition, apply: ApplyChange, mode: (
     },
   });
   /**
-   * What a hook at the end of a round or a run owes: changes of inputs a run took, or no input will, and with
-   * `boundary` those of the inputs the run's final boundary places next. `users` says the inbox holds a user item, so
-   * pi-durable takes no continuation of the run.
+   * Whether a hook at the end of a round or a run owes changes: of inputs a run took, or no input will, and with
+   * `boundary` of the inputs the run's final boundary places next.
    */
-  const owed = async (api: HookApi, boundary: boolean, ctx: Context) => {
+  const owed = async (api: HookApi, boundary: boolean, ctx: Context): Promise<boolean> => {
     const kept = (await api.snapshot(InputChangesDoc, api.conversationId, ctx))?.changes ?? {};
     const ids = Object.keys(kept);
-    if (ids.length === 0) return undefined;
+    if (ids.length === 0) return false;
     const live = await api.snapshot(LiveDoc, api.conversationId, ctx);
     const items = (await api.snapshot(InboxDoc, api.conversationId, ctx))?.items ?? [];
     const queued = new Set(items.map((item) => String(item.id)));
     const next = new Set(boundary ? nextPlaced(items, mode()) : []);
     const taken = (live?.run?.inputs ?? []).map(String);
-    const owes = ids.some((id) => next.has(id) || taken.includes(id) || !queued.has(id));
-    return owes ? { users: items.some((item) => item.mode !== "write") } : undefined;
+    return ids.some((id) => next.has(id) || taken.includes(id) || !queued.has(id));
   };
-  const applying = (boundary: boolean) => hookTask(task, { boundary });
+  const applying = (boundary: boolean, continuation?: UserInput) =>
+    // SAFETY: a `UserInput` is a user message's content, which is JSON.
+    hookTask(task, { boundary, ...(continuation !== undefined && { continue: continuation as JsonValue }) });
   const hooks = hook(GenerationTask, {
     async onYield(_answer, api, ctx) {
-      return (await owed(api, true, ctx)) === undefined ? undefined : { kind: "tasks", tasks: [applying(true)] };
+      return (await owed(api, true, ctx)) ? { kind: "tasks", tasks: [applying(true)] } : undefined;
     },
     async afterTools(assistant, results, api, ctx) {
       const ends = await answersRun(agent, api, assistant, results, ctx);
-      return (await owed(api, ends, ctx)) === undefined ? undefined : { tasks: [applying(ends)] };
+      return (await owed(api, ends, ctx)) ? { tasks: [applying(ends)] } : undefined;
     },
   });
   const wrapOnYield = (handler: GenerationHooks["onYield"]): GenerationHooks["onYield"] =>
     async function onYield(this: unknown, answer, api, ctx) {
       const decision = await handler.call(this, answer, api, ctx);
-      if (decision === undefined) return undefined;
-      const due = await owed(api, true, ctx);
-      if (due === undefined) return decision;
+      if (decision === undefined || !(await owed(api, true, ctx))) return decision;
       if (decision.kind === "tasks") return { kind: "tasks", tasks: [...decision.tasks, applying(true)] };
-      // pi-durable takes no continuation while the inbox holds a user item: the answer stands and the boundary places it.
-      return due.users ? { kind: "tasks", tasks: [applying(true)] } : decision;
+      // The task hands the continuation back, and pi-durable takes it in the commit after the task, as the inbox is then.
+      return { kind: "tasks", tasks: [applying(true, decision.continue)] };
     };
   return { hooks, extension: defineExtension({ name: "runtime:input-changes", tasks: [task] }), wrapOnYield };
 }

@@ -266,7 +266,71 @@ describe("a queued input's configure", () => {
     await readUntil(session, (_event, read) => runEnds(read) === 3);
     expect(reasoning).toEqual([undefined, "high", "high"]);
   });
+
+  it("applies in a continue's commit the change of an input a run that failed before any round took", async () => {
+    const { hold, script, reasoning, instance } = reasoningSetup({
+      settings: { afterFailedRun: "continue", retry: { enabled: false } },
+    });
+    script([holdCall(1), overloaded, fauxAssistantMessage("Continued.")]);
+    const session = instance.session((await instance.createSession({ maxTurns: 1 })).id);
+    await session.submit({ text: "Hold", requestId: "a" });
+    await hold.started(1);
+    await session.submit({ text: "B", requestId: "b", configure: { thinkingLevel: "high" } });
+    hold.release(1);
+    await readUntil(session, (_event, read) => runEnds(read) === 2);
+    await session.continue({ requestId: "c" });
+    await readUntil(session, (_event, read) => runEnds(read) === 3);
+    expect(reasoning).toEqual([undefined, undefined, "high"]);
+  });
+
+  it("keeps a later input's change over that of an input a run that failed before any round took", async () => {
+    const { hold, script, reasoning, instance } = reasoningSetup({
+      settings: { afterFailedRun: "continue", retry: { enabled: false } },
+    });
+    script([holdCall(1), overloaded, fauxAssistantMessage("C."), fauxAssistantMessage("D.")]);
+    const session = instance.session((await instance.createSession({ maxTurns: 1 })).id);
+    await session.submit({ text: "Hold", requestId: "a" });
+    await hold.started(1);
+    await session.submit({ text: "B", requestId: "b", configure: { thinkingLevel: "high" } });
+    hold.release(1);
+    await readUntil(session, (_event, read) => runEnds(read) === 2);
+    await session.submit({ text: "C", requestId: "c", configure: { thinkingLevel: "low" } });
+    await readUntil(session, (_event, read) => runEnds(read) === 3);
+    await session.submit({ text: "D", requestId: "d" });
+    await readUntil(session, (_event, read) => runEnds(read) === 4);
+    expect(reasoning).toEqual([undefined, undefined, "low", "low"]);
+    expect((await session.settings()).thinkingLevel).toBe("low");
+  });
+
+  it("hands pi-durable an app's continuation through the task that applies a change its run took late", async () => {
+    let answers = 0;
+    const continuing = defineExtension({
+      name: "continuing",
+      hooks: [
+        hook(GenerationTask, {
+          onYield: () => {
+            answers += 1;
+            return answers === 1 ? { kind: "continue", continue: "More." } : undefined;
+          },
+        }),
+      ],
+    });
+    const { hold, script, reasoning, instance } = reasoningSetup({
+      settings: { afterFailedRun: "continue" },
+      extensions: [continuing],
+    });
+    script([holdCall(1), fauxAssistantMessage("Thought."), fauxAssistantMessage("More.")]);
+    const session = instance.session((await instance.createSession({ maxTurns: 1 })).id);
+    await session.submit({ text: "Hold", requestId: "a" });
+    await hold.started(1);
+    await session.submit({ text: "B", requestId: "b", configure: { thinkingLevel: "high" } });
+    hold.release(1);
+    await readUntil(session, (event) => event.type === "assistant:end" && event.text === "More.");
+    expect(reasoning).toEqual([undefined, undefined, "high"]);
+  });
 });
+
+const overloaded = fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" });
 
 /** A runtime whose model reasons, so each request's thinking level shows in `reasoning`. */
 function reasoningSetup(

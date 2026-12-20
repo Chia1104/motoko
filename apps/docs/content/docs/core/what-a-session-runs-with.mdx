@@ -154,7 +154,8 @@ await session.submit({
 - On motoko-pi, a run that answers with a reply while a message with a change waits takes one more commit before
   pi-durable places the message, which applies the change. The stream shows that commit as the run's `wrapup:start`
   and `wrapup:end`. A run that its `answer` call ends applies the change in that round's commit, with no wrap-up. A
-  few messages take their change only at the next round or the answer of the run that takes them
+  few messages take their change only at the next round or the answer of the run that takes them, and a message
+  withdrawn or dropped in the moment before a run takes it can leave its change applied
   ([Inputs to a busy session](/docs/pi/the-runtime#inputs-to-a-busy-session)).
 
 `submit` and `continue` refuse a change that `configure` refuses, with the same errors, and admit nothing. A retry

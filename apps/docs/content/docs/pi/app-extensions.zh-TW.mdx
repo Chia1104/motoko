@@ -83,7 +83,7 @@ stream 會顯示收尾：
 
 不要求任何任務的 hook，仍會送出一段短暫的收尾。重啟之後，或從任何 cursor 恢復時，stream 都會顯示仍在進行的收尾。沒有 `afterRun` hook 的 agent，不會對從 session 開頭讀起的讀取者送出這些 event。從 cursor 恢復的讀取者可能收到一個 `wrapup:end`，因為讀取者手上可能有一段已經結束的收尾。
 
-`onYield` hook 要求的任務決定 run 的回答是否成立，它們也以同樣的方式顯示。run 的 `run:end` 在它回答時送出，`wrapup:start` 和 `wrapup:end` 則在這些任務前後送出，任務由 `pi.live.run.yield` 記錄。不要求任何任務的 hook 什麼都不送出。
+`onYield` hook 要求的任務決定 run 的回答是否成立，它們也以同樣的方式顯示。run 的 `run:end` 在它回答時送出，`wrapup:start` 和 `wrapup:end` 則在這些任務前後送出，任務由 `pi.live.run.yield` 記錄。不要求任何任務的 hook 什麼都不送出。訊息帶的變更在等待時，runtime 會在 hook 的決定裡加入自己的任務，hook 決定的 continue 也經由這個任務交回（[送給忙碌 session 的 input](/docs/pi/the-runtime#inputs-to-a-busy-session)）。
 
 ## Context [#context]
 

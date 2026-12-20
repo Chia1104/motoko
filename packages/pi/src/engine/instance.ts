@@ -56,7 +56,7 @@ import type { GateAuto } from "./approvals.ts";
 import { askCourier } from "./asks.ts";
 import type { Courier } from "./asks.ts";
 import { agentExtensions } from "./bind.ts";
-import { applyChangeOf, applyPlaced, inputChanges } from "./changes.ts";
+import { applyChangeOf, inputChanges, placedChanges } from "./changes.ts";
 import type { InputChanges } from "./changes.ts";
 import { appExtensions } from "./extensions.ts";
 import type { AppExtensions } from "./extensions.ts";
@@ -358,7 +358,7 @@ export class Instance implements PiInstance, SessionHome {
       retry: this.#replyRetry,
       failed: (failure) => this.#report({ source: "runtime", scope: this.scope, kind: "reply_failed", ...failure }),
       placed: (tx, conversationId) =>
-        applyPlaced(
+        placedChanges(
           tx,
           conversationId,
           applyChangeOf(this.agent, () => this.#ownTools),

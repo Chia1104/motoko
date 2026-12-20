@@ -67,7 +67,7 @@ import { idFromString } from "../ids.ts";
 
 import { decide, ruleOf } from "./approvals.ts";
 import { ask } from "./asks.ts";
-import { applyChangeOf, applyPlaced, keepChange } from "./changes.ts";
+import { applyChangeOf, keepChange, placedChanges } from "./changes.ts";
 import { ImportedDoc } from "./history.ts";
 import { contextSession, inputEntry, ownContent, resolveInput } from "./inputs.ts";
 import type { ResolvedInput, UnresolvedInput } from "./inputs.ts";
@@ -338,7 +338,7 @@ export class Session implements MotokoSession {
         });
         if (replyTo !== undefined) {
           const placed = (tx: Tx) =>
-            applyPlaced(
+            placedChanges(
               tx,
               conversation.id,
               applyChangeOf(agent, () => opened.tools),
@@ -351,6 +351,11 @@ export class Session implements MotokoSession {
           const id = await harness.commit(async (tx) => {
             // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
             const known = await tx.submissionByRequest(conversation.id, requestId);
+            const applyPlaced = await placedChanges(
+              tx,
+              conversation.id,
+              applyChangeOf(agent, () => opened.tools),
+            );
             // pi's `followUp`, its default, is what `queue` asks for. A steer to an idle session starts a run.
             const admitted = await conversation.admit(tx, {
               type: "input",
@@ -363,11 +368,7 @@ export class Session implements MotokoSession {
             if (known === undefined && change !== undefined) {
               await keepChange(tx, conversation.id, admitted, change);
             }
-            await applyPlaced(
-              tx,
-              conversation.id,
-              applyChangeOf(agent, () => opened.tools),
-            );
+            await applyPlaced();
             const { titles } = await tx.doc(TitlesDoc, conversation.id);
             if (known === undefined) {
               const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
@@ -406,15 +407,16 @@ export class Session implements MotokoSession {
             const answered = known === undefined ? await answeredReply(tx, conversation.id, agent) : undefined;
             // The admission ends pi-durable's record of the failed run, whose inputs name the run the continue carries on.
             const failed = (await tx.doc(LiveDoc, conversation.id)).runFailure?.inputs.map(Number);
-            const admitted = await conversation.admit(tx, { type: "continue", requestId });
-            if (known === undefined && change !== undefined) {
-              await keepChange(tx, conversation.id, admitted, change);
-            }
-            await applyPlaced(
+            const applyPlaced = await placedChanges(
               tx,
               conversation.id,
               applyChangeOf(agent, () => opened.tools),
             );
+            const admitted = await conversation.admit(tx, { type: "continue", requestId });
+            if (known === undefined && change !== undefined) {
+              await keepChange(tx, conversation.id, admitted, change);
+            }
+            await applyPlaced();
             const alone = (await tx.doc(LiveDoc, conversation.id)).run?.inputs.length === 1;
             if (known === undefined && alone) {
               await tx.appendEntry(ContinueEntry, conversation.id, {
