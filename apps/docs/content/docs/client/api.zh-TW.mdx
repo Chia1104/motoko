@@ -18,7 +18,7 @@ client.follow(sessionId, listener: (state: MotokoSessionState) => void): () => v
 client.sessionState(sessionId): MotokoSessionState  // 改變之前都是同一個物件
 client.createSession({ requestId? }?): Promise<SessionInfo>  // requestId：預設產生新的
 client.startSession({ text, requestId? }): Promise<{ session, submissionId }>  // 兩個呼叫共用一個 requestId
-client.listSessions(): Promise<SessionInfo[]>       // { id, createdAt, updatedAt, title?, metadata? }，最舊的在前
+client.listSessions(): Promise<SessionInfo[]>       // { id, createdAt, updatedAt, title?, metadata?, status }，最舊的在前
 client.watchSessions(listener: (state: MotokoSessionsState) => void): () => void  // 為第一個 watcher 列出清單
 client.sessionsState(): MotokoSessionsState        // 改變之前都是同一個物件
 client.submit(sessionId, { text, images?, requestId, whenBusy?, replyTo? }): Promise<{ submissionId, title? }>  // whenBusy：queue · steer · reject

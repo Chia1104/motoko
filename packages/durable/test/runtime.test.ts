@@ -1,5 +1,5 @@
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
@@ -54,6 +54,65 @@ describe("the durable runtime", () => {
         if (event.type === "run:end") break;
       }
       expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("reads the run's log of the renamed session alone for its status, not those of the scope's other runs", async () => {
+    const remove = defineTool({
+      name: "remove",
+      description: "Delete a note",
+      tier: "write",
+      parameters: z.object({}),
+      execute: async () => ({ text: "deleted" }),
+    });
+    const agent = defineAgent({
+      kind: "notes",
+      instructions: "You take notes.",
+      tools: [remove],
+      policy: { requiresApproval: ["write"] },
+    });
+    const faux = fauxProvider();
+    const call = (id: string) => fauxAssistantMessage(fauxToolCall("remove", {}, { id }), { stopReason: "toolUse" });
+    faux.setResponses([call("r-1"), call("r-2")]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const memory = memorySessionStore();
+    const read: string[] = [];
+    const store: SessionStore = {
+      ...memory,
+      entries(scope, id, after) {
+        read.push(id);
+        return memory.entries(scope, id, after);
+      },
+    };
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const ids: string[] = [];
+      for (const requestId of ["m1", "m2"]) {
+        const { id } = await instance.createSession();
+        const session = instance.session(id);
+        await session.submit({ text: "Remove it", requestId });
+        for await (const { event } of session.events()) if (event.type === "approval:request") break;
+        ids.push(id);
+      }
+      read.length = 0;
+      expect((await instance.session(ids[0]!).rename("First")).status).toBe("awaiting_approval");
+      expect(new Set(read)).toEqual(new Set([ids[0]]));
+      read.length = 0;
+      expect((await instance.listSessions()).map(({ status }) => status)).toEqual([
+        "awaiting_approval",
+        "awaiting_approval",
+      ]);
+      expect(new Set(read)).toEqual(new Set(ids));
     } finally {
       await runtime.close();
     }

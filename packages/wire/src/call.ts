@@ -24,6 +24,7 @@ const sessionInfoSchema = z.object({
   updatedAt: z.number(),
   title: z.string().optional(),
   metadata: z.record(z.string(), z.json()).optional(),
+  status: z.enum(["idle", "running", "awaiting_approval"]),
 });
 const decisionSchema = z.object({
   toolCallId: z.string(),

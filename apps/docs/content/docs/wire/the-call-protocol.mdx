@@ -31,7 +31,7 @@ the calls in its own envelope. It adds only what it alone has, such as following
 `createSession`, `listSessions` and `renameSession` answer a session as a list of sessions shows it:
 
 ```ts
-{ id, createdAt, updatedAt, title?, metadata? }
+{ id, createdAt, updatedAt, title?, metadata?, status }
 ```
 
 `createdAt` and `updatedAt` are epoch milliseconds. `updatedAt` is the session's creation, or the last `submit` or
@@ -46,6 +46,10 @@ the result, and cuts it to `MAX_TITLE_LENGTH` characters, which is 100. `renameS
 
 `metadata` is a JSON object the server gave the session, such as the project the session is filed under. No call of a
 client sets it.
+
+`status` is `idle`, `running` or `awaiting_approval`, as the session's view folded it when the call answered. A call of
+a child session that waits for a decision makes its parent `awaiting_approval`. A client follows the session to see it
+change.
 
 `deleteSession` deletes the session and its child sessions, and stops its run. Their calls then fail with
 `session_not_found`.

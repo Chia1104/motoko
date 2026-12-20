@@ -60,6 +60,8 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a resume from any cursor of the stream without a replay, into the view a reader there all along folds;
 - a stream read with `live: false`, which ends at the newest commit into the view a live reader folds, from the start,
   from a cursor, and while a call waits for approval;
+- each session's `status` as its view folds it, `awaiting_approval` while a call waits for a decision and `running`
+  while the run goes on, in `listSessions`, `rename` and a retried `createSession`;
 - `configure`, and `null` that puts back the defaults;
 - `rename`, and `null` that puts back the first message as the title;
 - `delete`, after which the session leaves the list and its calls reject with `SessionNotFoundError`;
@@ -106,7 +108,9 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a child session for each delegate's call, also for a later round's call that the model gave an earlier call's id;
 - a child session aborted with its parent's run;
 - a call the sub-agent gates, which waits in the child session until the child's `approve` decides it, and a
-  delegate's call that is never gated again once it started.
+  delegate's call that is never gated again once it started;
+- a parent listed as `awaiting_approval` while a call of its child session waits for a decision, though its own view
+  shows `running`.
 
 **Deferred calls and asks:**
 
@@ -180,6 +184,7 @@ The suite registers the cases every runtime must pass, through the contract alon
 **Across a restart and a deploy:**
 
 - the sessions, their settings, titles, usage and streams, and settled waits;
+- a session whose call waits for a decision, listed as `awaiting_approval`;
 - a `createSession` and a `submit` retried with a `requestId` they took before the restart, which return the first
   session and submission and run neither again;
 - an agent deployed with other tools. A list of `tools` leaves out a tool the agent gains, while `{ remove }` and a
@@ -371,6 +376,9 @@ A runtime refuses the same settings as every other runtime, with the checks core
 - `isGated(agent, tool, rule, inputs)` says whether a call waits for a decision under the session's rule, else under
   the agent's policy, with the tiers its run's inputs add gated whatever those say. A tool of no known tier always
   waits, and the agent's `answer` never does.
+- `listedStatus(sessionId, statuses, parentOf)` is the `status` a list shows for a session: its own from `statuses`,
+  which holds each session that is not idle, or `awaiting_approval` while one of its child sessions, at any depth, is.
+  `parentOf` names the session that owns a child session.
 
 ### Tool arguments
 

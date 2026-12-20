@@ -45,7 +45,7 @@ cursor 指向已 commit 狀態中的一個位置。它包含 session、client �
 
 - session 的 stream 由它的 observer、transcriber 和 log 組成。它只在 session 需要時存在：
   - 有讀取者正在迭代時；
-  - 有呼叫正在進行時，也就是 `submit`、`continue`、`approve`、`abort`、`withdraw` 或 `compact` 其中之一；
+  - 有呼叫正在進行時，也就是 `submit`、`continue`、`approve`、`abort`、`withdraw` 或 `compact` 其中之一，或是讀取 session 狀態的列表請求；
   - session 有工作時，也就是有 run 或排隊中的 input。
 
   沒有讀取者也沒有 run 的 session 不保留任何東西。它的 stream 會關閉，下一個讀取者或呼叫會從已 commit 的狀態重新開啟它。
@@ -53,5 +53,6 @@ cursor 指向已 commit 狀態中的一個位置。它包含 session、client �
 - stream 存在期間，它的 log 保留目前 run 的 `run:start` 以來的 event。它也保留上一個 run 的 event，但只在已連接的讀取者還沒讀完時才保留。transcriber 保留目前 run 尚未結束的呼叫和問題。限制 stream 保留多少的是 run，不是 session 的歷史紀錄。落後於 log 的讀取者會從已 commit 的狀態接續。
 - 補讀一次讀取一頁歷史紀錄，每頁 200 個 entry，並保留一頁的 event。重建某個 run 的狀態時，會讀取該 run 的 entry。runtime 會為恢復的 client，或在 run 中途開啟的 stream 重建它。
 - pi-durable 自己對對話的 view，是一個最多 32 個 entry 的視窗。
+- `listSessions()` 用 pi-durable 的一次讀取列出 instance 活著的 task，只對有 task 的 session 從它的 stream 讀取狀態。所以列表請求不會為閒置的 session 開啟 stream。狀態是 stream 的 transcriber 從它讀過的 commit 折疊出來的，和 view 折疊它們的方式相同。
 
 讀取者會讓它 session 的 stream 保持開啟，直到讀取者結束。讀取者的迴圈 break 或 return，或它的 `signal` abort 時，讀取者就結束。

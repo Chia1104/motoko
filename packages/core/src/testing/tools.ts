@@ -10,6 +10,7 @@ import {
   assertEqual,
   assertRejects,
   readUntil,
+  readToNow,
   isRunEnd,
   typesOf,
   runEndsOf,
@@ -756,6 +757,41 @@ export const toolsCases: Record<string, RuntimeCase> = {
     );
     assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "done", "the parent's run's end");
     assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "lists a session as awaiting_approval while a call of its delegate's child session waits for a decision, which its own view shows as running"({
+    instance,
+    script,
+  }) {
+    script([
+      callTool("research", { task: "Remove a" }, "d-1"),
+      callTool("remove", { key: "a" }, "r-1"),
+      fauxAssistantMessage("Removed a."),
+      fauxAssistantMessage("Done."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Research", requestId: "m1" });
+    const child = instance.session(childOf(await readUntil(session, showsChild), "d-1"));
+    await readUntil(child, (event) => event.type === "approval:request");
+    assertEqual(
+      (await instance.listSessions()).map((info) => ({ id: info.id, status: info.status })),
+      [{ id, status: "awaiting_approval" }],
+      "the listed sessions while the child's call waits",
+    );
+    assertEqual(
+      foldEvents((await readToNow(session)).map((item) => item.event)).status,
+      "running",
+      "the parent's own view",
+    );
+    assertEqual((await session.rename("Research")).status, "awaiting_approval", "the renamed parent's status");
+    await child.approve([{ toolCallId: "r-1", approved: true }]);
+    await readUntil(session, isRunEnd);
+    assertEqual(
+      (await instance.listSessions()).map((info) => info.status),
+      ["idle"],
+      "the listed status once the run ended",
+    );
   },
 };
 

@@ -142,7 +142,8 @@ export interface MotokoClient {
    * first watcher lists the sessions, as does the first after all have left, and `listSessions` lists them again. This
    * client's own `createSession`, `startSession`, `renameSession` and `deleteSession` change the list as they answer,
    * even while a listing sent before them is under way. A `submit` to an untitled session titles it with the title the
-   * server answered it with. Another client's changes show at the next listing, and so does each session's `updatedAt`.
+   * server answered it with. Another client's changes show at the next listing, and so do each session's `updatedAt`
+   * and `status`.
    */
   watchSessions(listener: (state: MotokoSessionsState) => void): () => void;
   /** The session list as `watchSessions` tells it. Unchanged, the same object. */

@@ -4,9 +4,9 @@ description: "What listSessions answers for each session, how a session gets its
 ---
 
 An app shows a list of sessions with `listSessions()`. It answers each session as `createSession` answers it, oldest
-first: `{ id, createdAt, updatedAt, title?, metadata? }`. It leaves out child sessions, which their parent names. The
-runtime answers it with one read of the sessions record ([Deleting a session](/docs/core/deleting-a-session)),
-however many sessions there are.
+first: `{ id, createdAt, updatedAt, title?, metadata?, status }`. It leaves out child sessions, which their parent
+names. The runtime answers it with one read of the sessions record ([Deleting a session](/docs/core/deleting-a-session)),
+however many sessions there are, and reads further only for the sessions that have work going on.
 
 - `updatedAt` is the time of the session's creation, or of the last `submit` or `continue` it admitted. The runtime
   writes it in the commit that admits the input. A retry of either call changes nothing. An ask, which is a
@@ -21,6 +21,14 @@ however many sessions there are.
 - `rename` rejects with `InvalidRequestError` and changes nothing for a title that is not well-formed Unicode, that is
   blank, or that is longer than 100 characters once it is on one line. On a child session, `rename` rejects with
   `SessionOwnedError`.
+- `status` is what the session was doing when the call answered, as its view's `status` folds it
+  ([The session view](/docs/wire/the-session-view)). It is `running` while a run goes on, `awaiting_approval` while a
+  call of the run waits for a decision, and `idle` otherwise. A new session is `idle`.
+- A call of a child session that waits for a decision makes its parent `awaiting_approval`, though the parent's own
+  view shows `running`. The list leaves the child out, so this is how it shows the question. The delegate's call names
+  the child in the parent's view ([Delegates](/docs/core/delegates)), and the child's `approve()` decides the call.
+- `status` does not change as the session goes on. An app that starts up lists the sessions once, and follows the
+  `events()` of those that are not `idle` to see them go on.
 - `metadata` belongs to the app and is a JSON object. `createSession({ metadata })` sets it, `configure({ metadata })`
   replaces it whole, `null` takes it away, and `settings()` reads it. A value that is not a JSON object rejects with a
   `TypeError` and changes nothing.

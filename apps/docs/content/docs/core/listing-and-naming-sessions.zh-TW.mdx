@@ -3,13 +3,16 @@ title: "列出與命名 session"
 description: "listSessions 對每個 session 回傳什麼、session 怎麼取得標題，以及 app 或使用者怎麼重新命名它。"
 ---
 
-app 用 `listSessions()` 顯示 session 列表。它以 `createSession` 回傳的形式列出每個 session，最舊的在前：`{ id, createdAt, updatedAt, title?, metadata? }`。它不列出 child session，child session 由它的 parent 提及。不論有多少 session，runtime 都只讀一次 sessions 紀錄就能回應（[刪除 session](/docs/core/deleting-a-session)）。
+app 用 `listSessions()` 顯示 session 列表。它以 `createSession` 回傳的形式列出每個 session，最舊的在前：`{ id, createdAt, updatedAt, title?, metadata?, status }`。它不列出 child session，child session 由它的 parent 提及。不論有多少 session，runtime 都只讀一次 sessions 紀錄就能回應（[刪除 session](/docs/core/deleting-a-session)），只有對正在工作的 session 才會再多讀。
 
 - `updatedAt` 是 session 建立的時間，或它最後一次接受 `submit` 或 `continue` 的時間。runtime 在接受 input 的 commit 裡寫入它。這兩個呼叫的重試都不會改變它。ask，也就是帶有 `replyTo` 的 `submit`，不會改變 `updatedAt`。
 - 在 session 被命名之前，`title` 是送進 session 的第一則訊息的開頭，壓成一行。runtime 用 wire 的 `titleOf` 產生它。`titleOf` 把每段連續空白變成一個空格，修剪頭尾，再截到 100 個字元，以 code point 計算。session 在第一則訊息之前沒有 `title`。
 - `submit` 回傳的是它的 commit 留下的標題。所以不論 submit 以什麼順序回應，client 都不必重新列出就能顯示標題。
 - `session.rename(title)` 為 session 命名，在第一則訊息之前或之後都可以。它 resolve 的值是 session 在列表裡現在的樣子。之後不論送出什麼，名稱都不變。`rename(null)` 換回第一則訊息的標題。
 - 標題不是格式正確的 Unicode、是空白，或壓成一行後超過 100 個字元時，`rename` 會以 `InvalidRequestError` reject，而且什麼都不改。在 child session 上，`rename` 會以 `SessionOwnedError` reject。
+- `status` 是呼叫回應時 session 正在做的事，和它的 view 折疊出的 `status` 相同（[session view](/docs/wire/the-session-view)）。run 進行中時是 `running`，run 的某個呼叫在等決定時是 `awaiting_approval`，其他時候是 `idle`。新的 session 是 `idle`。
+- child session 的呼叫在等決定時，它的 parent 也是 `awaiting_approval`，雖然 parent 自己的 view 顯示的是 `running`。列表不列出 child，所以用這個方式顯示這個問題。parent 的 view 裡，delegate 的呼叫會提及 child（[Delegate](/docs/core/delegates)），由 child 的 `approve()` 決定這個呼叫。
+- `status` 不會隨著 session 的進展而改變。app 啟動時列出一次 session，再跟隨不是 `idle` 的那些 session 的 `events()`，看它們接下來的進展。
 - `metadata` 屬於 app，是一個 JSON 物件。`createSession({ metadata })` 設定它，`configure({ metadata })` 整個取代它，`null` 拿掉它，`settings()` 讀取它。值不是 JSON 物件時，會以 `TypeError` reject，而且什麼都不改。
 - 每次列出 session 都會讀取每個 session 完整的 `metadata`，所以要讓它保持精簡。例如存 session 歸在哪個專案，而不是存專案的檔案。沒有任何 client 呼叫會設定 `metadata`。透過 transport 時，`sessionOptions` 會給每個新 session 各自的 `metadata`。
 

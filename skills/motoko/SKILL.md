@@ -103,7 +103,10 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
 - **Declare `replay: "safe"` only where a second run repeats no effect.** After a crash, a safe call runs again. With
   the default, `"unsafe"`, the model is told the call was interrupted. A tool that sends, pays or deletes stays unsafe.
 - **Approval is durable.** `policy.requiresApproval` lists the tiers whose calls wait for an operator, and a session may
-  set its own rule. A waiting call is committed state, so the decision can come days later or after a restart. Decide
+  set its own rule. A waiting call is committed state, so the decision can come days later or after a restart.
+  `listSessions()` tells which sessions wait by their `status`, so an app that starts up follows those, rather than
+  replaying every session
+  ([Listing and naming sessions](https://motoko.chia1104.dev/docs/core/listing-and-naming-sessions.md)). Decide
   with `session.approve([{ toolCallId, approved, comment? }])`, or `decide` from `useMotokoSession`. A batch applies
   whole or not at all. A message or a `continue` from somewhere the operator does not watch, such as another device,
   gates its own run with `requiresApproval: { add }` on `submit` or `continue`
@@ -140,7 +143,7 @@ Every page is at `https://motoko.chia1104.dev<path>.md`.
 | pick a session's model, tools, approval rule or turn limit   | `/docs/core/what-a-session-runs-with`              |
 | get a message's answer, or the reason it has none            | `/docs/core/waiting-for-an-answer`                 |
 | carry on a run that ended without an answer                  | `/docs/core/continuing-a-run`                      |
-| list sessions, title them, keep the app's metadata on them   | `/docs/core/listing-and-naming-sessions`           |
+| list sessions with their status, title them, keep metadata   | `/docs/core/listing-and-naming-sessions`           |
 | hand a task to a sub-agent                                   | `/docs/core/delegates`                             |
 | wait for work elsewhere, or ask another instance             | `/docs/core/deferred-tools`                        |
 | get an answer as JSON of a schema                            | `/docs/core/structured-answers`                    |

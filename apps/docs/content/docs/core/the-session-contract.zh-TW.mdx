@@ -10,7 +10,7 @@ runtime.get(agent | kind, name): MotokoInstance  // 這個 agent 名為 `name` �
 runtime.close()                                 // 放開它持有的一切；之後對它的 instance 的呼叫都會 reject
 instance.scope · instance.agent                 // { kind, name }，以及 agent 的定義
 instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata?, requestId? })
-instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }]，最舊的在前
+instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata?, status }]，最舊的在前
 instance.usage()                                // { total, models }：它的 session 花了多少
 instance.export()                               // 等每個 session 都 settle 後，把它的 session 匯出成 snapshot
 instance.import(snapshot)                       // { sessionIds }：在沒有任何 session 的 instance 裡建立 snapshot 的 session；可以安全地再執行一次

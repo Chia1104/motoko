@@ -82,7 +82,7 @@ describe("the sessions document", () => {
     });
     runtimes.push(reopened);
     const instance = reopened.get(agent, "alice");
-    expect(await instance.listSessions()).toEqual([{ id: sessionId, createdAt: 1, updatedAt: 1 }]);
+    expect(await instance.listSessions()).toEqual([{ id: sessionId, createdAt: 1, updatedAt: 1, status: "idle" }]);
     const session = instance.session(sessionId);
     await session.configure({ budget: { maxTokens: 10 } });
     expect((await session.settings()).budget).toEqual({ maxTokens: 10 });

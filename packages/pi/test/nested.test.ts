@@ -137,6 +137,7 @@ describe("a nested call the gate holds", () => {
       status: "awaiting_approval",
       pendingApprovals: [question!.toolCallId],
     });
+    expect((await instance.listSessions()).map((info) => info.status)).toEqual(["awaiting_approval"]);
     expect(codemodeItem(live)).toMatchObject({
       status: "running",
       nestedApprovals: [{ toolCallId: question!.toolCallId, toolName: "remove", tier: "write", args: { key: "a" } }],
@@ -150,6 +151,7 @@ describe("a nested call the gate holds", () => {
     reader = follow(instance.session(id));
     await reader.until((items) => questions(items).length > 0);
     expect(questions(reader.items)).toEqual([question]);
+    expect((await instance.listSessions()).map((info) => info.status)).toEqual(["awaiting_approval"]);
     expect(await instance.session(id).approve([{ toolCallId: question!.toolCallId, approved: true }])).toEqual([
       { toolCallId: question!.toolCallId, outcome: "applied" },
     ]);
@@ -178,6 +180,7 @@ describe("a nested call the gate holds", () => {
     expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
     expect(codemodeItem(items)).not.toHaveProperty("nestedApprovals");
     expect(foldEvents(items.map((item) => item.event))).toMatchObject({ status: "idle", pendingApprovals: [] });
+    expect((await instance.listSessions()).map((info) => info.status)).toEqual(["idle"]);
     await expectEveryResumeFolds(instance.session(id), items);
     await reader.stop();
   });
@@ -270,6 +273,7 @@ describe("a nested call the gate holds", () => {
         ...lapsed,
       });
       expect(foldEvents(live.map((item) => item.event))).toMatchObject({ status: "running", pendingApprovals: [] });
+      expect((await instance.listSessions()).map((info) => info.status)).toEqual(["running"]);
       expect(codemodeItem(live)).toMatchObject({
         status: "running",
         nestedApprovals: [{ toolCallId: question!.toolCallId, args: { key: "a" }, approval: lapsed }],

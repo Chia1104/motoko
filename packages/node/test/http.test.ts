@@ -197,7 +197,14 @@ describe("calls", () => {
     const created = await call(handler, "createSession");
     expect(created).toEqual({
       status: 200,
-      body: { result: { id: expect.any(String), createdAt: expect.any(Number), updatedAt: expect.any(Number) } },
+      body: {
+        result: {
+          id: expect.any(String),
+          createdAt: expect.any(Number),
+          updatedAt: expect.any(Number),
+          status: "idle",
+        },
+      },
     });
     const { id } = created.body.result as { id: string };
     expect(await call(handler, "listSessions")).toEqual({ status: 200, body: { result: [created.body.result] } });

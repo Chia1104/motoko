@@ -27,6 +27,7 @@ import type {
   StoredImage,
   QueuedInput,
   RunEndReason,
+  RunStatus,
   Usage,
 } from "@chia1104/motoko-wire";
 
@@ -338,6 +339,11 @@ export class Transcriber {
   #queue: Held<string> = held(EMPTY_QUEUE);
   #compaction: Held<string> = held(NO_COMPACTION);
   #wrapup: Held<string> = held(NO_WRAPUP);
+  /**
+   * The calls the transcribed events ask about and have yet to resolve, as `applyEvent` folds a view's
+   * `pendingApprovals`, each with the call of the round that made it, for a nested call.
+   */
+  readonly #undecided = new Map<string, string | undefined>();
 
   constructor(history: History, info: (toolName: string) => ToolInfo) {
     this.#history = history;
@@ -347,6 +353,12 @@ export class Transcriber {
   get position(): Position {
     const run = this.#run();
     return { entry: this.#entry, ...(run !== undefined && { run }) };
+  }
+
+  /** The session's status as a view folds the events transcribed so far, also the ones `start` read without a reader. */
+  get status(): RunStatus {
+    if (!this.#inRun) return "idle";
+    return this.#undecided.size > 0 ? "awaiting_approval" : "running";
   }
 
   async start(view: ConversationView): Promise<void> {
@@ -525,8 +537,29 @@ export class Transcriber {
   }
 
   #emit(event: MotokoEvent) {
+    this.#fold(event);
     if (this.#batch) this.#batch.push({ event, run: this.#run() });
     else this.#out?.push({ event, position: this.position });
+  }
+
+  #fold(event: MotokoEvent) {
+    switch (event.type) {
+      case "approval:request":
+        this.#undecided.set(event.toolCallId, event.parentToolCallId);
+        return;
+      case "approval:resolved":
+        this.#undecided.delete(event.toolCallId);
+        return;
+      case "tool:end":
+        for (const [toolCallId, parent] of this.#undecided) {
+          if (toolCallId === event.toolCallId || parent === event.toolCallId) this.#undecided.delete(toolCallId);
+        }
+        return;
+      case "run:end":
+        this.#undecided.clear();
+        return;
+      default:
+    }
   }
 
   #entries(entries: readonly EntryRecord[], decisions: Decisions, endings?: Endings) {

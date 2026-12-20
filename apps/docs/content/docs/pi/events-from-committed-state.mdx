@@ -72,7 +72,8 @@ the instance's own `Storage` for it.
 
 - A session's stream is its observer, transcriber and log. It exists only while the session needs it:
   - while a reader is iterating;
-  - while a call is under way, one of `submit`, `continue`, `approve`, `abort`, `withdraw` or `compact`;
+  - while a call is under way, one of `submit`, `continue`, `approve`, `abort`, `withdraw` or `compact`, or a listing
+    that reads the session's status;
   - while the session has work, which is a run or queued input.
 
   A session with no reader and no run holds nothing. Its stream closes, and the next reader or call opens it again
@@ -85,6 +86,9 @@ the instance's own `Storage` for it.
 - A catch-up reads history a page at a time, at 200 entries a page, and holds one page of events. Rebuilding the state
   of a run reads that run's entries. The runtime rebuilds it for a resumed client, or for a stream that opens mid-run.
 - pi-durable's own view of the conversation is a window of at most 32 entries.
+- `listSessions()` lists the instance's live tasks in one read of pi-durable's, and reads a session's status from its
+  stream only for a session that has one. So a listing opens no stream for an idle session. The status is what the
+  stream's transcriber folds from the commits it has read, as a view folds them.
 
 A reader keeps its session's stream open until the reader ends. It ends when its loop breaks or returns, or when its
 `signal` aborts.

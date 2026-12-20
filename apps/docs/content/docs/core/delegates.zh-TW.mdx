@@ -22,7 +22,7 @@ description: "delegate 如何在呼叫者的 child session 裡把任務交給 su
 app 跟隨 child session、在其中做決定和中止它的方式，和任何 session 一樣，只是在它的 sub-agent 之下：
 
 - **跟隨。** delegate 的呼叫從一開始就在 details 裡帶著 `{ sessionId, agent }`。wire 的 `delegateOf(item)` 會讀取它們，所以 UI 可以用 `instance.session(sessionId).events()` 跟隨 child。child 工作期間，上層的呼叫在它的 view 裡維持 `running`。
-- **在其中做決定。** 被 sub-agent 的 policy 把關的呼叫會在 child 裡等待。用 child session 的 `approve()` 核准它。上層不顯示任何問題，上層的 `approve()` 會拒絕 delegate 的呼叫。child 的 `settings()` 列出 sub-agent 的工具。
+- **在其中做決定。** 被 sub-agent 的 policy 把關的呼叫會在 child 裡等待。用 child session 的 `approve()` 核准它。上層不顯示任何問題，上層的 `approve()` 會拒絕 delegate 的呼叫。這段期間，`listSessions()` 把上層列為 `awaiting_approval`。child 的 `settings()` 列出 sub-agent 的工具。
 - **歸呼叫所有。** 只有它的 delegate 會 submit 給 child session。child 的 `submit()`、`continue()`、`withdraw()`、`configure()`、`compact()`、`rename()` 和 `delete()` 都會以 `SessionOwnedError` reject，錯誤碼是 `session_owned`。`listSessions()` 不列出 child。
 - **中止。** 中止上層會透過 pi-durable 的擁有關係中止 child。delegate 的呼叫以 `aborted` 結束，details 維持原樣，所以之後才來的讀者仍找得到 child。中止 child 會結束 child 的 run，上層的呼叫則回傳錯誤結果。
 - **刪除。** 刪除上層會在同一個 commit 裡刪除它的 child session。它們的讀者會結束，對它們的呼叫會以 `SessionNotFoundError` reject，host 會連同上層一起清除它們。

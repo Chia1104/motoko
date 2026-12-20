@@ -1,7 +1,7 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 
-import type { Cursor, Image, ReplyAddress, RunEndReason, Spent, StreamItem } from "@chia1104/motoko-wire";
+import type { Cursor, Image, ReplyAddress, RunEndReason, RunStatus, Spent, StreamItem } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
@@ -117,6 +117,13 @@ export interface SessionInfo {
   readonly title?: string;
   /** The app's, as `createSession` or `configure` set it, such as what a list of sessions files it under. */
   readonly metadata?: JsonObject;
+  /**
+   * What the session was doing when the call answered, as its view's `status` folds it: `running` while a run goes on,
+   * `awaiting_approval` while a call of the run waits for a decision, else `idle`. A call of one of its child sessions
+   * that waits for a decision makes it `awaiting_approval` too. It does not change as the session goes on: the session's
+   * events follow it.
+   */
+  readonly status: RunStatus;
 }
 
 /**

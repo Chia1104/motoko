@@ -47,7 +47,9 @@ motoko-pi keeps its sessions in one document, `runtime.sessions`. For each sessi
 The document also lists the conversations still to erase. Those are the deleted sessions' conversations, and those of
 an import that has yet to land its sessions.
 
-`listSessions()` is one read of this document. A conversation is a session only while the document lists it. The
+`listSessions()` reads this document once. It reads the status of a session only from a session that has a live task
+in pi-durable, which one read lists for the whole instance. A conversation is a session only while the document lists
+it. The
 commit that deletes a session stores the document whole, and pi-durable drops the document's earlier revisions with
 it. So the deleted session's title, first message and metadata leave storage in that commit, before the host erases
 its conversation.

@@ -31,6 +31,10 @@ A `continue` places an entry of its own where its run starts, and the waiting in
 [`wait`](/docs/core/waiting-for-an-answer) finds the continue in the log. The stream shows the run as any other, with
 `run:start` and then its inputs.
 
+`listSessions` reads the scope's documents in one `list`. It reads a session's log only while the session's document
+says a run goes on, and then only from the entry that started the run. A call of the run's newest round that has an
+`ask` entry and neither a `decision` nor a result makes the session `awaiting_approval`.
+
 ## Tool calls
 
 The runtime runs a round's tool calls one at a time. It parks a gated call until an operator decides it. A call is gated

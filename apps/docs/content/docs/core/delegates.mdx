@@ -39,8 +39,8 @@ An app follows a child session, decides in it and aborts it like any session, un
   `delegateOf(item)` reads them, so a UI follows the child with `instance.session(sessionId).events()`. The parent's
   call stays `running` in its view while the child works.
 - **Deciding in it.** A call that the sub-agent's policy gates waits in the child. Approve it with the child session's
-  `approve()`. The parent shows no question, and the parent's `approve()` refuses the delegate's call. The child's
-  `settings()` lists the sub-agent's tools.
+  `approve()`. The parent shows no question, and the parent's `approve()` refuses the delegate's call. Meanwhile
+  `listSessions()` lists the parent as `awaiting_approval`. The child's `settings()` lists the sub-agent's tools.
 - **Owned by the call.** Only its delegate submits to a child session. The child's `submit()`, `continue()`,
   `withdraw()`, `configure()`, `compact()`, `rename()` and `delete()` reject with `SessionOwnedError`, whose code is
   `session_owned`. `listSessions()` leaves the child out.

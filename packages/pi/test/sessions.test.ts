@@ -173,7 +173,7 @@ describe("a session as a list shows it", () => {
     const instance = runtime.get(agent, "alice");
     vi.setSystemTime(1_000);
     const { id } = await instance.createSession();
-    expect(await instance.listSessions()).toEqual([{ id, createdAt: 1_000, updatedAt: 1_000 }]);
+    expect(await instance.listSessions()).toEqual([{ id, createdAt: 1_000, updatedAt: 1_000, status: "idle" }]);
 
     const session = instance.session(id);
     faux.setResponses([fauxAssistantMessage("Sure."), fauxAssistantMessage("Done.")]);
@@ -181,7 +181,7 @@ describe("a session as a list shows it", () => {
     await session.submit({ text: "  Plan the\n\ttrip   to Kyoto ", requestId: "m-1" });
     await readUntil(session, isRunEnd);
     expect(await instance.listSessions()).toEqual([
-      { id, createdAt: 1_000, updatedAt: 2_000, title: "Plan the trip to Kyoto" },
+      { id, createdAt: 1_000, updatedAt: 2_000, title: "Plan the trip to Kyoto", status: "idle" },
     ]);
 
     vi.setSystemTime(3_000);
@@ -192,8 +192,9 @@ describe("a session as a list shows it", () => {
     await readUntil(session, (_event, items) => items.filter(({ event }) => isRunEnd(event)).length === 2);
     vi.setSystemTime(5_000);
     await session.continue({ requestId: "c-1" });
+    await readUntil(session, (_event, items) => items.filter(({ event }) => isRunEnd(event)).length === 3);
     expect(await instance.listSessions()).toEqual([
-      { id, createdAt: 1_000, updatedAt: 5_000, title: "Plan the trip to Kyoto" },
+      { id, createdAt: 1_000, updatedAt: 5_000, title: "Plan the trip to Kyoto", status: "idle" },
     ]);
   });
 
@@ -278,7 +279,7 @@ describe("a session as a list shows it", () => {
     ]);
     await instance.session(first.id).configure({ metadata: null });
     expect(await instance.listSessions()).toEqual([
-      { id: first.id, createdAt: first.createdAt, updatedAt: first.updatedAt },
+      { id: first.id, createdAt: first.createdAt, updatedAt: first.updatedAt, status: "idle" },
       expect.objectContaining({ metadata: { pinned: true } }),
     ]);
   });
