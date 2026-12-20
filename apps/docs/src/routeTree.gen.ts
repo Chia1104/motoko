@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as DocsDotmdRouteImport } from './routes/docs[.]md'
 import { Route as IconDotsvgRouteImport } from './routes/icon[.]svg'
 import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
+import { Route as ApiPagesRouteImport } from './routes/api/pages'
 import { Route as ApiSearchRouteImport } from './routes/api/search'
 import { Route as DocsChar123Char125DotmdRouteImport } from './routes/docs/{$}[.]md'
 import { Route as Char123LangChar125IndexRouteImport } from './routes/{-$lang}/index'
@@ -30,6 +31,11 @@ const IconDotsvgRoute = IconDotsvgRouteImport.update({
 const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
   id: '/llms.txt',
   path: '/llms.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPagesRoute = ApiPagesRouteImport.update({
+  id: '/api/pages',
+  path: '/api/pages',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSearchRoute = ApiSearchRouteImport.update({
@@ -58,6 +64,7 @@ export interface FileRoutesByFullPath {
   '/docs.md': typeof DocsDotmdRoute
   '/icon.svg': typeof IconDotsvgRoute
   '/llms.txt': typeof LlmsDottxtRoute
+  '/api/pages': typeof ApiPagesRoute
   '/api/search': typeof ApiSearchRoute
   '/docs/{$}.md': typeof DocsChar123Char125DotmdRoute
   '/{-$lang}/': typeof Char123LangChar125IndexRoute
@@ -67,6 +74,7 @@ export interface FileRoutesByTo {
   '/docs.md': typeof DocsDotmdRoute
   '/icon.svg': typeof IconDotsvgRoute
   '/llms.txt': typeof LlmsDottxtRoute
+  '/api/pages': typeof ApiPagesRoute
   '/api/search': typeof ApiSearchRoute
   '/docs/{$}.md': typeof DocsChar123Char125DotmdRoute
   '/{-$lang}': typeof Char123LangChar125IndexRoute
@@ -77,6 +85,7 @@ export interface FileRoutesById {
   '/docs.md': typeof DocsDotmdRoute
   '/icon.svg': typeof IconDotsvgRoute
   '/llms.txt': typeof LlmsDottxtRoute
+  '/api/pages': typeof ApiPagesRoute
   '/api/search': typeof ApiSearchRoute
   '/docs/{$}.md': typeof DocsChar123Char125DotmdRoute
   '/{-$lang}/': typeof Char123LangChar125IndexRoute
@@ -88,6 +97,7 @@ export interface FileRouteTypes {
     | '/docs.md'
     | '/icon.svg'
     | '/llms.txt'
+    | '/api/pages'
     | '/api/search'
     | '/docs/{$}.md'
     | '/{-$lang}/'
@@ -97,6 +107,7 @@ export interface FileRouteTypes {
     | '/docs.md'
     | '/icon.svg'
     | '/llms.txt'
+    | '/api/pages'
     | '/api/search'
     | '/docs/{$}.md'
     | '/{-$lang}'
@@ -106,6 +117,7 @@ export interface FileRouteTypes {
     | '/docs.md'
     | '/icon.svg'
     | '/llms.txt'
+    | '/api/pages'
     | '/api/search'
     | '/docs/{$}.md'
     | '/{-$lang}/'
@@ -116,6 +128,7 @@ export interface RootRouteChildren {
   DocsDotmdRoute: typeof DocsDotmdRoute
   IconDotsvgRoute: typeof IconDotsvgRoute
   LlmsDottxtRoute: typeof LlmsDottxtRoute
+  ApiPagesRoute: typeof ApiPagesRoute
   ApiSearchRoute: typeof ApiSearchRoute
   DocsChar123Char125DotmdRoute: typeof DocsChar123Char125DotmdRoute
   Char123LangChar125IndexRoute: typeof Char123LangChar125IndexRoute
@@ -143,6 +156,13 @@ declare module '@tanstack/react-router' {
       path: '/llms.txt'
       fullPath: '/llms.txt'
       preLoaderRoute: typeof LlmsDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/pages': {
+      id: '/api/pages'
+      path: '/api/pages'
+      fullPath: '/api/pages'
+      preLoaderRoute: typeof ApiPagesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/search': {
@@ -180,6 +200,7 @@ const rootRouteChildren: RootRouteChildren = {
   DocsDotmdRoute: DocsDotmdRoute,
   IconDotsvgRoute: IconDotsvgRoute,
   LlmsDottxtRoute: LlmsDottxtRoute,
+  ApiPagesRoute: ApiPagesRoute,
   ApiSearchRoute: ApiSearchRoute,
   DocsChar123Char125DotmdRoute: DocsChar123Char125DotmdRoute,
   Char123LangChar125IndexRoute: Char123LangChar125IndexRoute,

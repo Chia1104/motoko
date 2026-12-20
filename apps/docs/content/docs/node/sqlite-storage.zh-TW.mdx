@@ -38,7 +38,7 @@ description: "sqliteStore 和 sqliteStorage 如何為每個 scope 保留一個 S
 
 `sqliteStorage` 會建立檔案需要的資料夾。`prefix` 必須通過 chord 的 `validateSqliteSchemaPrefix`，否則開啟會 reject。每個檔案以 WAL 模式開啟，所以 commit 在行程當機後仍會保留。每個檔案開啟時也會打開 SQLite 的 `secure_delete`。因此 pi-durable 在檔案開啟期間刪除的內容會覆寫掉，而不只是解除連結。
 
-其他任何 pi-durable 儲存都可以直接當作 `StorageFactory` 使用。測試和示範可以用 `storage: async () => new MemoryStorage()`，`MemoryStorage` 來自 `@earendil-works/pi-durable`。它每次開啟都會給出一個全新的空儲存。pi-durable 是 `1.9.1` 版的 peer dependency，和 `@chia1104/motoko-pi` 一樣。
+其他任何 pi-durable 儲存都可以直接當作 `StorageFactory` 使用。測試和示範可以用 `storage: async () => new MemoryStorage()`，`MemoryStorage` 來自 `@earendil-works/pi-durable`。它每次開啟都會給出一個全新的空儲存。pi-durable 是 `1.10.0` 版的 peer dependency，和 `@chia1104/motoko-pi` 一樣。
 
 ## 每個 scope 一個檔案 [#files-per-scope]
 

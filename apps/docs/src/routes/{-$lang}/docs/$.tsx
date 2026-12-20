@@ -1,4 +1,5 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
+import { useFumadocsLoader } from "fumadocs-core/source/client";
 import { DocsLayout } from "fumadocs-ui/layouts/spacious";
 import { DocsBody, DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/layouts/spacious/page";
 import { Suspense, use } from "react";
@@ -7,11 +8,11 @@ import { useMDXComponents } from "../../../components/mdx.tsx";
 import { translators, useLocale } from "../../../lib/i18n.ts";
 import { baseOptions } from "../../../lib/layout.tsx";
 import { DEFAULT_LOCALE, localeOf } from "../../../lib/locale.ts";
-import { docs, source } from "../../../lib/source.ts";
+import { docsClient, docsIndex } from "../../../lib/source.ts";
 
-// The loader runs in the browser on client-side navigation, so it reads the source there rather than through a
-// server function: the Worker answers no navigation, and the prerender runs on workerd, where a static server
-// function cannot write its results to files.
+// The loader runs in the browser on client-side navigation, so it reads the pages there, from the index `/api/pages`
+// prerenders, rather than through a server function: the Worker answers no navigation, and the prerender runs on
+// workerd, where a static server function cannot write its results to files.
 export const Route = createFileRoute("/{-$lang}/docs/$")({
   // A path ending in `.md` is a page's Markdown, which `/docs/{$}.md` serves; this route would match it first.
   params: { parse: (params) => (params._splat?.endsWith(".md") ? false : params) },
@@ -21,17 +22,14 @@ export const Route = createFileRoute("/{-$lang}/docs/$")({
 
     if (!locale) throw notFound();
 
-    const page = source.getPage(params._splat?.split("/").filter(Boolean) ?? [], locale);
+    const { tree, pages } = (await docsIndex())[locale];
+    const page = pages[params._splat?.split("/").filter(Boolean).join("/") ?? ""];
 
     if (!page) throw notFound();
 
-    await docs.getPage(page.path)?.preload();
+    await docsClient.getPage(page.path)?.preload();
 
-    return {
-      path: page.path,
-      title: page.data.title,
-      description: page.data.description,
-    };
+    return { ...page, tree };
   },
   head: ({ loaderData, params }) => {
     const { t } = translators[localeOf(params.lang) ?? DEFAULT_LOCALE];
@@ -52,8 +50,8 @@ export const Route = createFileRoute("/{-$lang}/docs/$")({
   },
 });
 
-function Content({ path }: { path: string }) {
-  const page = docs.getPage(path);
+function Content({ path, title, description }: { path: string; title: string; description?: string }) {
+  const page = docsClient.getPage(path);
 
   if (!page) throw new Error(`No docs page at ${path}`);
 
@@ -62,8 +60,8 @@ function Content({ path }: { path: string }) {
 
   return (
     <DocsPage toc={toc}>
-      <DocsTitle>{page.title}</DocsTitle>
-      <DocsDescription>{page.description}</DocsDescription>
+      <DocsTitle>{title}</DocsTitle>
+      <DocsDescription>{description}</DocsDescription>
       <DocsBody>
         <MDX components={useMDXComponents()} />
       </DocsBody>
@@ -72,13 +70,13 @@ function Content({ path }: { path: string }) {
 }
 
 function Page() {
-  const { path } = Route.useLoaderData();
+  const { tree, ...page } = useFumadocsLoader(Route.useLoaderData());
   const locale = useLocale();
 
   return (
-    <DocsLayout {...baseOptions(locale)} tree={source.getPageTree(locale)}>
+    <DocsLayout {...baseOptions(locale)} tree={tree}>
       <Suspense>
-        <Content path={path} />
+        <Content {...page} />
       </Suspense>
     </DocsLayout>
   );

@@ -31,7 +31,7 @@ app 為每個使用者或工作區各開一個具名的 agent instance。使用�
 - **一個 client，靠 cursor 接續。** runtime 從已 commit 的狀態讀取每個 session 的 event，client 再把它們逐一套用到一個 view 上。連線中斷或伺服器重啟後，client 會從它的 cursor 接續。client 和 Durable Object 之間走 WebSocket，和 Node 伺服器之間走 HTTP 與 server-sent events（[client 和它的 transport](/docs/client/the-client-and-its-transports)）。`@chia1104/motoko-client/react` 另外提供 hook，分別用於單一 session 和 session 清單。
 - **把 instance 搬到另一個 runtime。** `instance.export()` 把 instance 的 session 匯出成一份 snapshot。`instance.import()` 在任何 runtime 裡、同一個 agent 的 instance 中建立這些 session，所以 instance 可以從使用 SQLite 的 Electron app 搬到使用 Postgres 的伺服器（[搬移 instance](/docs/core/moving-an-instance)）。
 - **多台 Node 伺服器共用一個資料庫。** 這項功能還在實驗階段。instance 在持有它 lease 的節點上執行，這個節點就是它的 home。拿不到 lease 的節點會把呼叫直接轉送給 home，只轉一次，不需要訊息佇列（[轉送（實驗性）](/docs/node/forwarding-experimental)）。
-- **pi 仍是 app 自己的相依套件。** Motoko 用到的每個 `@earendil-works/*` 套件，都以 peer dependency 的形式要求剛好 `1.9.1` 版。app 只安裝一次 pi，並直接從 pi 匯入模型、provider 和 storage。每個 Motoko 版本都只對應一個 pi 版本（[pi 版本](/docs/choosing-packages#the-pi-version)）。
+- **pi 仍是 app 自己的相依套件。** Motoko 用到的每個 `@earendil-works/*` 套件，都以 peer dependency 的形式要求剛好 `1.10.0` 版。app 只安裝一次 pi，並直接從 pi 匯入模型、provider 和 storage。每個 Motoko 版本都只對應一個 pi 版本（[pi 版本](/docs/choosing-packages#the-pi-version)）。
 
 ## 套件 [#packages]
 

@@ -8,7 +8,7 @@ code that only defines agents or drives sessions depends on this package alone. 
 
 ```bash
 pnpm add @chia1104/motoko-core
-pnpm add -E @earendil-works/pi-ai@1.9.1
+pnpm add -E @earendil-works/pi-ai@1.10.0
 ```
 
 Read the [core docs](https://motoko.chia1104.dev/docs/core) for the definitions and the session contract.

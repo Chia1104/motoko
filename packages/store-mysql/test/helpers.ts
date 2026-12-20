@@ -10,7 +10,20 @@ import type { Pool, PoolConnection } from "mysql2/promise";
 import { createMysqlStore, migrate } from "../src/index.ts";
 import type { MysqlStore, MysqlStoreOptions } from "../src/index.ts";
 
-export const MYSQL_URL = process.env.TEST_MYSQL_URL;
+/**
+ * The test server's URL, allowed to ask the server for its RSA public key. A fresh MySQL 8 authenticates its
+ * `caching_sha2_password` accounts over a connection without TLS only by sending that key, which mysql2 refuses unless
+ * the client allows it; a server that has authenticated the account once since it started skips it, so without this the
+ * tests would pass only after something else connected first. A local test server is worth the risk.
+ */
+export const MYSQL_URL = process.env.TEST_MYSQL_URL && withKeyRetrieval(process.env.TEST_MYSQL_URL);
+
+function withKeyRetrieval(url: string): string {
+  const parsed = new URL(url);
+  parsed.searchParams.set("allowPublicKeyRetrieval", "true");
+
+  return parsed.toString();
+}
 
 export const uniqueName = (prefix: string): string => `${prefix}_${randomBytes(6).toString("hex")}`;
 

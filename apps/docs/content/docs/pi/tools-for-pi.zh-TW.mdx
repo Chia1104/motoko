@@ -64,7 +64,7 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
 
 ## Tool search 與 code mode [#tool-search-and-code-mode]
 
-pi-durable 的 `tool_search` 和 code mode 都是 app extension（[App extension](/docs/pi/app-extensions)）。pi 工具讓它們有東西可以處理。請求需要 lazy 工具時，`tool_search` 會載入它。code mode 的區段會依命名空間，列出只有腳本會呼叫的工具。code mode 的 `codemode` 工具需要 `1.9.1` 版的 `@earendil-works/pi-codemode` 作為沙箱。
+pi-durable 的 `tool_search` 和 code mode 都是 app extension（[App extension](/docs/pi/app-extensions)）。pi 工具讓它們有東西可以處理。請求需要 lazy 工具時，`tool_search` 會載入它。code mode 的區段會依命名空間，列出只有腳本會呼叫的工具。code mode 的 `codemode` 工具需要 `1.10.0` 版的 `@earendil-works/pi-codemode` 作為沙箱。
 
 <include meta='title="examples/tool-search-and-code-mode.ts"'>../../../../../packages/pi/examples/tool-search-and-code-mode.ts</include>
 
