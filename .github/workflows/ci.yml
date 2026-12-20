@@ -15,7 +15,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Everything but the tests that need a database server, which run in the jobs below, each server's on a runner of
+  # its own: beside the rest on one runner, store-postgres and store-mysql each took three minutes.
   ready:
+    name: ready (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -23,15 +26,39 @@ jobs:
       matrix:
         include:
           # The docs site builds on Void, which needs Node 24.22 or later, so the oldest Node runs the packages alone.
-          # It runs them on the oldest MySQL store-mysql supports, whose limits the newest lacks: its thread stack is a
-          # quarter of 8.4's.
+          # Filters that only exclude select the whole workspace, as -r does; -r itself takes no filter.
           - node-version: "22.19"
             projects: --filter './packages/*'
-            mysql: mysql:8.0.24
+            tests: --filter './packages/*' --filter '!@chia1104/motoko-store-*' --filter '!@chia1104/motoko-cluster-tests'
           - node-version: "26"
             projects: -r
-            mysql: mysql:8.4
-    # The stores' real-database cases run on both legs: against these two servers they add seconds, not minutes.
+            tests: --filter '!@chia1104/motoko-store-*' --filter '!@chia1104/motoko-cluster-tests'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: true
+
+      - run: vp check
+      - run: vp run ${{ matrix.projects }} typecheck
+      - run: vp run ${{ matrix.tests }} test
+      - run: vp run ${{ matrix.projects }} build
+      # The built packages as an app sees them: exports, entry points and the CLI.
+      - run: vp run @chia1104/motoko-store-postgres#check:package
+      - run: vp run @chia1104/motoko-store-mysql#check:package
+
+  postgres:
+    name: postgres (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["22.19", "26"]
     services:
       postgres:
         image: postgres:17
@@ -43,6 +70,36 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: true
+
+      # The test helpers open their own pools from this URL.
+      - run: vp run --filter @chia1104/motoko-store-postgres --filter @chia1104/motoko-cluster-tests test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:pw@127.0.0.1:5432/postgres
+
+  mysql:
+    name: mysql (Node ${{ matrix.node-version }}, ${{ matrix.mysql }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Node runs the oldest MySQL store-mysql supports, whose limits the newest lacks: its thread stack
+          # is a quarter of 8.4's.
+          - node-version: "22.19"
+            mysql: mysql:8.0.24
+          - node-version: "26"
+            mysql: mysql:8.4
+    services:
       mysql:
         image: ${{ matrix.mysql }}
         env:
@@ -63,14 +120,7 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: true
 
-      - run: vp check
-      - run: vp run ${{ matrix.projects }} typecheck
-      # The test helpers open their own pools from these URLs, the MySQL one with multipleStatements.
-      - run: vp run ${{ matrix.projects }} test
+      # The test helpers open their own pools from this URL, with multipleStatements.
+      - run: vp run @chia1104/motoko-store-mysql#test
         env:
-          TEST_DATABASE_URL: postgres://postgres:pw@127.0.0.1:5432/postgres
           TEST_MYSQL_URL: mysql://root:pw@127.0.0.1:3306
-      - run: vp run ${{ matrix.projects }} build
-      # The built packages as an app sees them: exports, entry points and the CLI.
-      - run: vp run @chia1104/motoko-store-postgres#check:package
-      - run: vp run @chia1104/motoko-store-mysql#check:package
