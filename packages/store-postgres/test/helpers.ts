@@ -58,9 +58,27 @@ export interface Backend {
   close(): Promise<void>;
 }
 
+let migratedDataDir: Promise<Blob> | undefined;
+
+/**
+ * A PGlite instance of its own, already migrated. Booting PGlite and migrating it takes about a second on CI, so a test
+ * file does it once and starts every later instance from a copy of that one's data directory.
+ */
+export async function migratedPGlite(): Promise<PGlite> {
+  migratedDataDir ??= (async () => {
+    const pglite = await PGlite.create();
+    try {
+      await migratePGlite(pglite);
+      return await pglite.dumpDataDir("none");
+    } finally {
+      await pglite.close();
+    }
+  })();
+  return PGlite.create({ loadDataDir: await migratedDataDir });
+}
+
 export async function pgliteBackend(): Promise<Backend> {
-  const pglite = await PGlite.create();
-  await migratePGlite(pglite);
+  const pglite = await migratedPGlite();
   return {
     name: "PGlite",
     store: createPGliteStore(pglite),
