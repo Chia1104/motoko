@@ -31,7 +31,9 @@ jobs:
           - node-version: "26"
             projects: -r
             mysql: mysql:8.4
-    # The stores' real-database cases run on both legs: against these two servers they add seconds, not minutes.
+    # The stores' real-database cases run on both legs. Each case of core's suites creates, migrates and drops a database
+    # of its own, DDL that waits on the disk, so both servers keep their data in memory: on the runner's disk, MySQL alone
+    # spends about a second on each case.
     services:
       postgres:
         image: postgres:17
@@ -39,6 +41,7 @@ jobs:
           POSTGRES_PASSWORD: pw
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
@@ -49,6 +52,7 @@ jobs:
           MYSQL_ROOT_PASSWORD: pw
         ports: ["3306:3306"]
         options: >-
+          --tmpfs /var/lib/mysql
           --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ppw"
           --health-interval 5s
           --health-timeout 5s
