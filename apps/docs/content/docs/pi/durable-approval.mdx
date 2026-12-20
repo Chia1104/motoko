@@ -39,7 +39,7 @@ the stream never shows a question for a call the check let run.
 ## Deciding
 
 `approve()` delivers every decision of its batch with `tx.signal()`, in one commit. The same commit records the
-decisions in a conversation document, `runtime.approvals`. If any call of the batch is not waiting, the runtime
+decisions in a conversation document, `runtime.approvals`, each with the task of the call it decides. If any call of the batch is not waiting, the runtime
 discards the commit and decides nothing, and `approve()` rejects with an `ApprovalNotPendingError` that names that
 call. A batch that decides one call twice rejects with a `TypeError` and decides nothing. When another decision
 reached a waiting call first, that call's outcome is `already_decided`, and the runtime keeps only the first decision.

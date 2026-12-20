@@ -17,7 +17,7 @@ app 用 `defineTool` 宣告工具。`parameters` 是 object [schema](#schemas)�
 - `signal`：session 被 abort 或 instance 關閉而使呼叫停止時，它會 abort。
 - `scope`：呼叫所在的 instance，以及 `sessionId`。
 - `toolCallId`：模型給這次呼叫的 ID。重啟後的 replay 沿用同一個 ID。
-- `approvedBy`：等待過決定的呼叫是誰核准的。操作者的 `approve` 是 `operator`，app 的 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 是 `auto`。沒有等待決定的呼叫沒有這個欄位。runtime 從保存的決定讀出它，所以當機後再執行一次的 safe 呼叫讀到的也一樣。只能憑人的決定執行的工具，例如讓程式碼碰到真實帳戶的工具，就在這裡檢查是不是 `operator`，而不是自己記錄決定。
+- `approvedBy`：等待過決定的呼叫是誰核准的。操作者的 `approve` 是 `operator`，app 的 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 是 `auto`。沒有等待決定的呼叫沒有這個欄位。runtime 從保存的決定讀出它，所以當機後再執行一次的 safe 呼叫讀到的也一樣。它是這個呼叫自己的決定，不會是之前同一個 ID 的呼叫的決定，因為有些 provider 每一輪都給呼叫相同的 ID。只能憑人的決定執行的工具，例如讓程式碼碰到真實帳戶的工具，就在這裡檢查是不是 `operator`，而不是自己記錄決定。
 - `output(text)`：附加執行中的輸出。呼叫執行時，client 會以 `tool:update` 看到它。runtime 最多每 100 ms commit 一次，當機可能會遺失它。
 - `update(details)`：取代 client 以 `tool:update` 看到的執行中 details。結束時，結果的 `details` 會取代它們。
 

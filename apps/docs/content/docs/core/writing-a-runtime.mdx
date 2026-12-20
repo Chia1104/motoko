@@ -89,7 +89,8 @@ The suite registers the cases every runtime must pass, through the contract alon
   `continue`;
 - a call `autoApprove` lets run, approved as `auto` with no question, live and replayed alike, and what the check was
   asked about;
-- each call's `approvedBy` as its tool reads it: `operator`, `auto`, or none for a call that waited for no decision;
+- each call's `approvedBy` as its tool reads it: `operator`, `auto`, or none for a call that waited for no decision,
+  also for a call that reuses an approved call's ID;
 - calls `autoApprove` declines or throws for, which an operator decides, and a call no rule gates, which it is not
   asked about;
 - a call an input's `requiresApproval` gates, which `autoApprove` is not asked about and an operator decides;

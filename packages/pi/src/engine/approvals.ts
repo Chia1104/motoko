@@ -47,6 +47,11 @@ type StoredDecision = {
   args?: JsonObject;
   /** The app's `autoApprove` decided it, and no question came before it. */
   auto?: true;
+  /**
+   * The task of the call it decided. A later call may come with the same id, as some providers give every call of a
+   * turn the same ids, and only the decision's own task reads it as its approval.
+   */
+  taskId?: TaskId;
   at: EpochMs;
 };
 
@@ -54,11 +59,15 @@ export type Decisions = Readonly<Record<string, StoredDecision>>;
 
 export const ApprovalsDoc = defineDoc<{ decisions: Record<string, StoredDecision> }>({
   kind: "runtime.approvals",
-  version: 1,
+  version: 2,
   scope: "conversation",
   history: "latest",
   fork: "initial",
   initial: () => ({ decisions: {} }),
+  // Version 2 gave a decision its `taskId`.
+  // SAFETY: a document of version 1 has no `taskId`, so it is a document of version 2 as it is. A call approved before
+  // it reads no approval, which a tool takes as no one's.
+  migrate: (value) => value as { decisions: Record<string, StoredDecision> },
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 64,
 });
 
@@ -280,6 +289,7 @@ export async function decide(
           approved: decision.approved,
           ...(comment !== undefined && { comment }),
           ...(isObject(args) && { args }),
+          taskId: tasks[index]!,
           at: Date.now(),
         };
         doc.decisions[decision.toolCallId] = stored;
@@ -310,7 +320,13 @@ export async function approveAuto(
     const args = (await tx.task(taskId))?.memos?.[GATE_ARGS];
     const delivered = await tx.signal(taskId, ApprovalSignal, toolCallId, { approved: true });
     if (delivered !== "delivered") return;
-    doc.decisions[toolCallId] = { approved: true, ...(isObject(args) && { args }), auto: true, at: Date.now() };
+    doc.decisions[toolCallId] = {
+      approved: true,
+      ...(isObject(args) && { args }),
+      auto: true,
+      taskId,
+      at: Date.now(),
+    };
   }, context);
 }
 
@@ -320,14 +336,15 @@ export async function decisionsOf(harness: Harness, conversationId: Conversation
 
 /**
  * Who approved the call a tool runs, as its `api` names it: `operator` or `auto` for a call that waited for a decision,
- * and `undefined` for one that waited for none. It reads the stored decision, so a call that runs again after a restart
- * reads the same. An app extension's tool calls it in its `execute`, as the runtime does for the agent's own tools.
+ * and `undefined` for one that waited for none. It reads the stored decision of the call's own task, so a call that
+ * runs again after a restart reads the same, and a later call that reuses its id reads none. An app extension's tool
+ * calls it in its `execute`, as the runtime does for the agent's own tools.
  */
 export async function approvedBy(
-  api: Pick<ToolExecutionApi, "conversationId" | "callId" | "snapshot">,
+  api: Pick<ToolExecutionApi, "conversationId" | "taskId" | "callId" | "snapshot">,
   context: Context,
 ): Promise<ApprovedBy | undefined> {
   const decision = (await api.snapshot(ApprovalsDoc, api.conversationId, context))?.decisions[api.callId];
-  if (decision?.approved !== true) return undefined;
+  if (decision?.approved !== true || decision.taskId !== api.taskId) return undefined;
   return decision.auto === true ? "auto" : "operator";
 }

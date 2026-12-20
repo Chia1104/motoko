@@ -17,7 +17,7 @@ runtime 有 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-de
 
 ## 決定 [#deciding]
 
-`approve()` 在一次 commit 裡，用 `tx.signal()` 送出這一批的每個決定。同一次 commit 也把這些決定記在對話文件 `runtime.approvals` 裡。只要這批裡有任何一個呼叫不在等待，runtime 就捨棄這次 commit，什麼都不決定，`approve()` 則以 `ApprovalNotPendingError` reject，錯誤會指出那個呼叫。同一批對同一個呼叫決定兩次時，會以 `TypeError` reject，什麼都不決定。如果另一個決定先送到等待中的呼叫，這個呼叫的結果就是 `already_decided`，runtime 只保留第一個決定。
+`approve()` 在一次 commit 裡，用 `tx.signal()` 送出這一批的每個決定。同一次 commit 也把這些決定記在對話文件 `runtime.approvals` 裡，每個決定都記著它決定的呼叫的任務。只要這批裡有任何一個呼叫不在等待，runtime 就捨棄這次 commit，什麼都不決定，`approve()` 則以 `ApprovalNotPendingError` reject，錯誤會指出那個呼叫。同一批對同一個呼叫決定兩次時，會以 `TypeError` reject，什麼都不決定。如果另一個決定先送到等待中的呼叫，這個呼叫的結果就是 `already_decided`，runtime 只保留第一個決定。
 
 instance 重啟、registry 重新安裝，以及決定送達時，關卡都會再執行一次。它先讀取訊號。它讓核准的呼叫通過，擋下被拒絕的呼叫，不管那時 session 的規則怎麼說。接著一個 `afterTool` hook 把 `The operator declined this call: <comment>` 當作被拒絕呼叫的結果交給模型。沒有 comment，或 comment 是空白時，結果是 `The operator declined this call.`。
 

@@ -477,6 +477,34 @@ export const toolsCases: Record<string, RuntimeCase> = {
     );
   },
 
+  async "tells a call that reuses an approved call's id, and waits for no decision, that no one approved it"({
+    instance,
+    script,
+    approvals,
+  }) {
+    // Some providers give the calls of every turn the same ids.
+    script([
+      callTool("remove", { key: "a" }, "call-0"),
+      fauxAssistantMessage("Removed a."),
+      callTool("remove", { key: "b" }, "call-0"),
+      fauxAssistantMessage("Removed b."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.approve([{ toolCallId: "call-0", approved: true }]);
+    await readUntil(session, isRunEnd);
+    await session.configure({ requiresApproval: [] });
+    await session.submit({ text: "Remove b", requestId: "m2" });
+    await readUntil(session, runEnds(2));
+    assertEqual(
+      approvals,
+      [{ toolCallId: "call-0", approvedBy: "operator" }, { toolCallId: "call-0" }],
+      "who approved each call, as its tool read it",
+    );
+  },
+
   async "runs a call the app's autoApprove lets run without asking an operator, and shows its decision as auto"({
     instance,
     script,

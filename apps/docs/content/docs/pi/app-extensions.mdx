@@ -163,8 +163,9 @@ approvedBy(api: ToolExecutionApi, context: Context): Promise<"operator" | "auto"
 ```
 
 It gives `operator` for a call an operator approved, `auto` for one the app's `autoApprove` let run, and `undefined`
-for a call that waited for no decision. It reads the decision that `runtime.approvals` stores, so a safe call that runs
-again after a restart reads the same. A nested call reads its own decision.
+for a call that waited for no decision. It reads the decision that `runtime.approvals` stores for the call's own task,
+so a safe call that runs again after a restart reads the same, and a later call that reuses its ID reads none. A nested
+call reads its own decision.
 
 ## Input metadata
 
