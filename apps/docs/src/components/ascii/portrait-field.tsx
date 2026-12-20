@@ -1,36 +1,27 @@
 import { useEffect, useState } from "react";
 
 import { useThemeColor } from "../../lib/environment.ts";
-import { portraitImages } from "../../lib/portrait.ts";
-import type { PortraitImages } from "../../lib/portrait.ts";
+import { portraitPicture } from "../../lib/portrait.ts";
 
 import { AsciiField, AsciiFieldStatus } from "./ascii-field.tsx";
 import { GlyphPortrait } from "./glyph-portrait.tsx";
 
-/** The pictures the field draws from; a size of the portrait's own detail, which the glyphs resolve. */
+/** The picture the field draws from; a size of the portrait's own detail, which the glyphs resolve. */
 const PICTURE_SIZE = 256;
 
-/** The portrait's pictures as blob URLs, or `null` until they are ready. */
-function usePortraitImages(): PortraitImages | null {
-  const [picture, setPicture] = useState<PortraitImages | null>(null);
+/** The portrait as the field's picture, or `null` until it is ready. */
+function usePortraitPicture(): ImageData | null {
+  const [picture, setPicture] = useState<ImageData | null>(null);
 
   useEffect(() => {
-    let made: PortraitImages | null = null;
     let current = true;
 
-    void portraitImages(PICTURE_SIZE).then((next) => {
-      made = next;
-
+    void portraitPicture(PICTURE_SIZE).then((next) => {
       if (current) setPicture(next);
     });
 
     return () => {
       current = false;
-
-      if (made) {
-        URL.revokeObjectURL(made.density);
-        URL.revokeObjectURL(made.red);
-      }
     };
   }, []);
 
@@ -43,7 +34,7 @@ function usePortraitImages(): PortraitImages | null {
  * WebGPU is missing.
  */
 export function PortraitField({ className }: { className?: string }) {
-  const picture = usePortraitImages();
+  const picture = usePortraitPicture();
   const glyph = useThemeColor("--color-glyph");
   const iris = useThemeColor("--color-iris");
   const [status, setStatus] = useState<AsciiFieldStatus>(AsciiFieldStatus.Pending);

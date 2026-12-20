@@ -4,7 +4,7 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "lib": ["es2023", "dom", "dom.iterable"],
-    "types": ["vite/client", "node"],
+    "types": ["vite/client", "node", "@webgpu/types", "@vgpu/wgsl/wgsl-types"],
     "jsx": "react-jsx",
     "resolveJsonModule": true
   },

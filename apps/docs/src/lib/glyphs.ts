@@ -99,6 +99,17 @@ export function glyphPaletteOf(style: CSSStyleDeclaration): GlyphPalette {
   return { ink: style.color, paper: style.backgroundColor, accent: style.outlineColor, font: style.fontFamily };
 }
 
+/** Inks the ramp along one row of `cellPixels` square tiles, leaving the blank tile after it empty. */
+function inkRamp(context: CanvasRenderingContext2D, cellPixels: number, fontScale: number, font: string, row: number) {
+  context.font = `600 ${Math.round(cellPixels * fontScale)}px ${font}`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+
+  for (const [tile, glyph] of [...GLYPH_RAMP].entries()) {
+    context.fillText(glyph, (tile + 0.5) * cellPixels, (row + 0.5) * cellPixels);
+  }
+}
+
 /**
  * Fills `atlas` with one opaque tile per glyph, already on the paper: a row in the ink, a row in the accent. Tile
  * `row * GLYPH_TILES + glyph` is then a single copy onto a cell.
@@ -117,15 +128,28 @@ export function inkGlyphAtlas(
   atlas.height = 2 * cellPixels;
   context.fillStyle = palette.paper;
   context.fillRect(0, 0, atlas.width, atlas.height);
-  context.font = `600 ${Math.round(cellPixels * fontScale)}px ${palette.font}`;
-  context.textAlign = "center";
-  context.textBaseline = "middle";
 
   for (const [row, color] of [palette.ink, palette.accent].entries()) {
     context.fillStyle = color;
-
-    for (const [tile, glyph] of [...GLYPH_RAMP].entries()) {
-      context.fillText(glyph, (tile + 0.5) * cellPixels, (row + 0.5) * cellPixels);
-    }
+    inkRamp(context, cellPixels, fontScale, palette.font, row);
   }
+}
+
+/**
+ * The ramp as masks for a shader, in the pixel face: one row of `cellPixels` square tiles, a glyph white on
+ * transparent in each, so a texel's alpha is how much of its cell the glyph covers, and the blank tile last.
+ */
+export function glyphMasks(cellPixels: number, fontScale: number): ImageData | null {
+  const canvas = document.createElement("canvas");
+  canvas.width = GLYPH_TILES * cellPixels;
+  canvas.height = cellPixels;
+
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+
+  if (!context) return null;
+
+  context.fillStyle = "#ffffff";
+  inkRamp(context, cellPixels, fontScale, `"${GLYPH_FONT}"`, 0);
+
+  return context.getImageData(0, 0, canvas.width, canvas.height);
 }

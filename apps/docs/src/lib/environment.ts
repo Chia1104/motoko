@@ -48,8 +48,8 @@ export function useThemeColor(property: string): string | null {
 }
 
 /**
- * Whether the page has hydrated and gone idle. The shader runtime is megabytes of script and a canvas painted before the
- * theme is known would flash, so it waits for both.
+ * Whether the page has hydrated and gone idle. The glyph fields' script is not worth delaying the page for, and a canvas
+ * painted before the theme is known would flash, so they wait for both.
  */
 export function useIdle(): boolean {
   const [idle, setIdle] = useState(false);

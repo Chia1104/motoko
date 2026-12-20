@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import { wgslVitePlugin } from "@vgpu/wgsl/loader-vite";
 import react from "@vitejs/plugin-react";
 import { createGetUrl, getSlugs } from "fumadocs-core/source";
 import { fumadocsMdx } from "fumadocs-mdx/vite";
@@ -40,6 +41,8 @@ export default defineConfig({
   root: import.meta.dirname,
   plugins: [
     fumadocsMdx(),
+    // The glyph fields' shaders, prepared at build time so the browser never loads vgpu's WGSL parser.
+    wgslVitePlugin(),
     // Tests run in Node; the plugin would move them into the Workers runtime, which they do not need.
     !process.env.VITEST && voidPlugin(),
     // Every page's assets reach the client build, since each is prerendered and hydrated, and Void refuses a Worker

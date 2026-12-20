@@ -1,9 +1,8 @@
 import { Suspense, lazy, useState } from "react";
 
 import { useIdle, useReducedEffects } from "../../lib/environment.ts";
-import type { PortraitImages } from "../../lib/portrait.ts";
 
-/** A static import would put the whole shader runtime in the first scripts of the page. */
+/** A static import would put vgpu and the shaders in the first scripts of the page. */
 const AsciiFieldLayer = lazy(() => import("./ascii-field-layer.tsx"));
 
 export const AsciiFieldStatus = {
@@ -15,8 +14,11 @@ export const AsciiFieldStatus = {
 export type AsciiFieldStatus = (typeof AsciiFieldStatus)[keyof typeof AsciiFieldStatus];
 
 export interface AsciiFieldProps {
-  /** The pictures the glyphs resolve into, bright where they should be dense; `null` leaves the drifting noise. */
-  picture?: PortraitImages | null;
+  /**
+   * The picture the glyphs resolve into: its density in red, bright where it should be dense, and its own red in green.
+   * `null` leaves the drifting noise.
+   */
+  picture?: ImageData | null;
   /** `#rrggbb` the glyphs are inked in; the field is transparent between them. */
   color: string;
   /** `#rrggbb` the glyphs under the pointer, and the picture's own red, are lit in. */
