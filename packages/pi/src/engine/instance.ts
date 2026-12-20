@@ -8,6 +8,7 @@ import type {
   Storage,
   TaskGraph,
   TaskId,
+  ToolRegistration,
   Wake,
 } from "@earendil-works/pi-durable";
 
@@ -55,6 +56,7 @@ import type { GateAuto } from "./approvals.ts";
 import { askCourier } from "./asks.ts";
 import type { Courier } from "./asks.ts";
 import { agentExtensions } from "./bind.ts";
+import { applyChangeOf, inputChanges } from "./changes.ts";
 import { appExtensions } from "./extensions.ts";
 import type { AppExtensions } from "./extensions.ts";
 import { imageHooks } from "./images.ts";
@@ -315,6 +317,12 @@ export class Instance implements PiInstance, SessionHome {
     harness: Promise<Harness>,
   ): { registry: Registry; own: Extension; courier: Courier } {
     const registry = createRegistry();
+    // The agent's own tool registrations, which its extension holds once it is made.
+    let tools: ReadonlyMap<string, ToolRegistration> = new Map();
+    const changes = inputChanges(
+      this.agent,
+      applyChangeOf(this.agent, () => tools),
+    );
     const { own, subAgents } = agentExtensions(this.agent, {
       scope: this.scope,
       ports: this.#portsOf,
@@ -331,8 +339,11 @@ export class Instance implements PiInstance, SessionHome {
         readFailed: (sessionId, { ref, error }) =>
           this.#report({ source: "runtime", scope: this.scope, kind: "image_read_failed", sessionId, ref, error }),
       }),
+      inputChanges: changes.hooks,
     });
+    tools = new Map((own.tools ?? []).map((tool) => [tool.name, tool]));
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
+    registry.install(changes.extension);
     const { courier, extension: asks } = askCourier({
       agent: this.agent,
       contexts: () => app.current.contextsOf(this.agent.kind),
@@ -539,6 +550,10 @@ export class Instance implements PiInstance, SessionHome {
 
   get takesAsks(): boolean {
     return this.#options.deliverReply !== undefined;
+  }
+
+  get defaultModel(): ModelRef | undefined {
+    return this.#options.defaultModel;
   }
 
   run<R>(call: (opened: Opened) => Promise<R>): Promise<R> {

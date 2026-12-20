@@ -1,6 +1,6 @@
 ---
 title: "What a session runs with"
-description: "A session's model, thinking level, turn limit, tools and approval rule, which the app chooses per session and changes with configure."
+description: "A session's model, thinking level, turn limit, tools and approval rule, which the app chooses per session and changes with configure or with a message."
 ---
 
 The app chooses a session's settings when it calls `createSession()`. The settings are the model, the thinking level,
@@ -127,6 +127,37 @@ sub-agent runs at all adds the delegate's own tier. An instance [moved](/docs/co
 runtime carries each message's and each `continue`'s rule with it. So a `continue` after the move gates as the run it
 carries on did.
 
+## A message's change
+
+An app passes `configure` to `submit` to change what the session runs with from the run that takes the message, such
+as a model the user picked before sending it. It takes the `model`, `thinkingLevel`, `maxTurns` and `tools` of
+`configure`, as `configure` takes them. A field left out keeps its value, and `null` puts back the default.
+
+```ts
+// The user picked a stronger model while a run goes on: that run keeps its model, and the message's run takes it.
+await session.submit({
+  text,
+  requestId,
+  configure: { model: { provider: "anthropic", modelId: "claude-opus-5" }, thinkingLevel: "high" },
+});
+```
+
+- The change applies in the commit where a run takes the message. That is at once for a message that starts a run, and
+  once the run going on ends for a message that waits. `configure()` applies from the run's next model request instead,
+  so a `configure()` sent before a waiting message changes the run going on.
+- The change stays the session's after the message's run, so a later message runs with it too. `settings()` reads it
+  once a run took the message.
+- The messages one run takes apply theirs in the order submitted, a later message's field over an earlier one's. A
+  message withdrawn or dropped before a run took it changes nothing.
+- `continue` takes `configure` too. It applies in the commit that starts the continue's run, after the changes of the
+  messages a failed run left waiting.
+- On motoko-pi, a run that answered while a message with a change waits takes one more commit before pi-durable places
+  the message, which applies the change. The stream shows that commit as the run's `wrapup:start` and `wrapup:end`.
+
+`submit` and `continue` refuse a change that `configure` refuses, with the same errors, and admit nothing. A steer joins
+the run going on, so it takes no `configure`, and neither does an ask. The wire's `submit` takes none either, because
+the app's server chooses what a session runs with.
+
 ## Calls the app decides
 
 A runtime's `autoApprove` option decides a call that the session's rule or the agent's policy gates, before an
@@ -164,6 +195,8 @@ These calls reject and change nothing:
   tiers of the app extensions' tools count too.
 - A `submit` or a `continue` whose `requiresApproval` is not `{ add }` of such tiers rejects with
   `InvalidRequestError`, and admits nothing.
+- A `submit` with `whenBusy: "steer"` or `replyTo` and a `configure` rejects with `InvalidRequestError`, and admits
+  nothing.
 - `configure` on a child session rejects with `SessionOwnedError`, because its delegate chose what it runs with.
 
 The wire's `createSession` call takes none of these settings, because the app chooses what a session runs with.

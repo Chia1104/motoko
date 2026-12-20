@@ -6,6 +6,7 @@ import type {
   ModelRef,
   StorageScope,
   StoredApprovalRule,
+  StoredInputChange,
   StoredToolSelection,
   SubmissionOutcome,
 } from "@chia1104/motoko-core";
@@ -73,6 +74,8 @@ export interface QueuedInput {
   readonly details?: JsonObject;
   /** The tiers the input gates in the run that takes it. */
   readonly requiresApproval?: InputApprovalRule;
+  /** What the input changes in what the session runs with, in the commit that takes it into a run. */
+  readonly configure?: StoredInputChange;
   /** Set for an ask. */
   readonly ask?: true;
 }

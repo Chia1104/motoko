@@ -144,6 +144,30 @@ function setup(options: { settings?: HarnessSettings } = {}) {
   return { hold, faux, instance: runtime.get(agent, "alice") };
 }
 
+describe("a queued input's configure", () => {
+  it("waits in the run's wrap-up once the run answered, which every resume folds the same", async () => {
+    const { hold, faux, instance } = setup();
+    faux.setResponses([holdCall(1), fauxAssistantMessage("Held."), fauxAssistantMessage("Thought.")]);
+    const session = instance.session((await instance.createSession()).id);
+    const live = follow(session);
+    await session.submit({ text: "Hold", requestId: "a" });
+    await hold.started(1);
+    await session.submit({ text: "Think", requestId: "b", configure: { thinkingLevel: "high", maxTurns: 3 } });
+    hold.release(1);
+    const items = await live.until((reached) => runEnds(reached) === 2);
+
+    expect(
+      items.map((item) => item.event.type).filter((type) => type.startsWith("run:") || type.startsWith("wrapup:")),
+    ).toEqual(["run:start", "run:end", "wrapup:start", "wrapup:end", "run:start", "run:end"]);
+    expect(users(items).map((user) => user.text)).toEqual(["Hold", "Think"]);
+    expect(fold(items)).not.toHaveProperty("wrappingUp");
+    const { thinkingLevel, maxTurns } = await session.settings();
+    expect({ thinkingLevel, maxTurns }).toEqual({ thinkingLevel: "high", maxTurns: 3 });
+    await expectEveryResumeFolds(session, items);
+    await live.stop();
+  });
+});
+
 describe("a steer", () => {
   it("joins the run going on after its tool round: one run reads it and answers", async () => {
     const { hold, faux, instance } = setup();

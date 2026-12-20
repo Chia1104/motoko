@@ -217,6 +217,14 @@ other input with `metadata` as `motoko.input` ([Input metadata](/docs/pi/app-ext
 pi-durable's `steeringMode` and `followUpMode` in `settings` say whether a boundary takes the first waiting steer or
 follow-up, or all of them.
 
+A waiting input's `configure` ([A message's change](/docs/core/what-a-session-runs-with#a-messages-change)) waits in a
+`runtime.input-changes` document. When the run answers, the agent's `onYield` hook asks for a `runtime.input-changes`
+task, whose commit applies the changes before pi-durable places the inputs. A round of the agent's `answer`, which
+ends the run too, asks for it from the `afterTools` hook. The stream shows the task as a wrap-up
+([`afterRun`](/docs/pi/app-extensions#afterrun)). A run that ends any other way leaves its inputs to the next `submit`
+or `continue`, whose commit applies their changes as it places them. An input that a run's start placed without its
+change, such as one an ask's start placed, takes it at that run's next round or answer.
+
 ## Reports
 
 `onReport` receives an `InstanceReport` for each failure that fails no call of the app's. The runtime ignores a throw

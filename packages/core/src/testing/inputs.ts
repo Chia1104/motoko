@@ -329,6 +329,186 @@ export const inputsCases: Record<string, RuntimeCase> = {
       fail(`the continued run did not read the result; it read ${show(lastMessages)}`);
   },
 
+  async "runs the run a submit's configure starts with what it names, which the session keeps after, and null puts back the defaults"({
+    instance,
+    agent,
+    script,
+    requested,
+    defaultModel,
+    reasoningModel,
+  }) {
+    script([fauxAssistantMessage("Thought."), fauxAssistantMessage("Again."), fauxAssistantMessage("Plain.")]);
+    const { id } = await instance.createSession({ thinkingLevel: "low" });
+    const session = instance.session(id);
+    const configure = { model: reasoningModel, thinkingLevel: "high", maxTurns: 4, tools: ["lookup"] } as const;
+    await session.submit({ text: "Think", requestId: "m1", configure });
+    await readUntil(session, runEnds(1));
+    const { model, thinkingLevel, maxTurns, tools } = await session.settings();
+    assertEqual({ model, thinkingLevel, maxTurns, tools }, configure, "the settings after the input's run");
+    await session.submit({ text: "Again", requestId: "m2" });
+    await readUntil(session, runEnds(2));
+    assertEqual(
+      requested,
+      [
+        { modelId: reasoningModel.modelId, reasoning: "high" },
+        { modelId: reasoningModel.modelId, reasoning: "high" },
+      ],
+      "the model requests",
+    );
+    const defaults = { model: null, thinkingLevel: null, maxTurns: null, tools: null };
+    await session.submit({ text: "Plain", requestId: "m3", configure: defaults });
+    await readUntil(session, runEnds(3));
+    const after = await session.settings();
+    assertEqual(
+      { model: after.model, thinkingLevel: after.thinkingLevel, maxTurns: after.maxTurns, tools: after.tools },
+      { model: defaultModel, thinkingLevel: "off", tools: agent.tools.map((tool) => tool.name) },
+      "the settings after null",
+    );
+    assertEqual(requested.at(-1), { modelId: defaultModel.modelId }, "the request after null");
+  },
+
+  async "keeps the run going on with what it runs with, and changes it for the run that takes a queued input's configure"({
+    instance,
+    script,
+    release,
+    requested,
+    defaultModel,
+    reasoningModel,
+  }) {
+    script([callTool("hold", {}, "h-1"), fauxAssistantMessage("Held."), fauxAssistantMessage("Thought.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Hold", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    const configure = { model: reasoningModel, thinkingLevel: "high" } as const;
+    await session.submit({ text: "Think", requestId: "m2", configure });
+    assertEqual((await session.settings()).model, defaultModel, "the model while the input waits");
+    release();
+    await readUntil(session, runEnds(2));
+    assertEqual(
+      requested.map(({ modelId }) => modelId),
+      [defaultModel.modelId, defaultModel.modelId, reasoningModel.modelId],
+      "the models of the requests",
+    );
+    assertEqual(requested.at(-1)?.reasoning, "high", "the thinking level of the queued input's run");
+    const { model, thinkingLevel } = await session.settings();
+    assertEqual({ model, thinkingLevel }, configure, "the settings after the input's run");
+  },
+
+  async "changes nothing for a configure of an input withdrawn before a run took it"({
+    instance,
+    agent,
+    script,
+    release,
+    requested,
+    defaultModel,
+  }) {
+    script([callTool("hold", {}, "h-1"), fauxAssistantMessage("Held."), fauxAssistantMessage("Plain.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Hold", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    const withdrawn = await session.submit({
+      text: "Think",
+      requestId: "m2",
+      configure: { maxTurns: 2, tools: ["lookup"] },
+    });
+    assertEqual((await session.withdraw(withdrawn.submissionId)).outcome, "withdrawn", "the withdrawal");
+    await session.submit({ text: "Plain", requestId: "m3" });
+    release();
+    await readUntil(session, runEnds(2));
+    assertEqual(requested.at(-1)?.modelId, defaultModel.modelId, "the model of the next run");
+    const { maxTurns, tools } = await session.settings();
+    assertEqual(
+      { maxTurns, tools },
+      { tools: agent.tools.map((tool) => tool.name) },
+      "the settings after the next run",
+    );
+  },
+
+  async "runs the run a continue's configure starts with what it names"({
+    instance,
+    script,
+    requested,
+    reasoningModel,
+  }) {
+    script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    await session.submit({ text: "What is a?", requestId: "m1" });
+    await readUntil(session, runEnds(1));
+    await session.continue({ requestId: "c1", configure: { model: reasoningModel, thinkingLevel: "medium" } });
+    const items = await readUntil(session, runEnds(2));
+    assertEqual(runEndsOf(items).at(-1), { type: "run:end", reason: "done" }, "the continued run's end");
+    assertEqual(requested.at(-1), { modelId: reasoningModel.modelId, reasoning: "medium" }, "the continued request");
+  },
+
+  async "applies the configure of an input a failed run left waiting in the run a continue starts, before the continue's own"({
+    instance,
+    script,
+    release,
+    requested,
+    reasoningModel,
+  }) {
+    script([callTool("hold", {}, "hold-1"), fauxAssistantMessage("Noted.")]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    await session.submit({ text: "Go", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    const configure = { model: reasoningModel, thinkingLevel: "low", maxTurns: 2 } as const;
+    await session.submit({ text: "And note it", requestId: "m2", configure });
+    release();
+    assertEqual(runEndsOf(await readUntil(session, runEnds(1))).at(-1)?.code, "turn_limit", "the first run's end");
+    assertEqual((await session.settings()).maxTurns, 1, "the turn limit while the input waits");
+    await session.continue({ requestId: "c1", configure: { thinkingLevel: "high" } });
+    await readUntil(session, runEnds(2));
+    assertEqual(requested.at(-1), { modelId: reasoningModel.modelId, reasoning: "high" }, "the continued request");
+    const { model, thinkingLevel, maxTurns } = await session.settings();
+    assertEqual(
+      { model, thinkingLevel, maxTurns },
+      { model: reasoningModel, thinkingLevel: "high", maxTurns: 2 },
+      "the settings after the continued run",
+    );
+  },
+
+  async "refuses the configure of a steer and of an ask, and one configure refuses, admitting nothing"({
+    instance,
+    script,
+  }) {
+    script([fauxAssistantMessage("Noted.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const configure = { thinkingLevel: "high" } as const;
+    await assertRejects(
+      () => session.submit({ text: "Steer", requestId: "s1", whenBusy: "steer", configure }),
+      InvalidRequestError,
+      "a steer's configure",
+    );
+    const replyTo = { scope: instance.scope, sessionId: id, toolCallId: "t-1", token: "token" };
+    await assertRejects(
+      () => session.submit({ text: "Ask", requestId: "a1", replyTo, configure }),
+      InvalidRequestError,
+      "an ask's configure",
+    );
+    await assertRejects(
+      () => session.submit({ text: "Tools", requestId: "t1", configure: { tools: ["unknown"] } }),
+      TypeError,
+      "a configure naming a tool the agent lacks",
+    );
+    await assertRejects(
+      () => session.submit({ text: "Turns", requestId: "t2", configure: { maxTurns: 0 } }),
+      RangeError,
+      "a configure with maxTurns 0",
+    );
+    await assertRejects(
+      () => session.continue({ requestId: "c1", configure: { maxTurns: 1.5 } }),
+      RangeError,
+      "a continue's configure with maxTurns 1.5",
+    );
+    assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
+    assertEqual((await session.settings()).thinkingLevel, "off", "the session's thinking level");
+  },
+
   async "joins a steer to the run going on after its tool round, and starts the next run at a queued input once it answers"({
     instance,
     script,

@@ -10,18 +10,21 @@ import {
   overBudget,
   ownsImage,
   refusedAsk,
+  refusedConfigure,
   refusedDetails,
   refusedImages,
   refusedInputRule,
   refusedTitle,
   SessionNotFoundError,
   SessionOwnedError,
+  storedInputChange,
   storeImages,
   submittedImages,
   sumSpent,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
+  ContinueInput,
   MotokoInstance,
   MotokoRuntime,
   MotokoSession,
@@ -85,6 +88,10 @@ async function admittedBefore(engine: Engine, ref: SessionRef, requestId: string
   return false;
 }
 
+/** The input's `configure` as the session keeps it. Throws for a change `configure` refuses. */
+const changeOf = (engine: Engine, agent: AgentDefinition, input: SubmitInput | ContinueInput) =>
+  input.configure === undefined ? undefined : storedInputChange(agent, input.configure, engine.options.defaultModel);
+
 async function submit(
   engine: Engine,
   ref: SessionRef,
@@ -93,18 +100,22 @@ async function submit(
 ): Promise<SubmitResult> {
   const refused =
     input.replyTo === undefined
-      ? (refusedDetails(input) ?? refusedImages(input) ?? refusedInputRule(agent.kind, tiersOf(agent), input))
+      ? (refusedDetails(input) ??
+        refusedImages(input) ??
+        refusedInputRule(agent.kind, tiersOf(agent), input) ??
+        refusedConfigure(input))
       : refusedAsk(input, engine.options.deliverReply !== undefined);
   if (refused !== undefined) throw new InvalidRequestError(refused);
+  const change = changeOf(engine, agent, input);
   const admitted = await admittedBefore(engine, ref, input.requestId);
   const images = submittedImages(input);
   // A retry of a request admitted already returns the first submission, which keeps its images, so it puts none.
-  if (admitted || engine.images === undefined || images.length === 0) return engine.mutate(ref, submitted(input));
+  if (admitted || engine.images === undefined || images.length === 0) {
+    return engine.mutate(ref, submitted(input, false, images, change));
+  }
   // The images go to the store first, so no commit refers to an image the store does not hold.
-  return engine.mutate(
-    ref,
-    submitted(input, false, await storeImages(engine.images, ref.scope, ref.sessionId, images)),
-  );
+  const kept = await storeImages(engine.images, ref.scope, ref.sessionId, images);
+  return engine.mutate(ref, submitted(input, false, kept, change));
 }
 
 /**
@@ -171,8 +182,9 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
     continue: async (input) => {
       const refused = refusedInputRule(agent.kind, tiersOf(agent), input);
       if (refused !== undefined) throw new InvalidRequestError(refused);
+      const change = changeOf(engine, agent, input);
       await admittedBefore(engine, ref, input.requestId);
-      return engine.mutate(ref, continued(input));
+      return engine.mutate(ref, continued(input, change));
     },
     withdraw: (submissionId) => engine.mutate(ref, withdrawn(submissionId)),
     wait: (submissionId, options) => wait(engine, ref, submissionId, options?.signal),

@@ -117,7 +117,10 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
   A tool that may act only on a person's word reads `approvedBy` from its context, never a record of its own, which a
   restart loses ([Tools](https://motoko.chia1104.dev/docs/core/definitions.md#tools)).
 - **Say what a message does to a busy session.** `whenBusy: "queue"`, the default, starts the next run after this one
-  answers. `"steer"` joins the run going on at its next tool round. `"reject"` throws `SessionBusyError`.
+  answers. `"steer"` joins the run going on at its next tool round. `"reject"` throws `SessionBusyError`. A model or
+  thinking level the user picks for a message goes in that `submit`'s `configure`, never in a `configure()` before
+  it, which changes the run going on
+  ([A message's change](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md#a-messages-change)).
 - **A long-lived process carries on unfinished work.** Call `await runtime.recover()` as it starts, set
   `closeIdleAfterMs`, and `await runtime.close()` on shutdown. Servers that share a database also call `recover()`
   every lease TTL, so another server's crashed work carries on.

@@ -184,6 +184,12 @@ export interface SessionChange {
   readonly metadata?: JsonObject | null;
 }
 
+/**
+ * What an input changes in what its session runs with, as `configure` changes it. A field left out keeps its value, and
+ * `null` puts back the default.
+ */
+export type InputChange = Pick<SessionChange, "model" | "thinkingLevel" | "maxTurns" | "tools">;
+
 /** What a session runs with now. */
 export interface SessionSettings {
   readonly model: ModelRef;
@@ -239,6 +245,14 @@ export interface SubmitInput {
    * are of the agent's tools. An ask takes none.
    */
   readonly requiresApproval?: InputApprovalRule;
+  /**
+   * Changes what the session runs with, as `configure` would, in the commit where a run takes the input: the run it
+   * starts, or the run it joins once the run going on ends. The run going on keeps what it runs with, and the change
+   * stays the session's after the input's run. Inputs one run takes apply theirs in the order submitted, and an input
+   * withdrawn or dropped before a run takes it changes nothing. `submit` refuses a change `configure` refuses, as
+   * `configure` does, admitting nothing. A steer, which joins the run going on, and an ask take none.
+   */
+  readonly configure?: InputChange;
 }
 
 export interface SubmitResult {
@@ -258,6 +272,11 @@ export interface ContinueInput {
    * as an input's `requiresApproval` does, on top of those the run it carries on gated.
    */
   readonly requiresApproval?: InputApprovalRule;
+  /**
+   * Changes what the session runs with, as `configure` would, in the commit that starts the continue's run, after the
+   * changes of inputs a failed run left waiting. `continue` refuses a change `configure` refuses, as `configure` does.
+   */
+  readonly configure?: InputChange;
 }
 
 /**

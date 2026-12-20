@@ -171,11 +171,15 @@ function compactionOf(live: LiveState | undefined): Compaction {
 }
 
 /**
- * pi-durable keeps `run.afterRun` from the commit that stores the answer until the run's `afterRun` tasks end, and the
- * session takes no new input meanwhile.
+ * Whether the run answered and its tasks go on: pi-durable keeps `run.afterRun` from the commit that stores the answer
+ * until the run's `afterRun` tasks end, and `run.yield` until the `onYield` tasks that decide whether the answer stands
+ * end. The session takes no new input meanwhile.
  */
+const wrappingUp = (live: LiveState | undefined): boolean =>
+  live?.run?.afterRun !== undefined || live?.run?.yield !== undefined;
+
 const wrapupOf = (live: LiveState | undefined): Wrapup => ({
-  type: live?.run?.afterRun === undefined ? "wrapup:end" : "wrapup:start",
+  type: wrappingUp(live) ? "wrapup:start" : "wrapup:end",
 });
 
 const UNFINISHED = new Set(["aborted", "abandoned", "interrupted"]);
@@ -223,7 +227,7 @@ function queuedOf(view: ConversationView | undefined): QueuedInput[] {
 const newestOf = (view: ConversationView): number => view.entries.at(-1)?.id ?? view.before ?? 0;
 
 export const answering = (live: LiveState | undefined) =>
-  live?.run !== undefined && live.run.afterRun === undefined ? live.run.inputs[0] : undefined;
+  live?.run !== undefined && !wrappingUp(live) ? live.run.inputs[0] : undefined;
 
 const sleeps = (live: LiveState | undefined) =>
   [...(live?.tools ?? []), ...(live?.nestedTools ?? [])].some((slot) => slot.status === "sleeping");

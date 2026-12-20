@@ -64,6 +64,8 @@ interface BindOptions {
   readonly budgetGate: HookRegistration;
   /** Keep the images of tool results in the image store, and read them for each model request. */
   readonly imageHooks: readonly HookRegistration[];
+  /** Applies the `configure` of the inputs that wait for the next run, at the end of the run going on. */
+  readonly inputChanges: HookRegistration;
 }
 
 function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed }: BindOptions): ToolRegistration {
@@ -354,6 +356,7 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
         ),
         options.budgetGate,
         ...options.imageHooks,
+        options.inputChanges,
       ],
     });
     extensions.set(agent.kind, extension);

@@ -130,6 +130,10 @@ shows a wrap-up that is still going on. An agent with no `afterRun` hook sends n
 starts from the session's start. A reader resumed from a cursor may get one `wrapup:end`, because the reader may hold
 a wrap-up that is over.
 
+The tasks an `onYield` hook asks for, which decide whether the run's answer stands, show the same way. The run's
+`run:end` goes out at its answer, and `wrapup:start` and `wrapup:end` go out around the tasks, which
+`pi.live.run.yield` holds. A hook that asks for none sends nothing.
+
 ## Context
 
 An app extension's `context` adds the app's context to each input of a session that selects the extension. These

@@ -69,6 +69,7 @@ export type {
   DeliverReply,
   EventsOptions,
   InputApprovalRule,
+  InputChange,
   ModelsResolver,
   ModelsSource,
   OutgoingReply,
@@ -104,7 +105,9 @@ export {
   gateOf,
   isGated,
   listedStatus,
+  mergedChange,
   refusedAsk,
+  refusedConfigure,
   refusedDetails,
   refusedImages,
   refusedInputRule,
@@ -112,11 +115,12 @@ export {
   refusedTitle,
   resultImages,
   sessionModel,
+  storedInputChange,
   storedRule,
   storedTools,
   submittedImages,
 } from "./settings.ts";
-export type { StoredApprovalRule, StoredToolSelection } from "./settings.ts";
+export type { StoredApprovalRule, StoredInputChange, StoredToolSelection } from "./settings.ts";
 export { defineDeferredTool, defineDelegate, defineTool } from "./tool.ts";
 export type {
   AppToolDefinition,

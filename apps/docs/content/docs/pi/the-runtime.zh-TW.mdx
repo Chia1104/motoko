@@ -182,6 +182,8 @@ session 是一段 pi-durable 對話。app 對忙碌的 session 送出 input 時�
 
 runtime 把 steer 存成 `motoko.steer` entry，而不是 `pi.user`，不論這個 steer 落在哪一次 run。這樣 stream 就能分辨加入 run 的 input，和失敗的 run 交給下一次 run 的 input。其他帶有 `metadata` 的 input，runtime 存成 `motoko.input`（[Input 的 metadata](/docs/pi/app-extensions#input-metadata)）。`settings` 裡 pi-durable 的 `steeringMode` 和 `followUpMode` 決定一個邊界只取用第一個等待中的 steer 或 follow-up，還是全部取用。
 
+等待中 input 的 `configure`（[訊息帶的變更](/docs/core/what-a-session-runs-with#a-messages-change)）存在 `runtime.input-changes` 文件裡等待。run 回答時，agent 的 `onYield` hook 會要求一個 `runtime.input-changes` task，這個 task 的 commit 在 pi-durable 放入這些 input 之前套用變更。agent 的 `answer` 那一輪也會結束 run，這時由 `afterTools` hook 要求這個 task。stream 把這個 task 顯示為收尾（[`afterRun`](/docs/pi/app-extensions#afterrun)）。以其他方式結束的 run 會把它的 input 留給下一次 `submit` 或 `continue`，由那次的 commit 在放入它們時套用它們的變更。run 開始時放入、卻沒有套用變更的 input，例如 ask 開始 run 時放入的 input，會在那次 run 的下一輪或回答時套用。
+
 ## 回報 [#reports]
 
 每個不會讓 app 任何呼叫失敗的失敗，都會讓 `onReport` 收到一個 `InstanceReport`。runtime 忽略 `onReport` 丟出的錯誤。

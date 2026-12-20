@@ -1,9 +1,18 @@
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+
 import { imageSchema, MAX_TITLE_LENGTH, replyAddressSchema, titleOf } from "@chia1104/motoko-wire";
 import type { Image, RunStatus } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { isJsonObject } from "./json.ts";
-import type { ApprovalRule, ContinueInput, InputApprovalRule, SubmitInput, ToolSelection } from "./session.ts";
+import type {
+  ApprovalRule,
+  ContinueInput,
+  InputApprovalRule,
+  InputChange,
+  SubmitInput,
+  ToolSelection,
+} from "./session.ts";
 
 /** An `ApprovalRule` as a runtime stores it: checked, and copied into plain JSON. */
 export type StoredApprovalRule = string[] | { add?: string[]; remove?: string[] };
@@ -92,6 +101,56 @@ export function sessionModel(
   return { provider: model.provider, modelId: model.modelId };
 }
 
+/**
+ * An input's `configure` as a runtime keeps it until a run takes the input, as plain JSON: its model resolved, so
+ * `null` is the model a new session gets, and its tools checked. `null` puts back the runtime's default for the other
+ * fields.
+ */
+export interface StoredInputChange {
+  model?: ModelRef;
+  thinkingLevel?: ModelThinkingLevel | null;
+  maxTurns?: number | null;
+  tools?: StoredToolSelection | null;
+}
+
+/**
+ * Checks an input's `configure` as `configure` checks a change, and copies it. Throws a `TypeError` for a model or tools
+ * `configure` refuses, and a `RangeError` for a `maxTurns` that is not an integer of 1 or more.
+ */
+export function storedInputChange(
+  agent: AgentDefinition,
+  change: InputChange,
+  fallback: ModelRef | undefined,
+): StoredInputChange {
+  if (typeof change !== "object" || change === null || isList(change)) {
+    throw new TypeError("`configure` is not an object of what the session runs with");
+  }
+  const { model, thinkingLevel, maxTurns, tools } = change;
+  if (maxTurns !== undefined && maxTurns !== null && !(Number.isInteger(maxTurns) && maxTurns >= 1)) {
+    throw new RangeError(`\`maxTurns\` must be an integer of 1 or more, got ${String(maxTurns)}`);
+  }
+  return {
+    ...(model !== undefined && { model: sessionModel(agent, model, fallback) }),
+    ...(thinkingLevel !== undefined && { thinkingLevel }),
+    ...(maxTurns !== undefined && { maxTurns }),
+    ...(tools !== undefined && { tools: tools === null ? null : storedTools(agent, tools) }),
+  };
+}
+
+/** The change of inputs one run takes, in the order submitted: a later input's field wins over an earlier one's. */
+export function mergedChange(changes: readonly (StoredInputChange | undefined)[]): StoredInputChange | undefined {
+  const merged: StoredInputChange = Object.assign({}, ...changes.filter((change) => change !== undefined));
+  return Object.keys(merged).length === 0 ? undefined : merged;
+}
+
+/** Why `submit` refuses its `configure`, or `undefined` for none. A steer joins the run going on, so it takes none. */
+export function refusedConfigure(input: SubmitInput): string | undefined {
+  if (input.configure === undefined) return undefined;
+  return input.whenBusy === "steer"
+    ? 'A steer joins the run going on: `whenBusy: "steer"` takes no `configure`'
+    : undefined;
+}
+
 /** Why `rename` refuses a title, or `undefined` for a title it takes. */
 export function refusedTitle(title: unknown): string | undefined {
   if (typeof title !== "string" || !title.isWellFormed()) return "A title is a string of well-formed Unicode";
@@ -160,6 +219,7 @@ export function refusedAsk(input: SubmitInput, canReply: boolean): string | unde
   if (input.metadata !== undefined) return "An ask takes no `metadata`";
   if (input.details !== undefined) return "An ask takes no `details`";
   if (input.requiresApproval !== undefined) return "An ask takes no `requiresApproval`";
+  if (input.configure !== undefined) return "An ask takes no `configure`";
   if (input.images !== undefined) return "An ask takes no `images`";
   if (!canReply) return "This runtime cannot reply to an ask: it has no `deliverReply`";
   if (input.whenBusy === "reject") return 'An ask always queues: `replyTo` takes no `whenBusy: "reject"`';
