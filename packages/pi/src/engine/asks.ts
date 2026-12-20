@@ -71,6 +71,8 @@ interface CourierOptions {
   readonly deliver: DeliverReply | undefined;
   readonly retry: ReplyRetry;
   readonly failed: (failure: ReplyFailure) => void;
+  /** Applies, in the commit that admits an ask, the `configure` of the inputs the run it starts takes. */
+  readonly placed: (tx: Tx, conversationId: ConversationId) => Promise<void>;
 }
 
 const draftDedupedByRequestId = (input: AskInput, courier: TaskId | undefined, { content, entry }: ResolvedInput) =>
@@ -122,7 +124,7 @@ const finish = (runtime: CourierRuntime, requestId: string, ctx: Context) =>
     return { status: "terminal", outcome: { status: "completed", result: null } };
   }, ctx);
 
-export function askCourier({ agent, contexts, deliver, retry, failed }: CourierOptions): {
+export function askCourier({ agent, contexts, deliver, retry, failed, placed }: CourierOptions): {
   courier: Courier;
   extension: Extension;
 } {
@@ -145,6 +147,7 @@ export function askCourier({ agent, contexts, deliver, retry, failed }: CourierO
             return { status: "terminal", outcome: { status: "completed", result: null } };
           }
           await conversation.admit(tx, draftDedupedByRequestId(task.input, task.id, resolved));
+          await placed(tx, conversationId);
           return { status: "sleeping", signals: [SubmissionSettled.key(SETTLED)], checkpoint: { phase: "answer" } };
         }, ctx);
         if (!firstSubmittedWithoutReplyAddress) return;
@@ -213,12 +216,17 @@ export function askCourier({ agent, contexts, deliver, retry, failed }: CourierO
   return { courier, extension: defineExtension({ name: "runtime:asks", tasks: [courier] }) };
 }
 
+/**
+ * Admits an ask, after the courier that delivers its answer. `placed` applies, in the commit that admits it, the
+ * `configure` of the inputs the run it starts takes, as a failed run's waiting inputs.
+ */
 export async function ask(
   harness: Harness,
   conversation: Conversation,
   courier: Courier,
   input: AskInput,
   resolved: ResolvedInput,
+  placed: (tx: Tx) => Promise<void>,
 ): Promise<SubmissionId> {
   const { id } = conversation;
   const taskId = await harness.commit(async (tx): Promise<TaskId | undefined> => {
@@ -234,5 +242,9 @@ export async function ask(
     asks.asks[input.requestId] = { taskId: created };
     return created;
   }, context);
-  return (await conversation.submit(draftDedupedByRequestId(input, taskId, resolved), context)).id;
+  return harness.commit(async (tx) => {
+    const id = await conversation.admit(tx, draftDedupedByRequestId(input, taskId, resolved));
+    await placed(tx);
+    return id;
+  }, context);
 }

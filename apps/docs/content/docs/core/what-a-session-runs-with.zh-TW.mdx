@@ -104,9 +104,9 @@ await session.submit({
 - 這則訊息的 run 結束後，變更仍然是 session 的設定，所以之後的訊息也用它執行。run 接手這則訊息後，`settings()` 就讀得到它。
 - 同一次 run 接手的多則訊息，依送出的順序套用各自的變更，後面訊息的欄位蓋過前面的。在 run 接手之前就被收回或丟棄的訊息，不會改變任何設定。
 - `continue` 也接受 `configure`。它在開始 continue 的 run 的 commit 裡生效，排在失敗的 run 留下來等待的訊息的變更之後。
-- 在 motoko-pi 上，帶有變更的訊息在等待時，已回答的 run 會在 pi-durable 放入這則訊息之前多一個 commit，用來套用變更。stream 把這個 commit 顯示為這次 run 的 `wrapup:start` 和 `wrapup:end`。
+- 在 motoko-pi 上，帶有變更的訊息在等待時，以回覆回答的 run 會在 pi-durable 放入這則訊息之前多一個 commit，用來套用變更。stream 把這個 commit 顯示為這次 run 的 `wrapup:start` 和 `wrapup:end`。由 `answer` 呼叫結束的 run，在那一輪的 commit 裡套用變更，沒有收尾。少數訊息要到接手它們的 run 的下一輪或回答時，才套用變更（[送給忙碌 session 的 input](/docs/pi/the-runtime#inputs-to-a-busy-session)）。
 
-`submit` 和 `continue` 會拒絕 `configure` 拒絕的變更，錯誤也相同，而且什麼都不接受。steer 加入進行中的 run，所以不接受 `configure`，ask 也不接受。wire 的 `submit` 同樣不接受，因為 session 的執行設定由 app 的伺服器選擇。
+`submit` 和 `continue` 會拒絕 `configure` 拒絕的變更，錯誤也相同，而且什麼都不接受。以它們接受過的 `requestId` 重試時，回傳第一次回傳的結果，不拒絕任何變更，即使 `configure` 這時會拒絕它。steer 加入進行中的 run，所以不接受 `configure`，ask 也不接受。wire 的 `submit` 同樣不接受，因為 session 的執行設定由 app 的伺服器選擇。
 
 ## 由 app 決定的呼叫 [#calls-the-app-decides]
 

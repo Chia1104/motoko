@@ -64,7 +64,7 @@ interface BindOptions {
   readonly budgetGate: HookRegistration;
   /** Keep the images of tool results in the image store, and read them for each model request. */
   readonly imageHooks: readonly HookRegistration[];
-  /** Applies the `configure` of the inputs that wait for the next run, at the end of the run going on. */
+  /** Applies the `configure` of the agent's inputs that wait for the next run, at the end of the run going on. */
   readonly inputChanges: HookRegistration;
 }
 
@@ -356,7 +356,8 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
         ),
         options.budgetGate,
         ...options.imageHooks,
-        options.inputChanges,
+        // Only the agent's own sessions take inputs with a `configure`: a child session takes only its delegate's task.
+        ...(agent === root ? [options.inputChanges] : []),
       ],
     });
     extensions.set(agent.kind, extension);

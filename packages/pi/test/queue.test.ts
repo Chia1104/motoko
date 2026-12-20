@@ -1,9 +1,12 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import type { HarnessSettings } from "@earendil-works/pi-durable";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
+import { defineExtension, defineTask, GenerationTask, hook, hookTask } from "@earendil-works/pi-durable";
+import type { Extension, HarnessSettings } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { callErrorOf, defineAgent, defineTool, InvalidRequestError, runCall } from "@chia1104/motoko-core";
+import type { DeliverReply } from "@chia1104/motoko-core";
 import { decodeCursor, foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
@@ -166,7 +169,136 @@ describe("a queued input's configure", () => {
     await expectEveryResumeFolds(session, items);
     await live.stop();
   });
+
+  it("applies in one run the changes of the inputs it takes together, in the order submitted, under followUpMode all", async () => {
+    const { hold, script, reasoning, instance } = reasoningSetup({ settings: { followUpMode: "all" } });
+    script([holdCall(1), fauxAssistantMessage("Held."), fauxAssistantMessage("Both.")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Hold", requestId: "a" });
+    await hold.started(1);
+    await session.submit({ text: "B", requestId: "b", configure: { thinkingLevel: "low", maxTurns: 5 } });
+    await session.submit({ text: "C", requestId: "c", configure: { thinkingLevel: "high" } });
+    hold.release(1);
+    const items = await readUntil(session, (_event, read) => runEnds(read) === 2);
+    expect(users(items).map((user) => user.text)).toEqual(["Hold", "B", "C"]);
+    expect(reasoning).toEqual([undefined, undefined, "high"]);
+    const { thinkingLevel, maxTurns } = await session.settings();
+    expect({ thinkingLevel, maxTurns }).toEqual({ thinkingLevel: "high", maxTurns: 5 });
+  });
+
+  it("applies under an app's onYield that decides with tasks or a continuation, which still run", async () => {
+    const decided: string[] = [];
+    const decider = defineTask<null, { phase: "decide" }, null>({
+      name: "app.decide",
+      version: 1,
+      initial: () => ({ phase: "decide" }),
+      phases: {
+        async decide(_task, runtime, context) {
+          decided.push("decided");
+          await runtime.commit(async () => done, context);
+        },
+      },
+      async abort(_task, runtime, context) {
+        await runtime.commit(async () => done, context);
+      },
+    });
+    let answers = 0;
+    const deciding = defineExtension({
+      name: "deciding",
+      tasks: [decider],
+      hooks: [
+        hook(GenerationTask, {
+          onYield: () => {
+            answers += 1;
+            return answers === 1
+              ? { kind: "tasks", tasks: [hookTask(decider, null)] }
+              : { kind: "continue", continue: "More." };
+          },
+        }),
+      ],
+    });
+    const { hold, script, reasoning, instance } = reasoningSetup({ extensions: [deciding] });
+    script([
+      holdCall(1),
+      fauxAssistantMessage("Held."),
+      fauxAssistantMessage("Thought."),
+      fauxAssistantMessage("More."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Hold", requestId: "a" });
+    await hold.started(1);
+    await session.submit({ text: "B", requestId: "b", configure: { thinkingLevel: "medium" } });
+    await session.submit({ text: "C", requestId: "c", configure: { thinkingLevel: "high" } });
+    hold.release(1);
+    const items = await readUntil(session, (_event, read) => runEnds(read) === 3);
+    expect(users(items).map((user) => user.text)).toEqual(["Hold", "B", "C"]);
+    expect(reasoning).toEqual([undefined, undefined, "medium", "high"]);
+    expect(decided).toEqual(["decided"]);
+  });
+
+  it("applies at its run's answer when a failed run's boundary placed it under afterFailedRun continue, and is not lost", async () => {
+    const { hold, script, reasoning, instance } = reasoningSetup({ settings: { afterFailedRun: "continue" } });
+    script([holdCall(1), fauxAssistantMessage("Thought."), fauxAssistantMessage("Again.")]);
+    const session = instance.session((await instance.createSession({ maxTurns: 1 })).id);
+    await session.submit({ text: "Hold", requestId: "a" });
+    await hold.started(1);
+    await session.submit({ text: "B", requestId: "b", configure: { thinkingLevel: "high" } });
+    hold.release(1);
+    await readUntil(session, (_event, read) => runEnds(read) === 2);
+    await session.submit({ text: "C", requestId: "c" });
+    await readUntil(session, (_event, read) => runEnds(read) === 3);
+    expect(reasoning).toEqual([undefined, undefined, "high"]);
+    expect((await session.settings()).thinkingLevel).toBe("high");
+  });
+
+  it("applies in the commit of an ask that starts the run of an input a failed run left waiting", async () => {
+    const { hold, script, reasoning, instance } = reasoningSetup({ deliverReply: async () => undefined });
+    script([holdCall(1), fauxAssistantMessage("Thought."), fauxAssistantMessage("Answered.")]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    await session.submit({ text: "Hold", requestId: "a" });
+    await hold.started(1);
+    await session.submit({ text: "B", requestId: "b", configure: { thinkingLevel: "high" } });
+    hold.release(1);
+    await readUntil(session, (_event, read) => runEnds(read) === 1);
+    const replyTo = { scope: instance.scope, sessionId: id, toolCallId: "t-1", token: "token" };
+    await session.submit({ text: "Ask", requestId: "ask", replyTo });
+    await readUntil(session, (_event, read) => runEnds(read) === 3);
+    expect(reasoning).toEqual([undefined, "high", "high"]);
+  });
 });
+
+/** A runtime whose model reasons, so each request's thinking level shows in `reasoning`. */
+function reasoningSetup(
+  options: { settings?: HarnessSettings; extensions?: readonly Extension[]; deliverReply?: DeliverReply } = {},
+) {
+  const hold = holding();
+  const agent = defineAgent({ kind: "steer", instructions: "You answer.", tools: [hold.tool] });
+  const { faux, models, model } = fauxModels({ models: [{ id: "faux-reasoning", reasoning: true }] });
+  const reasoning: (string | undefined)[] = [];
+  const script = (steps: readonly FauxResponseStep[]) =>
+    faux.setResponses(
+      steps.map((step): FauxResponseStep => (context, streamOptions, state, used) => {
+        reasoning.push(streamOptions?.reasoning);
+        return typeof step === "function" ? step(context, streamOptions, state, used) : step;
+      }),
+    );
+  runtime = createPiRuntime({
+    agents: [agent],
+    host: memoryHost(),
+    models,
+    ports: {},
+    defaultModel: model,
+    ...(options.settings !== undefined && { settings: options.settings }),
+    ...(options.extensions !== undefined && {
+      extensionsFor: () => options.extensions!.map((extension) => ({ extension })),
+    }),
+    ...(options.deliverReply !== undefined && { deliverReply: options.deliverReply }),
+  });
+  return { hold, script, reasoning, instance: runtime.get(agent, "alice") };
+}
+
+const done = { status: "terminal" as const, outcome: { status: "completed" as const, result: null } };
 
 describe("a steer", () => {
   it("joins the run going on after its tool round: one run reads it and answers", async () => {

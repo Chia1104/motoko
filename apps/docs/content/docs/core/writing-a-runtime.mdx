@@ -148,8 +148,11 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a steer that joins the run after its tool round, and a queued input that starts the next run once the run answers;
 - waiting steers that join one per tool round, each read by a model request of its own;
 - the inputs a failed run leaves waiting, until a `continue` whose run starts at them;
-- a `submit` whose `configure` the run it starts takes, which the session keeps after;
+- a `submit` whose `configure` the run it starts takes, which the session keeps after, and a retry of it that returns
+  the first submission while `configure` refuses its change;
 - a queued input's `configure`, which the run going on does not take and the run that takes the input does;
+- queued inputs that runs take one at a time, each input's `configure` applied in the run that takes it and in none
+  that an input before it starts;
 - no change from the `configure` of an input withdrawn before a run took it;
 - a `continue`'s `configure`, which the run it starts takes, after that of an input a failed run left waiting;
 - a steer's and an ask's `configure`, and one that `configure` refuses, refused with nothing admitted.
@@ -366,8 +369,8 @@ A runtime refuses the same settings as every other runtime, with the checks core
   `refusedInputRule` took it.
 - `refusedConfigure(input)` says why `submit` refuses its `configure`: a steer takes none. `refusedAsk` refuses an
   ask's. `storedInputChange(agent, change, fallback)` checks a `configure` as `configure` checks a change, throwing as
-  it throws, and copies it with its model resolved. `mergedChange(changes)` is the change of the inputs one run takes,
-  in the order submitted.
+  it throws, and copies it with its model resolved, or gives `undefined` for one that names nothing.
+  `mergedChange(changes)` is the change of the inputs one run takes, in the order submitted.
 - `refusedImages(input)` says why `submit` refuses its `images`. `submittedImages(input)` gives the images `submit`
   stores, as `{ mimeType, data }` alone, once `refusedImages` took them.
 - `resultImages(toolName, images)` gives a tool result's images for the model, and throws for anything but a list of

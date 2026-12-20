@@ -114,14 +114,15 @@ export interface StoredInputChange {
 }
 
 /**
- * Checks an input's `configure` as `configure` checks a change, and copies it. Throws a `TypeError` for a model or tools
- * `configure` refuses, and a `RangeError` for a `maxTurns` that is not an integer of 1 or more.
+ * Checks an input's `configure` as `configure` checks a change, and copies it, or `undefined` for one that changes
+ * nothing. Throws a `TypeError` for a model or tools `configure` refuses, and a `RangeError` for a `maxTurns` that is
+ * not an integer of 1 or more.
  */
 export function storedInputChange(
   agent: AgentDefinition,
   change: InputChange,
   fallback: ModelRef | undefined,
-): StoredInputChange {
+): StoredInputChange | undefined {
   if (typeof change !== "object" || change === null || isList(change)) {
     throw new TypeError("`configure` is not an object of what the session runs with");
   }
@@ -129,12 +130,13 @@ export function storedInputChange(
   if (maxTurns !== undefined && maxTurns !== null && !(Number.isInteger(maxTurns) && maxTurns >= 1)) {
     throw new RangeError(`\`maxTurns\` must be an integer of 1 or more, got ${String(maxTurns)}`);
   }
-  return {
+  const stored: StoredInputChange = {
     ...(model !== undefined && { model: sessionModel(agent, model, fallback) }),
     ...(thinkingLevel !== undefined && { thinkingLevel }),
     ...(maxTurns !== undefined && { maxTurns }),
     ...(tools !== undefined && { tools: tools === null ? null : storedTools(agent, tools) }),
   };
+  return Object.keys(stored).length === 0 ? undefined : stored;
 }
 
 /** The change of inputs one run takes, in the order submitted: a later input's field wins over an earlier one's. */

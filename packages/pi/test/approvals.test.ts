@@ -118,6 +118,7 @@ async function conversationOf(
     inputChanges: inputChanges(
       agent,
       applyChangeOf(agent, () => new Map()),
+      () => "one-at-a-time",
     ).hooks,
   });
   for (const extension of [...more, own]) registry.install(extension);

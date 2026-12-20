@@ -123,8 +123,9 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - steer 在工具輪之後加入 run，排隊中的 input 在 run 回答後開始下一次 run；
 - 等待中的 steer 每個工具輪加入一個，每個都由自己的一次模型請求讀取；
 - 失敗的 run 留下來等待的 input，會一直等到一個從它們開始 run 的 `continue`；
-- `submit` 的 `configure` 由它開始的 run 接手，之後 session 仍保留它；
+- `submit` 的 `configure` 由它開始的 run 接手，之後 session 仍保留它；它的重試在 `configure` 會拒絕這個變更時，仍回傳第一次的 submission；
 - 排隊中 input 的 `configure`，進行中的 run 不接手，接手這個 input 的 run 才接手；
+- run 一次接手一個的排隊 input，每個 input 的 `configure` 在接手它的 run 裡套用，不在它前面的 input 開始的 run 裡套用；
 - 在 run 接手之前就被收回的 input，它的 `configure` 不改變任何設定；
 - `continue` 的 `configure` 由它開始的 run 接手，排在失敗的 run 留下來等待的 input 的變更之後；
 - steer 和 ask 的 `configure`，以及 `configure` 會拒絕的變更，都被拒絕，什麼都不接受。
@@ -279,7 +280,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `refusedTitle(title)` 說明 `rename` 為什麼拒絕某個標題。
 - `refusedDetails(input)` 說明 `submit` 為什麼拒絕它的 `details`。
 - `refusedInputRule(kind, tiers, input)` 說明 `submit` 或 `continue` 為什麼拒絕它的 `requiresApproval`。`refusedInputRule` 接受之後，`inputRule(input)` 給出 runtime 和 input 或 `continue` 一起保存的規則，每個 tier 只出現一次。
-- `refusedConfigure(input)` 說明 `submit` 為什麼拒絕它的 `configure`：steer 不接受。`refusedAsk` 拒絕 ask 的 `configure`。`storedInputChange(agent, change, fallback)` 像 `configure` 檢查變更那樣檢查 `configure`，丟出的錯誤也相同，並複製它、解析出它的模型。`mergedChange(changes)` 是同一次 run 接手的 input 依送出順序合併的變更。
+- `refusedConfigure(input)` 說明 `submit` 為什麼拒絕它的 `configure`：steer 不接受。`refusedAsk` 拒絕 ask 的 `configure`。`storedInputChange(agent, change, fallback)` 像 `configure` 檢查變更那樣檢查 `configure`，丟出的錯誤也相同，並複製它、解析出它的模型；變更沒有指定任何欄位時，給出 `undefined`。`mergedChange(changes)` 是同一次 run 接手的 input 依送出順序合併的變更。
 - `refusedImages(input)` 說明 `submit` 為什麼拒絕它的 `images`。`refusedImages` 接受圖片之後，`submittedImages(input)` 給出 `submit` 儲存的圖片，只有 `{ mimeType, data }`。
 - `resultImages(toolName, images)` 給出要交給模型的工具結果圖片，不是圖片清單的任何值都會丟出錯誤。
 - `refusedAsk(input, canReply)` 說明 `submit` 為什麼拒絕某個 ask。`canReply` 表示 runtime 是否有 `deliverReply`。

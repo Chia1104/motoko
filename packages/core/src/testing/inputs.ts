@@ -341,8 +341,13 @@ export const inputsCases: Record<string, RuntimeCase> = {
     const { id } = await instance.createSession({ thinkingLevel: "low" });
     const session = instance.session(id);
     const configure = { model: reasoningModel, thinkingLevel: "high", maxTurns: 4, tools: ["lookup"] } as const;
-    await session.submit({ text: "Think", requestId: "m1", configure });
+    const first = await session.submit({ text: "Think", requestId: "m1", configure });
     await readUntil(session, runEnds(1));
+    assertEqual(
+      await session.submit({ text: "Think", requestId: "m1", configure: { tools: ["unknown"] } }),
+      first,
+      "a retried submit, whose configure is refused now",
+    );
     const { model, thinkingLevel, maxTurns, tools } = await session.settings();
     assertEqual({ model, thinkingLevel, maxTurns, tools }, configure, "the settings after the input's run");
     await session.submit({ text: "Again", requestId: "m2" });
@@ -393,6 +398,43 @@ export const inputsCases: Record<string, RuntimeCase> = {
     assertEqual(requested.at(-1)?.reasoning, "high", "the thinking level of the queued input's run");
     const { model, thinkingLevel } = await session.settings();
     assertEqual({ model, thinkingLevel }, configure, "the settings after the input's run");
+  },
+
+  async "applies each queued input's configure in the run that takes it, and none in a run an input before it starts"({
+    instance,
+    script,
+    release,
+    requested,
+    defaultModel,
+    reasoningModel,
+  }) {
+    script([
+      callTool("hold", {}, "h-1"),
+      fauxAssistantMessage("Held."),
+      fauxAssistantMessage("B."),
+      fauxAssistantMessage("C."),
+      fauxAssistantMessage("D."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Hold", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await session.submit({ text: "B", requestId: "m2" });
+    await session.submit({ text: "C", requestId: "m3", configure: { model: reasoningModel, thinkingLevel: "low" } });
+    await session.submit({ text: "D", requestId: "m4", configure: { thinkingLevel: "high" } });
+    release();
+    await readUntil(session, runEnds(4));
+    assertEqual(
+      requested,
+      [
+        { modelId: defaultModel.modelId },
+        { modelId: defaultModel.modelId },
+        { modelId: defaultModel.modelId },
+        { modelId: reasoningModel.modelId, reasoning: "low" },
+        { modelId: reasoningModel.modelId, reasoning: "high" },
+      ],
+      "the model requests of the four runs",
+    );
   },
 
   async "changes nothing for a configure of an input withdrawn before a run took it"({

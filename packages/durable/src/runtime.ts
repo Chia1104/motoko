@@ -106,8 +106,9 @@ async function submit(
         refusedConfigure(input))
       : refusedAsk(input, engine.options.deliverReply !== undefined);
   if (refused !== undefined) throw new InvalidRequestError(refused);
-  const change = changeOf(engine, agent, input);
   const admitted = await admittedBefore(engine, ref, input.requestId);
+  // A retry of a request admitted already returns the first submission, whatever its `configure` says now.
+  const change = admitted ? undefined : changeOf(engine, agent, input);
   const images = submittedImages(input);
   // A retry of a request admitted already returns the first submission, which keeps its images, so it puts none.
   if (admitted || engine.images === undefined || images.length === 0) {
@@ -182,9 +183,8 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
     continue: async (input) => {
       const refused = refusedInputRule(agent.kind, tiersOf(agent), input);
       if (refused !== undefined) throw new InvalidRequestError(refused);
-      const change = changeOf(engine, agent, input);
-      await admittedBefore(engine, ref, input.requestId);
-      return engine.mutate(ref, continued(input, change));
+      const admitted = await admittedBefore(engine, ref, input.requestId);
+      return engine.mutate(ref, continued(input, admitted ? undefined : changeOf(engine, agent, input)));
     },
     withdraw: (submissionId) => engine.mutate(ref, withdrawn(submissionId)),
     wait: (submissionId, options) => wait(engine, ref, submissionId, options?.signal),

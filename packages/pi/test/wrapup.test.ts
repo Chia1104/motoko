@@ -140,6 +140,24 @@ describe("a run's wrap-up", () => {
     await reader.stop();
   });
 
+  it("keeps the configure of an input submitted while it goes on from applying before a run takes the input", async () => {
+    const held = heldTitles();
+    const { instance } = start({ extensions: [held.extension], answers: ["Hi.", "Later."] });
+    const session = instance.session((await instance.createSession()).id);
+    const reader = follow(session);
+    try {
+      await session.submit({ text: "Hi", requestId: "1" });
+      await reader.until((items) => fold(items).wrappingUp === true);
+      await session.submit({ text: "Later", requestId: "2", configure: { maxTurns: 4 } });
+      expect((await session.settings()).maxTurns).toBeUndefined();
+    } finally {
+      held.release();
+    }
+    await reader.until((items) => wrapupEnds(items) === 2);
+    expect((await session.settings()).maxTurns).toBe(4);
+    await reader.stop();
+  });
+
   it("refuses an input that rejects and holds one that queues while it goes on, also after a restart", async () => {
     const place = memoryPlace();
     const first = start({ host: durableMemoryHost(place), extensions: [sleepingTitles], answers: ["Hi."] });

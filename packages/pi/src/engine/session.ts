@@ -52,6 +52,7 @@ import type {
   Spent,
   StorageScope,
   StoredImage,
+  StoredInputChange,
   StoredToolSelection,
   SubmissionOutcome,
   SubmitInput,
@@ -66,7 +67,7 @@ import { idFromString } from "../ids.ts";
 
 import { decide, ruleOf } from "./approvals.ts";
 import { ask } from "./asks.ts";
-import { applyChangeOf, applyDue, keepChange } from "./changes.ts";
+import { applyChangeOf, applyPlaced, keepChange } from "./changes.ts";
 import { ImportedDoc } from "./history.ts";
 import { contextSession, inputEntry, ownContent, resolveInput } from "./inputs.ts";
 import type { ResolvedInput, UnresolvedInput } from "./inputs.ts";
@@ -124,9 +125,27 @@ export interface SessionHome {
   deleteSession(sessionId: string): Promise<void>;
 }
 
-/** The input's `configure` as the session keeps it until a run takes it. Throws for a change `configure` refuses. */
-const changeOf = (home: SessionHome, agent: AgentDefinition, input: SubmitInput | ContinueInput) =>
-  input.configure === undefined ? undefined : storedInputChange(agent, input.configure, home.defaultModel);
+/**
+ * The input's `configure` as the session keeps it until a run takes it, or `undefined` for none, and for a retry of a
+ * request admitted already, which returns the first submission whatever its `configure` says now, as after a deploy.
+ * Throws for a change `configure` refuses.
+ */
+async function checkedChange(
+  home: SessionHome,
+  agent: AgentDefinition,
+  harness: Opened["harness"],
+  conversationId: ConversationId,
+  input: SubmitInput | ContinueInput,
+): Promise<StoredInputChange | undefined> {
+  if (input.configure === undefined) return undefined;
+  try {
+    return storedInputChange(agent, input.configure, home.defaultModel);
+  } catch (error) {
+    const known = await harness.commit((tx) => tx.submissionByRequest(conversationId, input.requestId), context);
+    if (known === undefined) throw error;
+    return undefined;
+  }
+}
 
 /** A call that a session a delegate's call owns refuses. */
 const OWN = true;
@@ -302,9 +321,9 @@ export class Session implements MotokoSession {
         const { text, requestId } = input;
         const refusedRule = refusedInputRule(agent.kind, opened.app.current.catalog.tiers(agent.kind), input);
         if (refusedRule !== undefined) throw new InvalidRequestError(refusedRule);
-        const change = changeOf(home, agent, input);
         const carried = await carriedResult(harness, conversation.id, requestId);
         if (carried !== undefined) return carried;
+        const change = await checkedChange(home, agent, harness, conversation.id, input);
         const steer = input.whenBusy === "steer";
         const rule = inputRule(input);
         await refuseOverBudget(harness, opened.sessions, conversation.id, requestId);
@@ -318,7 +337,14 @@ export class Session implements MotokoSession {
           steer,
         });
         if (replyTo !== undefined) {
-          const submissionId = await ask(harness, conversation, opened.courier, { text, requestId, replyTo }, resolved);
+          const placed = (tx: Tx) =>
+            applyPlaced(
+              tx,
+              conversation.id,
+              applyChangeOf(agent, () => opened.tools),
+            );
+          const asked = { text, requestId, replyTo };
+          const submissionId = await ask(harness, conversation, opened.courier, asked, resolved, placed);
           return { submissionId: String(submissionId) };
         }
         try {
@@ -337,7 +363,7 @@ export class Session implements MotokoSession {
             if (known === undefined && change !== undefined) {
               await keepChange(tx, conversation.id, admitted, change);
             }
-            await applyDue(
+            await applyPlaced(
               tx,
               conversation.id,
               applyChangeOf(agent, () => opened.tools),
@@ -367,9 +393,9 @@ export class Session implements MotokoSession {
       starting("refresh", async () => {
         const refusedRule = refusedInputRule(agent.kind, opened.app.current.catalog.tiers(agent.kind), input);
         if (refusedRule !== undefined) throw new InvalidRequestError(refusedRule);
-        const change = changeOf(home, agent, input);
         const carried = await carriedResult(opened.harness, conversation.id, input.requestId);
         if (carried !== undefined) return { submissionId: carried.submissionId };
+        const change = await checkedChange(home, agent, opened.harness, conversation.id, input);
         await refuseOverBudget(opened.harness, opened.sessions, conversation.id, input.requestId);
         const rule = inputRule(input);
         try {
@@ -384,7 +410,7 @@ export class Session implements MotokoSession {
             if (known === undefined && change !== undefined) {
               await keepChange(tx, conversation.id, admitted, change);
             }
-            await applyDue(
+            await applyPlaced(
               tx,
               conversation.id,
               applyChangeOf(agent, () => opened.tools),

@@ -218,12 +218,23 @@ pi-durable's `steeringMode` and `followUpMode` in `settings` say whether a bound
 follow-up, or all of them.
 
 A waiting input's `configure` ([A message's change](/docs/core/what-a-session-runs-with#a-messages-change)) waits in a
-`runtime.input-changes` document. When the run answers, the agent's `onYield` hook asks for a `runtime.input-changes`
-task, whose commit applies the changes before pi-durable places the inputs. A round of the agent's `answer`, which
-ends the run too, asks for it from the `afterTools` hook. The stream shows the task as a wrap-up
-([`afterRun`](/docs/pi/app-extensions#afterrun)). A run that ends any other way leaves its inputs to the next `submit`
-or `continue`, whose commit applies their changes as it places them. An input that a run's start placed without its
-change, such as one an ask's start placed, takes it at that run's next round or answer.
+`runtime.input-changes` document. When a run answers while an input with a change waits, the agent's `onYield` hook
+asks for a `runtime.input-changes` task. The task's commit applies the changes of the inputs that pi-durable places
+next, before it places them, and `followUpMode` says which inputs those are. The stream shows the task as a wrap-up
+([`afterRun`](/docs/pi/app-extensions#afterrun)). When an app's `onYield` hook decides with tasks, the runtime adds its
+task to them. When the app's hook decides that the run continues while a message waits, pi-durable places the message
+instead, so the runtime asks for its task in place of the continue. A round of the agent's `answer`, which ends the run
+too, asks for the task from the `afterTools` hook, and the stream shows no wrap-up for it. A run that ends any other
+way leaves its inputs to the next `submit`, `continue` or ask, whose commit applies their changes as it places them.
+
+pi-durable places some inputs with no commit of the runtime's before it:
+
+- the inputs a failed run leaves waiting, when `settings` sets `afterFailedRun` to `"continue"`;
+- an input submitted after the run's `onYield` hooks were asked, while the answer commits or while an app's `afterRun`
+  wrap-up goes on.
+
+The change of such an input applies at the next round or the answer of the run that takes it, and the session keeps
+it after, as it keeps any other.
 
 ## Reports
 
