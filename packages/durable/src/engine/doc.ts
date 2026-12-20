@@ -62,7 +62,6 @@ export const CALL_ENDED = {
     "The call was cut off before it returned, so it may or may not have taken effect. Check before calling it again.",
   stopped: "The run was stopped before this call ended.",
   timedOut: "The run reached its time limit before this call ended.",
-  declined: "The operator declined this call.",
   noReply: "No reply came in time.",
 } as const;
 

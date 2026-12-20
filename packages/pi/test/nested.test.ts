@@ -177,7 +177,7 @@ describe("a nested call the gate holds", () => {
     await reader.stop();
   });
 
-  it("declined, fails the script's call with the operator's words, and does not run", async () => {
+  it("declined, fails the script's call with the decline and the operator's comment, and does not run", async () => {
     const deleted: string[] = [];
     const { faux, instance } = start(durableMemoryHost(), { deleted });
     faux.setResponses(deleteByScript);
@@ -198,7 +198,7 @@ describe("a nested call the gate holds", () => {
     });
     expect(codemodeItem(items)).toMatchObject({
       status: "error",
-      error: expect.stringContaining("The operator declined this call: Keep a.") as string,
+      error: expect.stringContaining("This call was declined: Keep a.") as string,
     });
     expect(codemodeItem(items)).not.toHaveProperty("nestedApprovals");
     await expectEveryResumeFolds(instance.session(id), items);

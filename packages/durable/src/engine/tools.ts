@@ -1,6 +1,7 @@
 import type { ToolCall } from "@earendil-works/pi-ai";
 
 import {
+  declinedText,
   deferredRequestId,
   gateOf,
   isGated,
@@ -154,7 +155,7 @@ export async function callTools(
       );
       return parked ? PARK : CONTINUE;
     }
-    if (!next.decision.approved) return finish(doc.head, "error", next.decision.comment ?? CALL_ENDED.declined);
+    if (!next.decision.approved) return finish(doc.head, "error", declinedText(next.decision.comment));
   }
   const parsed = validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
   if (!parsed.success) return finish(doc.head, "error", parsed.error);

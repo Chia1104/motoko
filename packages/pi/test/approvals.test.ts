@@ -198,7 +198,7 @@ describe("the approval gate", () => {
     expect(await result()).toMatchObject({
       role: "toolResult",
       isError: true,
-      content: [{ type: "text", text: "The operator declined this call." }],
+      content: [{ type: "text", text: "This call was declined." }],
     });
     expect(deleted).toEqual([]);
     expect(await decisionsOf(harness, id)).toEqual({

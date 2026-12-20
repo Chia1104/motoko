@@ -56,7 +56,7 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 
 ## 核准 [#approvals]
 
-`approve` 在一個 commit 裡決定所有等待核准的呼叫。每個決定指名一個 `toolCallId`，說明呼叫是否 `approved`，並可以帶一則 `comment`。拒絕的呼叫會結束，模型讀到的結果就是它的 comment。一批決定至少包含一個決定。批次裡只要有任何呼叫不在等待，就一個決定都不套用，`approve` 以 `approval_not_pending` 失敗。每個結果的 `outcome` 是 `applied`，或是 `already_decided`，代表另一個決定先處理了這個呼叫。
+`approve` 在一個 commit 裡決定所有等待核准的呼叫。每個決定指名一個 `toolCallId`，說明呼叫是否 `approved`，並可以帶一則 `comment`。拒絕的呼叫會結束，模型讀到的結果是 `This call was declined: <comment>`，沒有 comment 時是 `This call was declined.`。一批決定至少包含一個決定。批次裡只要有任何呼叫不在等待，就一個決定都不套用，`approve` 以 `approval_not_pending` 失敗。每個結果的 `outcome` 是 `applied`，或是 `already_decided`，代表另一個決定先處理了這個呼叫。
 
 ## 用量 [#usage]
 

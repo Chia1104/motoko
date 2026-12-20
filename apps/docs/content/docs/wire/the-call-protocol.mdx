@@ -80,7 +80,8 @@ longer holds it, or when the runtime has no image store. A `ref` that is not a r
 ## Approvals
 
 `approve` decides calls waiting for approval, all in one commit. Each decision names a `toolCallId`, says whether the
-call is `approved`, and may carry a `comment`. A declined call ends with its comment as the result the model reads. A
+call is `approved`, and may carry a `comment`. A declined call ends with `This call was declined: <comment>` as the
+result the model reads, or `This call was declined.` without a comment. A
 batch holds at least one decision. If any call in the batch is not waiting, no decision applies, and `approve` fails
 with `approval_not_pending`. Each result's `outcome` is `applied`, or `already_decided` for a call that a decision
 reached first.

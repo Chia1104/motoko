@@ -92,7 +92,9 @@ await instance.session(id).configure({
   agent another policy, a session with no rule or with `{ add, remove }` follows the new policy. A session with a list
   keeps its tiers.
 - A call that is already waiting keeps waiting, and its decision decides it, whatever the rule says by then. A declined
-  call never runs, and its question stays visible.
+  call never runs, and its question stays visible. The model reads `This call was declined: <comment>` as its result,
+  or `This call was declined.` when the decision has no comment or a blank one. The text names no one, so it holds
+  whoever the app's prompt says decides.
 - `budget` is how much the session may spend before it takes no more input
   ([Usage and budgets](/docs/core/usage-and-budgets)). `configure({ budget })` replaces it whole, and `null` takes it
   away.

@@ -99,6 +99,7 @@ export {
 } from "./replies.ts";
 export type { ReplyRetry } from "./replies.ts";
 export {
+  declinedText,
   enabledTools,
   gateOf,
   isGated,

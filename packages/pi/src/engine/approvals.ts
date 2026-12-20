@@ -12,7 +12,7 @@ import type {
   ApprovalRule,
   StorageScope,
 } from "@chia1104/motoko-core";
-import { ApprovalNotPendingError, gateOf } from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, declinedText, gateOf } from "@chia1104/motoko-core";
 
 import { callsOf, startedCall } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
@@ -126,12 +126,6 @@ export interface GateAuto {
   ): void;
 }
 
-function declineText(comment: string | undefined): string {
-  return comment === undefined || comment.trim().length === 0
-    ? "The operator declined this call."
-    : `The operator declined this call: ${comment}`;
-}
-
 export function approvalGate(
   agent: AgentDefinition,
   toolOf: (name: string) => GatedTool,
@@ -145,13 +139,13 @@ export function approvalGate(
         if (state.kind === "expired") {
           return { block: call.parent === undefined ? "No decision arrived for this call." : NO_DECISION_IN_TIME };
         }
-        if (!state.value.approved) return { block: declineText(state.value.comment) };
+        if (!state.value.approved) return { block: declinedText(state.value.comment) };
         const asked = await api.memo<JsonObject>(GATE_ARGS, context);
         if (asked !== undefined) return { arguments: asked };
         const model = await api.memo<JsonObject>(MODEL_ARGS, context);
         return model === undefined || sameJson(model, call.arguments)
           ? undefined
-          : { block: "The call's arguments changed after the operator was asked about it." };
+          : { block: "The call's arguments changed after approval was asked for." };
       }
       const own = (await api.snapshot(SessionsDoc, context))?.sessions[String(api.conversationId)];
       const inputs = own?.inputRules === true ? await runRules(api, context, own.continued) : [];
@@ -203,8 +197,8 @@ export function approvalGate(
         };
       }
       if (state.value.approved) return undefined;
-      const text = declineText(state.value.comment);
-      // The model reads the operator's words, not the harness's report of a blocked call. The tool that made a nested
+      const text = declinedText(state.value.comment);
+      // The model reads the decline, not the harness's report of a blocked call. The tool that made a nested
       // call reads no output of an error, only its error diagnostics, so for a nested call the words are a diagnostic.
       return {
         output: [{ type: "text", text }],

@@ -103,6 +103,16 @@ export function refusedTitle(title: unknown): string | undefined {
 }
 
 /**
+ * What the model reads as the result of a declined call: `This call was declined.`, followed by the decision's comment
+ * when it has one that is not blank. It names no one, so it reads true whoever the app's prompt says decides.
+ */
+export function declinedText(comment: string | undefined): string {
+  return comment === undefined || comment.trim().length === 0
+    ? "This call was declined."
+    : `This call was declined: ${comment}`;
+}
+
+/**
  * What makes a call of `tool` wait for a decision. `operator` is a tier its run's inputs `add`, or a tier that is not
  * known, and only an operator decides it. `policy` is the session's rule, or else the agent's policy, and the app's
  * `autoApprove` may decide it before an operator is asked. `undefined` lets the call run. The agent's `answer` never
