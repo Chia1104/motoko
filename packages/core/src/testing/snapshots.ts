@@ -372,6 +372,23 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     assertEqual(ran, ["lookup a", "lookup b", "lookup c", "lookup d", "lookup e"], "what the tools ran");
   },
 
+  async "carries a decision autoApprove made, which no question came before"({ instance, imported, script, ran }) {
+    script([callTool("remove", { key: "auto" }, "call-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    const { submissionId } = await instance.session(id).submit({ text: "Remove it", requestId: "m1" });
+    await instance.session(id).wait(submissionId);
+    assertEqual(ran, ["remove auto"], "what the tools ran");
+    const snapshot = await instance.export();
+    const history = snapshot.sessions[0]?.history ?? [];
+    assertEqual(
+      history.flatMap((entry) => (entry.type === "approval" || entry.type === "decision" ? [entry] : [])),
+      [{ type: "decision", toolCallId: "call-1", approved: true, auto: true }],
+      "the call's question and decision",
+    );
+    // `imported` checks what an export gives back once the import resolves, as it does for every case.
+    await imported.import(snapshot);
+  },
+
   async "keeps a call's details as its tool gave them, also ones that name a session as a delegate's do"({
     instance,
     imported,

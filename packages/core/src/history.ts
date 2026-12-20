@@ -78,7 +78,14 @@ export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
       readonly tier: string;
       readonly args: ToolCall["arguments"];
     }
-  | { readonly type: "decision"; readonly toolCallId: string; readonly approved: boolean; readonly comment?: string }
+  /** A decision on a call: an operator's, or, with `auto`, the app's `autoApprove`, which no question came before. */
+  | {
+      readonly type: "decision";
+      readonly toolCallId: string;
+      readonly approved: boolean;
+      readonly comment?: string;
+      readonly auto?: true;
+    }
   /** A delegate's call made its child session, which runs `agent`. */
   | { readonly type: "delegate"; readonly toolCallId: string; readonly sessionId: string; readonly agent: string }
   /** How a call ended, and the text and images the model read for it, in order. */
@@ -261,6 +268,7 @@ export function historyEvents(
           toolCallId: entry.toolCallId,
           approved: entry.approved,
           ...(entry.comment !== undefined && { comment: entry.comment }),
+          ...(entry.auto === true && { auto: true as const }),
         },
       ];
     case "delegate":

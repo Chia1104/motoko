@@ -1,5 +1,7 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 
+import { foldEvents } from "@chia1104/motoko-wire";
+
 import { ApprovalNotPendingError, InvalidRequestError, SessionNotFoundError, SessionOwnedError } from "../errors.ts";
 
 import {
@@ -361,6 +363,116 @@ export const toolsCases: Record<string, RuntimeCase> = {
       );
     }
     assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
+  },
+
+  async "runs a call the app's autoApprove lets run without asking an operator, and shows its decision as auto"({
+    instance,
+    script,
+    ran,
+    checked,
+    autoApprove,
+  }) {
+    autoApprove(({ toolName, args }) => toolName === "remove" && args.key === "a");
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession({ metadata: { mode: "auto" } });
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    const live = await readUntil(session, isRunEnd);
+    const replayed = await readUntil(session, isRunEnd);
+    for (const [items, what] of [
+      [live, "live"],
+      [replayed, "replayed"],
+    ] as const) {
+      assertEqual(eventOf(items, "approval:request"), undefined, `the question, ${what}`);
+      assertEqual(
+        eventOf(items, "approval:resolved"),
+        { type: "approval:resolved", toolCallId: "rm-1", approved: true, auto: true },
+        `the decision, ${what}`,
+      );
+    }
+    const view = foldEvents(replayed.map((item) => item.event));
+    const call = view.items.find((item) => item.kind === "tool");
+    assertEqual(call?.kind === "tool" ? call.approval : undefined, { approved: true, auto: true }, "the view's call");
+    assertEqual(ran, ["remove a"], "what the tools ran");
+    assertEqual(
+      checked.map(({ signal: _signal, ...call }) => call),
+      [
+        {
+          scope: instance.scope,
+          sessionId: id,
+          metadata: { mode: "auto" },
+          toolCallId: "rm-1",
+          toolName: "remove",
+          tier: "write",
+          args: { key: "a" },
+        },
+      ],
+      "what autoApprove was asked about",
+    );
+  },
+
+  async "asks an operator about a call autoApprove declines or throws for, and asks autoApprove nothing of a call no rule gates"({
+    instance,
+    script,
+    ran,
+    checked,
+    autoApprove,
+  }) {
+    autoApprove(({ args }) => {
+      if (args.key === "boom") throw new Error("The check failed");
+      return false;
+    });
+    script([
+      callTool("lookup", { key: "a" }, "look-1"),
+      callTool("remove", { key: "b" }, "rm-1"),
+      callTool("remove", { key: "boom" }, "rm-2"),
+      fauxAssistantMessage("Done."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Look up a, then remove b and boom", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "rm-1");
+    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "rm-2");
+    await session.approve([{ toolCallId: "rm-2", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(
+      replayedEvents(items).flatMap((event) =>
+        event.type === "approval:resolved" ? [{ toolCallId: event.toolCallId, auto: event.auto }] : [],
+      ),
+      [
+        { toolCallId: "rm-1", auto: undefined },
+        { toolCallId: "rm-2", auto: undefined },
+      ],
+      "the decisions",
+    );
+    assertEqual(
+      checked.map(({ toolCallId }) => toolCallId),
+      ["rm-1", "rm-2"],
+      "the calls autoApprove was asked about",
+    );
+    assertEqual(ran, ["lookup a", "remove b", "remove boom"], "what the tools ran");
+  },
+
+  async "asks autoApprove nothing of a call an input's requiresApproval gates, which waits for an operator"({
+    instance,
+    script,
+    ran,
+    checked,
+    autoApprove,
+  }) {
+    autoApprove(() => true);
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1", requiresApproval: { add: ["write"] } });
+    const asked = await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(eventOf(asked, "approval:request")?.toolCallId, "rm-1", "the call that waits");
+    assertEqual(ran, [], "what ran before the decision");
+    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "approval:resolved")?.auto, undefined, "the decision");
+    assertEqual(checked, [], "the calls autoApprove was asked about");
   },
 
   async "runs a delegate's sub-agent in a child session only its call drives, and returns the sub-agent's answer"({

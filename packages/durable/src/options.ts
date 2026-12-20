@@ -2,6 +2,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
 import type {
   AgentDefinition,
+  AutoApprove,
   DeliverReply,
   ImageStoreOptions,
   ModelRef,
@@ -22,7 +23,8 @@ import type { LiveChannel, SessionStore } from "./store.ts";
  * call again. `live_failed` is a live channel's `publish` or unsubscribe that threw or rejected. `image_missing` names
  * an image the image store no longer holds, which the model read as text instead, and `image_read_failed` one the store
  * failed to give after its retries, which the model read as text too.
- * `ports_failed` and `models_failed` name a tool call or a model request that failed for it.
+ * `ports_failed` and `models_failed` name a tool call or a model request that failed for it. `auto_approve_failed` is a
+ * throw or rejection of `autoApprove`, whose call waits for an operator.
  * `usage_failed` is a throw of `onUsage`, which leaves that request unmetered. `cleanup_failed` is a throw of pi-ai's
  * `cleanupSessionResources`, which freed what this process kept for the session's provider session. `reply_failed`
  * names an ask whose answer `deliverReply` failed to deliver: the delivery from 1, where it went without its token, and
@@ -37,6 +39,7 @@ export type DurableReport =
         | "live_failed"
         | "models_failed"
         | "ports_failed"
+        | "auto_approve_failed"
         | "cancel_failed"
         | "usage_failed"
         | "cleanup_failed";
@@ -113,6 +116,12 @@ interface DurableRuntimeCommonOptions<Ports> {
    * refuses `replyTo`.
    */
   readonly deliverReply?: DeliverReply;
+  /**
+   * Decides a call that the session's rule or the agent's policy gates before an operator is asked, as core's
+   * `AutoApprove` says. The step that would park the call asks it, and a throw or rejection is reported as
+   * `auto_approve_failed` and asks the operator.
+   */
+  readonly autoApprove?: AutoApprove;
   /**
    * How an ask's answer that `deliverReply` failed to deliver is tried again: after `firstMs`, then twice as long each
    * time, up to `maxMs`, until `giveUpMs` after its first try, each failure reported as `reply_failed`. `giveUpMs` may

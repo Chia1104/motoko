@@ -190,6 +190,8 @@ export const motokoEventSchema = z.discriminatedUnion("type", [
     toolCallId: z.string(),
     approved: z.boolean(),
     comment: z.string().optional(),
+    /** The app's `autoApprove` let the call run, and no operator was asked: no `approval:request` came before. */
+    auto: z.literal(true).optional(),
   }),
   /**
    * A deferred call started its work elsewhere and is parked until a reply reaches it, or until its deadline passes.

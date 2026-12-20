@@ -9,6 +9,12 @@ input 把它的規則存在自己的 entry 裡。關卡從 `pi.live` 的 `run.fi
 
 有些呼叫會因為自己的原因休眠。delegate 的呼叫開始之後就會休眠，等它的 child 工作。deferred 呼叫在等待回覆時休眠。app 工具的呼叫可能為了自己的工作而暫停。runtime 把這些暫停逐一記在 `runtime.calls`，所以它們都不會提出問題。
 
+## autoApprove 決定的呼叫 [#calls-autoapprove-decides]
+
+runtime 有 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 時，關卡會在呼叫暫停之前，先就 session 的規則或 agent 的 policy 把關的呼叫問它。關卡在呼叫的工具任務上 memo 兩件事：這個呼叫要交給檢查，記為 `motoko.gate.check`；接著是檢查的答案，記為 `motoko.gate.auto`。之後每次執行關卡都會讀到這個答案，所以重啟後不會再問。被 instance 關閉打斷的檢查不會 memo 答案，關卡下次執行時會再問一次。
+
+檢查不放行的呼叫會暫停並問操作者，和其他要把關的呼叫一樣。檢查放行的呼叫也會暫停，再由 instance 用一個獨立的 commit 核准它。這個 commit 把核准送到呼叫的任務，並以 `auto: true` 記在 `runtime.approvals` 裡，所以呼叫只有在核准存下之後才會執行。如果操作者的決定先送到，呼叫就照那個決定。核准存下之前，transcriber 會先壓住這個呼叫的問題，所以 stream 從不為檢查放行的呼叫顯示問題。
+
 ## 決定 [#deciding]
 
 `approve()` 在一次 commit 裡，用 `tx.signal()` 送出這一批的每個決定。同一次 commit 也把這些決定記在對話文件 `runtime.approvals` 裡。只要這批裡有任何一個呼叫不在等待，runtime 就捨棄這次 commit，什麼都不決定，`approve()` 則以 `ApprovalNotPendingError` reject，錯誤會指出那個呼叫。同一批對同一個呼叫決定兩次時，會以 `TypeError` reject，什麼都不決定。如果另一個決定先送到等待中的呼叫，這個呼叫的結果就是 `already_decided`，runtime 只保留第一個決定。

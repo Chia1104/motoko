@@ -119,6 +119,33 @@ runs under its sub-agent's own policy, so the rule does not reach it. An app tha
 sub-agent runs at all adds the delegate's own tier. An instance [moved](/docs/core/moving-an-instance) to another
 runtime carries each message's rule with it. So a `continue` after the move gates as the run it carries on did.
 
+## Calls the app decides
+
+A runtime's `autoApprove` option decides a call that the session's rule or the agent's policy gates, before an
+operator is asked. It gets the call as an `ApprovalCall`. That holds the instance's `scope`, the `sessionId` and the
+session's `metadata`, the call's `toolCallId`, `toolName` and `tier`, the `args` it runs with, `parentToolCallId` for a
+nested call, and a `signal` that aborts when the run stops or the instance closes. It returns `true` to let the call
+run, or `false` to ask the operator, and it may be async.
+
+```ts
+// An auto mode that the session's metadata turns on, with a check of each tool's own.
+const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
+  metadata?.approvals === "auto" && checks[toolName]?.(args) === true;
+```
+
+- A call the check lets run is approved as `auto`. Its stream shows no `approval:request`, only an `approval:resolved`
+  with `auto: true`, live and replayed alike. An instance [moved](/docs/core/moving-an-instance) to another runtime
+  carries the decision.
+- A call the check declines waits for the operator, as any gated call does. So does a call the check throws or rejects
+  for, which the runtime reports as `auto_approve_failed`.
+- The runtime asks once a call and keeps the answer, so a restart asks nothing again. Only a crash that cut the check
+  off asks it again. An operator's decision that comes first decides the call.
+- The check is never asked about a call an input's `requiresApproval` gates, nor about a call of a tool whose tier is
+  not known. Only an operator decides those. Nor is it asked about a call that no rule gates.
+- The check chooses how far to trust each session from what it reads, such as an approval mode in the session's
+  metadata or the app's own state. A session that should never ask takes `requiresApproval: []` instead.
+- A nested call the check lets run leaves no question in the session view, since no `approval:request` placed one.
+
 ## What is refused
 
 These calls reject and change nothing:

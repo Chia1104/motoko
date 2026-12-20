@@ -26,6 +26,8 @@ UI 對每個 view 都會問兩個問題：
 - `isBusy(view)`：有 run 在進行、在等待決定，或在收尾。收尾經由 `wrappingUp` 算進來，這時 `status` 已經是 `idle`。這時提交的 input 會等待，`whenBusy: "reject"` 的 `submit` 和 `continue` 會遭到拒絕。進行中的 compaction 不算。
 - `canContinue(view)`：session 不忙碌，而且略過 compaction 註記後，它最新的項目是一則通知。這時 `continue` 會接續那次 run。帶有 `code: "nothing_to_answer"` 的通知不算，因為接續下去也會以同樣的方式結束。使用者停止的 run，也就是 `reason: "aborted"`，則算在內，由 UI 決定這時要不要提供 `continue`。不論 view 怎麼說，child session 都會拒絕 `continue`。
 
+呼叫的 `approval` 是 `{ approved, comment?, auto? }`，app 的 `autoApprove` 放行的呼叫帶有 `auto: true`。這種呼叫從未等待，所以從未出現在 `pendingApprovals` 裡。
+
 工具呼叫的 `args` 在它的 `approval:request` 之前，是模型寫的參數，來自 `tool:start`。請求的 `args` 會取代它們。這些是呼叫執行時使用的參數，app 的 hook 可能已經在把關之前改寫過。
 
 巢狀呼叫的提問放在它所屬呼叫的 `nestedApprovals` 裡，依提問到來的順序排列。每個提問包含它的 `toolCallId`、`toolName`、`tier` 和 `args`，決定之後還有它的 `approval`。在決定之前，它的 id 一直留在 `pendingApprovals` 裡。這段期間，它所屬的呼叫會繼續執行。那個呼叫的 `tool:end` 或 run 的結束，會丟棄它的提問，不論是否已經決定。針對 view 裡沒有的呼叫，或針對已經結束的呼叫的提問，不會改變任何東西。

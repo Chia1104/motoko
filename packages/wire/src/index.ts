@@ -46,6 +46,7 @@ export {
 } from "./view.ts";
 export type {
   MotokoSessionView,
+  Approval,
   CompactionItem,
   CompactionState,
   DelegateDetails,

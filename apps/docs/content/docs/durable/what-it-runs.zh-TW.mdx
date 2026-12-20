@@ -25,7 +25,7 @@ app 用 `submit` 交給 session 一個 input。它的 `whenBusy` 決定把 input
 
 ## 工具呼叫 [#tool-calls]
 
-runtime 一次執行一輪中的一個工具呼叫。要過關卡的呼叫，runtime 會把它擱著，直到操作者做出決定。呼叫要不要過關卡，依 session 的規則，沒有規則時依 agent 的 policy，再加上 run 的 input 加上的 tier。每個 input 把它的規則存在自己的 log entry 裡。`continue` entry 記著它接續的那個 run 的 tier，這是它從 log 讀一次得到的，所以每一步仍然只從 run 的開頭讀 log。一輪的呼叫全是平行呼叫時，runtime 先執行不需要決定的呼叫。一輪中有[循序](/docs/core/definitions#tools)呼叫時，runtime 依呼叫順序執行，和 pi-durable 一樣，所以一個呼叫會等前面呼叫的決定。這一輪的 reply entry 記錄了順序，所以之後變更 session 的 `tools` 不會影響它。
+runtime 一次執行一輪中的一個工具呼叫。要過關卡的呼叫，runtime 會把它擱著，直到操作者做出決定。呼叫要不要過關卡，依 session 的規則，沒有規則時依 agent 的 policy，再加上 run 的 input 加上的 tier。每個 input 把它的規則存在自己的 log entry 裡。`continue` entry 記著它接續的那個 run 的 tier，這是它從 log 讀一次得到的，所以每一步仍然只從 run 的開頭讀 log。有 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 時，原本要暫停 session 的規則或 agent 的 policy 把關的呼叫的那一步，會先問它。它放行的呼叫會得到一個帶 `auto: true` 的 `decision` entry，沒有 `ask` entry；它不放行的呼叫則暫停。問到一半被打斷的那一步兩者都不寫，下一步會再問。一輪的呼叫全是平行呼叫時，runtime 先執行不需要決定的呼叫。一輪中有[循序](/docs/core/definitions#tools)呼叫時，runtime 依呼叫順序執行，和 pi-durable 一樣，所以一個呼叫會等前面呼叫的決定。這一輪的 reply entry 記錄了順序，所以之後變更 session 的 `tools` 不會影響它。
 
 訊息的[圖片](/docs/core/images)和工具結果的圖片都存在各自的日誌 entry 裡。有[圖片 store](/docs/core/images#an-image-store) 時，entry 以參照保存它們。之後每次請求都會讀取它們，compaction 也會計入它們的估計 token 數。結果依模型讀取的順序保留它的文字和圖片。
 

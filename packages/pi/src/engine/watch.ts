@@ -16,7 +16,7 @@ import { InvalidCursorError } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor } from "@chia1104/motoko-wire";
 import type { MotokoEvent, Cursor, CursorPosition, StreamItem } from "@chia1104/motoko-wire";
 
-import { decisionsOf, gateArgsOf } from "./approvals.ts";
+import { decisionsOf, gateOfTask } from "./approvals.ts";
 import { callsOf } from "./calls.ts";
 import { isInput, joinsRun } from "./inputs.ts";
 import { ContinueEntry, inboxOf, liveOf, stoppedOr, Transcriber } from "./transcriber.ts";
@@ -126,7 +126,7 @@ export function historyOf({
     entry: (id) => entryAt(conversation, id),
     runStart: (at) => runStartBefore(conversation, at),
     decisions: () => decisionsOf(harness, conversation.id),
-    gateArgs: (taskId) => gateArgsOf(harness, taskId),
+    gate: (taskId) => gateOfTask(harness, taskId),
     calls: () => callsOf(harness, conversation.id),
     endings: () => endingsOf(harness, storage, conversation),
     budgetStop: (inputs) => budgetStopOf(harness, conversation.id, inputs),

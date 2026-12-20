@@ -40,6 +40,32 @@ export interface InputApprovalRule {
   readonly add: readonly string[];
 }
 
+/** A call the approval gate holds, as the app's `autoApprove` reads it. */
+export interface ApprovalCall {
+  /** The instance the call runs in. */
+  readonly scope: StorageScope;
+  readonly sessionId: string;
+  /** The session's metadata, as `createSession` or `configure` set it. A delegate's child session has none. */
+  readonly metadata?: JsonObject;
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly tier: string;
+  /** The arguments the call runs with, which an operator would be asked about. */
+  readonly args: JsonObject;
+  /** For a nested call, as a code mode script makes, the call that made it, which may be a nested call too. */
+  readonly parentToolCallId?: string;
+  /** Aborts when the check is no longer wanted, because the run stopped or the instance closes. */
+  readonly signal: AbortSignal;
+}
+
+/**
+ * Decides a call that the session's rule or the agent's policy gates, before an operator is asked: `true` lets it run,
+ * approved as `auto`, and `false` asks the operator. A throw or rejection asks the operator too. A call an input's
+ * `requiresApproval` gates always waits for the operator, and this is never asked about it. The runtime asks it once a
+ * call, again only after a crash cut it off.
+ */
+export type AutoApprove = (call: ApprovalCall) => boolean | Promise<boolean>;
+
 export interface ApprovalDecision {
   readonly toolCallId: string;
   readonly approved: boolean;

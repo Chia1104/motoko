@@ -19,6 +19,20 @@ Some calls sleep for reasons of their own. A delegate's call sleeps once it has 
 deferred call sleeps while it waits for its reply. An app tool's call may park on its own work. The runtime records
 each of these parks in `runtime.calls`, so none of them raises a question.
 
+## Calls autoApprove decides
+
+When the runtime has an [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides), the gate asks it
+about a call that the session's rule or the agent's policy gates, before the call parks. The gate memoizes on the call's
+tool task that the call goes to the check, as `motoko.gate.check`, and then what the check said, as
+`motoko.gate.auto`. Every later run of the gate reads the answer, so a restart asks nothing again. A check that the
+instance's close cut off memoizes no answer, and the gate asks again when it runs again.
+
+A call the check declines parks and asks the operator, as any gated call does. A call the check lets run parks too,
+and the instance approves it in a commit of its own. That commit delivers the approval to the call's task and records
+it in `runtime.approvals` with `auto: true`, so the call runs only once its approval is stored. An operator's decision
+that reached the call first keeps the call. Until the approval lands, the transcriber holds the call's question back, so
+the stream never shows a question for a call the check let run.
+
 ## Deciding
 
 `approve()` delivers every decision of its batch with `tx.signal()`, in one commit. The same commit records the

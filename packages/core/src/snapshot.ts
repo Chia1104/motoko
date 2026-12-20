@@ -156,6 +156,7 @@ const historyEntry = z.discriminatedUnion("type", [
     toolCallId: z.string(),
     approved: z.boolean(),
     comment: z.string().optional(),
+    auto: z.literal(true).optional(),
   }),
   z.strictObject({ type: z.literal("delegate"), toolCallId: z.string(), sessionId: z.string(), agent: z.string() }),
   z.strictObject({

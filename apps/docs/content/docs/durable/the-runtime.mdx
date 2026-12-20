@@ -87,6 +87,12 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
       default: "memoryDriver in this process",
       typeDescriptionLink: "/docs/durable/advance-and-the-driver",
     },
+    autoApprove: {
+      type: "(call) => boolean | Promise<boolean>",
+      description: "Decides a call the session's rule or the agent's policy gates, before an operator is asked.",
+      default: "none: an operator decides every gated call",
+      typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",
+    },
     deliverReply: {
       type: "(reply, signal) => Promise<void>",
       description: (
@@ -129,22 +135,23 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 `onReport` gets a report for each failure that fails no call of the app's. A report is
 `{ scope, sessionId, kind, error, ... }`, and its `kind` says what failed:
 
-| `kind`              | What failed                                                                                                              |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `advance_failed`    | a throw of `advance` that the runtime's own `memoryDriver` calls again, when the app gives no `start`                    |
-| `live_failed`       | a notice the live channel refused, or an unsubscribe of it that threw or rejected                                        |
-| `models_failed`     | a `modelsFor` that threw, which ends the run as `model_error`                                                            |
-| `ports_failed`      | a `portsFor` that threw, which ends that call with an error result                                                       |
-| `cancel_failed`     | a deferred tool's `cancel` that threw, after which the call ends all the same                                            |
-| `usage_failed`      | an `onUsage` that threw, which leaves that request unmetered                                                             |
-| `cleanup_failed`    | a `cleanupSessionResources` that threw ([The provider session](/docs/durable/what-it-runs#the-provider-session))         |
-| `reply_failed`      | a delivery of an ask's answer that failed ([Asks](/docs/durable/what-it-runs#asks))                                      |
-| `image_missing`     | an image the image store no longer holds, named by `ref`, which the model read as text                                   |
-| `image_read_failed` | an image, named by `ref`, the image store failed to give after the tries its `retry` gives, which the model read as text |
+| `kind`                | What failed                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `advance_failed`      | a throw of `advance` that the runtime's own `memoryDriver` calls again, when the app gives no `start`                    |
+| `live_failed`         | a notice the live channel refused, or an unsubscribe of it that threw or rejected                                        |
+| `models_failed`       | a `modelsFor` that threw, which ends the run as `model_error`                                                            |
+| `ports_failed`        | a `portsFor` that threw, which ends that call with an error result                                                       |
+| `auto_approve_failed` | an `autoApprove` that threw or rejected, whose call waits for an operator                                                |
+| `cancel_failed`       | a deferred tool's `cancel` that threw, after which the call ends all the same                                            |
+| `usage_failed`        | an `onUsage` that threw, which leaves that request unmetered                                                             |
+| `cleanup_failed`      | a `cleanupSessionResources` that threw ([The provider session](/docs/durable/what-it-runs#the-provider-session))         |
+| `reply_failed`        | a delivery of an ask's answer that failed ([Asks](/docs/durable/what-it-runs#asks))                                      |
+| `image_missing`       | an image the image store no longer holds, named by `ref`, which the model read as text                                   |
+| `image_read_failed`   | an image, named by `ref`, the image store failed to give after the tries its `retry` gives, which the model read as text |
 
 Some kinds carry more fields:
 
-- `ports_failed` and `cancel_failed` name the call by its `toolCallId`.
+- `ports_failed`, `auto_approve_failed` and `cancel_failed` name the call by its `toolCallId`.
 - `image_missing` names the image by `ref` and has no `error`. A runtime with no image store reports each image that
   the log holds by reference this way.
 - `reply_failed` carries the ask's `requestId`, its address `to` without the token, its `attempt` from 1, and

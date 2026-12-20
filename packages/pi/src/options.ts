@@ -2,6 +2,7 @@ import type { BlockedReason, HarnessOptions, Report } from "@earendil-works/pi-d
 
 import type {
   AgentDefinition,
+  AutoApprove,
   DeliverReply,
   ImageStoreOptions,
   ModelRef,
@@ -33,7 +34,8 @@ export type PiReportKind =
 /**
  * A failure about one instance that fails no call of the app's. `source: "pi"` carries pi-durable's report exactly as
  * `HarnessOptions.onReport` received it, and `source: "runtime"` is the runtime's own. `ports_failed` names the tool
- * call whose ports `portsFor` could not resolve, and that call ended with an error result. `reply_failed` names an ask
+ * call whose ports `portsFor` could not resolve, and that call ended with an error result. `auto_approve_failed` names a
+ * call whose `autoApprove` threw or rejected, which then waits for an operator, or whose approval it could not commit. `reply_failed` names an ask
  * of the instance whose reply `deliverReply` failed to deliver, or whose request was first submitted without a reply
  * address. A failed delivery is tried again unless `gaveUp`. `task_blocked` names a task of a session that cannot run
  * on this open. Either no extension provides its definition, as `missing_task`, or the one that does cannot take over
@@ -54,7 +56,7 @@ export type InstanceReport =
   | {
       readonly source: "runtime";
       readonly scope: StorageScope;
-      readonly kind: "ports_failed";
+      readonly kind: "ports_failed" | "auto_approve_failed";
       readonly sessionId: string;
       readonly toolCallId: string;
       readonly toolName: string;
@@ -149,6 +151,12 @@ interface PiRuntimeCommonOptions<Ports> {
    * and `session_not_found` to resolving. Reject to have it tried again later. Without it, `submit` refuses `replyTo`.
    */
   readonly deliverReply?: DeliverReply;
+  /**
+   * Decides a call that the session's rule or the agent's policy gates before an operator is asked, as core's
+   * `AutoApprove` says. The gate asks it once a call and memoizes the answer on the call's task, and a throw or
+   * rejection is reported as `auto_approve_failed` and asks the operator.
+   */
+  readonly autoApprove?: AutoApprove;
   /**
    * How an ask's answer that `deliverReply` failed to deliver is tried again: after `firstMs`, then twice as long each
    * time, up to `maxMs`, until `giveUpMs` after its first try, each failure reported as `reply_failed`. `giveUpMs` may

@@ -20,6 +20,7 @@ import {
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
+  ApprovalCall,
   RuntimeImages,
   ModelRef,
   PortsTarget,
@@ -247,6 +248,22 @@ export class Engine {
       if (signal.aborted) throw error;
       this.report({ ...ref, kind: "ports_failed", toolCallId: call.id, error });
       return new PortsUnavailableError(call.name, error);
+    }
+  }
+
+  /**
+   * Whether the app's `autoApprove` lets a call run without an operator: `false` without one, and for one that throws
+   * or rejects, which is reported as `auto_approve_failed`.
+   */
+  async autoApproved(call: Omit<ApprovalCall, "signal">, ref: SessionRef, signal: AbortSignal): Promise<boolean> {
+    const { autoApprove } = this.options;
+    if (autoApprove === undefined) return false;
+    try {
+      return (await autoApprove({ ...call, signal })) === true;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      this.report({ ...ref, kind: "auto_approve_failed", toolCallId: call.toolCallId, error });
+      return false;
     }
   }
 
