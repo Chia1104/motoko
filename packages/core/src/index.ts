@@ -99,6 +99,7 @@ export {
   enabledTools,
   isGated,
   refusedAsk,
+  refusedDetails,
   refusedImages,
   refusedTitle,
   resultImages,

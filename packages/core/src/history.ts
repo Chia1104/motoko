@@ -46,6 +46,8 @@ export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
       readonly joined?: "start" | "round";
       /** The app's, from `submit`. */
       readonly metadata?: JsonObject;
+      /** The app's view model of the input for clients, from `submit`, which its `user` event carries. */
+      readonly details?: JsonObject;
       /**
        * What the runtime kept with the input for the model, which the model reads after it and its stream does not
        * show: on motoko-pi, the context of its app extensions, a text each.
@@ -198,6 +200,7 @@ export function historyEvents(
           messageId,
           text: entry.text,
           ...(entry.images !== undefined && { images: [...entry.images] }),
+          ...(entry.details !== undefined && { details: entry.details }),
           at: entry.at,
           ...(entry.joined === "round" && { steer: true as const }),
         },

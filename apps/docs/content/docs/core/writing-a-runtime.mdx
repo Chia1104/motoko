@@ -100,13 +100,16 @@ The suite registers the cases every runtime must pass, through the contract alon
 - an ask's answer delivered to the call that asked once the run it starts ends, with no title in its `submit`'s result;
 - an ask submitted again, which returns the first submission and delivers its answer once;
 - an error delivered to an ask whose input an abort drops before its run;
-- the asks `submit` refuses, which steer, reject or carry `metadata`, and the `withdraw` of an ask, which is refused.
+- the asks `submit` refuses, which steer, reject or carry `metadata` or `details`, and the `withdraw` of an ask, which
+  is refused.
 
 **Inputs and waits:**
 
 - a message's images, which the model reads before its text, and which its `user` event carries;
 - images of a type no model takes, images that are not base64, and an ask with images, all refused with nothing
   admitted;
+- a message's details, which its `user` event and the queue carry as submitted, and which the model never reads;
+- details that are not a JSON object, refused with nothing admitted;
 - `whenBusy: "reject"` during a run, `withdraw` of a queued input, and `abort`, which ends the run;
 - `wait` for an answered input, which gives the answer again once settled;
 - the input of a failed run, settled `unanswered` with the `reason`, `code` and `error` of its `run:end`;
@@ -255,7 +258,7 @@ The cases check:
 - an ask's submission, whose retry returns what it did and whose `withdraw` is refused after the move as before;
 - the submissions carried in `requestId` order, whatever the `requestId`s;
 - no submission of a child session, whose delegate's call gave it its input;
-- the metadata, a nested key of `__proto__` included;
+- the metadata, a nested key of `__proto__` included, and a message's details;
 - the model's next request, which reads as the first runtime would have sent it. That holds after a compaction, when
   two replies call with one id and each call keeps its own result, after a run that a `continue` started with the
   input a failed run left waiting, and after a `continue` that found the session answered by a structured answer's
@@ -316,6 +319,7 @@ A runtime refuses the same settings as every other runtime, with the checks core
   it.
 - `storedBudget(budget)` checks a `budget` and copies it into plain JSON.
 - `refusedTitle(title)` says why `rename` refuses a title.
+- `refusedDetails(input)` says why `submit` refuses its `details`.
 - `refusedImages(input)` says why `submit` refuses its `images`. `submittedImages(input)` gives the images `submit`
   stores, as `{ mimeType, data }` alone, once `refusedImages` took them.
 - `resultImages(toolName, images)` gives a tool result's images for the model, and throws for anything but a list of

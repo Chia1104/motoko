@@ -307,12 +307,21 @@ export const repliesCases: Record<string, RuntimeCase> = {
     );
   },
 
-  async "refuses an ask that steers, rejects or takes metadata, and refuses to withdraw one"({ instance, script }) {
+  async "refuses an ask that steers, rejects or takes metadata or details, and refuses to withdraw one"({
+    instance,
+    script,
+  }) {
     script([fauxAssistantMessage("Hello.")]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
     const replyTo = { scope: instance.scope, sessionId: "1", toolCallId: "q-1", token: "t" };
-    for (const refused of [{ whenBusy: "steer" as const }, { whenBusy: "reject" as const }, { metadata: { a: 1 } }]) {
+    const asks = [
+      { whenBusy: "steer" as const },
+      { whenBusy: "reject" as const },
+      { metadata: { a: 1 } },
+      { details: { a: 1 } },
+    ];
+    for (const refused of asks) {
       await assertRejects(
         () => session.submit({ text: "Hi", requestId: "m1", replyTo, ...refused }),
         InvalidRequestError,

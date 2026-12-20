@@ -180,7 +180,8 @@ interface LocatedInput extends RunInput { index: number | undefined }
   carries on, followed by its own.
 - **Durable.** The runtime commits the metadata with its input. Every request of the run reads the same metadata, and
   so does a run resumed after a restart. A hook that puts the metadata in each request puts it in the same place, so
-  the provider's prefix cache holds. The runtime stores nothing the hook adds, and the stream shows no metadata.
+  the provider's prefix cache holds. The runtime stores nothing the hook adds, and the stream shows no metadata. What a
+  client shows of an input goes in its `details` ([A message's details](/docs/wire/events#a-messages-details)).
 - **Cache.** `runInputs` holds only the current run's inputs. When the next run starts, the context that a hook put
   after an earlier run's input leaves the request. The provider's prefix cache then breaks from the previous run's
   input onward. An app that needs its context to stay across runs puts it in the input's own content instead.

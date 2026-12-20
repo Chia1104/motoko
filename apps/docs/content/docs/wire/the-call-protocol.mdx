@@ -52,11 +52,12 @@ client sets it.
 ## Inputs
 
 `submit` sends text to a session. Its `images` are what the model reads with the text, in order
-([Images](/docs/core/images)). Its `whenBusy` is `queue`, the default, `steer` or `reject`
-([Steering and the queue](/docs/wire/events#steering-and-the-queue)). It matters only while a run or a wrap-up goes on.
-Otherwise every input starts a run. The result's `submissionId` is what `withdraw` takes to take the input back while
-it waits. The result's `title` is the session's title once the input was admitted, as `listSessions` lists it then. It
-is absent for an ask, and for a session that still has no title.
+([Images](/docs/core/images)). It takes no `details`, which only the app's server gives an input
+([A message's details](/docs/wire/events#a-messages-details)). Its `whenBusy` is `queue`, the default, `steer` or
+`reject` ([Steering and the queue](/docs/wire/events#steering-and-the-queue)). It matters only while a run or a wrap-up
+goes on. Otherwise every input starts a run. The result's `submissionId` is what `withdraw` takes to take the input back
+while it waits. The result's `title` is the session's title once the input was admitted, as `listSessions` lists it
+then. It is absent for an ask, and for a session that still has no title.
 
 `withdraw` takes back an input still waiting for a run. Its `outcome` is one of three values:
 

@@ -2,6 +2,7 @@ import { imageSchema, MAX_TITLE_LENGTH, replyAddressSchema, titleOf } from "@chi
 import type { Image } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
+import { isJsonObject } from "./json.ts";
 import type { ApprovalRule, SubmitInput, ToolSelection } from "./session.ts";
 
 /** An `ApprovalRule` as a runtime stores it: checked, and copied into plain JSON. */
@@ -122,16 +123,23 @@ export function isGated(
 
 /**
  * Why `submit` refuses an ask (`replyTo`), or `undefined` for one it takes. `canReply` says the runtime has a
- * `deliverReply`. An ask always queues, since its answer is the answer of a run of its own, and takes no `metadata`.
+ * `deliverReply`. An ask always queues, since its answer is the answer of a run of its own, and takes no `metadata`,
+ * `details` or `images`.
  */
 export function refusedAsk(input: SubmitInput, canReply: boolean): string | undefined {
   if (input.metadata !== undefined) return "An ask takes no `metadata`";
+  if (input.details !== undefined) return "An ask takes no `details`";
   if (input.images !== undefined) return "An ask takes no `images`";
   if (!canReply) return "This runtime cannot reply to an ask: it has no `deliverReply`";
   if (input.whenBusy === "reject") return 'An ask always queues: `replyTo` takes no `whenBusy: "reject"`';
   if (input.whenBusy === "steer") return 'An ask always queues: `replyTo` takes no `whenBusy: "steer"`';
   if (!replyAddressSchema.safeParse(input.replyTo).success) return "`replyTo` is not a reply address";
   return undefined;
+}
+
+/** Why `submit` refuses its `details`, or `undefined` for none or a JSON object. */
+export function refusedDetails({ details }: SubmitInput): string | undefined {
+  return details === undefined || isJsonObject(details) ? undefined : "`details` is not a JSON object";
 }
 
 /** Each image as the schema parses it, `{ mimeType, data }` and nothing else, or `undefined` for anything else. */

@@ -38,7 +38,7 @@ import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
-import { AnsweredEntry, ContinueEntry, inputContent } from "./transcriber.ts";
+import { AnsweredEntry, ContinueEntry, detailsOf, inputContent } from "./transcriber.ts";
 import type { Transcribed } from "./transcriber.ts";
 import { sessionsSpent } from "./usage.ts";
 
@@ -155,6 +155,7 @@ function historyOf(
         at = event.at ?? at;
         begin(at);
         const metadata = metadataOf(entry);
+        const details = detailsOf(entry.data);
         const context = contextOf(entry);
         keep(
           {
@@ -164,6 +165,7 @@ function historyOf(
             at,
             ...(!opening && { joined: event.steer === true ? "round" : "start" }),
             ...(metadata !== undefined && { metadata }),
+            ...(details !== undefined && { details }),
             ...(context.length > 0 && { context }),
           },
           source,

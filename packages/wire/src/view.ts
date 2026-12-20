@@ -5,6 +5,7 @@ import type {
   MotokoEvent,
   MotokoEventOf,
   CompactionReason,
+  InputDetails,
   StoredImage,
   QueuedInput,
   RunEndReason,
@@ -19,6 +20,8 @@ export interface MessageItem {
   readonly text: string;
   /** A user message's images, in order: their bytes, or references to them in the runtime's image store. */
   readonly images?: readonly StoredImage[];
+  /** A user message's view model, as the app submitted it. */
+  readonly details?: InputDetails;
   readonly thinking?: string;
   readonly streaming: boolean;
   readonly stopReason?: string;
@@ -293,6 +296,7 @@ export function applyEvent(view: MotokoSessionView, event: MotokoEvent): MotokoS
         messageId: event.messageId,
         text: event.text,
         ...(event.images !== undefined && { images: event.images }),
+        ...(event.details !== undefined && { details: event.details }),
         streaming: false,
         ...(event.at !== undefined && { at: event.at }),
         ...(event.steer === true && { steer: true }),

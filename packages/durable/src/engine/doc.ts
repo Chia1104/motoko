@@ -241,6 +241,7 @@ export function takeInputs(
       submissionId: input.submissionId,
       ...(joined !== undefined && { joined }),
       ...(input.metadata !== undefined && { metadata: input.metadata }),
+      ...(input.details !== undefined && { details: input.details }),
       ...(input.ask === true && { ask: true }),
     };
   });

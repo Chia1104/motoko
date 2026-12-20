@@ -16,6 +16,7 @@ import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { InvalidRequestError } from "./errors.ts";
 import type { HistoryEntry } from "./history.ts";
 import { sha256 } from "./images.ts";
+import { isJson, isJsonObject } from "./json.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
 import type { SessionBudget, SubmissionOutcome } from "./session.ts";
@@ -95,22 +96,9 @@ export interface ImportResult {
 
 // ─── The shape of a snapshot ──────────────────────────────────────────────────
 
-/** Whether `value` is JSON as `JSON.parse` gives it: finite numbers, and plain arrays and objects of JSON. */
-function isJson(value: unknown): value is JsonValue {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  if (Array.isArray(value)) return value.every(isJson);
-  if (typeof value !== "object") return false;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return (prototype === Object.prototype || prototype === null) && Object.values(value).every(isJson);
-}
-
 // Checked and kept as it is, not rebuilt key by key, which would drop an own key `__proto__` as it set it.
 const json = z.custom<JsonValue>(isJson, "Not JSON");
-const jsonObject = z.custom<JsonObject>(
-  (value) => typeof value === "object" && value !== null && !Array.isArray(value) && isJson(value),
-  "Not a JSON object",
-);
+const jsonObject = z.custom<JsonObject>(isJsonObject, "Not a JSON object");
 const modelRef = z.strictObject({ provider: z.string(), modelId: z.string() });
 
 // A reply is pi-ai's, which the runtime hands back to pi-ai as it was, so what Motoko reads of it is checked: its
@@ -150,6 +138,7 @@ const historyEntry = z.discriminatedUnion("type", [
     at: z.number(),
     joined: z.enum(["start", "round"]).optional(),
     metadata: jsonObject.optional(),
+    details: jsonObject.optional(),
     context: z.array(z.string()).optional(),
   }),
   z.strictObject({ type: z.literal("continue"), at: z.number(), answered: assistantMessage.optional() }),

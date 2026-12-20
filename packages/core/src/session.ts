@@ -184,6 +184,11 @@ export interface SubmitInput {
    * input in each request. It is a JSON object, and an ask takes none.
    */
   readonly metadata?: JsonObject;
+  /**
+   * The app's view model of the input for clients, such as the files it attached, as a JSON object. The `user` event
+   * and the queue carry it as it is, and the model never reads it. An ask takes none.
+   */
+  readonly details?: JsonObject;
 }
 
 export interface SubmitResult {

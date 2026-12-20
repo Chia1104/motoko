@@ -227,7 +227,12 @@ async function fill(instance: MotokoInstance, script: SnapshotCase["script"]): P
     metadata: JSON.parse('{"project":"p","nested":{"__proto__":"x","keep":1}}') as JsonObject,
   });
   const session = instance.session(notes.id);
-  const first = await session.submit({ text: "What is a?", requestId: "m1", metadata: { from: "test" } });
+  const first = await session.submit({
+    text: "What is a?",
+    requestId: "m1",
+    metadata: { from: "test" },
+    details: { files: [{ name: "a.txt" }] },
+  });
   await session.wait(first.submissionId);
   const second = await session.submit({ text: "Delete a", requestId: "m2" });
   await readUntil(session, (event) => event.type === "approval:request");

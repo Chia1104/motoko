@@ -7,6 +7,7 @@ import {
   overBudget,
   ownsImage,
   refusedAsk,
+  refusedDetails,
   refusedImages,
   refusedTitle,
   SessionNotFoundError,
@@ -79,7 +80,9 @@ async function admittedBefore(engine: Engine, ref: SessionRef, requestId: string
 
 async function submit(engine: Engine, ref: SessionRef, input: SubmitInput): Promise<SubmitResult> {
   const refused =
-    input.replyTo === undefined ? refusedImages(input) : refusedAsk(input, engine.options.deliverReply !== undefined);
+    input.replyTo === undefined
+      ? (refusedDetails(input) ?? refusedImages(input))
+      : refusedAsk(input, engine.options.deliverReply !== undefined);
   if (refused !== undefined) throw new InvalidRequestError(refused);
   const admitted = await admittedBefore(engine, ref, input.requestId);
   const images = submittedImages(input);

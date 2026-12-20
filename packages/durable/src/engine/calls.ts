@@ -102,6 +102,7 @@ export function submitted(
       whenBusy: input.whenBusy === "steer" ? "steer" : "queue",
       at,
       ...(input.metadata !== undefined && { metadata: input.metadata }),
+      ...(input.details !== undefined && { details: input.details }),
       ...(replyTo !== undefined && { ask: true }),
     };
     let admitted: SessionDoc;
