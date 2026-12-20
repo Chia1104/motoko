@@ -152,7 +152,9 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a budget that refuses input once spent, but not the retry of an input admitted, until `configure` raises it;
 - a run that starts once the budget is spent, stopped before its request, with the queue behind it withdrawn;
 - the ask of a run a budget stopped, answered with why, and an ask queued behind it, answered as never answered;
-- a budget that is not one, refused with a `TypeError`.
+- a budget that is not one, refused with a `TypeError`;
+- the tokens of a session's next request: none for an empty session, the newest reply's usage after it, that usage and
+  its result's estimate after a round, and a deleted session's refused.
 
 **An image store:**
 

@@ -176,6 +176,8 @@ export interface MotokoClient {
   abort(sessionId: string): Promise<void>;
   /** What the session spent on model requests, its child sessions' included: `total`, and each model's part. */
   usage(sessionId: string): Promise<Spent>;
+  /** How many tokens the session's next model request holds, as the runtime estimates them. */
+  contextTokens(sessionId: string): Promise<number>;
   /**
    * The bytes of an image the session's events show by reference, as a `user` event's `{ mimeType, ref }`, or
    * `undefined` when the session did not store it or the image store no longer holds it. The images read last are kept
@@ -416,6 +418,10 @@ class TransportClient implements MotokoClient {
 
   usage(sessionId: string): Promise<Spent> {
     return this.#call("usage", { sessionId });
+  }
+
+  contextTokens(sessionId: string): Promise<number> {
+    return this.#call("contextTokens", { sessionId });
   }
 
   image(sessionId: string, { mimeType, ref }: ImageRef): Promise<Image | undefined> {

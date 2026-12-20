@@ -367,6 +367,13 @@ export interface MotokoSession {
    */
   usage(): Promise<Spent>;
   /**
+   * How many tokens the session's next model request holds, as pi-ai's `estimateContextTokens` estimates them from the
+   * committed messages the model reads: the usage its newest reply reported for its request, which counts the system
+   * prompt and tools, and an estimate of each message after that reply. Before any reply reported usage, and after a
+   * compaction's summary, every message is estimated. 0 for a session that holds no message.
+   */
+  contextTokens(): Promise<number>;
+  /**
    * The base64 bytes of image `ref`, as the session's events show it by reference, read from the runtime's image store.
    * `undefined` for a reference the session did not store first, an image the store no longer holds, or a runtime
    * with no image store. Rejects with `ImageStoreError` when the store fails after the runtime's retries.

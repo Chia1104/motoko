@@ -1,11 +1,12 @@
 ---
 title: "Usage and budgets"
-description: "What a session and an instance spent on model requests, and the budget past which a session takes no more input and starts no run."
+description: "What a session and an instance spent on model requests, how many tokens a session's next request holds, and the budget past which a session takes no more input and starts no run."
 ---
 
 ```ts
 session.usage(): Promise<Spent>      // the session's, its child sessions' included
 instance.usage(): Promise<Spent>     // the instance's sessions'
+session.contextTokens(): Promise<number>  // what the session's next request holds
 instance.createSession({ budget: { maxCost?, maxTokens? } })
 session.configure({ budget: { ... } | null })
 ```
@@ -42,6 +43,25 @@ interface Spent {
 
 To meter each request as it returns, use the runtime's own hook. motoko-durable has `onUsage`, which also reports a
 request that no commit records. motoko-pi has `telemetryFor`, which receives pi-durable's spans and metrics.
+
+## The next request
+
+`session.contextTokens()` resolves how many tokens the session's next model request holds, such as for a client that
+shows how full the model's context is. What a session spent counts every request, while this counts what the model
+reads next. The runtime estimates it from the committed messages the model reads, with pi-ai's
+`estimateContextTokens`:
+
+- The usage the newest reply reported for its request counts whole. It holds the system prompt and the tools, which
+  no message estimate does.
+- Each message after that reply adds an estimate from its length, such as the results of the reply's calls and the
+  inputs that came after it.
+- Before any reply reported usage, every message is estimated. So is every message after a compaction, whose summary
+  is newer than the replies before it. A failed or aborted reply's usage does not count.
+- A session that holds no message holds 0 tokens.
+
+A child session's count is its own. The call protocol's `contextTokens` takes `{ sessionId }`, answers the count and
+writes nothing. The client makes the call as `client.contextTokens(sessionId)`. The size of the model's window is the
+model's own, which the app reads from pi-ai's `Models` by the session's `settings().model`.
 
 ## Budgets
 

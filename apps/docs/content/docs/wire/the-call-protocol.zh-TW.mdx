@@ -15,6 +15,7 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 | `reply`         | `sessionId`, `toolCallId`, `token`, `text`, `isError?`               | `{ outcome }`               | 是       |
 | `abort`         | `sessionId`                                                          | `null`                      | 是       |
 | `usage`         | `sessionId`                                                          | `{ total, models }`         | 否       |
+| `contextTokens` | `sessionId`                                                          | token 數                    | 否       |
 | `image`         | `sessionId`, `ref`                                                   | `{ data }` 或 `null`        | 否       |
 | `compact`       | `sessionId`, `instructions?`                                         | `null`                      | 是       |
 | `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome }`               | 是       |
@@ -60,6 +61,8 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 ## 用量 [#usage]
 
 `usage` 回應 session 在模型請求上花了多少，包括它的 child session。`total` 和 `models` 的每一筆都包含 `input`、`output`、`cacheRead`、`cacheWrite` 和 `cost`，`models` 以 `provider/modelId` 為 key。`cost` 以 provider 的貨幣單位計算。哪些請求會計入，請看 [Usage and budgets](/docs/core/usage-and-budgets)。
+
+`contextTokens` 回應 session 的下一次模型請求有多少 token，由 runtime 估算（[下一次請求](/docs/core/usage-and-budgets#the-next-request)）。
 
 ## 接續一次 run [#continuing-a-run]
 

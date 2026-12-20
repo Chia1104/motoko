@@ -143,7 +143,7 @@ Every page is at `https://motoko.chia1104.dev<path>.md`.
 | wait for work elsewhere, or ask another instance             | `/docs/core/deferred-tools`                        |
 | get an answer as JSON of a schema                            | `/docs/core/structured-answers`                    |
 | send or return images                                        | `/docs/core/images`                                |
-| track spend, or cap it                                       | `/docs/core/usage-and-budgets`                     |
+| track spend, cap it, or show how full a session's context is | `/docs/core/usage-and-budgets`                     |
 | summarize long sessions                                      | `/docs/core/compacting-a-session`                  |
 | delete a session                                             | `/docs/core/deleting-a-session`                    |
 | move an instance, such as from a desktop app to a server     | `/docs/core/moving-an-instance`                    |

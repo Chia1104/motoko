@@ -1,3 +1,5 @@
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
+
 import {
   assertRunnable,
   assertScope,
@@ -49,6 +51,7 @@ import { familySpent, infoOf, ownSubmission } from "./engine/doc.ts";
 import { Engine } from "./engine/engine.ts";
 import { events, wait } from "./engine/readers.ts";
 import { advance } from "./engine/step.ts";
+import { messagesOf } from "./log.ts";
 import type { DurableRuntimeOptions } from "./options.ts";
 import { exportInstance, importInstance } from "./snapshot.ts";
 import type { SessionDoc } from "./store.ts";
@@ -157,6 +160,11 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
       const sessions = await engine.store.list(ref.scope);
       if (!sessions.some(({ id }) => id === ref.sessionId)) throw new SessionNotFoundError(ref.sessionId);
       return familySpent(sessions, ref.sessionId);
+    },
+    contextTokens: async () => {
+      const { doc } = await read();
+      // What the model reads, as a model step reads it, from the entry the newest compaction kept.
+      return estimateContextTokens(messagesOf(await engine.entries(ref, doc, doc.context ?? 1))).tokens;
     },
     image: async (image) => {
       await read();

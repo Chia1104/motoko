@@ -57,6 +57,7 @@ const handlers: {
     return null;
   },
   usage: (instance, { sessionId }) => instance.session(sessionId).usage(),
+  contextTokens: (instance, { sessionId }) => instance.session(sessionId).contextTokens(),
   image: async (instance, { sessionId, ref }) => {
     const data = await instance.session(sessionId).image(ref);
     return data === undefined ? null : { data };

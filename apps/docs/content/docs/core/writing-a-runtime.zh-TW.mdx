@@ -133,7 +133,8 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - budget 花完後拒絕 input，但不拒絕已接受 input 的重試，直到 `configure` 提高它；
 - budget 花完後才開始的 run，在請求之前被停下，排在它後面的佇列被撤回；
 - 被 budget 停下的 run 的 ask，回答會說明原因，排在它後面的 ask 則回答為從未回答；
-- 不是 budget 的值以 `TypeError` 拒絕。
+- 不是 budget 的值以 `TypeError` 拒絕；
+- session 下一次請求的 token 數：空 session 沒有，回覆之後是最新回覆的用量，一輪之後是那個用量加上它的結果的估算值，已刪除的 session 則被拒絕。
 
 **Image store：**
 

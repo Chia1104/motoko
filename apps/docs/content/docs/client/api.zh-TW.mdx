@@ -28,6 +28,7 @@ client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcom
 client.reply(sessionId, { toolCallId, token, text, isError? }): Promise<{ outcome }>  // applied · already_replied
 client.abort(sessionId): Promise<void>
 client.usage(sessionId): Promise<{ total, models }>  // session 的花費，含它的 child session
+client.contextTokens(sessionId): Promise<number>     // session 的下一次請求有多少 token
 client.image(sessionId, { mimeType, ref }): Promise<{ mimeType, data } | undefined>  // 以參照顯示的圖片
 client.compact(sessionId, instructions?): Promise<void>  // view.compaction：執行中，或失敗的原因
 client.renameSession(sessionId, title | null): Promise<SessionInfo>  // null 會恢復成第一則訊息的標題

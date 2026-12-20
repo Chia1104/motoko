@@ -229,7 +229,7 @@ describe("httpTransport against motokoHandler", () => {
     });
   });
 
-  it("reads what a session spent, and is refused budget_exceeded once the session spent its budget", async () => {
+  it("reads what a session spent and what its next request holds, and is refused budget_exceeded once the session spent its budget", async () => {
     const runtime = runtimeOf();
     const { baseUrl } = await serve(runtime);
     const client = clientOf(httpTransport({ baseUrl }));
@@ -244,6 +244,9 @@ describe("httpTransport against motokoHandler", () => {
     const spent = await client.usage(id);
     expect(spent).toEqual(await runtime.get(agent, "a").session(id).usage());
     expect(spent.total.output).toBeGreaterThan(0);
+    const tokens = await client.contextTokens(id);
+    expect(tokens).toBe(await runtime.get(agent, "a").session(id).contextTokens());
+    expect(tokens).toBeGreaterThan(0);
     await expect(client.submit(id, { text: "Again", requestId: "r-2" })).rejects.toMatchObject({
       code: "budget_exceeded",
     });
