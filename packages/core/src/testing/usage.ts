@@ -1,8 +1,9 @@
-import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 
 import type { Spent, StreamItem } from "@chia1104/motoko-wire";
 
-import { BudgetExceededError } from "../errors.ts";
+import { BudgetExceededError, SessionNotFoundError } from "../errors.ts";
 import { DROPPED_ASK_ANSWER } from "../replies.ts";
 import { addSpent, nothingSpent, overBudget, sumSpent, totalsOf } from "../usage.ts";
 
@@ -190,5 +191,37 @@ export const usageCases: Record<string, RuntimeCase> = {
         `budget ${JSON.stringify(budget)}`,
       );
     }
+  },
+
+  async "estimates a session's next request from its newest reply's usage and the messages after it"({
+    instance,
+    script,
+  }) {
+    // Replies made as each request comes, as a provider's are, so each is newer than what its request read.
+    script([
+      () => fauxAssistantMessage("Hello."),
+      () => fauxAssistantMessage(fauxToolCall("lookup", { key: "a" }, { id: "look-1" }), { stopReason: "toolUse" }),
+    ]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    assertEqual(await session.contextTokens(), 0, "an empty session's");
+    await session.submit({ text: "Hi", requestId: "m1" });
+    const counted = (items: readonly StreamItem[], index: number) => {
+      const usage = items.flatMap(({ event }) => (event.type === "assistant:end" ? [event.usage] : []))[index];
+      if (usage === undefined) fail(`reply ${index} reported no usage`);
+      return usage.input + usage.output + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+    };
+    const first = await readUntil(session, isRunEnd);
+    assertEqual(await session.contextTokens(), counted(first, 0), "after a reply, its usage");
+    await session.submit({ text: "Look up a", requestId: "m2" });
+    const second = await readUntil(session, runEnds(2));
+    // The run ends at its turn limit after the round, so the lookup's result is the last message the model reads.
+    assertEqual(
+      await session.contextTokens(),
+      counted(second, 1) + estimateTextTokens("note a: apples"),
+      "after a round, the reply's usage and its result's estimate",
+    );
+    await session.delete();
+    await assertRejects(() => session.contextTokens(), SessionNotFoundError, "a deleted session's");
   },
 };

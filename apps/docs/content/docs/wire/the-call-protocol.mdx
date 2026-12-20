@@ -19,6 +19,7 @@ the calls in its own envelope. It adds only what it alone has, such as following
 | `reply`         | `sessionId`, `toolCallId`, `token`, `text`, `isError?`               | `{ outcome }`               | yes      |
 | `abort`         | `sessionId`                                                          | `null`                      | yes      |
 | `usage`         | `sessionId`                                                          | `{ total, models }`         | no       |
+| `contextTokens` | `sessionId`                                                          | a number of tokens          | no       |
 | `image`         | `sessionId`, `ref`                                                   | `{ data }` or `null`        | no       |
 | `compact`       | `sessionId`, `instructions?`                                         | `null`                      | yes      |
 | `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome }`               | yes      |
@@ -89,6 +90,9 @@ reached first.
 `usage` answers what the session spent on model requests, its child sessions included. `total` and each entry of
 `models` hold `input`, `output`, `cacheRead`, `cacheWrite` and `cost`, and `models` is keyed `provider/modelId`. `cost`
 is in the providers' currency units. [Usage and budgets](/docs/core/usage-and-budgets) says which requests count.
+
+`contextTokens` answers how many tokens the session's next model request holds, as the runtime estimates them
+([The next request](/docs/core/usage-and-budgets#the-next-request)).
 
 ## Continuing a run
 

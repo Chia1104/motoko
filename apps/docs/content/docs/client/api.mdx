@@ -28,6 +28,7 @@ client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcom
 client.reply(sessionId, { toolCallId, token, text, isError? }): Promise<{ outcome }>  // applied · already_replied
 client.abort(sessionId): Promise<void>
 client.usage(sessionId): Promise<{ total, models }>  // what the session spent, its child sessions' included
+client.contextTokens(sessionId): Promise<number>     // how many tokens the session's next request holds
 client.image(sessionId, { mimeType, ref }): Promise<{ mimeType, data } | undefined>  // an image shown by reference
 client.compact(sessionId, instructions?): Promise<void>  // view.compaction: running, or why it failed
 client.renameSession(sessionId, title | null): Promise<SessionInfo>  // null puts back the first message's

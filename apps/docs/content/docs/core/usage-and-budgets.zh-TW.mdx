@@ -1,11 +1,12 @@
 ---
 title: "用量與 budget"
-description: "session 和 instance 在模型請求上花了多少，以及 session 超過後就不再接受 input、也不再開始 run 的 budget。"
+description: "session 和 instance 在模型請求上花了多少，session 的下一次請求有多少 token，以及 session 超過後就不再接受 input、也不再開始 run 的 budget。"
 ---
 
 ```ts
 session.usage(): Promise<Spent>      // session 的用量，包含它的 child session
 instance.usage(): Promise<Spent>     // instance 所有 session 的用量
+session.contextTokens(): Promise<number>  // session 的下一次請求有多少 token
 instance.createSession({ budget: { maxCost?, maxTokens? } })
 session.configure({ budget: { ... } | null })
 ```
@@ -30,6 +31,17 @@ interface Spent {
 - **經由 wire。** 呼叫協定的 `usage` 接受 `{ sessionId }`，回傳該 session 的 `Spent`。它不寫入任何東西（[呼叫協定](/docs/wire/the-call-protocol)）。用戶端以 `client.usage(sessionId)` 發出這個呼叫。
 
 要在每個請求回來時計量，請用 runtime 自己的 hook。motoko-durable 有 `onUsage`，它也會回報沒有任何 commit 記錄的請求。motoko-pi 有 `telemetryFor`，它會收到 pi-durable 的 span 和 metric。
+
+## 下一次請求 [#the-next-request]
+
+`session.contextTokens()` 回傳 session 的下一次模型請求有多少 token，例如給顯示模型 context 用了多少的用戶端。session 的花費計入每一次請求，這個值計的則是模型接下來要讀的內容。runtime 從模型讀取的已 commit 訊息，以 pi-ai 的 `estimateContextTokens` 估算：
+
+- 最新一則回覆為它的請求回報的用量整筆計入。它包含 system prompt 和工具，這些是任何訊息的估算都沒有的。
+- 那則回覆之後的每則訊息，依長度加上估算值，例如回覆的呼叫結果，以及之後進來的 input。
+- 還沒有任何回覆回報用量時，每則訊息都用估算。compaction 之後也是，因為它的摘要比之前的回覆都新。失敗或中止的回覆的用量不計入。
+- 沒有任何訊息的 session 是 0 個 token。
+
+child session 的數字是它自己的。呼叫協定的 `contextTokens` 接受 `{ sessionId }`，回應這個數字，不寫入任何東西。用戶端以 `client.contextTokens(sessionId)` 發出這個呼叫。模型 window 的大小是模型自己的，app 依 session 的 `settings().model` 從 pi-ai 的 `Models` 讀取。
 
 ## Budget [#budgets]
 

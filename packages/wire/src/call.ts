@@ -133,6 +133,12 @@ const schemas = {
   abort: { params: z.object({ sessionId: sessionIdSchema }), result: z.null(), writes: true },
   /** What the session spent on model requests, its child sessions' included. */
   usage: { params: z.object({ sessionId: sessionIdSchema }), result: spentSchema, writes: false },
+  /** How many tokens the session's next model request holds, as the runtime estimates them. */
+  contextTokens: {
+    params: z.object({ sessionId: sessionIdSchema }),
+    result: z.int().nonnegative(),
+    writes: false,
+  },
   /**
    * The bytes of an image the session's events show by reference, `{ ref }` of a `user` event's images, or `null` when
    * the session did not store it or the image store no longer holds it.

@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { configure, ConversationBusy, LiveDoc } from "@earendil-works/pi-durable";
 import type {
   AgentChange,
@@ -505,6 +506,13 @@ export class Session implements MotokoSession {
   usage(): Promise<Spent> {
     const sessionId = this.id;
     return this.#serve(ANY, ({ opened }) => familySpent(opened.harness, opened.sessions, sessionId));
+  }
+
+  contextTokens(): Promise<number> {
+    return this.#serve(ANY, async ({ conversation }) => {
+      const { messages } = await conversation.context(context);
+      return estimateContextTokens(messages).tokens;
+    });
   }
 
   image(ref: string): Promise<string | undefined> {

@@ -27,6 +27,7 @@ session.compact({ instructions? })              // resolves once admitted; the s
 session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata? })  // one commit; null puts back the agent's
 session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, budget?, metadata? }
 session.usage()                                 // { total, models }: what it and its child sessions spent
+session.contextTokens()                         // how many tokens its next model request holds
 session.image(ref)                              // base64 of an image it stored by reference, or undefined
 session.rename(title | null)                    // its title; null puts back its first message's
 session.delete()                                // with its child sessions
