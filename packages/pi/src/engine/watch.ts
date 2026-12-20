@@ -18,7 +18,8 @@ import type { MotokoEvent, Cursor, CursorPosition, StreamItem } from "@chia1104/
 
 import { decisionsOf, gateArgsOf } from "./approvals.ts";
 import { callsOf } from "./calls.ts";
-import { ContinueEntry, inboxOf, isInput, joinsRun, liveOf, stoppedOr, Transcriber } from "./transcriber.ts";
+import { isInput, joinsRun } from "./inputs.ts";
+import { ContinueEntry, inboxOf, liveOf, stoppedOr, Transcriber } from "./transcriber.ts";
 import type { Endings, History, Position, RunEnding, ToolInfo, Transcribed } from "./transcriber.ts";
 import { BudgetStopsDoc, budgetStopOf } from "./usage.ts";
 

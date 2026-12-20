@@ -242,6 +242,7 @@ export function takeInputs(
       ...(joined !== undefined && { joined }),
       ...(input.metadata !== undefined && { metadata: input.metadata }),
       ...(input.details !== undefined && { details: input.details }),
+      ...(input.requiresApproval !== undefined && { requiresApproval: input.requiresApproval }),
       ...(input.ask === true && { ask: true }),
     };
   });

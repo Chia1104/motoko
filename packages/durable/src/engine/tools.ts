@@ -50,7 +50,7 @@ export async function callTools(
   ref: SessionRef,
   agent: AgentDefinition,
   doc: SessionDoc,
-  { run, sequential, calls }: Extract<Step, { kind: "tools" }>,
+  { run, sequential, calls, inputs }: Extract<Step, { kind: "tools" }>,
 ): Promise<AdvanceResult> {
   const time = engine.timeLeft(ref, doc);
   if (time !== undefined && time.left <= 0) return timeUp(engine, ref, agent, doc.head, calls, time.limit);
@@ -60,7 +60,7 @@ export async function callTools(
     (defer === undefined &&
       delegate === undefined &&
       offered.has(call.name) &&
-      isGated(agent, offered.get(call.name)!, doc.requiresApproval));
+      isGated(agent, offered.get(call.name)!, doc.requiresApproval, inputs));
   // A sequential round takes its calls in call order, so no call passes one that waits for a decision. A parallel
   // round runs the calls that need no decision first.
   const next = (sequential ? undefined : calls.find((call) => !gated(call))) ?? calls[0]!;

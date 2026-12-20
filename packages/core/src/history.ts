@@ -13,6 +13,7 @@ import { imageContentOf, sha256, storeImages } from "./images.ts";
 import type { RuntimeImages } from "./images.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
+import type { InputApprovalRule } from "./session.ts";
 
 /**
  * An image the runtime a snapshot came from no longer held, as its app deleted it: its type, and the SHA-256 of its
@@ -48,6 +49,8 @@ export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
       readonly metadata?: JsonObject;
       /** The app's view model of the input for clients, from `submit`, which its `user` event carries. */
       readonly details?: JsonObject;
+      /** The tiers the input gated in its run, from `submit`, which its stream does not show. */
+      readonly requiresApproval?: InputApprovalRule;
       /**
        * What the runtime kept with the input for the model, which the model reads after it and its stream does not
        * show: on motoko-pi, the context of its app extensions, a text each.

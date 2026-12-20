@@ -56,7 +56,9 @@ function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
         break;
       }
       case "continue": {
-        const { submissionId: _submissionId, ...rest } = entry;
+        // The tiers a continue carried on are the runtime's own record of the run before it, which a history holds
+        // with that run's inputs.
+        const { submissionId: _submissionId, requiresApproval: _carried, ...rest } = entry;
         keep(seq, rest);
         break;
       }

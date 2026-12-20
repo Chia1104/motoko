@@ -34,11 +34,12 @@ import { idFromString } from "../ids.ts";
 
 import { extensionName } from "./bind.ts";
 import { historyOfRecord, HistoryRecord, ImportedDoc, recordOf } from "./history.ts";
+import { detailsOf, inputContent, inputRuleOf } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
-import { AnsweredEntry, ContinueEntry, detailsOf, inputContent } from "./transcriber.ts";
+import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
 import type { Transcribed } from "./transcriber.ts";
 import { sessionsSpent } from "./usage.ts";
 
@@ -156,6 +157,7 @@ function historyOf(
         begin(at);
         const metadata = metadataOf(entry);
         const details = detailsOf(entry.data);
+        const rule = inputRuleOf(entry.data);
         const context = contextOf(entry);
         keep(
           {
@@ -166,6 +168,7 @@ function historyOf(
             ...(!opening && { joined: event.steer === true ? "round" : "start" }),
             ...(metadata !== undefined && { metadata }),
             ...(details !== undefined && { details }),
+            ...(rule !== undefined && { requiresApproval: rule }),
             ...(context.length > 0 && { context }),
           },
           source,

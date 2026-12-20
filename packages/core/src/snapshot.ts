@@ -139,6 +139,7 @@ const historyEntry = z.discriminatedUnion("type", [
     joined: z.enum(["start", "round"]).optional(),
     metadata: jsonObject.optional(),
     details: jsonObject.optional(),
+    requiresApproval: z.strictObject({ add: z.array(z.string()) }).optional(),
     context: z.array(z.string()).optional(),
   }),
   z.strictObject({ type: z.literal("continue"), at: z.number(), answered: assistantMessage.optional() }),

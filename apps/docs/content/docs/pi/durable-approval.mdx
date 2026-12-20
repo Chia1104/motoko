@@ -4,10 +4,16 @@ description: "How the approval gate parks a call in committed state, how approve
 ---
 
 When the agent's policy gates a call's tier, the approval gate parks the call until the app decides it with
-`approve()`. A session's own rule, if it has one, takes the policy's place. The gate is a `beforeTool` hook that
+`approve()`. A session's own rule, if it has one, takes the policy's place. The tiers that the run's inputs add are
+gated whatever either says ([An input's approval rule](/docs/core/what-a-session-runs-with#an-inputs-approval-rule)).
+The gate is a `beforeTool` hook that
 returns `{ sleep: { signals: [ApprovalSignal.key(callId)] } }`, which is pi-durable's gate. The park is the committed
 state of the call's tool task, and nothing waits in memory. The gate judges every call of a session, including the
 calls of the app extensions' tools.
+
+An input keeps its rule in its entry. The gate reads the rules of the run's inputs from their entries, from `pi.live`'s
+`run.first`, as `runInputs` does, so a `continue` reads those of the run it carries on. It reads them only in a session
+that took an input with a rule, which the sessions record marks, so other sessions read no entries at the gate.
 
 Some calls sleep for reasons of their own. A delegate's call sleeps once it has started, while its child works. A
 deferred call sleeps while it waits for its reply. An app tool's call may park on its own work. The runtime records

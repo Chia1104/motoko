@@ -22,6 +22,8 @@ export type SessionRecord = {
   firstMessage?: string;
   metadata?: JsonObject;
   requiresApproval?: StoredApprovalRule;
+  /** Set once an input of the session came with a `requiresApproval`, so the approval gate reads its runs' inputs. */
+  inputRules?: true;
   /**
    * The `tools` selection as `createSession`, `configure` or an import gave it. pi-durable keeps it as the agent's tools
    * to remove, which are worked out again from it once the agent's tools change (`Opened.matchTools`). A record written

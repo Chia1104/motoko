@@ -72,12 +72,24 @@ await instance.session(id).configure({
 - `budget` 是 session 在不再接受 input 之前可以花多少（[用量與 budget](/docs/core/usage-and-budgets)）。`configure({ budget })` 會整個取代它，`null` 會拿掉它。
 - `metadata` 屬於 app（[列出與命名 session](/docs/core/listing-and-naming-sessions)）。`configure({ metadata })` 會整個取代它，`null` 會拿掉它。
 
+## Input 的核准規則 [#an-inputs-approval-rule]
+
+app 在 `submit` 帶上 `requiresApproval: { add }`，替單一則訊息把關更多呼叫，例如來自操作者沒在看的裝置的訊息。`add` 裡各 tier 的呼叫，在接手這則訊息的 run 裡都要等待決定，不論 session 的規則和 agent 的 policy 怎麼說。這個 run 是訊息開始的 run，或是它以 steer 加入的 run，從它的下一輪工具呼叫開始。接續這個 run 的 `continue` 也同樣把關。之後的 run 不會，排隊中的訊息在等的那個 run 也不會。
+
+```ts
+// A message from a paired phone: every write and trade call of its run waits for the operator.
+await session.submit({ text, requestId, requiresApproval: { add: ["write", "trade"] } });
+```
+
+這個規則只會增加要等待的呼叫，所以不接受 `remove`，也不會改變 session 的設定。它的 tier 是 agent 工具的 tier，在 motoko-pi 上，app extension 工具的 tier 也算在內。ask 不接受規則，wire 的 `submit` 也不接受，因為信任哪些訊息由 app 的伺服器決定。delegate 的 child session 依它 sub-agent 自己的 policy 執行，所以規則不會延伸到它。想讓操作者決定 sub-agent 到底要不要執行的 app，就把 delegate 自己的 tier 加進去。[搬移](/docs/core/moving-an-instance)到另一個 runtime 的 instance 會帶著每則訊息的規則。
+
 ## 會被拒絕的情況 [#what-is-refused]
 
 下列呼叫會 reject，而且什麼都不改：
 
 - `tools` 指定了 agent 沒有的工具時，以 `TypeError` reject。
 - `requiresApproval` 指定了 agent 的工具都沒有的 tier 時，以 `TypeError` reject。在 motoko-pi 上，app extension 工具的 tier 也算在內。
+- `submit` 的 `requiresApproval` 不是由這些 tier 組成的 `{ add }` 時，以 `InvalidRequestError` reject，什麼都不接受。
 - 對 child session 呼叫 `configure` 時，以 `SessionOwnedError` reject，因為它的執行設定是由它的 delegate 選的。
 
 wire 的 `createSession` 呼叫不接受這些設定，因為 session 的執行設定由 app 選擇。

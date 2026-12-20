@@ -78,6 +78,12 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a gated call parked until it is approved, then run once;
 - a declined call, which never runs, and whose operator's comment the model reads;
 - a batch of decisions with a call that is not waiting, which `ApprovalNotPendingError` refuses whole;
+- the tiers an input's `requiresApproval` adds, gated in the run that takes it whatever the session's rule, and not in a
+  later run;
+- a steer with `requiresApproval`, which gates the rounds after it joins and none before;
+- a queued input with `requiresApproval`, which gates the run it starts and not the run it waits behind;
+- a `continue` of a run whose input came with `requiresApproval`, which gates the continue's run too;
+- a `requiresApproval` that is not `{ add }` of the agent's tiers, refused with nothing admitted;
 - a round with a sequential call, which runs in call order, so no call passes one that waits for a decision;
 - that round's call order kept after a `configure` takes away the sequential tool that set it.
 
@@ -100,8 +106,8 @@ The suite registers the cases every runtime must pass, through the contract alon
 - an ask's answer delivered to the call that asked once the run it starts ends, with no title in its `submit`'s result;
 - an ask submitted again, which returns the first submission and delivers its answer once;
 - an error delivered to an ask whose input an abort drops before its run;
-- the asks `submit` refuses, which steer, reject or carry `metadata` or `details`, and the `withdraw` of an ask, which
-  is refused.
+- the asks `submit` refuses, which steer, reject or carry `metadata`, `details` or `requiresApproval`, and the
+  `withdraw` of an ask, which is refused.
 
 **Inputs and waits:**
 
@@ -259,6 +265,7 @@ The cases check:
 - the submissions carried in `requestId` order, whatever the `requestId`s;
 - no submission of a child session, whose delegate's call gave it its input;
 - the metadata, a nested key of `__proto__` included, and a message's details;
+- the tiers an input's `requiresApproval` gated, kept with the input in its history;
 - the model's next request, which reads as the first runtime would have sent it. That holds after a compaction, when
   two replies call with one id and each call keeps its own result, after a run that a `continue` started with the
   input a failed run left waiting, and after a `continue` that found the session answered by a structured answer's
@@ -320,6 +327,8 @@ A runtime refuses the same settings as every other runtime, with the checks core
 - `storedBudget(budget)` checks a `budget` and copies it into plain JSON.
 - `refusedTitle(title)` says why `rename` refuses a title.
 - `refusedDetails(input)` says why `submit` refuses its `details`.
+- `refusedInputRule(kind, tiers, input)` says why `submit` refuses its `requiresApproval`. `inputRule(input)` gives
+  the rule the runtime keeps with the input, its tiers once each, once `refusedInputRule` took it.
 - `refusedImages(input)` says why `submit` refuses its `images`. `submittedImages(input)` gives the images `submit`
   stores, as `{ mimeType, data }` alone, once `refusedImages` took them.
 - `resultImages(toolName, images)` gives a tool result's images for the model, and throws for anything but a list of
@@ -332,8 +341,9 @@ A runtime refuses the same settings as every other runtime, with the checks core
   one kind.
 - `assertRunnable(agents, name, runtime)` refuses an agent with a tool that carries the options of a runtime other than
   `runtime`. One such tool is declared with motoko-pi's `definePiTool` and run on any other runtime.
-- `isGated(agent, tool, rule)` says whether a call waits for a decision under the session's rule, else under the
-  agent's policy. A tool of no known tier always waits, and the agent's `answer` never does.
+- `isGated(agent, tool, rule, inputs)` says whether a call waits for a decision under the session's rule, else under
+  the agent's policy, with the tiers its run's inputs add gated whatever those say. A tool of no known tier always
+  waits, and the agent's `answer` never does.
 
 ### Tool arguments
 

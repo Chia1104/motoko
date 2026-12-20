@@ -1,14 +1,72 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { Message, TextContent, UserMessage } from "@earendil-works/pi-ai";
-import { AssistantEntry, LiveDoc } from "@earendil-works/pi-durable";
+import { AssistantEntry, LiveDoc, UserEntry } from "@earendil-works/pi-durable";
 import type { Cursor, EntryRecord, HookApi, InputEntry, JsonObject } from "@earendil-works/pi-durable";
 
 import { imageContentOf } from "@chia1104/motoko-core";
-import type { JsonObject as MetadataObject, StoredImage } from "@chia1104/motoko-core";
+import type { InputApprovalRule, JsonObject as MetadataObject, StoredImage } from "@chia1104/motoko-core";
 
-import { isObject } from "./approvals.ts";
 import type { ContextSession, SelectedContext } from "./extensions.ts";
-import { INPUT_ENTRY, isInput, joinsRun, STEER_ENTRY } from "./transcriber.ts";
+
+export const isObject = (value: JsonValue | undefined): value is JsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const STEER_ENTRY = "motoko.steer";
+
+/** pi-durable's `pi.user` holds no data. */
+export const INPUT_ENTRY = "motoko.input";
+
+/**
+ * An input's own content: what was submitted, without the context its app extensions put after it, whose names its
+ * entry's `data` lists.
+ */
+export function inputContent(data: unknown, content: UserMessage["content"]): UserMessage["content"] {
+  const context =
+    typeof data === "object" && data !== null && "context" in data && Array.isArray(data.context)
+      ? data.context.length
+      : 0;
+  return context === 0 || typeof content === "string" ? content : content.slice(0, -context);
+}
+
+/** The details an input's entry keeps for clients, from `submit`, or `undefined` for an entry that keeps none. */
+export function detailsOf(data: JsonValue | undefined): JsonObject | undefined {
+  const details = isObject(data) ? data.details : undefined;
+  return isObject(details) ? details : undefined;
+}
+
+export const isInput = (entry: EntryRecord) =>
+  (UserEntry.is(entry) || entry.kind === INPUT_ENTRY || entry.kind === STEER_ENTRY) &&
+  entry.model?.[0]?.role === "user";
+
+/** A boundary gives every input it places the same time. */
+const placedAt = (entry: EntryRecord) => (entry.model?.[0] as UserMessage | undefined)?.timestamp;
+
+/**
+ * pi-durable places a steer at its tool round's post-tools boundary. It places every other input in one of three
+ * places. The first is after a run's answer, by the generation that answered, whose reply asked for no tools. The
+ * second is into a session no run holds, by no task. The last is where a run failed and hands what waits to the next
+ * run, with `afterFailedRun: "continue"`. The entries alone miss one case of the last. A steer that waited for a round
+ * whose boundary failed its run reads as joining it.
+ */
+export function joinsRun(
+  entry: EntryRecord,
+  previous: EntryRecord | undefined,
+  reply: EntryRecord | undefined,
+): "with" | "steer" | undefined {
+  if (
+    previous !== undefined &&
+    isInput(previous) &&
+    previous.byTaskId === entry.byTaskId &&
+    placedAt(previous) === placedAt(entry)
+  ) {
+    return "with";
+  }
+  const [message] = reply?.model ?? [];
+  const round = message?.role === "assistant" && message.stopReason === "toolUse";
+  const placed = entry.byTaskId !== undefined && reply?.byTaskId === entry.byTaskId;
+  return entry.kind === STEER_ENTRY && round && placed ? "steer" : undefined;
+}
 
 /** An input of the run going on, as `runInputs` reads it back. */
 export interface RunInput {
@@ -30,10 +88,14 @@ export interface LocatedInput extends RunInput {
   readonly index: number | undefined;
 }
 
-/** What an input's entry keeps of its `submit`: the app's metadata for its hooks, and its details for clients. */
+/**
+ * What an input's entry keeps of its `submit`: the app's metadata for its hooks, its details for clients, and the tiers
+ * it gates in its run.
+ */
 export interface InputData {
   readonly metadata?: JsonObject | undefined;
   readonly details?: JsonObject | undefined;
+  readonly requiresApproval?: { add: string[] } | undefined;
 }
 
 /**
@@ -42,15 +104,16 @@ export interface InputData {
  */
 export function inputEntry(
   steer: boolean,
-  { metadata, details }: InputData,
+  { metadata, details, requiresApproval }: InputData,
   context: readonly string[] = [],
 ): InputEntry | undefined {
   const data =
-    metadata === undefined && details === undefined && context.length === 0
+    metadata === undefined && details === undefined && requiresApproval === undefined && context.length === 0
       ? undefined
       : {
           ...(metadata !== undefined && { metadata }),
           ...(details !== undefined && { details }),
+          ...(requiresApproval !== undefined && { requiresApproval }),
           ...(context.length > 0 && { context: [...context] }),
         };
   if (steer) return { kind: STEER_ENTRY, ...(data !== undefined && { data }) };
@@ -72,6 +135,7 @@ export interface UnresolvedInput {
   readonly images?: readonly StoredImage[];
   readonly metadata?: MetadataObject;
   readonly details?: MetadataObject;
+  readonly requiresApproval?: { add: string[] };
   readonly steer: boolean;
 }
 
@@ -92,7 +156,7 @@ export function ownContent(text: string, images: readonly StoredImage[] = []): U
 /** Runs each `context`, in order, and puts what they return after the input's own content, one text block each. */
 export async function resolveInput(
   contexts: readonly SelectedContext[],
-  { session, text, images, metadata, details, steer }: UnresolvedInput,
+  { session, text, images, metadata, details, requiresApproval, steer }: UnresolvedInput,
 ): Promise<ResolvedInput> {
   const names: string[] = [];
   const blocks: TextContent[] = [];
@@ -110,7 +174,7 @@ export async function resolveInput(
   const blocksOfOwn = typeof own !== "string" ? own : own === "" ? [] : [{ type: "text" as const, text: own }];
   return {
     content: blocks.length === 0 ? own : [...blocksOfOwn, ...blocks],
-    entry: inputEntry(steer, { metadata, details }, names),
+    entry: inputEntry(steer, { metadata, details, requiresApproval }, names),
   };
 }
 
@@ -122,39 +186,73 @@ function metadataOf(entry: EntryRecord): JsonObject | undefined {
 const PAGE = 200;
 
 /**
+ * The committed entries of the run going on, from `pi.live`'s `run.first`, with that first entry's id, or `undefined`
+ * with no run going. For a continue, `run.first` belongs to the failed run it carries on.
+ */
+async function runEntries(
+  api: HookApi,
+  context: Context,
+): Promise<{ readonly first: number; readonly entries: readonly EntryRecord[] } | undefined> {
+  const first = (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.first;
+  if (first === undefined) return undefined;
+  const entries: EntryRecord[] = [];
+  let cursor: Cursor | undefined;
+  do {
+    const page = await api.entries({ minEntryId: first, order: "ascending" }, PAGE, cursor, context);
+    entries.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return { first, entries };
+}
+
+/**
  * The inputs of the run going on, in entry order, from `pi.live`'s `run.first`. For a continue, `run.first` belongs to
  * the failed run it carries on. It is for an app hook such as `beforeRequest`. It reads committed entries, so a run
  * resumed after a restart reads the same inputs. Empty with no run going.
  */
 export async function runInputs(api: HookApi, context: Context): Promise<readonly RunInput[]> {
-  const first = (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.first;
-  if (first === undefined) return [];
+  const run = await runEntries(api, context);
+  if (run === undefined) return [];
   const inputs: RunInput[] = [];
   let previous: EntryRecord | undefined;
   let reply: EntryRecord | undefined;
   let steered = false;
-  let cursor: Cursor | undefined;
-  do {
-    const page = await api.entries({ minEntryId: first, order: "ascending" }, PAGE, cursor, context);
-    for (const entry of page.items) {
-      const [message] = entry.model ?? [];
-      if (isInput(entry) && message?.role === "user") {
-        const joined = entry.id === first ? undefined : joinsRun(entry, previous, reply);
-        steered = joined === "steer" || (joined === "with" && steered);
-        const metadata = metadataOf(entry);
-        inputs.push({
-          entryId: entry.id,
-          at: message.timestamp,
-          steer: steered,
-          ...(metadata !== undefined && { metadata }),
-        });
-      }
-      if (AssistantEntry.is(entry)) reply = entry;
-      previous = entry;
+  for (const entry of run.entries) {
+    const [message] = entry.model ?? [];
+    if (isInput(entry) && message?.role === "user") {
+      const joined = entry.id === run.first ? undefined : joinsRun(entry, previous, reply);
+      steered = joined === "steer" || (joined === "with" && steered);
+      const metadata = metadataOf(entry);
+      inputs.push({
+        entryId: entry.id,
+        at: message.timestamp,
+        steer: steered,
+        ...(metadata !== undefined && { metadata }),
+      });
     }
-    cursor = page.next;
-  } while (cursor !== undefined);
+    if (AssistantEntry.is(entry)) reply = entry;
+    previous = entry;
+  }
   return inputs;
+}
+
+/** The rule an input's entry keeps, from `submit`, or `undefined` for an entry that keeps none. */
+export function inputRuleOf(data: JsonValue | undefined): InputApprovalRule | undefined {
+  const rule = isObject(data) ? data.requiresApproval : undefined;
+  if (!isObject(rule) || !Array.isArray(rule.add)) return undefined;
+  return { add: rule.add.filter((tier): tier is string => typeof tier === "string") };
+}
+
+/**
+ * The approval rules of the inputs of the run going on, as `submit` kept them with each, which the approval gate adds
+ * to the session's rule. For a continue, they include the failed run's that it carries on.
+ */
+export async function runRules(api: HookApi, context: Context): Promise<InputApprovalRule[]> {
+  const run = await runEntries(api, context);
+  return (run?.entries ?? []).flatMap((entry) => {
+    const rule = isInput(entry) ? inputRuleOf(entry.data) : undefined;
+    return rule === undefined ? [] : [rule];
+  });
 }
 
 /**

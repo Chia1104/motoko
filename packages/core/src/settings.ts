@@ -3,7 +3,7 @@ import type { Image } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { isJsonObject } from "./json.ts";
-import type { ApprovalRule, SubmitInput, ToolSelection } from "./session.ts";
+import type { ApprovalRule, InputApprovalRule, SubmitInput, ToolSelection } from "./session.ts";
 
 /** An `ApprovalRule` as a runtime stores it: checked, and copied into plain JSON. */
 export type StoredApprovalRule = string[] | { add?: string[]; remove?: string[] };
@@ -103,17 +103,20 @@ export function refusedTitle(title: unknown): string | undefined {
 }
 
 /**
- * Whether a call of `tool` waits for an operator's decision under a session's rule, or else the agent's policy. A tool
- * of no known tier always waits, and the agent's `answer` never does.
+ * Whether a call of `tool` waits for an operator's decision under a session's rule, or else the agent's policy, with
+ * the tiers its run's inputs `add` gated whatever those say. A tool of no known tier always waits, and the agent's
+ * `answer` never does.
  */
 export function isGated(
   agent: AgentDefinition,
   tool: { readonly name: string; readonly tier?: string | undefined },
   rule?: ApprovalRule,
+  inputs: readonly InputApprovalRule[] = [],
 ): boolean {
   const { tier, name } = tool;
   if (name === agent.answer?.name) return false;
   if (tier === undefined) return true;
+  if (inputs.some(({ add }) => add.includes(tier))) return true;
   if (rule === undefined) return agent.policy.requiresApproval(tier, name);
   if (isList(rule)) return rule.includes(tier);
   const { add, remove } = rule as Exclude<ApprovalRule, readonly string[]>;
@@ -124,17 +127,51 @@ export function isGated(
 /**
  * Why `submit` refuses an ask (`replyTo`), or `undefined` for one it takes. `canReply` says the runtime has a
  * `deliverReply`. An ask always queues, since its answer is the answer of a run of its own, and takes no `metadata`,
- * `details` or `images`.
+ * `details`, `requiresApproval` or `images`.
  */
 export function refusedAsk(input: SubmitInput, canReply: boolean): string | undefined {
   if (input.metadata !== undefined) return "An ask takes no `metadata`";
   if (input.details !== undefined) return "An ask takes no `details`";
+  if (input.requiresApproval !== undefined) return "An ask takes no `requiresApproval`";
   if (input.images !== undefined) return "An ask takes no `images`";
   if (!canReply) return "This runtime cannot reply to an ask: it has no `deliverReply`";
   if (input.whenBusy === "reject") return 'An ask always queues: `replyTo` takes no `whenBusy: "reject"`';
   if (input.whenBusy === "steer") return 'An ask always queues: `replyTo` takes no `whenBusy: "steer"`';
   if (!replyAddressSchema.safeParse(input.replyTo).success) return "`replyTo` is not a reply address";
   return undefined;
+}
+
+/**
+ * Why `submit` refuses its `requiresApproval`, or `undefined` for none or `{ add }` naming only tiers in `tiers`, the
+ * tiers of the agent's tools.
+ */
+export function refusedInputRule(
+  kind: string,
+  tiers: ReadonlySet<string>,
+  { requiresApproval: rule }: SubmitInput,
+): string | undefined {
+  if (rule === undefined) return undefined;
+  const shaped =
+    typeof rule === "object" &&
+    rule !== null &&
+    !isList(rule) &&
+    Object.keys(rule).every((key) => key === "add") &&
+    isList(rule.add) &&
+    rule.add.every((tier) => typeof tier === "string");
+  if (!shaped) return "An input's `requiresApproval` is `{ add }`, a list of the tiers it gates as well";
+  const unknown = rule.add.find((tier) => !tiers.has(tier));
+  return unknown === undefined
+    ? undefined
+    : `An input's \`requiresApproval\` names tier \`${unknown}\`, which no tool of \`${kind}\` has`;
+}
+
+/**
+ * The rule a runtime keeps with an input, once `refusedInputRule` took it: its tiers once each, in plain JSON, or
+ * `undefined` for an input that gates no tier.
+ */
+export function inputRule({ requiresApproval: rule }: SubmitInput): { add: string[] } | undefined {
+  if (rule === undefined || rule.add.length === 0) return undefined;
+  return { add: [...new Set(rule.add)] };
 }
 
 /** Why `submit` refuses its `details`, or `undefined` for none or a JSON object. */

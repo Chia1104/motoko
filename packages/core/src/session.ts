@@ -32,6 +32,14 @@ export type ApprovalRule =
   | readonly string[]
   | { readonly add?: readonly string[]; readonly remove?: readonly string[] };
 
+/**
+ * The tiers whose calls an input gates as well, in the run that takes it: `add` lists them. An input only adds to what
+ * waits for a decision, so it takes no `remove`.
+ */
+export interface InputApprovalRule {
+  readonly add: readonly string[];
+}
+
 export interface ApprovalDecision {
   readonly toolCallId: string;
   readonly approved: boolean;
@@ -189,6 +197,12 @@ export interface SubmitInput {
    * and the queue carry it as it is, and the model never reads it. An ask takes none.
    */
   readonly details?: JsonObject;
+  /**
+   * Tiers whose calls wait for an operator's decision in the run that takes the input, whatever the session's rule and
+   * the agent's policy say: the run it starts, the rounds after it joins a run, and a `continue` of that run. The tiers
+   * are of the agent's tools. An ask takes none.
+   */
+  readonly requiresApproval?: InputApprovalRule;
 }
 
 export interface SubmitResult {

@@ -298,6 +298,27 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await imported.import(await instance.export());
   },
 
+  async "carries the tiers an input gated with the input in its history, which the other runtime keeps"({
+    instance,
+    imported,
+    script,
+  }) {
+    script([fauxAssistantMessage("Hello.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const { submissionId } = await session.submit({
+      text: "Hi",
+      requestId: "m1",
+      requiresApproval: { add: ["write"] },
+    });
+    await session.wait(submissionId);
+    const snapshot = await instance.export();
+    const user = snapshot.sessions[0]?.history.find((entry) => entry.type === "user");
+    assertEqual(user?.type === "user" ? user.requiresApproval : undefined, { add: ["write"] }, "the input's rule");
+    // `imported` checks what an export gives back once the import resolves, as it does for every case.
+    await imported.import(snapshot);
+  },
+
   async "keeps a call's details as its tool gave them, also ones that name a session as a delegate's do"({
     instance,
     imported,
