@@ -19,6 +19,7 @@ import type {
   AgentDefinition,
   HistoryEntry,
   ImportResult,
+  InputApprovalRule,
   InstanceSnapshot,
   JsonObject,
   PreparedSnapshot,
@@ -138,10 +139,18 @@ function historyOf(
   // model, until its time is known.
   let opening = false;
   let continued: number | undefined;
+  let continuedRule: InputApprovalRule | undefined;
   let answered: AssistantMessage | undefined;
   const begin = (when: number) => {
-    if (continued !== undefined) keep({ type: "continue", at: when, ...(answered && { answered }) }, continued);
+    if (continued !== undefined) {
+      const rule = continuedRule;
+      keep(
+        { type: "continue", at: when, ...(answered && { answered }), ...(rule && { requiresApproval: rule }) },
+        continued,
+      );
+    }
     continued = undefined;
+    continuedRule = undefined;
     answered = undefined;
   };
   const asked = new Set<string>();
@@ -151,8 +160,10 @@ function historyOf(
     const source = entry?.id ?? sources.at(-1) ?? 0;
     switch (event.type) {
       case "run:start":
-        if (entry !== undefined && ContinueEntry.is(entry)) continued = entry.id;
-        else opening = true;
+        if (entry !== undefined && ContinueEntry.is(entry)) {
+          continued = entry.id;
+          continuedRule = inputRuleOf(entry.data);
+        } else opening = true;
         break;
       case "user": {
         if (entry === undefined) break;
@@ -546,7 +557,7 @@ export async function importSessions(
         ...(session.firstMessage !== undefined && { firstMessage: session.firstMessage }),
         ...(session.metadata !== undefined && { metadata: session.metadata }),
         ...(rule !== undefined && { requiresApproval: rule }),
-        ...(carried !== undefined && { inputRules: true, carried: { add: [...carried.add] } }),
+        ...(carried !== undefined && { inputRules: true, continued: { add: [...carried.add] } }),
         ...(tools !== undefined && { tools }),
         ...(budget !== undefined && { budget }),
         ...(session.requestId !== undefined && { requestId: session.requestId }),

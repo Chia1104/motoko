@@ -272,9 +272,12 @@ function imagesOf(content: UserMessage["content"]): StoredImage[] {
 
 /**
  * pi-durable's continue places no entry, so without this marker history could not tell where the failed run it carries
- * on ended and its own run began.
+ * on ended and its own run began. It keeps the rule `continue` took, for the history, while the session's record keeps
+ * it for the run with the tiers the continue carried on.
  */
-export const ContinueEntry = defineEntry<{ submissionId: number }>("motoko.continue");
+export const ContinueEntry = defineEntry<{ submissionId: number; requiresApproval?: { add: string[] } }>(
+  "motoko.continue",
+);
 
 /**
  * The answer of a round of the agent's `answer`, as a reply, placed after a `continue` that finds the context ending in

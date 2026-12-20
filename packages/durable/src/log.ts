@@ -49,8 +49,10 @@ export interface ContinueEntry {
   readonly submissionId: string;
   /** The reply the runtime an import carried it from gave the model in place of a request, which the model reads. */
   readonly answered?: AssistantMessage;
-  /** The tiers the inputs of the run it carries on gated, which its run gates too. */
+  /** The tiers the continue gates in its run besides those it carries on, from `continue`. */
   readonly requiresApproval?: InputApprovalRule;
+  /** The tiers the run it carries on gated, which its run gates too. */
+  readonly carried?: InputApprovalRule;
 }
 
 /** A tool as a system entry declares it to the model, with the JSON text of its parameters' schema. */
@@ -268,13 +270,13 @@ export const callsOf = (message: AssistantMessage): ToolCall[] =>
 export const startsRun = (entry: Entry) =>
   entry.type === "continue" || (entry.type === "user" && entry.joined === undefined);
 
-/** The approval rules a run's entries hold: its inputs', and those a `continue` it started at carries on. */
+/** The approval rules a run's entries hold: its inputs', and those a `continue` it started at carries on and adds. */
 const rulesOf = (entries: readonly Entry[]): InputApprovalRule[] =>
-  entries.flatMap((entry) =>
-    (entry.type === "user" || entry.type === "continue") && entry.requiresApproval !== undefined
-      ? [entry.requiresApproval]
-      : [],
-  );
+  entries.flatMap((entry) => {
+    if (entry.type === "user") return entry.requiresApproval === undefined ? [] : [entry.requiresApproval];
+    if (entry.type !== "continue") return [];
+    return [entry.carried, entry.requiresApproval].filter((rule) => rule !== undefined);
+  });
 
 /**
  * The tiers the newest run of `log` gated through its inputs, which a `continue` that carries it on gates too, or

@@ -342,6 +342,63 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["lookup a", "lookup b"], "what the tools ran");
   },
 
+  async "gates the run a continue with requiresApproval starts, and a continue of that run, but no later run"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([
+      callTool("lookup", { key: "a" }, "look-1"),
+      callTool("lookup", { key: "b" }, "look-2"),
+      callTool("lookup", { key: "c" }, "look-3"),
+      callTool("lookup", { key: "d" }, "look-4"),
+    ]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    await session.submit({ text: "Look up a, b, c and d", requestId: "m1" });
+    await readUntil(session, isRunEnd);
+    assertEqual(ran, ["lookup a"], "what ran before the continue");
+    await session.continue({ requestId: "c1", requiresApproval: { add: ["read"] } });
+    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-2");
+    await session.approve([{ toolCallId: "look-2", approved: true }]);
+    await readUntil(session, runEnds(2));
+    await session.continue({ requestId: "c2" });
+    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-3");
+    assertEqual(ran, ["lookup a", "lookup b"], "what ran before the third call's decision");
+    await session.approve([{ toolCallId: "look-3", approved: true }]);
+    await readUntil(session, runEnds(3));
+    await session.submit({ text: "Look up d", requestId: "m2" });
+    const items = await readUntil(session, runEnds(4));
+    assertEqual(
+      replayedEvents(items).flatMap((event) => (event.type === "approval:request" ? [event.toolCallId] : [])),
+      ["look-2", "look-3"],
+      "the calls that waited",
+    );
+    assertEqual(ran, ["lookup a", "lookup b", "lookup c", "lookup d"], "what the tools ran");
+  },
+
+  async "gates the run a continue with requiresApproval starts at the inputs a failed run left waiting"({
+    instance,
+    script,
+    release,
+    ran,
+  }) {
+    script([callTool("hold", {}, "hold-1"), callTool("lookup", { key: "a" }, "look-1")]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    await session.submit({ text: "Hold on", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await session.submit({ text: "Look up a", requestId: "m2" });
+    release();
+    await readUntil(session, runEnds(1));
+    await session.continue({ requestId: "c1", requiresApproval: { add: ["read"] } });
+    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-1");
+    assertEqual(ran, ["hold"], "what ran before the decision");
+    await session.approve([{ toolCallId: "look-1", approved: true }]);
+    await readUntil(session, runEnds(2));
+    assertEqual(ran, ["hold", "lookup a"], "what the tools ran");
+  },
+
   async "refuses a requiresApproval that is not { add } of the agent's tiers, admitting nothing"({ instance }) {
     const { id } = await instance.createSession();
     const session = instance.session(id);
@@ -363,6 +420,31 @@ export const toolsCases: Record<string, RuntimeCase> = {
       );
     }
     assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
+  },
+
+  async "refuses a continue's requiresApproval that is not { add } of the agent's tiers, admitting nothing"({
+    instance,
+    script,
+  }) {
+    script([fauxAssistantMessage("Hello.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.wait((await session.submit({ text: "Hi", requestId: "m1" })).submissionId);
+    for (const rule of [["read"], { add: ["read"], remove: ["write"] }, { add: [1] }, { add: ["admin"] }, null]) {
+      await assertRejects(
+        // SAFETY: what a caller that does not typecheck may send.
+        () => session.continue({ requestId: "c1", requiresApproval: rule as never }),
+        InvalidRequestError,
+        `continue with requiresApproval ${show(rule)}`,
+      );
+    }
+    // None of them took the continue's requestId, so this one starts a run.
+    await session.wait((await session.continue({ requestId: "c1" })).submissionId);
+    assertEqual(
+      runEndsOf(await readUntil(session, runEnds(2))).map((event) => event.code),
+      [undefined, "nothing_to_answer"],
+      "the runs' ends",
+    );
   },
 
   async "runs a call the app's autoApprove lets run without asking an operator, and shows its decision as auto"({

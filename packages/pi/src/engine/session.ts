@@ -215,6 +215,32 @@ async function carriedOf(harness: Harness, conversationId: ConversationId) {
   return (await harness.snapshot(ImportedDoc, conversationId, context))?.submissions ?? [];
 }
 
+/**
+ * Keeps on `record` the tiers the run continue `submissionId` starts gates besides its inputs': its own `rule`, and
+ * those of the run it carries on that its inputs do not hold. That run is the failed one whose inputs `failed` names,
+ * or, with none, an imported history's last.
+ */
+function keepContinued(
+  record: SessionRecord,
+  submissionId: number,
+  failed: readonly number[] | undefined,
+  rule: { readonly add: readonly string[] } | undefined,
+): void {
+  const prior = record.continued;
+  const carriesOn =
+    prior !== undefined &&
+    (failed === undefined
+      ? prior.submissionId === undefined
+      : prior.submissionId !== undefined && failed.includes(prior.submissionId));
+  const tiers = new Set([...(carriesOn ? prior.add : []), ...(rule?.add ?? [])]);
+  if (tiers.size === 0) {
+    delete record.continued;
+    return;
+  }
+  record.continued = { submissionId, add: [...tiers] };
+  record.inputRules = true;
+}
+
 /** What a `submit` or `continue` an import carried returned, for a retry of it. */
 async function carriedResult(
   harness: Harness,
@@ -317,22 +343,33 @@ export class Session implements MotokoSession {
     const sessionId = this.id;
     return this.#serve(OWN, ({ opened, conversation, agent, starting }) =>
       starting("refresh", async () => {
+        const refusedRule = refusedInputRule(agent.kind, opened.app.current.catalog.tiers(agent.kind), input);
+        if (refusedRule !== undefined) throw new InvalidRequestError(refusedRule);
         const carried = await carriedResult(opened.harness, conversation.id, input.requestId);
         if (carried !== undefined) return { submissionId: carried.submissionId };
         await refuseOverBudget(opened.harness, opened.sessions, conversation.id, input.requestId);
+        const rule = inputRule(input);
         try {
           const { requestId } = input;
           const id = await opened.harness.commit(async (tx) => {
             // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
             const known = await tx.submissionByRequest(conversation.id, requestId);
             const answered = known === undefined ? await answeredReply(tx, conversation.id, agent) : undefined;
+            // The admission ends pi-durable's record of the failed run, whose inputs name the run the continue carries on.
+            const failed = (await tx.doc(LiveDoc, conversation.id)).runFailure?.inputs.map(Number);
             const admitted = await conversation.admit(tx, { type: "continue", requestId });
             const alone = (await tx.doc(LiveDoc, conversation.id)).run?.inputs.length === 1;
             if (known === undefined && alone) {
-              await tx.appendEntry(ContinueEntry, conversation.id, { data: { submissionId: admitted } });
+              await tx.appendEntry(ContinueEntry, conversation.id, {
+                data: { submissionId: admitted, ...(rule !== undefined && { requiresApproval: rule }) },
+              });
               if (answered !== undefined) await tx.appendEntry(AnsweredEntry, conversation.id, { model: [answered] });
             }
-            if (known === undefined) touch((await tx.doc(SessionsDoc)).sessions[sessionId]);
+            if (known === undefined) {
+              const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
+              touch(record);
+              if (record !== undefined) keepContinued(record, Number(admitted), failed, rule);
+            }
             return admitted;
           }, context);
           return { submissionId: String(id) };

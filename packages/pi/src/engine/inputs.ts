@@ -186,14 +186,18 @@ function metadataOf(entry: EntryRecord): JsonObject | undefined {
 const PAGE = 200;
 
 /**
- * The committed entries of the run going on, from `pi.live`'s `run.first`, with that first entry's id, or `undefined`
- * with no run going. For a continue, `run.first` belongs to the failed run it carries on.
+ * The committed entries of the run going on, from `pi.live`'s `run.first`, with that first entry's id and the
+ * submissions the run took, or `undefined` with no run going. For a continue, `run.first` belongs to the failed run it
+ * carries on.
  */
 async function runEntries(
   api: HookApi,
   context: Context,
-): Promise<{ readonly first: number; readonly entries: readonly EntryRecord[] } | undefined> {
-  const first = (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.first;
+): Promise<
+  { readonly first: number; readonly inputs: readonly number[]; readonly entries: readonly EntryRecord[] } | undefined
+> {
+  const run = (await api.snapshot(LiveDoc, api.conversationId, context))?.run;
+  const first = run?.first;
   if (first === undefined) return undefined;
   const entries: EntryRecord[] = [];
   let cursor: Cursor | undefined;
@@ -202,7 +206,7 @@ async function runEntries(
     entries.push(...page.items);
     cursor = page.next;
   } while (cursor !== undefined);
-  return { first, entries };
+  return { first, inputs: run!.inputs.map(Number), entries };
 }
 
 /**
@@ -244,15 +248,14 @@ export function inputRuleOf(data: JsonValue | undefined): InputApprovalRule | un
 }
 
 /**
- * The approval rules of the inputs of the run going on, as `submit` kept them with each, which the approval gate adds
- * to the session's rule. For a continue, they include the failed run's that it carries on. A run that starts at no
- * input carries on from an imported history, whose inputs are no inputs of pi-durable's, so it takes `carried`, the
- * rule that history's last run gated, if the import kept one.
+ * The approval rules of the run going on, which the approval gate adds to the session's rule: those `submit` kept with
+ * each of its inputs, and `continued`, the session's record of a continue's, for a run that continue started. For a
+ * continue, its inputs include the failed run's that it carries on.
  */
 export async function runRules(
   api: HookApi,
   context: Context,
-  carried: InputApprovalRule | undefined,
+  continued: { readonly submissionId?: number; readonly add: readonly string[] } | undefined,
 ): Promise<InputApprovalRule[]> {
   const run = await runEntries(api, context);
   if (run === undefined) return [];
@@ -260,9 +263,8 @@ export async function runRules(
     const rule = isInput(entry) ? inputRuleOf(entry.data) : undefined;
     return rule === undefined ? [] : [rule];
   });
-  const [first] = run.entries;
-  const atInput = first !== undefined && first.id === run.first && isInput(first);
-  return carried === undefined || atInput ? rules : [...rules, carried];
+  const started = continued?.submissionId !== undefined && run.inputs.includes(continued.submissionId);
+  return started ? [...rules, { add: continued.add }] : rules;
 }
 
 /**

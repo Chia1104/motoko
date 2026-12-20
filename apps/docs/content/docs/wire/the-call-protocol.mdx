@@ -102,9 +102,10 @@ without an answer, from where that run stopped. One example is a run at its turn
 the app holds the key again.
 
 Inputs the failed run left waiting join the new run, so its first `user` event is theirs. Otherwise the run shows
-`run:start` and the model's reply, with no `user` event. `continue` is refused with `session_busy` while a run is
-going. A context with nothing to answer ends its run at once, with `run:end` and `code: "nothing_to_answer"`. The
-`requestId` of `continue`, like `submit`'s, makes a retry return the first continue.
+`run:start` and the model's reply, with no `user` event. `continue` is refused with `session_busy` while a run is going.
+A context with nothing to answer ends its run at once, with `run:end` and `code: "nothing_to_answer"`. The `requestId`
+of `continue`, like `submit`'s, makes a retry return the first continue. It takes no `requiresApproval`, which only the
+app's server gives.
 
 ## Asks and replies
 

@@ -68,7 +68,7 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 
 `continue` 不送新訊息，直接依 session 目前的 context 開始一次 run。它從沒有回答就結束的 run 停下的地方接續下去。其中一個例子是到達回合上限的 run，它以 `run:end` 和 `code: "turn_limit"` 結束。另一個例子是模型請求找不到憑證的 run，帶有 `code: "no_credentials"`，等 app 重新拿到金鑰後就可以接續。
 
-失敗的 run 留下來等待的 input 會加入新的 run，所以新 run 的第一個 `user` event 屬於它們。沒有這種 input 時，run 只顯示 `run:start` 和模型的回覆，沒有 `user` event。run 進行中時，`continue` 會以 `session_busy` 遭到拒絕。沒有東西可回答的 context 會立刻結束它的 run，帶有 `run:end` 和 `code: "nothing_to_answer"`。`continue` 的 `requestId` 和 `submit` 的一樣，讓重試回傳第一次的 continue。
+失敗的 run 留下來等待的 input 會加入新的 run，所以新 run 的第一個 `user` event 屬於它們。沒有這種 input 時，run 只顯示 `run:start` 和模型的回覆，沒有 `user` event。run 進行中時，`continue` 會以 `session_busy` 遭到拒絕。沒有東西可回答的 context 會立刻結束它的 run，帶有 `run:end` 和 `code: "nothing_to_answer"`。`continue` 的 `requestId` 和 `submit` 的一樣，讓重試回傳第一次的 continue。它不接受 `requiresApproval`，這只有 app 的伺服器能給。
 
 ## Ask 和回覆 [#asks-and-replies]
 

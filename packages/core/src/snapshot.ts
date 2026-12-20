@@ -130,6 +130,8 @@ const carriedImage = z.union([imageSchema.strict(), missingImage]);
 // A title as `rename` takes one, which the start of a first message is too.
 const title = z.string().refine((value) => refusedTitle(value) === undefined, "Not a title");
 
+const inputRuleSchema = z.strictObject({ add: z.array(z.string()) });
+
 const historyEntry = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("user"),
@@ -139,10 +141,15 @@ const historyEntry = z.discriminatedUnion("type", [
     joined: z.enum(["start", "round"]).optional(),
     metadata: jsonObject.optional(),
     details: jsonObject.optional(),
-    requiresApproval: z.strictObject({ add: z.array(z.string()) }).optional(),
+    requiresApproval: inputRuleSchema.optional(),
     context: z.array(z.string()).optional(),
   }),
-  z.strictObject({ type: z.literal("continue"), at: z.number(), answered: assistantMessage.optional() }),
+  z.strictObject({
+    type: z.literal("continue"),
+    at: z.number(),
+    answered: assistantMessage.optional(),
+    requiresApproval: inputRuleSchema.optional(),
+  }),
   z.strictObject({ type: z.literal("assistant"), message: assistantMessage }),
   z.strictObject({
     type: z.literal("approval"),

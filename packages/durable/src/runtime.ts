@@ -132,6 +132,8 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
     id: ref.sessionId,
     submit: (input) => submit(engine, ref, agent, input),
     continue: async (input) => {
+      const refused = refusedInputRule(agent.kind, tiersOf(agent), input);
+      if (refused !== undefined) throw new InvalidRequestError(refused);
       await admittedBefore(engine, ref, input.requestId);
       return engine.mutate(ref, continued(input));
     },

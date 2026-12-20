@@ -5,7 +5,7 @@ description: "核准關卡如何把呼叫暫停在已 commit 的狀態裡、appr
 
 agent 的 policy 把關某個呼叫的 tier 時，核准關卡會暫停這個呼叫，直到 app 用 `approve()` 決定它。session 有自己的規則時，由規則取代 policy。run 的 input 加上的 tier，不論兩者怎麼說都要把關（[Input 的核准規則](/docs/core/what-a-session-runs-with#an-inputs-approval-rule)）。關卡是一個 `beforeTool` hook，回傳 `{ sleep: { signals: [ApprovalSignal.key(callId)] } }`，也就是 pi-durable 的關卡。暫停就是這個呼叫的工具任務已 commit 的狀態，記憶體裡沒有任何東西在等待。關卡會審查 session 的每個呼叫，包括 app extension 的工具呼叫。
 
-input 把它的規則存在自己的 entry 裡。關卡從 `pi.live` 的 `run.first` 開始，從 run 的 input entry 讀出它們的規則，和 `runInputs` 一樣，所以 `continue` 會讀到它接續的那個 run 的規則。只有收過帶規則 input 的 session 才會讀，sessions 紀錄會標記這件事，所以其他 session 在關卡不讀任何 entry。
+input 把它的規則存在自己的 entry 裡。關卡從 `pi.live` 的 `run.first` 開始，從 run 的 input entry 讀出它們的規則，和 `runInputs` 一樣，所以 `continue` 會讀到它接續的那個 run 的規則。`continue` 自己的規則，以及它延續的、不在任何 pi-durable input 裡的 tier（例如匯入的歷史紀錄的），存在 sessions 紀錄裡，記在那個 continue 的 submission 底下。關卡會把它們加進 `pi.live` 的 input 列有那個 submission 的 run。只有收過帶規則 input 的 session 才會讀，sessions 紀錄會標記這件事，所以其他 session 在關卡不讀任何 entry。
 
 有些呼叫會因為自己的原因休眠。delegate 的呼叫開始之後就會休眠，等它的 child 工作。deferred 呼叫在等待回覆時休眠。app 工具的呼叫可能為了自己的工作而暫停。runtime 把這些暫停逐一記在 `runtime.calls`，所以它們都不會提出問題。
 

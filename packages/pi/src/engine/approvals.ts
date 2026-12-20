@@ -154,7 +154,7 @@ export function approvalGate(
           : { block: "The call's arguments changed after the operator was asked about it." };
       }
       const own = (await api.snapshot(SessionsDoc, context))?.sessions[String(api.conversationId)];
-      const inputs = own?.inputRules === true ? await runRules(api, context, own.carried) : [];
+      const inputs = own?.inputRules === true ? await runRules(api, context, own.continued) : [];
       const tool = toolOf(call.name);
       const gate = gateOf(agent, tool, own?.requiresApproval, inputs);
       if (gate === undefined) return undefined;

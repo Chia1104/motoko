@@ -105,8 +105,8 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
 - **Approval is durable.** `policy.requiresApproval` lists the tiers whose calls wait for an operator, and a session may
   set its own rule. A waiting call is committed state, so the decision can come days later or after a restart. Decide
   with `session.approve([{ toolCallId, approved, comment? }])`, or `decide` from `useMotokoSession`. A batch applies
-  whole or not at all. A message from somewhere the operator does not watch, such as another device, gates its own run
-  with `submit({ requiresApproval: { add } })`
+  whole or not at all. A message or a `continue` from somewhere the operator does not watch, such as another device,
+  gates its own run with `requiresApproval: { add }` on `submit` or `continue`
   ([An input's rule](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md#an-inputs-approval-rule)).
   To let some gated calls run unasked, such as in an auto mode, give the runtime `autoApprove`, never a listener that
   calls `approve`: the decision then shows as `auto`

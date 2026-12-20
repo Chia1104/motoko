@@ -3,7 +3,7 @@ import type { Image } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { isJsonObject } from "./json.ts";
-import type { ApprovalRule, InputApprovalRule, SubmitInput, ToolSelection } from "./session.ts";
+import type { ApprovalRule, ContinueInput, InputApprovalRule, SubmitInput, ToolSelection } from "./session.ts";
 
 /** An `ApprovalRule` as a runtime stores it: checked, and copied into plain JSON. */
 export type StoredApprovalRule = string[] | { add?: string[]; remove?: string[] };
@@ -159,13 +159,13 @@ export function refusedAsk(input: SubmitInput, canReply: boolean): string | unde
 }
 
 /**
- * Why `submit` refuses its `requiresApproval`, or `undefined` for none or `{ add }` naming only tiers in `tiers`, the
- * tiers of the agent's tools.
+ * Why `submit` or `continue` refuses its `requiresApproval`, or `undefined` for none or `{ add }` naming only tiers in
+ * `tiers`, the tiers of the agent's tools.
  */
 export function refusedInputRule(
   kind: string,
   tiers: ReadonlySet<string>,
-  { requiresApproval: rule }: SubmitInput,
+  { requiresApproval: rule }: SubmitInput | ContinueInput,
 ): string | undefined {
   if (rule === undefined) return undefined;
   const shaped =
@@ -175,18 +175,18 @@ export function refusedInputRule(
     Object.keys(rule).every((key) => key === "add") &&
     isList(rule.add) &&
     rule.add.every((tier) => typeof tier === "string");
-  if (!shaped) return "An input's `requiresApproval` is `{ add }`, a list of the tiers it gates as well";
+  if (!shaped) return "`requiresApproval` is `{ add }`, a list of the tiers it gates as well";
   const unknown = rule.add.find((tier) => !tiers.has(tier));
   return unknown === undefined
     ? undefined
-    : `An input's \`requiresApproval\` names tier \`${unknown}\`, which no tool of \`${kind}\` has`;
+    : `\`requiresApproval\` names tier \`${unknown}\`, which no tool of \`${kind}\` has`;
 }
 
 /**
- * The rule a runtime keeps with an input, once `refusedInputRule` took it: its tiers once each, in plain JSON, or
- * `undefined` for an input that gates no tier.
+ * The rule a runtime keeps with an input or a continue, once `refusedInputRule` took it: its tiers once each, in plain
+ * JSON, or `undefined` for one that gates no tier.
  */
-export function inputRule({ requiresApproval: rule }: SubmitInput): { add: string[] } | undefined {
+export function inputRule({ requiresApproval: rule }: SubmitInput | ContinueInput): { add: string[] } | undefined {
   if (rule === undefined || rule.add.length === 0) return undefined;
   return { add: [...new Set(rule.add)] };
 }
