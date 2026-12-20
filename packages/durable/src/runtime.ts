@@ -124,36 +124,36 @@ async function remove(engine: Engine, ref: SessionRef): Promise<void> {
 }
 
 /**
- * The scope's sessions as `listSessions` lists them, each with its status. Only a session whose document says a run
- * goes on has its run's log read, and a call of a child session that waits for a decision shows on the session that
- * owns it.
+ * The scope's sessions as `listSessions` lists them, each with its status, or only the one of `sessionId`. Only a
+ * session whose document says a run goes on has its run's log read, and for one session only it and its child
+ * sessions. A call of a child session that waits for a decision shows on the session that owns it.
  */
-async function listed(engine: Engine, scope: StorageScope): Promise<SessionInfo[]> {
+async function listed(engine: Engine, scope: StorageScope, sessionId?: string): Promise<SessionInfo[]> {
   const sessions = await engine.store.list(scope);
+  const parents = new Map(
+    sessions.flatMap(({ id, doc }) => (doc.parent === undefined ? [] : [[id, doc.parent.sessionId]])),
+  );
+  const parentOf = (id: string) => parents.get(id);
+  const inFamily = (id: string) => {
+    for (let at: string | undefined = id; at !== undefined; at = parentOf(at)) if (at === sessionId) return true;
+    return false;
+  };
   const statuses = new Map<string, RunStatus>();
   await Promise.all(
     sessions.map(async ({ id, doc }) => {
-      if (doc.run === undefined) return;
+      if (doc.run === undefined || (sessionId !== undefined && !inFamily(id))) return;
       const status = statusOf(await engine.entries({ scope, sessionId: id }, doc, doc.run));
       if (status !== "idle") statuses.set(id, status);
     }),
   );
-  const parents = new Map(
-    sessions.flatMap(({ id, doc }) => (doc.parent === undefined ? [] : [[id, doc.parent.sessionId]])),
-  );
   return sessions
-    .filter(({ doc }) => doc.parent === undefined)
-    .map((stored) =>
-      infoOf(
-        stored,
-        listedStatus(stored.id, statuses, (id) => parents.get(id)),
-      ),
-    );
+    .filter(({ id, doc }) => doc.parent === undefined && (sessionId === undefined || id === sessionId))
+    .map((stored) => infoOf(stored, listedStatus(stored.id, statuses, parentOf)));
 }
 
 /** The session as `listSessions` lists it now. */
 async function listedOne(engine: Engine, scope: StorageScope, sessionId: string): Promise<SessionInfo> {
-  const info = (await listed(engine, scope)).find(({ id }) => id === sessionId);
+  const [info] = await listed(engine, scope, sessionId);
   if (info === undefined) throw new SessionNotFoundError(sessionId);
   return info;
 }
