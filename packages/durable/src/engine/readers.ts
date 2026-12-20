@@ -249,7 +249,11 @@ async function settled(
   }
 }
 
-/** The session's events from the cursor `options.from`, or from its start, on as they happen. */
+/**
+ * The session's events from the cursor `options.from`, or from its start, on as they happen. With `live: false`, one
+ * read of the store, which ends at its head: it takes no live notices, so it shows nothing a step streams before it
+ * commits.
+ */
 export async function* events(
   engine: Engine,
   ref: SessionRef,
@@ -266,76 +270,97 @@ export async function* events(
   let shownRetry = from === undefined ? "" : undefined;
   let shownCompaction = from === undefined ? "" : undefined;
   let first = true;
-  const pending: LiveEvent[] = [];
-  const notices = new Notices(engine, ref, stopOf(engine, options.signal), (notice) => pending.push(notice));
   const at = (entry: number, event: MotokoEvent): StreamItem => ({
     cursor: encodeCursor({ session: ref.sessionId, entry, ...(run !== undefined && { run }) }),
     event,
   });
+  /**
+   * Reads the store, and resolves what changed since the last read, up to its head, or `undefined` once the session is
+   * gone. The reader yields the items itself, since delegating with `yield*` delays each item by a few microtasks.
+   */
+  async function read(): Promise<StreamItem[] | undefined> {
+    const stored = await engine.store.read(ref.scope, ref.sessionId);
+    if (stored === undefined) {
+      if (first) throw new SessionNotFoundError(ref.sessionId);
+      return undefined;
+    }
+    first = false;
+    const { doc } = stored;
+    const agent = engine.agentOf(ref.scope, doc);
+    const out: StreamItem[] = [];
+    if (delivered > doc.head) {
+      delivered = 0;
+      run = undefined;
+      shownQueue = shownRetry = shownCompaction = undefined;
+      out.push(at(0, { type: "stream:reset" }));
+    }
+    const entries = await engine.log(ref, delivered);
+    for (const logged of entries) {
+      if (logged.seq > doc.head) break;
+      if (startsRun(logged.entry)) run = logged.seq;
+      if (logged.entry.type === "end") run = undefined;
+      const events = eventsOf(agent, logged);
+      delivered = logged.seq;
+      for (const [index, event] of events.entries()) {
+        out.push(at(index === events.length - 1 ? delivered : delivered - 1, event));
+      }
+    }
+    delivered = Math.max(delivered, doc.head);
+    const items = doc.queue.map(({ submissionId, text, whenBusy, details }) => ({
+      submissionId,
+      text,
+      whenBusy,
+      ...(details !== undefined && { details }),
+    }));
+    const queue = JSON.stringify(items);
+    if (queue !== shownQueue) {
+      shownQueue = queue;
+      out.push(at(delivered, { type: "queue", items }));
+    }
+    const retry = doc.retry === undefined ? "" : String(doc.retry.at);
+    if (retry !== shownRetry) {
+      shownRetry = retry;
+      out.push(
+        at(
+          delivered,
+          doc.retry === undefined
+            ? { type: "retry:end" }
+            : { type: "retry:wait", error: doc.retry.error, at: doc.retry.at },
+        ),
+      );
+    }
+    const state = doc.compaction;
+    const compaction =
+      state === undefined ? "" : state.status === "running" ? `running ${state.id}` : `failed ${state.error}`;
+    if (compaction !== shownCompaction) {
+      shownCompaction = compaction;
+      out.push(
+        at(
+          delivered,
+          state?.status === "running"
+            ? { type: "compaction:start", reason: state.reason }
+            : state === undefined
+              ? { type: "compaction:end" }
+              : { type: "compaction:end", error: state.error },
+        ),
+      );
+    }
+    return out;
+  }
+  const stop = stopOf(engine, options.signal);
+  if (options.live === false) {
+    if (stop.aborted) return;
+    for (const item of (await read()) ?? []) yield item;
+    return;
+  }
+  const pending: LiveEvent[] = [];
+  const notices = new Notices(engine, ref, stop, (notice) => pending.push(notice));
   try {
     while (!notices.stopped) {
       if (notices.take()) {
-        const stored = await engine.store.read(ref.scope, ref.sessionId);
-        if (stored === undefined) {
-          if (first) throw new SessionNotFoundError(ref.sessionId);
-          return;
-        }
-        first = false;
-        const { doc } = stored;
-        const agent = engine.agentOf(ref.scope, doc);
-        if (delivered > doc.head) {
-          delivered = 0;
-          run = undefined;
-          shownQueue = shownRetry = shownCompaction = undefined;
-          yield at(0, { type: "stream:reset" });
-        }
-        const entries = await engine.log(ref, delivered);
-        for (const logged of entries) {
-          if (logged.seq > doc.head) break;
-          if (startsRun(logged.entry)) run = logged.seq;
-          if (logged.entry.type === "end") run = undefined;
-          const events = eventsOf(agent, logged);
-          delivered = logged.seq;
-          for (const [index, event] of events.entries()) {
-            yield at(index === events.length - 1 ? delivered : delivered - 1, event);
-          }
-        }
-        delivered = Math.max(delivered, doc.head);
-        const items = doc.queue.map(({ submissionId, text, whenBusy, details }) => ({
-          submissionId,
-          text,
-          whenBusy,
-          ...(details !== undefined && { details }),
-        }));
-        const queue = JSON.stringify(items);
-        if (queue !== shownQueue) {
-          shownQueue = queue;
-          yield at(delivered, { type: "queue", items });
-        }
-        const retry = doc.retry === undefined ? "" : String(doc.retry.at);
-        if (retry !== shownRetry) {
-          shownRetry = retry;
-          yield at(
-            delivered,
-            doc.retry === undefined
-              ? { type: "retry:end" }
-              : { type: "retry:wait", error: doc.retry.error, at: doc.retry.at },
-          );
-        }
-        const state = doc.compaction;
-        const compaction =
-          state === undefined ? "" : state.status === "running" ? `running ${state.id}` : `failed ${state.error}`;
-        if (compaction !== shownCompaction) {
-          shownCompaction = compaction;
-          yield at(
-            delivered,
-            state?.status === "running"
-              ? { type: "compaction:start", reason: state.reason }
-              : state === undefined
-                ? { type: "compaction:end" }
-                : { type: "compaction:end", error: state.error },
-          );
-        }
+        const items = await read();
+        if (items === undefined) return;
+        for (const item of items) yield item;
       }
       while (pending.length > 0 && !notices.changed) {
         const notice = pending[0]!;

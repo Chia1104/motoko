@@ -37,6 +37,8 @@ cursor 指向已 commit 狀態中的一個位置。它包含 session、client �
 
 不帶 `from` 的 `events()` 會從 session 的開頭重播，一次一頁 entry。之後它以同樣的方式加入 log。
 
+帶 `live: false` 時，追趕的讀取端在它原本要加入 log 的地方結束。在 log 裡接續的讀取端，讀到它開始時看到的 log 結尾就結束。
+
 從儲存讀出的歷史紀錄，透過 run 的 entry 顯示 run 是怎麼結束的。有一種 run 例外。沒有回答就結束的 run，可能不會留下任何說明原因的 entry，原因例如 `faulted`、`no_model` 或 `turn_limit`。`pi.live.runFailure` 只在下一個 run 開始之前描述這種 run。因此 runtime 改從 run 的 input 或 continue 的 settlement 取得 run 的結束。這個 settlement 是 `unanswered`，帶有相同的原因和細節，pi-durable 會保留它。pi-durable 只在 `Storage` 上掃描 submission，所以 runtime 為此讀取 instance 自己的 `Storage`。
 
 ## 記憶體中保留什麼 [#what-is-held-in-memory]

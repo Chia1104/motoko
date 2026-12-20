@@ -14,6 +14,8 @@ import {
   textOfMessage,
   assertRejects,
   readUntil,
+  readToNow,
+  inputsOf,
   isRunEnd,
   runEnds,
   replayedEvents,
@@ -119,6 +121,51 @@ export const sessionsCases: Record<string, RuntimeCase> = {
         `the view resumed after ${event.type}`,
       );
     }
+  },
+
+  async "ends a stream read with live false at the newest commit, into the view a live reader folds, from a cursor too"({
+    instance,
+    script,
+  }) {
+    script([fauxAssistantMessage("Apples."), fauxAssistantMessage("Pears.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "What is a?", requestId: "m1" });
+    const first = await readUntil(session, isRunEnd);
+    assertEqual(
+      foldEvents((await readToNow(session)).map((item) => item.event)),
+      foldEvents(first.map((item) => item.event)),
+      "the view read to the newest commit",
+    );
+    const cursor = first.at(-1)!.cursor;
+    await session.submit({ text: "What is p?", requestId: "m2" });
+    const second = await readUntil(session, isRunEnd, cursor);
+    const rest = await readToNow(session, cursor);
+    assertEqual(inputsOf(rest), [{ text: "What is p?", steer: undefined }], "the inputs read after the cursor");
+    assertEqual(
+      foldEvents([...first, ...rest].map((item) => item.event)),
+      foldEvents([...first, ...second].map((item) => item.event)),
+      "the view read on from the cursor",
+    );
+  },
+
+  async "ends a stream read with live false while a call waits for approval, with the call waiting"({
+    instance,
+    script,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    const view = foldEvents((await readToNow(session)).map((item) => item.event));
+    assertEqual(
+      { status: view.status, pendingApprovals: view.pendingApprovals },
+      { status: "awaiting_approval", pendingApprovals: ["rm-1"] },
+      "the view read while the call waits",
+    );
+    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    await readUntil(session, isRunEnd);
   },
 
   async "configures what a session runs with, and null puts back the defaults"({ instance, agent, defaultModel }) {

@@ -18,7 +18,7 @@ session.submit({ text, images?, requestId, whenBusy?, replyTo?, metadata?, detai
 session.continue({ requestId, requiresApproval? })  // 接續一次沒有回答就結束的 run；冪等
 session.withdraw(submissionId)                  // { outcome: "withdrawn" | "already_placed" | "settled" }
 session.wait(submissionId, { signal? })         // { status: "answered", text, data? } 或 { status: "unanswered", reason, code?, error? }
-session.events({ from?, signal? })              // AsyncIterable<{ cursor, event }>
+session.events({ from?, live?, signal? })       // AsyncIterable<{ cursor, event }>; live: false ends at the newest commit
 session.approve([{ toolCallId, approved, comment? }])  // [{ toolCallId, outcome: "applied" | "already_decided" }]；整批全部套用，或全部不套用
 session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
 session.abort()
@@ -33,6 +33,8 @@ session.delete()                                // 連同它的 child session
 ```
 
 `runtime.get` 接受 agent 的定義或它的 kind。agent 不屬於這個 runtime 時，或定義不是 runtime 拿到的那個 kind 的定義時，它會拋出 `TypeError`。
+
+`session.events()` 會一直跟著 session，直到 instance 關閉、`signal` 中止或迴圈停下。帶 `live: false` 時，它讀到 session 最新的 commit 就結束，送出的內容折疊起來就是那次 commit 留下的 session view。只需要 session 現況的讀取端就用它，例如讀取另一個 session 歷史的工具。run 還在進行時它也會結束，並顯示 run 目前進行到哪裡。
 
 型別是 `MotokoRuntime`、`MotokoInstance` 和 `MotokoSession`，以及它們的輸入和結果。runtime 套件實作這些型別。[`@chia1104/motoko-pi`](/docs/pi/the-runtime) 在 pi-durable 上實作它們，[`@chia1104/motoko-durable`](/docs/durable) 則在伺服器自己的 durable 引擎上實作。只驅動 session 的程式碼接受這些型別，`runCall` 和 node 的 `motokoHandler` 就是這樣，所以它能搭配任何 runtime。
 

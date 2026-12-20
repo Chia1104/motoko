@@ -45,7 +45,7 @@ store 的作者用[撰寫 session store](/docs/durable/writing-a-session-store) 
 
 ## 即時通道 [#the-live-channel]
 
-步驟在每次 commit 後發布 `changed`。對於步驟 commit 之前就串流出去的內容，也就是回覆的文字和思考，以及工具呼叫的進度，它發布 `live`。讀取端收到 `changed` 時重新讀取 store。只有當它剛好讀到 event 指名的 head 時，才顯示這個 `live` event。如果 event 的 commit 它已經讀過，它就丟棄這個 `live` event。
+步驟在每次 commit 後發布 `changed`。對於步驟 commit 之前就串流出去的內容，也就是回覆的文字和思考，以及工具呼叫的進度，它發布 `live`。讀取端收到 `changed` 時重新讀取 store。只有當它剛好讀到 event 指名的 head 時，才顯示這個 `live` event。如果 event 的 commit 它已經讀過，它就丟棄這個 `live` event。帶 `live: false` 的讀取端只讀一次 store，讀到它的 head 為止，而且不訂閱任何通知。所以步驟 commit 之前串流出去的內容，它都不會顯示。
 
 通道把通知從串流步驟所在的 worker，傳給 session 的每個讀取端。`memoryLiveChannel` 只傳得到它自己行程中的讀取端。跨行程時，app 用自己的 pub/sub 支撐通道，例如 Redis 或 Postgres 的 `LISTEN`。遺失一則通知，讀取端最多損失一個回覆的串流文字，因為下一次 commit 會發布 `changed`。回傳 `park` 或 `done` 的步驟也會發布 `changed`。
 

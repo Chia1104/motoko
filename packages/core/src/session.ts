@@ -298,6 +298,11 @@ export interface CompactOptions {
 export interface EventsOptions {
   /** Resume after this cursor. When omitted, the stream replays from its start. */
   readonly from?: Cursor | string;
+  /**
+   * Whether the stream follows the session on once it reaches the session's newest commit. With `false`, it ends there,
+   * having sent what folds into the session's view as that commit left it. Default: true.
+   */
+  readonly live?: boolean;
   /** Ends the iteration. */
   readonly signal?: AbortSignal;
 }
@@ -337,7 +342,7 @@ export interface MotokoSession {
   wait(submissionId: string, options?: WaitOptions): Promise<SubmissionOutcome>;
   /**
    * The session's events from `from`, or from the session's start by default, then live until the instance closes,
-   * `signal` aborts or the iteration ends.
+   * `signal` aborts or the iteration ends. With `live: false`, it ends once it reaches the session's newest commit.
    */
   events(options?: EventsOptions): AsyncIterable<StreamItem>;
   /**

@@ -95,6 +95,21 @@ export async function readUntil(
   return fail(`The stream ended first; read ${show(items.map((item) => item.event.type))}`);
 }
 
+/** The session's events after `from` up to its newest commit, as `live: false` reads them, and fails if they never end. */
+export async function readToNow(session: MotokoSession, from?: string): Promise<StreamItem[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const items: StreamItem[] = [];
+  try {
+    const options = { ...(from !== undefined && { from }), live: false, signal: controller.signal };
+    for await (const item of session.events(options)) items.push(item);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (controller.signal.aborted) fail(`the stream never ended; it read ${show(items.map((item) => item.event.type))}`);
+  return items;
+}
+
 /** Resolves once `condition` holds, as checked every few milliseconds, and fails if it does not hold in time. */
 export async function eventually(condition: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + TIMEOUT_MS;

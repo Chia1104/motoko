@@ -58,6 +58,9 @@ cursor whose place in this process's log lies past the log's end.
 `events()` without `from` replays the session from its start, a page of entries at a time. It then joins the log the
 same way.
 
+With `live: false`, a reader that catches up ends where it would join the log. A reader that resumes inside the log
+ends at the log's end as it found it there.
+
 History read from storage shows how a run ended through the run's entries. One kind of run is the exception. A run
 that ended without an answer may leave no entry that says why, with a reason such as `faulted`, `no_model` or
 `turn_limit`. `pi.live.runFailure` describes such a run only until the next run starts. The runtime therefore takes

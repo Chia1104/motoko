@@ -19,7 +19,7 @@ session.submit({ text, images?, requestId, whenBusy?, replyTo?, metadata?, detai
 session.continue({ requestId, requiresApproval? })  // carries on a run that ended without an answer; idempotent
 session.withdraw(submissionId)                  // { outcome: "withdrawn" | "already_placed" | "settled" }
 session.wait(submissionId, { signal? })         // { status: "answered", text, data? } or { status: "unanswered", reason, code?, error? }
-session.events({ from?, signal? })              // AsyncIterable<{ cursor, event }>
+session.events({ from?, live?, signal? })       // AsyncIterable<{ cursor, event }>; live: false ends at the newest commit
 session.approve([{ toolCallId, approved, comment? }])  // [{ toolCallId, outcome: "applied" | "already_decided" }]; all of the batch, or none
 session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
 session.abort()
@@ -35,6 +35,11 @@ session.delete()                                // with its child sessions
 
 `runtime.get` takes the agent's definition or its kind. It throws a `TypeError` for an agent that is not one of the
 runtime's, and for a definition that is not the one the runtime was given for that kind.
+
+`session.events()` follows the session on until the instance closes, `signal` aborts or the loop stops. With
+`live: false`, it ends once it reaches the session's newest commit, having sent what folds into the session's view as
+that commit left it. A reader that needs the session only as it stands takes it, such as a tool that reads another
+session's history. It also ends while a run is under way, and shows the run as far as it went.
 
 The types are `MotokoRuntime`, `MotokoInstance` and `MotokoSession`, with their inputs and results. A runtime package
 implements them. [`@chia1104/motoko-pi`](/docs/pi/the-runtime) implements them on pi-durable, and
