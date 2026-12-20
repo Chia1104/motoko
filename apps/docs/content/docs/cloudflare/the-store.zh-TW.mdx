@@ -15,7 +15,7 @@ store 的 `erase` 在 object 的資料庫上，以一個 transaction 執行 `@ch
   object 的 SQL API 會以 `SQLITE_AUTH` 拒絕 `PRAGMA secure_delete` 和 `PRAGMA wal_checkpoint`。所以抹除的資料列只是刪除，沒有覆寫。它們的位元組可能留在 free page 裡，直到 SQLite 重新使用這些頁面。object 既無法檢查，也無法改變這件事。
 </Callout>
 
-runtime 在 instance 關閉時抹除已刪除的 session，而逐出不會關閉任何東西。所以請設定 [`closeIdleAfterMs`](/docs/pi/closing-idle-instances)，讓 object 存活期間就能抹除已刪除的 session。
+runtime 會在 session 的 `delete` 回傳之前，在 instance 開著的儲存旁要求 store 抹除這個 session。兩者共用 object 的資料庫，chord 會一次執行一個 transaction。當時仍有未完成工作的 session，會在 instance 關閉時抹除，而逐出不會關閉任何東西。所以請設定 [`closeIdleAfterMs`](/docs/pi/closing-idle-instances)，讓 object 存活期間就能抹除這些 session。
 
 ## app 自己的 store [#the-apps-own-store]
 

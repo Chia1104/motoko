@@ -8,7 +8,7 @@ description: "sqliteStore 和 sqliteStorage 如何為每個 scope 保留一個 S
 `processHost(sqliteStore(options))` 是一個建立在 SQLite 檔案上的完整 host。`sqliteStore` 由這些部分組成：
 
 - 儲存用 `sqliteStorage`，搭配 `lease`。lease 預設是 motoko-pi 的 `processLeases`。
-- `erase`，來自 `eraseSqliteConversations`。
+- `erase`，儲存開著時透過儲存自己的連線，儲存關閉後則用 `eraseSqliteConversations`。
 - 有 `directory` 時，還有來自 `sqliteScopes` 的 `unfinished`。
 
 <TypeTable
@@ -87,8 +87,10 @@ SQLite 檔案不會記錄它上一個 instance 留下了什麼。所以 `sqliteS
 
 ## 抹除 [#erasing]
 
-`sqliteStore` 用 `eraseSqliteConversations(file, conversations)` 抹除已刪除的 session。它會抹除每個 conversation、這些 conversation 的 task 建立的 conversation，以及它們的 entry、task、submission 和 document。它在 instance 的儲存關閉時，用自己的連線，在單一 transaction 裡完成這些。仍有未完成工作的 conversation，或有其他 conversation 從它 fork 出來的 conversation，它會留到下一次關閉。不存在的檔案沒有東西要抹除。
+`sqliteStore` 在單一 transaction 裡抹除每個已刪除的 conversation、這些 conversation 的 task 建立的 conversation，以及它們的 entry、task、submission 和 document。仍有未完成工作的 conversation，或有其他 conversation 從它 fork 出來的 conversation，它會留到下一次關閉。
 
-這些陳述式是 `@chia1104/motoko-pi/sqlite` 的 [`eraseConversations`](/docs/core/deleting-a-session)。它們直接寫入 pi-durable 的資料表，依據 pi-durable 1.8 及之後版本使用的 SQLite schema 第 3 版。其他版本的檔案，它們會拒絕，而且不做任何變更。`eraseSqliteConversations` 在這些陳述式前後打開 SQLite 的 `secure_delete`，並截斷 write-ahead log。因此抹除的文字會在檔案裡覆寫掉，而不只是解除連結。
+session 的 `delete` 要求它抹除時，instance 的儲存正開著 scope 的檔案。所以它透過儲存自己的連線抹除，這條連線會在儲存的 transaction 之間執行抹除。第二條連線得等待 SQLite 的寫入鎖，而 `node:sqlite` 的等待會阻塞 event loop。關閉時儲存已經關閉，它就用 `eraseSqliteConversations(file, conversations)`，以自己的連線抹除。不存在的檔案沒有東西要抹除。
+
+這些陳述式是 `@chia1104/motoko-pi/sqlite` 的 [`eraseConversations`](/docs/core/deleting-a-session)。它們直接寫入 pi-durable 的資料表，依據 pi-durable 1.8 及之後版本使用的 SQLite schema 第 3 版。其他版本的檔案，它們會拒絕，而且不做任何變更。儲存的連線已經打開 SQLite 的 `secure_delete`，`eraseSqliteConversations` 也會為自己的連線打開它。不論哪一種，store 都會在抹除後截斷 write-ahead log。因此抹除的文字會在檔案裡覆寫掉，而不只是解除連結。
 
 sessions 紀錄保存了已刪除 session 的標題、第一則訊息和 metadata。這些在 session 刪除時就已移除。那次 commit 會丟棄紀錄先前的修訂版本，開啟中的檔案則會覆寫它們。

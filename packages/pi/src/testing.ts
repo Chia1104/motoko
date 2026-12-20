@@ -184,29 +184,47 @@ function hostCases(runner: StorageConformanceRunner, single: boolean): Record<st
       assert.ok(scopes.some(sameScope(sleeping)), "Expected the scope left with a sleep");
     },
 
-    async "erases, with `erase`, a deleted session and what it owns, and keeps the others"(host, fresh) {
-      if (host.erase === undefined) return;
+    async "erases, with `erase`, a deleted session and what it owns while the instance stays open, and keeps the others"(
+      host,
+      fresh,
+    ) {
+      const erase = host.erase?.bind(host);
+      if (erase === undefined) return;
       const reports: InstanceReport[] = [];
+      const asked: string[][] = [];
       const { kind, name } = fresh();
       const agent = defineAgent({ kind, instructions: "You answer.", tools: [] });
       const runtime = createPiRuntime({
         agents: [agent],
-        host,
+        host: {
+          wake: host.wake,
+          lease: (scope) => host.lease(scope),
+          storage: (scope, lease) => host.storage(scope, lease),
+          async erase(scope, lease, conversations) {
+            asked.push(conversations.map(String));
+            await erase(scope, lease, conversations);
+          },
+        },
         models: createModels(),
         ports: {},
         defaultModel: { provider: "conformance", modelId: "none" },
         onReport: (report) => reports.push(report),
       });
-      let keptId = "";
+      let keptIds: string[] = [];
       try {
         const instance = runtime.get(agent, name);
         const kept = await instance.createSession();
-        keptId = kept.id;
         const doomed = await instance.createSession();
         await instance.session(doomed.id).delete();
+        // The host is asked before `delete` resolves.
+        assert.deepEqual(asked, [[doomed.id]]);
+        const later = await instance.createSession();
+        assert.ok(Number(later.id) > Number(doomed.id), "Expected a session made after the erase to take a new ID");
+        keptIds = [kept.id, later.id].sort();
+        assert.deepEqual((await instance.listSessions()).map(({ id }) => id).sort(), keptIds);
         await instance.close();
         assert.deepEqual(reports, []);
-        assert.deepEqual(await runtime.get(agent, name).listSessions(), [kept]);
+        assert.deepEqual((await runtime.get(agent, name).listSessions()).map(({ id }) => id).sort(), keptIds);
         await runtime.get(agent, name).close();
       } finally {
         await runtime.close();
@@ -218,7 +236,7 @@ function hostCases(runner: StorageConformanceRunner, single: boolean): Record<st
         const ids = (await storage.scanConversations({}, 10, undefined, context)).items.map((record) =>
           String(record.id),
         );
-        assert.deepEqual(ids, [keptId]);
+        assert.deepEqual(ids.sort(), keptIds);
       } finally {
         await storage.close(context);
         await lease.release();

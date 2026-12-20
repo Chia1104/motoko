@@ -22,8 +22,10 @@ transaction on the object's database.
   neither check nor change that.
 </Callout>
 
-The runtime erases deleted sessions when the instance closes, and an eviction closes nothing. So set
-[`closeIdleAfterMs`](/docs/pi/closing-idle-instances) to have deleted sessions erased while the object lives.
+The runtime asks the store to erase a deleted session before its `delete` resolves, beside the instance's open storage.
+Both share the object's database, and chord runs their transactions one at a time. A session that still had unfinished
+work then is erased when the instance closes, and an eviction closes nothing. So set
+[`closeIdleAfterMs`](/docs/pi/closing-idle-instances) to have those sessions erased while the object lives.
 
 ## The app's own store
 

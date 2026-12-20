@@ -15,7 +15,7 @@ interface MotokoStore {                             // 資料庫為每個 instan
   lease(scope: StorageScope): Promise<Lease>;      // 其他寫入者持有時以 LeaseHeldError reject
   storage(scope: StorageScope, lease: Lease): Promise<Storage>;  // 在那個 lease 下開啟的 pi-durable Storage
   unfinished?(): AsyncIterable<StorageScope>;      // 選用：可能有工作的 scope，給 runtime.recover() 使用
-  erase?(scope, lease, conversations): Promise<void>;  // 選用：抹除已刪除的 session，此時 storage 已關閉
+  erase?(scope, lease, conversations): Promise<void>;  // 選用：抹除已刪除的 session，storage 開著或已關閉皆可
 }
 interface MotokoHost extends MotokoStore {           // runtime 接受的東西：store 加上 wake-up
   readonly wake: HostWake;
@@ -62,7 +62,7 @@ host 在 alarm 觸發時呼叫 `instance.resume()`。`@chia1104/motoko-cloudflar
 ### 選用能力 [#optional-capabilities]
 
 - `unfinished()` 列出 storage 裡可能有工作需要行程的 scope。這種工作是可以執行或曾在執行的 task，或一次睡眠。這份清單絕不能漏掉這樣的 scope。它可以列出更多，代價是要開啟它們。host 從 `release(wake)` 得知 instance 留下了什麼。runtime 在關閉 instance 時以 `harness.wake()` 呼叫它。lease 從未釋放的 scope 也算在內，例如它的行程當機了。
-- `erase(scope, lease, conversations)` 抹除已刪除的 session，以及失敗的[匯入](/docs/core/moving-an-instance)建立的對話。它抹除每個對話和它的 entry、task、submission 和文件，以及它的 task 建立的對話。runtime 在持有 lease、storage 已關閉時呼叫它。host 會略過仍有未完成工作的對話，以及有其他對話從它 fork 出去的對話。runtime 會在 instance 下一次關閉時再要求一次。沒有 `erase` 時，已刪除的 session 會隱藏起來，資料仍然保留。
+- `erase(scope, lease, conversations)` 抹除已刪除的 session，以及失敗的[匯入](/docs/core/moving-an-instance)建立的對話。它抹除每個對話和它的 entry、task、submission 和文件，以及它的 task 建立的對話。runtime 在持有 lease 時呼叫它。session 的 `delete` 回傳之前，runtime 會在 storage 開著時呼叫它，所以 `erase` 要能在開著的 storage 旁運作。在同一時間只容許一個寫入者的資料庫上，例如 SQLite 檔案，它透過 storage 自己的連線抹除，因為第二條連線會等待 storage 的連線。每次關閉時，runtime 會在 storage 關閉後再呼叫它一次，處理所有仍待抹除的對話。host 會略過仍有未完成工作的對話、有其他對話從它 fork 出去的對話，以及它沒有保存的對話。沒有 `erase` 時，已刪除的 session 會隱藏起來，資料仍然保留。
 
 ## 檢查 host [#checking-a-host]
 
@@ -87,7 +87,7 @@ registerHostConformance({ describe, expect, it }, "my host", async (use) => {
 - `storage(scope, lease)` 開啟一個能 commit 並讀回的 pi-durable `Storage`，期間 lease 的 `signal` 一直沒有 abort。
 - `release(wake)` 會釋放 scope。
 
-對具備這些能力的 host，suite 還會檢查另外兩條規則。`unfinished()` 會列出釋放時還有可執行工作或有睡眠的 scope。`erase()` 會移除 runtime 刪除的 session，並保留其他 session。個別 host 額外加上的東西，例如過期、其他行程和 fencing，留在該 host 自己的測試裡。
+對具備這些能力的 host，suite 還會檢查另外兩條規則。`unfinished()` 會列出釋放時還有可執行工作或有睡眠的 scope。`erase()` 會在 `delete` 回傳之前移除 runtime 刪除的 session，並保留其他 session，同時 instance 照常運作。個別 host 額外加上的東西，例如過期、其他行程和 fencing，留在該 host 自己的測試裡。
 
 只服務一個 scope 的 host 改為執行 `registerSingleScopeHostConformance`。Durable Object 的 host 就是這種，因為它服務物件自己的 scope。它的 provider 為每個案例建立新的 host，並以 `use(host, scope)` 指名它服務的 scope。案例都在這個 scope 上執行。host 不必把兩個 scope 分開，而是必須以 `TypeError` 拒絕其他所有 scope。
 

@@ -15,7 +15,7 @@ import type { InstanceReport } from "@chia1104/motoko-pi";
 
 import { eraseSqliteConversations, scopeFile, scopeFileSegment, sqliteScopes, sqliteStore } from "../src/index.ts";
 
-import { eventually } from "./helpers.ts";
+import { eventually, fold, follow, runEnds } from "./helpers.ts";
 
 const agent = defineAgent({ kind: "chat", instructions: "Chat.", tools: [] });
 
@@ -43,6 +43,12 @@ function runtimeOn(reports: InstanceReport[] = []) {
   });
   runtimes.push(runtime);
   return { runtime, faux };
+}
+
+/** Whether `text` is in the SQLite file `file` or its write-ahead log. */
+async function stored(file: string, text: string): Promise<boolean> {
+  const log = await readFile(`${file}-wal`).catch(() => Buffer.alloc(0));
+  return (await readFile(file)).includes(text) || log.includes(text);
 }
 
 async function scopesIn(directory: string): Promise<StorageScope[]> {
@@ -86,7 +92,7 @@ describe("sqliteScopes", () => {
 });
 
 describe("deleting a session on sqliteStore", () => {
-  it("erases its content from the file once the instance closes, and keeps the other sessions", async () => {
+  it("erases its content from the file before delete resolves, beside another session's run, and keeps the others", async () => {
     const reports: InstanceReport[] = [];
     const { runtime, faux } = runtimeOn(reports);
     const instance = runtime.get(agent, "eraser");
@@ -101,17 +107,30 @@ describe("deleting a session on sqliteStore", () => {
       await eventually(() => faux.state.callCount === (session === kept ? 1 : 2));
     }
     await eventually(() => runtime.inspect().instances.every((held) => held.operations === 0));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    faux.setResponses([
+      async () => {
+        await released;
+        return fauxAssistantMessage("Kept again.");
+      },
+    ]);
+    const following = follow(instance.session(kept.id));
+    await instance.session(kept.id).submit({ text: "Kept follow-up", requestId: "again" });
+    await eventually(() => faux.state.callCount === 3);
 
     await instance.session(doomed.id).delete();
+    const file = scopeFile(directory, instance.scope);
+    expect(await stored(file, "Secret question 7f3a")).toBe(false);
+    expect(await stored(file, "Kept question")).toBe(true);
+    release();
+    await eventually(() => runEnds(following.items) === 2);
+    await following.stop();
+    expect(fold(following.items).items.at(-1)).toMatchObject({ kind: "assistant", text: "Kept again." });
     await instance.close();
     expect(reports).toEqual([]);
 
-    const file = scopeFile(directory, instance.scope);
-    const bytes = await readFile(file);
-    expect(bytes.includes("Secret question 7f3a")).toBe(false);
-    expect(bytes.includes("Kept question")).toBe(true);
-    const log = await readFile(`${file}-wal`).catch(() => Buffer.alloc(0));
-    expect(log.includes("Secret question 7f3a")).toBe(false);
+    expect(await stored(file, "Secret question 7f3a")).toBe(false);
     const database = await openNodeSqliteDatabase(file);
     try {
       const rows = await database.all<{ id: number }>("SELECT id FROM conversations ORDER BY id");

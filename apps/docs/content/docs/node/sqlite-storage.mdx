@@ -8,7 +8,8 @@ description: "How sqliteStore and sqliteStorage keep a SQLite file per scope, le
 `processHost(sqliteStore(options))` is a complete host on SQLite files. `sqliteStore` is made of these parts:
 
 - `sqliteStorage` for its storage, under `lease`. The lease defaults to motoko-pi's `processLeases`.
-- `erase`, from `eraseSqliteConversations`.
+- `erase`, through the storage's own connection while the storage is open, and with `eraseSqliteConversations` once it
+  is closed.
 - With `directory`, `unfinished`, from `sqliteScopes`.
 
 <TypeTable
@@ -116,17 +117,21 @@ instances in one directory pays one open per instance at every `recover()`.
 
 ## Erasing
 
-`sqliteStore` erases deleted sessions with `eraseSqliteConversations(file, conversations)`. It erases each
-conversation, the conversations its tasks made, and their entries, tasks, submissions and documents. It does so in one
-transaction, on a connection of its own, while the instance's storage is closed. It leaves a conversation that still
-has unfinished work, or that another conversation forks from, for the next close. A file that does not exist holds
-nothing to erase.
+`sqliteStore` erases each deleted conversation, the conversations its tasks made, and their entries, tasks, submissions
+and documents, in one transaction. It leaves a conversation that still has unfinished work, or that another conversation
+forks from, for the next close.
+
+A session's `delete` asks it to erase while the instance's storage holds the scope's file open. So it erases through the
+storage's own connection, which runs the erase between the storage's transactions. A second connection would wait for
+SQLite's write lock, and `node:sqlite` waits by blocking the event loop. At a close, the storage is closed, and it
+erases with `eraseSqliteConversations(file, conversations)`, on a connection of its own. A file that does not exist
+holds nothing to erase.
 
 The statements are [`eraseConversations`](/docs/core/deleting-a-session) of `@chia1104/motoko-pi/sqlite`. They write
 pi-durable's tables directly, against its SQLite schema version 3, which pi-durable 1.8 and later use. They refuse a
-file in any other version and change nothing. Around them, `eraseSqliteConversations` turns on SQLite's
-`secure_delete` and truncates the write-ahead log. The erased text is therefore overwritten in the file, not only
-unlinked.
+file in any other version and change nothing. The storage's connection has SQLite's `secure_delete` on, and
+`eraseSqliteConversations` turns it on for its own. Either way, the store truncates the write-ahead log after the erase.
+The erased text is therefore overwritten in the file, not only unlinked.
 
 The sessions record held the deleted session's title, first message and metadata. Those went when the session was
 deleted. That commit drops the record's earlier revisions, and the open file overwrites them.

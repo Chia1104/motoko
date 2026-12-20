@@ -58,9 +58,11 @@ export interface MotokoStore {
   /**
    * Optional. Erases deleted sessions from a scope's storage, each conversation with everything it owns. A
    * conversation owns its entries, tasks, submissions and documents, and the conversations its tasks made. The runtime
-   * calls it with the scope's lease held and its storage closed. It skips a conversation that still has unfinished
-   * work, one that another conversation forks from, and one it does not hold. The runtime asks again at the instance's
-   * next close. Without it, a deleted session is hidden and its data stays.
+   * calls it with the scope's lease held: once a session's `delete` stopped its work, while the scope's storage is
+   * open, and again after the instance closes its storage, for what is still there. So it works beside the open
+   * storage, through the storage's own connection where a second one could block it. It skips a conversation that
+   * still has unfinished work, one that another conversation forks from, and one it does not hold. Without it, a
+   * deleted session is hidden and its data stays.
    */
   erase?(scope: StorageScope, lease: Lease, conversations: readonly ConversationId[]): Promise<void>;
 }

@@ -16,7 +16,7 @@ interface MotokoStore {                             // what a database supplies 
   lease(scope: StorageScope): Promise<Lease>;      // rejects with LeaseHeldError while another writer holds it
   storage(scope: StorageScope, lease: Lease): Promise<Storage>;  // pi-durable Storage, opened under that lease
   unfinished?(): AsyncIterable<StorageScope>;      // optional: scopes that may have work, for runtime.recover()
-  erase?(scope, lease, conversations): Promise<void>;  // optional: erase deleted sessions, storage closed
+  erase?(scope, lease, conversations): Promise<void>;  // optional: erase deleted sessions, storage open or closed
 }
 interface MotokoHost extends MotokoStore {           // what the runtime takes: a store plus wake-ups
   readonly wake: HostWake;
@@ -90,9 +90,12 @@ Object's.
   closes the instance. A scope whose lease was never released, because its process crashed, counts too.
 - `erase(scope, lease, conversations)` erases deleted sessions, and the conversations that a failed
   [import](/docs/core/moving-an-instance) made. It erases each conversation with its entries, tasks, submissions and
-  documents, and the conversations its tasks made. The runtime calls it with the lease held and the storage closed.
-  The host skips a conversation that still has unfinished work, and one that another conversation forks from. The
-  runtime asks again at the instance's next close. Without `erase`, a deleted session is hidden and its data stays.
+  documents, and the conversations its tasks made. The runtime calls it with the lease held. It calls it before a
+  session's `delete` resolves, with the storage open, so `erase` works beside the open storage. On a database that takes
+  one writer at a time, such as a SQLite file, it erases through the storage's own connection, since a second connection
+  would wait on the storage's. The runtime calls it again at each close, with the storage closed, for every conversation
+  still to erase. The host skips a conversation that still has unfinished work, one that another conversation forks
+  from, and one it does not hold. Without `erase`, a deleted session is hidden and its data stays.
 
 ## Checking a host
 
@@ -121,9 +124,10 @@ Each case runs on scopes of its own, so one host may serve every case. The suite
   unaborted.
 - `release(wake)` frees the scope.
 
-For a host that has them, the suite also checks two more rules. `unfinished()` lists a scope released with work that
-can run or with a sleep. `erase()` removes a session that the runtime deleted and keeps the others. What one host adds,
-such as expiry, other processes and fencing, stays in that host's own tests.
+For a host that has them, the suite also checks two more rules. `unfinished()` lists a scope released with work that can
+run or with a sleep. `erase()` removes a session that the runtime deleted, before `delete` resolves, and keeps the
+others, while the instance carries on. What one host adds, such as expiry, other processes and fencing, stays in that
+host's own tests.
 
 A host that serves one scope alone runs `registerSingleScopeHostConformance` instead. A Durable Object's host is one,
 since it serves the object's own scope. Its provider makes a fresh host for each case and names the scope it serves, as

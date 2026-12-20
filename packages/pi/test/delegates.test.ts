@@ -417,8 +417,8 @@ describe("a delegate", () => {
     );
     expect(callErrorOf(error)).toMatchObject({ code: "session_not_found" });
     expect(await instance.listSessions()).toEqual([]);
-    await instance.close();
     expect(asked).toEqual([[Number(top.id), Number(child.id), Number(grandchild.id)]]);
+    await instance.close();
   });
 });
 

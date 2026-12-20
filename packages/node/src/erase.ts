@@ -1,6 +1,7 @@
 import { access } from "node:fs/promises";
 
 import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
+import type { SqliteDatabase } from "@earendil-works/chord/sqlite";
 import type { ConversationId } from "@earendil-works/pi-durable";
 
 import { eraseConversations } from "@chia1104/motoko-pi/sqlite";
@@ -34,4 +35,20 @@ export async function eraseSqliteConversations(
   } finally {
     await database.close();
   }
+}
+
+/**
+ * Erases `conversations` from `file` through `database`, the connection a storage holds the file open with, which runs
+ * the erase after the storage's own transactions, then truncates the write-ahead log. The storage's connection already
+ * overwrites what it deletes, with `secure_delete`.
+ */
+export async function eraseThrough(
+  database: SqliteDatabase,
+  file: string,
+  conversations: readonly ConversationId[],
+  options: { readonly prefix?: string } = {},
+): Promise<void> {
+  if (conversations.length === 0) return;
+  await eraseConversations(database, conversations, { ...options, label: file });
+  await database.exec("PRAGMA wal_checkpoint(TRUNCATE)");
 }
