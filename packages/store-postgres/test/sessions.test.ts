@@ -19,10 +19,9 @@ import {
   MIGRATIONS_TABLE,
   SchemaVersionError,
 } from "../src/durable.ts";
-import { migrate as migratePGlite } from "../src/pglite.ts";
 import { createSessionStore } from "../src/sessions.ts";
 
-import { DATABASE_URL, newPool, Recording, temporaryDatabase } from "./helpers.ts";
+import { DATABASE_URL, migratedPGlite, newPool, Recording, temporaryDatabase } from "./helpers.ts";
 
 interface SessionBackend {
   readonly store: SessionStore;
@@ -36,8 +35,7 @@ const backends: readonly { name: string; open: () => Promise<SessionBackend> }[]
   {
     name: "PGlite",
     async open() {
-      const pglite = await PGlite.create();
-      await migratePGlite(pglite);
+      const pglite = await migratedPGlite();
       return {
         store: createSessionStore(drizzle({ client: pglite })),
         recording() {
