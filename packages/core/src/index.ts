@@ -132,6 +132,7 @@ export type {
 export { JSON_SCHEMA_TARGET, omitOfferedNulls, validated } from "./schema.ts";
 export type { Schema, SchemaOutput, ToolJsonSchema } from "./schema.ts";
 export {
+  carriedRules,
   entryMessages,
   historyEvents,
   historyMessage,

@@ -245,14 +245,24 @@ export function inputRuleOf(data: JsonValue | undefined): InputApprovalRule | un
 
 /**
  * The approval rules of the inputs of the run going on, as `submit` kept them with each, which the approval gate adds
- * to the session's rule. For a continue, they include the failed run's that it carries on.
+ * to the session's rule. For a continue, they include the failed run's that it carries on. A run that starts at no
+ * input carries on from an imported history, whose inputs are no inputs of pi-durable's, so it takes `carried`, the
+ * rule that history's last run gated, if the import kept one.
  */
-export async function runRules(api: HookApi, context: Context): Promise<InputApprovalRule[]> {
+export async function runRules(
+  api: HookApi,
+  context: Context,
+  carried: InputApprovalRule | undefined,
+): Promise<InputApprovalRule[]> {
   const run = await runEntries(api, context);
-  return (run?.entries ?? []).flatMap((entry) => {
+  if (run === undefined) return [];
+  const rules = run.entries.flatMap((entry) => {
     const rule = isInput(entry) ? inputRuleOf(entry.data) : undefined;
     return rule === undefined ? [] : [rule];
   });
+  const [first] = run.entries;
+  const atInput = first !== undefined && first.id === run.first && isInput(first);
+  return carried === undefined || atInput ? rules : [...rules, carried];
 }
 
 /**

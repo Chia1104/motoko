@@ -108,7 +108,7 @@ export function approvalGate(
           : { block: "The call's arguments changed after the operator was asked about it." };
       }
       const own = (await api.snapshot(SessionsDoc, context))?.sessions[String(api.conversationId)];
-      const inputs = own?.inputRules === true ? await runRules(api, context) : [];
+      const inputs = own?.inputRules === true ? await runRules(api, context, own.carried) : [];
       if (!isGated(agent, toolOf(call.name), own?.requiresApproval, inputs)) return undefined;
       // SAFETY: pi-ai's JSON arguments differ from pi-durable's JSON only in typing their arrays readonly.
       await api.memo(GATE_ARGS, call.arguments as JsonObject, context);

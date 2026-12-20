@@ -115,9 +115,9 @@ await session.submit({ text, requestId, requiresApproval: { add: ["write", "trad
 The rule only adds to what waits, so it takes no `remove`, and it leaves the session's settings as they were. Its tiers
 are of the agent's tools, and on motoko-pi the tiers of the app extensions' tools count too. An ask takes no rule, and
 neither does the wire's `submit`, because the app's server decides which messages it trusts. A delegate's child session
-runs under its sub-agent's own policy, so the rule does not reach it. An app that wants the operator to decide whether
-a sub-agent runs at all adds the delegate's own tier. An instance [moved](/docs/core/moving-an-instance) to another
-runtime carries each message's rule with it.
+runs under its sub-agent's own policy, so the rule does not reach it. An app that wants the operator to decide whether a
+sub-agent runs at all adds the delegate's own tier. An instance [moved](/docs/core/moving-an-instance) to another
+runtime carries each message's rule with it. So a `continue` after the move gates as the run it carries on did.
 
 ## What is refused
 

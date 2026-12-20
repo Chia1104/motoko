@@ -220,6 +220,7 @@ suite 會檢查每個 resolve 的 import。匯出 import 建立的 instance，�
 - 不帶 child session 的 submission，它的 input 是由 delegate 的呼叫給的；
 - metadata，包括巢狀的 `__proto__` 鍵，以及訊息的 details；
 - input 的 `requiresApproval` 把關的 tier，和 input 一起留在它的歷史紀錄裡；
+- 搬移之後，接續某個 run 的 `continue`，若那個 run 的 input 帶有 `requiresApproval`，會像那個 run 一樣把關；排在它後面的訊息自己的 run 則不會；
 - 模型的下一次請求，讀起來和第一個 runtime 會送出的相同。這在以下情況都成立：compaction 之後；兩則回覆以同一個 id 呼叫、每個呼叫保留自己的結果時；以失敗的 run 留下的 input 由 `continue` 開始的 run 之後；以及 `continue` 發現 session 已被結構化回答那一輪回答之後；
 - 圖片，依位元組讀回，以及 store 已不再持有的圖片，以遺失的形式帶過去，讓模型讀到那裡曾經有一張圖片；
 - 呼叫的 details，維持工具給的樣子，包括像 delegate 那樣指稱 session 的 details，以及沿用 delegate 呼叫 id 的之後呼叫，它的 details 指稱 delegate 的 child；
@@ -321,6 +322,7 @@ runtime 的 `export` 和 `import` 共用 core 對 snapshot 的讀取方式：
 - `heldSessions(scope, prepared, sessions)` 給出之前匯入這個 snapshot 時建立的 session 的 id。instance 持有其他 session，或只持有部分 session 時，它會丟出錯誤。
 - `snapshotHistory` 把 runtime 的歷史紀錄轉成 snapshot 帶的形式，`storedHistory` 把 snapshot 的歷史紀錄轉成 runtime 保存的形式，並把圖片放進 image store。
 - `withChildren` 給出以新 id 指稱 child session 的歷史紀錄。
+- `carriedRules` 對歷史紀錄裡的每個位置，給出在那裡的 `continue` 會延續的規則。歷史紀錄只把規則和各個 input 一起保存，所以 import 要靠它算出每個 `continue` 延續了什麼，以及搬移之後的 `continue` 會延續什麼。
 - `entryMessages` 給出模型從一個歷史 entry 讀到的訊息，`historyEvents` 給出它在 session 的 stream 裡顯示的 event。
 
 ### 圖片 [#images]

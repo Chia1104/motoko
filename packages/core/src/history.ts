@@ -299,6 +299,29 @@ export function historyEvents(
 // ─── Moving a history ─────────────────────────────────────────────────────────
 
 /**
+ * For each place in `history`, the approval rule a `continue` there carries on: the tiers the run before it gated
+ * through its inputs, with those the `continue` that started that run carried on, or `undefined` for none. The list
+ * has one place more than the history, for a `continue` after its last entry. A history keeps the rule with each input
+ * alone, so a runtime that imports one works out with it what each of its continues carried on.
+ */
+export function carriedRules<I extends StoredImage | MissingImage>(
+  history: readonly HistoryEntry<I>[],
+): (InputApprovalRule | undefined)[] {
+  const carried: (InputApprovalRule | undefined)[] = [];
+  let tiers = new Set<string>();
+  const ruleOf = () => (tiers.size === 0 ? undefined : { add: [...tiers] });
+  for (const entry of history) {
+    carried.push(ruleOf());
+    if (entry.type !== "user") continue;
+    // An input a run starts at starts the run's tiers; a `continue` keeps those of the run it carries on.
+    if (entry.joined === undefined) tiers = new Set();
+    for (const tier of entry.requiresApproval?.add ?? []) tiers.add(tier);
+  }
+  carried.push(ruleOf());
+  return carried;
+}
+
+/**
  * A history with the child sessions it names by the ids `ids` maps them to, as a runtime that imports it gives its
  * sessions ids of its own. A history names a child in its delegate's entry and in the details of that delegate's
  * result, the next result of the delegate's call. The details of any other call are its tool's, and stay as they are

@@ -266,6 +266,8 @@ The cases check:
 - no submission of a child session, whose delegate's call gave it its input;
 - the metadata, a nested key of `__proto__` included, and a message's details;
 - the tiers an input's `requiresApproval` gated, kept with the input in its history;
+- a `continue` after the move of a run whose input came with `requiresApproval`, which gates as that run did, and the
+  run of a message queued behind it, which does not;
 - the model's next request, which reads as the first runtime would have sent it. That holds after a compaction, when
   two replies call with one id and each call keeps its own result, after a run that a `continue` started with the
   input a failed run left waiting, and after a `continue` that found the session answered by a structured answer's
@@ -421,6 +423,9 @@ A runtime's `export` and `import` share core's reading of a snapshot:
 - `snapshotHistory` gives a runtime's history as a snapshot carries it, and `storedHistory` gives a snapshot's history
   as a runtime keeps it, with its images in the image store.
 - `withChildren` gives a history that names its child sessions by their new ids.
+- `carriedRules` gives, for each place in a history, the rule a `continue` there carries on. A history keeps a rule
+  with each input alone, so an import works out with it what each `continue` carried on, and what a `continue` after
+  the move carries on.
 - `entryMessages` gives the messages the model reads of a history entry, and `historyEvents` the events it shows a
   session's stream.
 

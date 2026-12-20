@@ -1,4 +1,5 @@
 import {
+  carriedRules,
   heldSessions,
   InvalidRequestError,
   nothingSpent,
@@ -93,12 +94,20 @@ function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
  * an id of its own, which no `wait` names.
  */
 function logOf(history: readonly HistoryEntry<StoredImage>[]): LoggedEntry[] {
+  const carried = carriedRules(history);
   return history.map((entry, index): LoggedEntry => {
     const seq = index + 1;
     switch (entry.type) {
       case "user":
-      case "continue":
         return { seq, entry: { ...entry, submissionId: crypto.randomUUID() } };
+      case "continue": {
+        // A continue keeps the tiers it carried on, which `carriedRule` reads for the next one.
+        const rule = carried[index];
+        return {
+          seq,
+          entry: { ...entry, submissionId: crypto.randomUUID(), ...(rule !== undefined && { requiresApproval: rule }) },
+        };
+      }
       case "approval":
         return { seq, entry: { ...entry, type: "ask" } };
       case "compaction":

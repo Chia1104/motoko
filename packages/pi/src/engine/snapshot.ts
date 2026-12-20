@@ -4,6 +4,7 @@ import { AgentDoc, AssistantEntry, CompactionEntry, configure, ToolResultEntry }
 import type { Conversation, ConversationId, Cursor, EntryId, EntryRecord, Tx } from "@earendil-works/pi-durable";
 
 import {
+  carriedRules,
   heldSessions,
   InvalidRequestError,
   prepareSnapshot,
@@ -531,6 +532,7 @@ export async function importSessions(
       }
       const { tools, requiresApproval: rule, budget } = session.settings;
       const parent = session.parent === undefined ? undefined : ids.get(session.parent.sessionId);
+      const carried = carriedRules(session.history).at(-1);
       doc.sessions[id] = {
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
@@ -538,6 +540,7 @@ export async function importSessions(
         ...(session.firstMessage !== undefined && { firstMessage: session.firstMessage }),
         ...(session.metadata !== undefined && { metadata: session.metadata }),
         ...(rule !== undefined && { requiresApproval: rule }),
+        ...(carried !== undefined && { inputRules: true, carried: { add: [...carried.add] } }),
         ...(tools !== undefined && { tools }),
         ...(budget !== undefined && { budget }),
         ...(session.requestId !== undefined && { requestId: session.requestId }),

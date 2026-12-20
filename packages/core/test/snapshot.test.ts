@@ -2,7 +2,14 @@
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { defineAgent, InvalidRequestError, nothingSpent, parseSnapshot, prepareSnapshot } from "../src/index.ts";
+import {
+  carriedRules,
+  defineAgent,
+  InvalidRequestError,
+  nothingSpent,
+  parseSnapshot,
+  prepareSnapshot,
+} from "../src/index.ts";
 import type { HistoryEntry, InstanceSnapshot, JsonObject } from "../src/index.ts";
 
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -132,5 +139,36 @@ describe("a snapshot an import takes", () => {
       ].map(digestOf),
     );
     expect(new Set(digests).size).toBe(digests.length);
+  });
+});
+
+describe("the rules a history's continues carried on", () => {
+  it("are, at each place, the tiers of the run before it, which a continue keeps and a run a message starts drops", () => {
+    const end: HistoryEntry = { type: "end", reason: "error", code: "turn_limit", at: 1 };
+    const history: HistoryEntry[] = [
+      { type: "user", text: "a", at: 1, requiresApproval: { add: ["read"] } },
+      { type: "user", text: "b", at: 1, joined: "round", requiresApproval: { add: ["write"] } },
+      end,
+      { type: "continue", at: 1 },
+      end,
+      { type: "user", text: "c", at: 1 },
+      { type: "user", text: "d", at: 1, joined: "start" },
+      end,
+      { type: "continue", at: 1 },
+    ];
+    const both = { add: ["read", "write"] };
+    expect(carriedRules(history)).toEqual([
+      undefined,
+      { add: ["read"] },
+      both,
+      both,
+      both,
+      both,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(carriedRules([])).toEqual([undefined]);
   });
 });
