@@ -30,19 +30,29 @@ export interface LocatedInput extends RunInput {
   readonly index: number | undefined;
 }
 
+/** What an input's entry keeps of its `submit`: the app's metadata for its hooks, and its details for clients. */
+export interface InputData {
+  readonly metadata?: JsonObject | undefined;
+  readonly details?: JsonObject | undefined;
+}
+
 /**
  * The entry an input is placed as. Its data holds what it was submitted with and, as `context`, the names of the app
  * extensions whose context follows its own content, in order.
  */
 export function inputEntry(
   steer: boolean,
-  metadata: JsonObject | undefined,
+  { metadata, details }: InputData,
   context: readonly string[] = [],
 ): InputEntry | undefined {
   const data =
-    metadata === undefined && context.length === 0
+    metadata === undefined && details === undefined && context.length === 0
       ? undefined
-      : { ...(metadata !== undefined && { metadata }), ...(context.length > 0 && { context: [...context] }) };
+      : {
+          ...(metadata !== undefined && { metadata }),
+          ...(details !== undefined && { details }),
+          ...(context.length > 0 && { context: [...context] }),
+        };
   if (steer) return { kind: STEER_ENTRY, ...(data !== undefined && { data }) };
   return data === undefined ? undefined : { kind: INPUT_ENTRY, data };
 }
@@ -61,6 +71,7 @@ export interface UnresolvedInput {
   readonly text: string;
   readonly images?: readonly StoredImage[];
   readonly metadata?: MetadataObject;
+  readonly details?: MetadataObject;
   readonly steer: boolean;
 }
 
@@ -81,7 +92,7 @@ export function ownContent(text: string, images: readonly StoredImage[] = []): U
 /** Runs each `context`, in order, and puts what they return after the input's own content, one text block each. */
 export async function resolveInput(
   contexts: readonly SelectedContext[],
-  { session, text, images, metadata, steer }: UnresolvedInput,
+  { session, text, images, metadata, details, steer }: UnresolvedInput,
 ): Promise<ResolvedInput> {
   const names: string[] = [];
   const blocks: TextContent[] = [];
@@ -99,7 +110,7 @@ export async function resolveInput(
   const blocksOfOwn = typeof own !== "string" ? own : own === "" ? [] : [{ type: "text" as const, text: own }];
   return {
     content: blocks.length === 0 ? own : [...blocksOfOwn, ...blocks],
-    entry: inputEntry(steer, metadata, names),
+    entry: inputEntry(steer, { metadata, details }, names),
   };
 }
 

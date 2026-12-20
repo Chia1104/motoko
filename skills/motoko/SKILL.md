@@ -149,6 +149,7 @@ Every page is at `https://motoko.chia1104.dev<path>.md`.
 | add pi-durable tools, hooks or tasks of the app's own        | `/docs/pi/app-extensions`                          |
 | use tool search or code mode                                 | `/docs/pi/tools-for-pi`                            |
 | render a session's events in a UI                            | `/docs/wire/events`, `/docs/wire/the-session-view` |
+| show what a message carries in the UI, such as its files     | `/docs/wire/events#a-messages-details`             |
 | authenticate and authorize HTTP calls                        | `/docs/node/calls-and-session-events-over-http`    |
 | write a host or a store of the app's own                     | `/docs/pi/the-host-contract`                       |
 

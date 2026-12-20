@@ -74,6 +74,13 @@ export const compactionReasonSchema = z.enum(["manual", "threshold", "overflow"]
 export type CompactionReason = z.infer<typeof compactionReasonSchema>;
 
 /**
+ * The app's view model of an input for clients, such as the files it attached, as `submit` took it: a JSON object. Its
+ * values are typed `unknown`, as a tool's `details` are, since a recursive JSON type is more than some RPC types take.
+ */
+export const inputDetailsSchema = z.record(z.string(), z.unknown());
+export type InputDetails = z.infer<typeof inputDetailsSchema>;
+
+/**
  * An input waiting for a run. A `steer` input, submitted with `whenBusy: "steer"`, joins the run going on after its
  * current tool round. A `queue` input starts a run once the run going on has answered.
  */
@@ -82,6 +89,8 @@ export const queuedInputSchema = z.object({
   submissionId: z.string(),
   text: z.string(),
   whenBusy: z.enum(["queue", "steer"]),
+  /** The app's view model of the input, from `submit`. */
+  details: inputDetailsSchema.optional(),
 });
 export type QueuedInput = z.infer<typeof queuedInputSchema>;
 
@@ -98,6 +107,8 @@ export const motokoEventSchema = z.discriminatedUnion("type", [
      * the session's `image` call reads.
      */
     images: z.array(storedImageSchema).optional(),
+    /** The app's view model of the input for clients, from `submit`, which the model never reads. */
+    details: inputDetailsSchema.optional(),
     /** Epoch milliseconds. */
     at: z.number().optional(),
     /** The input joined the run going on, after one of its tool rounds, instead of starting a run. */

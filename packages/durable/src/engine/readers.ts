@@ -301,7 +301,12 @@ export async function* events(
           }
         }
         delivered = Math.max(delivered, doc.head);
-        const items = doc.queue.map(({ submissionId, text, whenBusy }) => ({ submissionId, text, whenBusy }));
+        const items = doc.queue.map(({ submissionId, text, whenBusy, details }) => ({
+          submissionId,
+          text,
+          whenBusy,
+          ...(details !== undefined && { details }),
+        }));
         const queue = JSON.stringify(items);
         if (queue !== shownQueue) {
           shownQueue = queue;

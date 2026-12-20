@@ -113,7 +113,7 @@ interface LocatedInput extends RunInput { index: number | undefined }
 
 - **位置。** `at` 是 input 的使用者訊息的時間戳記。一個 boundary 會給它放入的所有 input 同一個時間，所以連續的 input 可能共用同一個時間。`locateInputs` 給每個 input 它的使用者訊息在 `messages` 裡的 `index`。它從尾端開始比對，取時間和 input 相同的使用者訊息。run 的 input 是最新的使用者訊息，所以它絕不會取到較早 run 裡同一時間的訊息。共用時間的 input，依 entry 順序取用那個時間的訊息。`messages` 裡沒有這則訊息時，`index` 是 `undefined`，原因是 compaction 把它摘要掉了，或較早的 hook 把它丟掉了。input 依傳入的順序回傳。`steer` 就是 `user` event 的 `steer`。它表示這個 input 是在 run 的某一輪工具呼叫之後才加入的。
 - **哪些。** run 的 input 從 pi-durable 的 `run.first` 開始。continue 的 input 是它所接續的失敗 run 的 input，後面再接它自己的。
-- **持久。** runtime 把 metadata 和它的 input 一起 commit。run 的每次請求讀到的 metadata 都相同，重啟後恢復的 run 也一樣。hook 把 metadata 放進每次請求時，都會放在相同的位置，所以 provider 的 prefix cache 不會失效。runtime 不儲存 hook 加入的任何東西，stream 也不顯示 metadata。
+- **持久。** runtime 把 metadata 和它的 input 一起 commit。run 的每次請求讀到的 metadata 都相同，重啟後恢復的 run 也一樣。hook 把 metadata 放進每次請求時，都會放在相同的位置，所以 provider 的 prefix cache 不會失效。runtime 不儲存 hook 加入的任何東西，stream 也不顯示 metadata。用戶端要顯示的 input 內容放在它的 `details`（[訊息的 details](/docs/wire/events#a-messages-details)）。
 - **快取。** `runInputs` 只包含目前 run 的 input。下一個 run 開始時，hook 放在較早 run 的 input 之後的 context 就會離開請求。provider 的 prefix cache 會從上一個 run 的 input 起失效。app 需要 context 跨 run 保留時，就要把它放進 input 自己的內容。
 - **時間點。** 在佇列裡等待的 input，帶的是它 `submit` 時的 metadata，而不是它的 run 開始那一刻的 metadata。steer 帶有自己的 metadata。
 - **拒絕。** `metadata` 不是 JSON 物件，或和 `replyTo` 一起出現時，`submit` 會以 `InvalidRequestError` reject，什麼都不接受。這裡的 JSON 物件只包含有限的數字和純物件，不含 `undefined`。

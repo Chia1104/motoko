@@ -7,7 +7,7 @@ description: "用戶端把 session 的 event 折疊成的 view、負責折疊的
 
 `MotokoSessionView` 包含：
 
-- `items`：使用者和助理的訊息、帶有狀態和核准的工具呼叫、compaction 註記，以及沒有完成的 run 的通知。steer 進所屬 run 的使用者訊息帶有 `steer: true`。
+- `items`：使用者和助理的訊息、帶有狀態和核准的工具呼叫、compaction 註記，以及沒有完成的 run 的通知。steer 進所屬 run 的使用者訊息帶有 `steer: true`，使用者訊息也保留它提交時的 `details`（[訊息的 details](/docs/wire/events#a-messages-details)）。
 - `pendingApprovals`：等待決定的工具呼叫 id，依它們提問的順序排列。
 - `status`：`idle`、`running` 或 `awaiting_approval`。
 - `retrying`：失敗的模型請求等待重送時是 `{ error, at }`，其他時候不存在。

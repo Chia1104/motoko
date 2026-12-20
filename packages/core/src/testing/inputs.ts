@@ -85,6 +85,60 @@ export const inputsCases: Record<string, RuntimeCase> = {
     assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
   },
 
+  async "shows a message's details in its user event and in the queue, as submitted, and the model never reads them"({
+    instance,
+    script,
+    lastMessages,
+    release,
+  }) {
+    script([callTool("hold", {}, "hold-1"), fauxAssistantMessage("Held."), fauxAssistantMessage("Noted.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const details = { files: [{ name: "report.pdf", marker: "details-marker" }], pages: 3, draft: null };
+    await session.submit({ text: "Read it", requestId: "m1", details });
+    await readUntil(session, (event) => event.type === "tool:start");
+    const queued = await session.submit({ text: "Then this", requestId: "m2", details: { order: 2 } });
+    const waiting = await readUntil(session, (event) => event.type === "queue" && event.items.length === 1);
+    assertEqual(
+      waiting.flatMap(({ event }) => (event.type === "queue" ? [event.items] : [])).at(-1),
+      [{ submissionId: queued.submissionId, text: "Then this", whenBusy: "queue", details: { order: 2 } }],
+      "the queue",
+    );
+    release();
+    const items = await readUntil(session, runEnds(2));
+    assertEqual(
+      replayedEvents(items).flatMap((event) =>
+        event.type === "user" ? [{ text: event.text, details: event.details }] : [],
+      ),
+      [
+        { text: "Read it", details },
+        { text: "Then this", details: { order: 2 } },
+      ],
+      "the user events",
+    );
+    const view = foldEvents(items.map((item) => item.event));
+    const first = view.items.find((item) => item.kind === "user");
+    assertEqual(first?.kind === "user" ? first.details : undefined, details, "the view's first message");
+    if (lastMessages.some((message) => message.includes("details-marker") || message.includes("report.pdf"))) {
+      fail(`the model read a message's details; it read ${show(lastMessages)}`);
+    }
+  },
+
+  async "refuses details that are not a JSON object, admitting nothing"({ instance }) {
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const refused: unknown[] = [[{ name: "a" }], "report.pdf", 3, null, { pages: Number.NaN }, { at: new Date(0) }];
+    for (const details of refused) {
+      await assertRejects(
+        // SAFETY: what a caller that does not typecheck may send.
+        () => session.submit({ text: "Look", details: details as never, requestId: "m1" }),
+        InvalidRequestError,
+        `submit with details ${show(details)}`,
+      );
+    }
+    assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
+  },
+
   async "refuses an input with whenBusy reject during a run, withdraws a queued one, and abort ends the run"({
     instance,
     script,

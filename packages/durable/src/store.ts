@@ -68,6 +68,8 @@ export interface QueuedInput {
   readonly whenBusy: "queue" | "steer";
   readonly at: number;
   readonly metadata?: JsonObject;
+  /** The app's view model of the input for clients. */
+  readonly details?: JsonObject;
   /** Set for an ask. */
   readonly ask?: true;
 }

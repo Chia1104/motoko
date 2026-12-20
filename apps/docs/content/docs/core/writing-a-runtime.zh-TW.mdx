@@ -89,12 +89,14 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - ask 開始的 run 一結束，ask 的回答就遞送給發問的呼叫，它的 `submit` 結果裡沒有標題；
 - 再次 submit 的 ask 會回傳第一個 submission，回答只遞送一次；
 - ask 的 input 在 run 之前被中止丟掉時，遞送一個錯誤給它；
-- `submit` 拒絕的 ask，也就是 steer、reject 或帶有 `metadata` 的 ask，以及被拒絕的 ask 的 `withdraw`。
+- `submit` 拒絕的 ask，也就是 steer、reject 或帶有 `metadata` 或 `details` 的 ask，以及被拒絕的 ask 的 `withdraw`。
 
 **Input 和等待：**
 
 - 訊息的圖片，模型在讀文字之前讀它們，它的 `user` event 帶有它們；
 - 沒有模型接受的類型的圖片、不是 base64 的圖片，以及帶有圖片的 ask，全部被拒絕，什麼都不接受；
+- 訊息的 details，它的 `user` event 和佇列原封不動地帶著它，模型從不讀取它；
+- 不是 JSON 物件的 details，被拒絕，什麼都不接受；
 - run 期間的 `whenBusy: "reject"`、排隊中 input 的 `withdraw`，以及結束 run 的 `abort`；
 - 對已回答 input 的 `wait`，settle 之後會再次給出回答；
 - 失敗的 run 的 input，以它的 `run:end` 的 `reason`、`code` 和 `error` settle 為 `unanswered`；
@@ -211,7 +213,7 @@ suite 會檢查每個 resolve 的 import。匯出 import 建立的 instance，�
 - ask 的 submission，它的重試回傳當時的結果，它的 `withdraw` 在搬移後和搬移前一樣被拒絕；
 - submission 依 `requestId` 排序帶過去，不論 `requestId` 是什麼；
 - 不帶 child session 的 submission，它的 input 是由 delegate 的呼叫給的；
-- metadata，包括巢狀的 `__proto__` 鍵；
+- metadata，包括巢狀的 `__proto__` 鍵，以及訊息的 details；
 - 模型的下一次請求，讀起來和第一個 runtime 會送出的相同。這在以下情況都成立：compaction 之後；兩則回覆以同一個 id 呼叫、每個呼叫保留自己的結果時；以失敗的 run 留下的 input 由 `continue` 開始的 run 之後；以及 `continue` 發現 session 已被結構化回答那一輪回答之後；
 - 圖片，依位元組讀回，以及 store 已不再持有的圖片，以遺失的形式帶過去，讓模型讀到那裡曾經有一張圖片；
 - 呼叫的 details，維持工具給的樣子，包括像 delegate 那樣指稱 session 的 details，以及沿用 delegate 呼叫 id 的之後呼叫，它的 details 指稱 delegate 的 child；
@@ -248,6 +250,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `storedRule(kind, tiers, rule)` 依 agent 的工具擁有的 tier 檢查 `requiresApproval` 規則，並複製它。
 - `storedBudget(budget)` 檢查 `budget`，並把它複製成純 JSON。
 - `refusedTitle(title)` 說明 `rename` 為什麼拒絕某個標題。
+- `refusedDetails(input)` 說明 `submit` 為什麼拒絕它的 `details`。
 - `refusedImages(input)` 說明 `submit` 為什麼拒絕它的 `images`。`refusedImages` 接受圖片之後，`submittedImages(input)` 給出 `submit` 儲存的圖片，只有 `{ mimeType, data }`。
 - `resultImages(toolName, images)` 給出要交給模型的工具結果圖片，不是圖片清單的任何值都會丟出錯誤。
 - `refusedAsk(input, canReply)` 說明 `submit` 為什麼拒絕某個 ask。`canReply` 表示 runtime 是否有 `deliverReply`。

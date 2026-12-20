@@ -9,7 +9,8 @@ This page is for the developer of a client that shows a session. The client fold
 `MotokoSessionView` holds:
 
 - `items`: user and assistant messages, tool calls with their status and approval, compaction notes, and notices of
-  runs that did not finish. A user message that steered its run has `steer: true`.
+  runs that did not finish. A user message that steered its run has `steer: true`, and a user message keeps the
+  `details` it was submitted with ([A message's details](/docs/wire/events#a-messages-details)).
 - `pendingApprovals`: the ids of the tool calls waiting for a decision, in the order they asked.
 - `status`: `idle`, `running` or `awaiting_approval`.
 - `retrying`: `{ error, at }` while a failed model request waits to be sent again, absent otherwise.

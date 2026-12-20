@@ -1,3 +1,4 @@
+import type { JsonValue } from "@earendil-works/chord/json";
 import { contentText } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import {
@@ -32,7 +33,7 @@ import type {
   Usage,
 } from "@chia1104/motoko-wire";
 
-import { NO_DECISION_IN_TIME } from "./approvals.ts";
+import { isObject, NO_DECISION_IN_TIME } from "./approvals.ts";
 import type { Decisions } from "./approvals.ts";
 import { startedCall } from "./calls.ts";
 import type { Calls } from "./calls.ts";
@@ -204,18 +205,19 @@ export const inboxOf = (view: ConversationView) => view.docs[InboxDoc.definition
 
 function queuedOf(view: ConversationView | undefined): QueuedInput[] {
   const items = view === undefined ? [] : (inboxOf(view)?.items ?? []);
-  return items.flatMap((item) =>
-    item.mode === "write"
-      ? []
-      : [
-          {
-            submissionId: String(item.id),
-            // SAFETY: an inbox item holds its input's content as JSON, which is what a user message's content holds.
-            text: contentText(inputContent(item.entry?.data, item.content as UserMessage["content"]), "\n"),
-            whenBusy: item.mode === "steer" ? ("steer" as const) : ("queue" as const),
-          },
-        ],
-  );
+  return items.flatMap((item) => {
+    if (item.mode === "write") return [];
+    const details = detailsOf(item.entry?.data);
+    return [
+      {
+        submissionId: String(item.id),
+        // SAFETY: an inbox item holds its input's content as JSON, which is what a user message's content holds.
+        text: contentText(inputContent(item.entry?.data, item.content as UserMessage["content"]), "\n"),
+        whenBusy: item.mode === "steer" ? ("steer" as const) : ("queue" as const),
+        ...(details !== undefined && { details }),
+      },
+    ];
+  });
 }
 
 const newestOf = (view: ConversationView): number => view.entries.at(-1)?.id ?? view.before ?? 0;
@@ -277,6 +279,12 @@ export function inputContent(data: unknown, content: UserMessage["content"]): Us
       ? data.context.length
       : 0;
   return context === 0 || typeof content === "string" ? content : content.slice(0, -context);
+}
+
+/** The details an input's entry keeps for clients, from `submit`, or `undefined` for an entry that keeps none. */
+export function detailsOf(data: JsonValue | undefined): JsonObject | undefined {
+  const details = isObject(data) ? data.details : undefined;
+  return isObject(details) ? details : undefined;
 }
 
 /** The images of a user message's content, as the wire carries them: by reference when the image store keeps them. */
@@ -745,11 +753,13 @@ export class Transcriber {
       const user: UserMessage = message;
       const own = inputContent(entry.data, user.content);
       const images = imagesOf(own);
+      const details = detailsOf(entry.data);
       this.#emit({
         type: "user",
         messageId: String(entry.id),
         text: contentText(own, "\n"),
         ...(images.length > 0 && { images }),
+        ...(details !== undefined && { details }),
         at: user.timestamp,
         ...(this.#steered && { steer: true as const }),
       });

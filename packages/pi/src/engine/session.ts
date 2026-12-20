@@ -17,6 +17,7 @@ import {
   isGated,
   ownsImage,
   refusedAsk,
+  refusedDetails,
   refusedImages,
   refusedTitle,
   replyAnswer,
@@ -130,7 +131,10 @@ async function resolvedInput(
   input: UnresolvedInput,
 ): Promise<ResolvedInput> {
   const contexts = opened.app.current.contextsOf(agent.kind);
-  const plain = { content: ownContent(input.text, input.images), entry: inputEntry(input.steer, input.metadata) };
+  const plain = {
+    content: ownContent(input.text, input.images),
+    entry: inputEntry(input.steer, { metadata: input.metadata, details: input.details }),
+  };
   if (contexts.length === 0) return plain;
   const known = await opened.harness.commit((tx) => tx.submissionByRequest(conversationId, requestId), context);
   return known === undefined ? resolveInput(contexts, input) : plain;
@@ -243,7 +247,7 @@ export class Session implements MotokoSession {
     const { replyTo } = input;
     const refused =
       replyTo === undefined
-        ? (refusedMetadata(input) ?? refusedImages(input))
+        ? (refusedMetadata(input) ?? refusedDetails(input) ?? refusedImages(input))
         : refusedAsk(input, this.#home.takesAsks);
     if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
     const sessionId = this.id;
@@ -260,6 +264,7 @@ export class Session implements MotokoSession {
           text,
           images: await keptImages(this.#home, harness, conversation.id, input),
           ...(input.metadata !== undefined && { metadata: input.metadata }),
+          ...(input.details !== undefined && { details: input.details }),
           steer,
         });
         if (replyTo !== undefined) {

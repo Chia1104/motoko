@@ -29,6 +29,8 @@ export interface UserEntry {
   readonly joined?: "start" | "round";
   /** The app's, from `submit`. */
   readonly metadata?: JsonObject;
+  /** The app's view model of the input for clients, from `submit`, which its `user` event carries. */
+  readonly details?: JsonObject;
   /**
    * What the model reads after the input and the stream does not show: the context the runtime an import carried it
    * from kept with it.
