@@ -76,7 +76,8 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a tool result's images, which the model reads after its text, while clients see the result's details;
 - a call of a tool the session removed, which ends with an error and runs nothing;
 - a gated call parked until it is approved, then run once;
-- a declined call, which never runs, and whose operator's comment the model reads;
+- a declined call, which never runs, and whose result the model reads as `This call was declined: <comment>`, or as
+  `This call was declined.` for a blank comment;
 - a batch of decisions with a call that is not waiting, which `ApprovalNotPendingError` refuses whole;
 - the tiers an input's `requiresApproval` adds, gated in the run that takes it whatever the session's rule, and not in a
   later run;

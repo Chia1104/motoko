@@ -69,7 +69,10 @@ export type AutoApprove = (call: ApprovalCall) => boolean | Promise<boolean>;
 export interface ApprovalDecision {
   readonly toolCallId: string;
   readonly approved: boolean;
-  /** When the operator declines the call, the model reads this as the call's result. */
+  /**
+   * When the operator declines the call, the model reads it in the call's result, as `This call was declined: <comment>`.
+   * Without one, or with a blank one, the result is `This call was declined.`
+   */
   readonly comment?: string;
 }
 

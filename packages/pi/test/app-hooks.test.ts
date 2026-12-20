@@ -250,7 +250,7 @@ describe("a call approved before it parked", () => {
       content: [
         {
           type: "text",
-          text: expect.stringContaining("The call's arguments changed after the operator was asked about it."),
+          text: expect.stringContaining("The call's arguments changed after approval was asked for."),
         },
       ],
     });

@@ -46,8 +46,9 @@ reached a waiting call first, that call's outcome is `already_decided`, and the 
 
 The gate runs again when the instance restarts, when the registry is reinstalled, and when the decision arrives. It
 reads the signal first. It lets an approved call pass and blocks a declined one, whatever the session's rule says by
-then. An `afterTool` hook then hands the model `The operator declined this call: <comment>` as the declined call's
-result. With no comment, or a blank one, the result is `The operator declined this call.`
+then. An `afterTool` hook then hands the model `This call was declined: <comment>` as the declined call's result.
+With no comment, or a blank one, the result is `This call was declined.` The text names no one, so it holds whoever
+the app's prompt says decides.
 
 ## The arguments a call is asked about
 
@@ -71,7 +72,7 @@ model's arguments, so the call runs only with those.
 The first app hook that rewrites a call memoizes the arguments pi handed it, as `motoko.model.args`. These are the
 model's arguments as the tool repairs and coerces them, which no app hook has touched. When an approved call has no
 gate memo of its own, the gate checks it against these. If the call would run with other arguments, the gate blocks
-it with `The call's arguments changed after the operator was asked about it.`
+it with `The call's arguments changed after approval was asked for.`
 
 pi's coercion is not a rewrite. A call that no app hook rewrote runs, even when the model wrote `"42"` for a number or
 `null` for an optional property.
@@ -91,8 +92,8 @@ all along.
 A nested call has no `tool:start` or `tool:end` of its own. Its question ends with the call it was made under. A
 replay after that call ended shows neither its `approval:request` nor its `approval:resolved`.
 
-A declined nested call fails for the tool that made it. Its error is `The operator declined this call: <comment>`, an
-error diagnostic with the code `declined`. A code mode script's call rejects with that error.
+A declined nested call fails for the tool that made it. Its error is `This call was declined: <comment>`, an error
+diagnostic with the code `declined`. A code mode script's call rejects with that error.
 
 ### How long a nested call waits
 

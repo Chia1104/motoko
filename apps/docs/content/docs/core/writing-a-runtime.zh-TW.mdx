@@ -66,7 +66,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 工具結果的圖片，模型在讀完文字之後讀它們，用戶端則看到結果的 details；
 - 呼叫 session 已移除的工具，會以錯誤結束，什麼都不執行；
 - 需要核准的呼叫會暫停到被核准，然後執行一次；
-- 被拒絕的呼叫從不執行，模型會讀到操作者的意見；
+- 被拒絕的呼叫從不執行，模型讀到的結果是 `This call was declined: <comment>`，comment 是空白時是 `This call was declined.`；
 - 一批決定裡有不在等待中的呼叫時，`ApprovalNotPendingError` 會整批拒絕；
 - input 的 `requiresApproval` 加上的 tier，在接手它的 run 裡要把關，不論 session 的規則，之後的 run 則不用；
 - 帶有 `requiresApproval` 的 steer，把關它加入之後的各輪，之前的不把關；

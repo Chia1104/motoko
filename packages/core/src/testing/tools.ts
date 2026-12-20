@@ -166,7 +166,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["report", "remove a", "lookup a"], "what the tools ran");
   },
 
-  async "keeps a declined call from running and hands the model the operator's comment"({
+  async "keeps a declined call from running and hands the model the decline with the operator's comment"({
     instance,
     script,
     ran,
@@ -186,8 +186,24 @@ export const toolsCases: Record<string, RuntimeCase> = {
     );
     assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
     assertEqual(ran, [], "what the tools ran");
-    if (!lastMessages.at(-1)?.includes("Keep the apples."))
-      fail(`the model never read the comment; it read ${show(lastMessages)}`);
+    assertDeclined(lastMessages, "This call was declined: Keep the apples.");
+  },
+
+  async "hands the model the bare decline for a call declined with a blank comment"({
+    instance,
+    script,
+    ran,
+    lastMessages,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Kept it.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.approve([{ toolCallId: "rm-1", approved: false, comment: "  " }]);
+    await readUntil(session, isRunEnd);
+    assertEqual(ran, [], "what the tools ran");
+    assertDeclined(lastMessages, "This call was declined.");
   },
 
   async "refuses a batch with a call that is not waiting with ApprovalNotPendingError, and decides none of it"({
@@ -684,3 +700,18 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["remove a"], "what the tools ran");
   },
 };
+
+/** Asserts that the model's last request ended with the declined call's error result, reading `text`. */
+function assertDeclined(lastMessages: readonly string[], text: string): void {
+  // SAFETY: the harness keeps each request's last message as its JSON.
+  const message = JSON.parse(lastMessages.at(-1) ?? "null") as {
+    readonly role?: string;
+    readonly isError?: boolean;
+    readonly content?: unknown;
+  } | null;
+  assertEqual(
+    { role: message?.role, isError: message?.isError, content: message?.content },
+    { role: "toolResult", isError: true, content: [{ type: "text", text }] },
+    "what the model read of the declined call",
+  );
+}

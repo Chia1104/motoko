@@ -68,7 +68,7 @@ await instance.session(id).configure({
 - session 以 app 給的形式保存它的選擇，所以部署改變 agent 的工具後，選擇的意思不變。清單不會包含 agent 新增的工具，`{ remove }` 則會提供它。agent 已經沒有的名稱什麼都選不到。提供給模型的工具從 run 的下一次模型請求開始改變。
 - `requiresApproval` 可以是 tier 清單，只有這些 tier 的呼叫要等；也可以是 `{ add, remove }`。用 `{ add, remove }` 時由 agent 的 policy 決定，另外再把 `add` 的 tier 加入關卡，把 `remove` 的 tier 排除在關卡外。修改之後，規則適用於每個抵達關卡的呼叫。
 - `requiresApproval` 所依據的 policy，是每次呼叫當下 agent 的 policy。部署給 agent 換了另一個 policy 後，沒有規則或使用 `{ add, remove }` 的 session 會遵循新的 policy。使用清單的 session 保留它的 tier。
-- 已經在等待的呼叫會繼續等待，並由它得到的決定處置，不論那時規則怎麼說。被拒絕的呼叫永遠不會執行，它的問題仍然看得到。
+- 已經在等待的呼叫會繼續等待，並由它得到的決定處置，不論那時規則怎麼說。被拒絕的呼叫永遠不會執行，它的問題仍然看得到。模型讀到的結果是 `This call was declined: <comment>`，決定沒有 comment 或 comment 是空白時是 `This call was declined.`。這段文字不提是誰拒絕的，所以不管 app 的 prompt 說由誰決定，它都說得通。
 - `budget` 是 session 在不再接受 input 之前可以花多少（[用量與 budget](/docs/core/usage-and-budgets)）。`configure({ budget })` 會整個取代它，`null` 會拿掉它。
 - `metadata` 屬於 app（[列出與命名 session](/docs/core/listing-and-naming-sessions)）。`configure({ metadata })` 會整個取代它，`null` 會拿掉它。
 
