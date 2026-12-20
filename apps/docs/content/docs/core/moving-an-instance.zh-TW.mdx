@@ -20,7 +20,7 @@ snapshot 是 JSON。它從最舊的 session 開始列出，每個 child session 
 - 它的歷史紀錄，是一串 entry，記錄模型讀過的內容和 stream 顯示過的內容。entry 包括 input 和 `continue`、模型以 pi-ai 回傳形式保存的回覆、對需要核准的呼叫所做的決定、delegate 的 child session、呼叫的結果、compaction，以及 run 的結束。
   - input 保留它的 runtime 跟它一起保存的 context，例如 motoko-pi 的 [`defineContext`](/docs/pi/context)。模型在 input 之後讀這段 context，stream 不顯示它。
   - 結果依工具給出的順序保留它的文字和圖片。
-  - `continue` 保留它的 runtime 代替請求交給模型的回覆。motoko-pi 在[結構化回答](/docs/core/structured-answers)那一輪之後給的回答就是這種回覆。
+  - `continue` 保留它的 runtime 代替請求交給模型的回覆。motoko-pi 在[結構化回答](/docs/core/structured-answers)那一輪之後給的回答就是這種回覆。`continue` 也保留它的 `requiresApproval` 加上的 tier。
   - 歷史紀錄不包含 runtime 運作的細節，例如呼叫的 claim，或 deferred 呼叫的回覆 token。
 - 它接受的 submission，依 `requestId` 排序，每個都附上它如何 settle。ask 會標記為 ask，所以搬移後 `withdraw` 仍會拒絕它，和搬移前一樣。child session 的 submission 不包含在內，因為它的 delegate 的呼叫是用 runtime 自己的 `requestId` 給它 input 的。
 - 它自己的模型請求花掉的用量，不含它的 child session 的用量。

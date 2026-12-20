@@ -143,11 +143,13 @@ describe("a snapshot an import takes", () => {
 });
 
 describe("the rules a history's continues carried on", () => {
-  it("are, at each place, the tiers of the run before it, which a continue keeps and a run a message starts drops", () => {
+  it("are, at each place, the tiers of the run before it, which a continue keeps and adds to, and a message drops", () => {
     const end: HistoryEntry = { type: "end", reason: "error", code: "turn_limit", at: 1 };
     const history: HistoryEntry[] = [
       { type: "user", text: "a", at: 1, requiresApproval: { add: ["read"] } },
       { type: "user", text: "b", at: 1, joined: "round", requiresApproval: { add: ["write"] } },
+      end,
+      { type: "continue", at: 1, requiresApproval: { add: ["trade"] } },
       end,
       { type: "continue", at: 1 },
       end,
@@ -157,13 +159,16 @@ describe("the rules a history's continues carried on", () => {
       { type: "continue", at: 1 },
     ];
     const both = { add: ["read", "write"] };
+    const all = { add: ["read", "write", "trade"] };
     expect(carriedRules(history)).toEqual([
       undefined,
       { add: ["read"] },
       both,
       both,
-      both,
-      both,
+      all,
+      all,
+      all,
+      all,
       undefined,
       undefined,
       undefined,

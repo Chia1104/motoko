@@ -79,9 +79,13 @@ app 在 `submit` 帶上 `requiresApproval: { add }`，替單一則訊息把關�
 ```ts
 // A message from a paired phone: every write and trade call of its run waits for the operator.
 await session.submit({ text, requestId, requiresApproval: { add: ["write", "trade"] } });
+// A continue from the phone gates the run it starts the same way.
+await session.continue({ requestId, requiresApproval: { add: ["write", "trade"] } });
 ```
 
-這個規則只會增加要等待的呼叫，所以不接受 `remove`，也不會改變 session 的設定。它的 tier 是 agent 工具的 tier，在 motoko-pi 上，app extension 工具的 tier 也算在內。ask 不接受規則，wire 的 `submit` 也不接受，因為信任哪些訊息由 app 的伺服器決定。delegate 的 child session 依它 sub-agent 自己的 policy 執行，所以規則不會延伸到它。想讓操作者決定 sub-agent 到底要不要執行的 app，就把 delegate 自己的 tier 加進去。[搬移](/docs/core/moving-an-instance)到另一個 runtime 的 instance 會帶著每則訊息的規則。所以搬移之後的 `continue`，會像它接續的那個 run 一樣擋下呼叫。
+`continue` 也接受同樣的規則，給從這類裝置送出的 `continue` 用。它開始的 run 除了延續原本的 tier，還會把這些 tier 也擋下，接續那個 run 的 `continue` 也一樣。之後由訊息開始的 run 則不會。
+
+這個規則只會增加要等待的呼叫，所以不接受 `remove`，也不會改變 session 的設定。它的 tier 是 agent 工具的 tier，在 motoko-pi 上，app extension 工具的 tier 也算在內。ask 不接受規則，wire 的 `submit` 也不接受，因為信任哪些訊息由 app 的伺服器決定。delegate 的 child session 依它 sub-agent 自己的 policy 執行，所以規則不會延伸到它。想讓操作者決定 sub-agent 到底要不要執行的 app，就把 delegate 自己的 tier 加進去。[搬移](/docs/core/moving-an-instance)到另一個 runtime 的 instance 會帶著每則訊息和每個 `continue` 的規則。所以搬移之後的 `continue`，會像它接續的那個 run 一樣擋下呼叫。
 
 ## 由 app 決定的呼叫 [#calls-the-app-decides]
 
@@ -106,7 +110,7 @@ const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
 
 - `tools` 指定了 agent 沒有的工具時，以 `TypeError` reject。
 - `requiresApproval` 指定了 agent 的工具都沒有的 tier 時，以 `TypeError` reject。在 motoko-pi 上，app extension 工具的 tier 也算在內。
-- `submit` 的 `requiresApproval` 不是由這些 tier 組成的 `{ add }` 時，以 `InvalidRequestError` reject，什麼都不接受。
+- `submit` 或 `continue` 的 `requiresApproval` 不是由這些 tier 組成的 `{ add }` 時，以 `InvalidRequestError` reject，什麼都不接受。
 - 對 child session 呼叫 `configure` 時，以 `SessionOwnedError` reject，因為它的執行設定是由它的 delegate 選的。
 
 wire 的 `createSession` 呼叫不接受這些設定，因為 session 的執行設定由 app 選擇。

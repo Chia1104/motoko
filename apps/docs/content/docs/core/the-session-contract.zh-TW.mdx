@@ -15,7 +15,7 @@ instance.usage()                                // { total, models }：它的 se
 instance.export()                               // 等每個 session 都 settle 後，把它的 session 匯出成 snapshot
 instance.import(snapshot)                       // { sessionIds }：在沒有任何 session 的 instance 裡建立 snapshot 的 session；可以安全地再執行一次
 session.submit({ text, images?, requestId, whenBusy?, replyTo?, metadata?, details?, requiresApproval? })  // { submissionId, title? }；對 requestId 冪等；replyTo 會發出一個 ask
-session.continue({ requestId })                 // 接續一次沒有回答就結束的 run；冪等
+session.continue({ requestId, requiresApproval? })  // 接續一次沒有回答就結束的 run；冪等
 session.withdraw(submissionId)                  // { outcome: "withdrawn" | "already_placed" | "settled" }
 session.wait(submissionId, { signal? })         // { status: "answered", text, data? } 或 { status: "unanswered", reason, code?, error? }
 session.events({ from?, signal? })              // AsyncIterable<{ cursor, event }>

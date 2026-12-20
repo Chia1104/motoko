@@ -15,6 +15,7 @@ await instance.session(id).continue({ requestId: crypto.randomUUID() });
 - `continue` 只在沒有 run 進行時開始一次 run。session 忙碌時，它會以 `SessionBusyError` reject，錯誤碼是 `session_busy`，runtime 什麼都不寫入。在 motoko-pi 上，它就是 pi-durable 的 continue。
 - 失敗的 run 留下來等待的 input，會加入 `continue` 開始的 run。在 motoko-pi 上，失敗的 run 依 pi-durable 的 `afterFailedRun: "keep"` 把它們留著等待，這是它的預設值。
 - context 是空的，或以一個回答結尾時，就沒有東西可回答。這樣的 context 會立刻結束 run，不送模型請求。run 以 `reason: "error"` 和 `code: "nothing_to_answer"` 的 `run:end` 結束。
+- `requiresApproval: { add }` 會在 `continue` 開始的 run，以及接續那個 run 的 `continue` 裡多擋下一些呼叫，就像訊息的規則一樣（[Input 的核准規則](/docs/core/what-a-session-runs-with#an-inputs-approval-rule)）。不論有沒有帶，run 都會擋下它接續的那個 run 擋過的 tier。
 - `continue` 和 `submit` 一樣，對 `requestId` 是冪等的。重試會回傳第一次 continue 的 `submissionId`，什麼都不開始，同時送出的重試也一樣。
 - 花完 [budget](/docs/core/usage-and-budgets) 的 session 會以 `BudgetExceededError` 拒絕 `continue`，和它拒絕 `submit` 一樣。
 - run 會先解析 scope 的 models，和 `submit` 一樣。

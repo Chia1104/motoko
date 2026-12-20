@@ -21,6 +21,9 @@ await instance.session(id).continue({ requestId: crypto.randomUUID() });
   waiting under pi-durable's `afterFailedRun: "keep"`, which is its default.
 - A context has nothing to answer when it is empty or ends in an answer. Such a context ends the run at once, without
   a model request. The run ends with a `run:end` with `reason: "error"` and `code: "nothing_to_answer"`.
+- `requiresApproval: { add }` gates more calls in the run `continue` starts, and in a `continue` of that run, as a
+  message's rule does ([An input's approval rule](/docs/core/what-a-session-runs-with#an-inputs-approval-rule)). The run
+  gates the tiers the run it carries on gated in any case.
 - `continue` is idempotent on `requestId`, as `submit` is. A retry, even one sent at the same moment, returns the first
   continue's `submissionId` and starts nothing.
 - A session that spent its [budget](/docs/core/usage-and-budgets) refuses `continue` with `BudgetExceededError`, as it

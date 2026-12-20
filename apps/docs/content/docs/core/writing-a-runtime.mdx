@@ -83,7 +83,10 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a steer with `requiresApproval`, which gates the rounds after it joins and none before;
 - a queued input with `requiresApproval`, which gates the run it starts and not the run it waits behind;
 - a `continue` of a run whose input came with `requiresApproval`, which gates the continue's run too;
-- a `requiresApproval` that is not `{ add }` of the agent's tiers, refused with nothing admitted;
+- a `continue` with `requiresApproval`, which gates its run and a `continue` of it, also a run that starts at the
+  inputs a failed run left waiting, and not a later run;
+- a `requiresApproval` that is not `{ add }` of the agent's tiers, refused with nothing admitted, for `submit` and for
+  `continue`;
 - a call `autoApprove` lets run, approved as `auto` with no question, live and replayed alike, and what the check was
   asked about;
 - calls `autoApprove` declines or throws for, which an operator decides, and a call no rule gates, which it is not
@@ -274,6 +277,8 @@ The cases check:
 - no submission of a child session, whose delegate's call gave it its input;
 - the metadata, a nested key of `__proto__` included, and a message's details;
 - the tiers an input's `requiresApproval` gated, kept with the input in its history;
+- the tiers a `continue`'s `requiresApproval` added, kept with it in its history, which a `continue` after the move
+  carries on;
 - a `continue` after the move of a run whose input came with `requiresApproval`, which gates as that run did, and the
   run of a message queued behind it, which does not;
 - a decision `autoApprove` made, kept with no question before it;
@@ -338,8 +343,9 @@ A runtime refuses the same settings as every other runtime, with the checks core
 - `storedBudget(budget)` checks a `budget` and copies it into plain JSON.
 - `refusedTitle(title)` says why `rename` refuses a title.
 - `refusedDetails(input)` says why `submit` refuses its `details`.
-- `refusedInputRule(kind, tiers, input)` says why `submit` refuses its `requiresApproval`. `inputRule(input)` gives
-  the rule the runtime keeps with the input, its tiers once each, once `refusedInputRule` took it.
+- `refusedInputRule(kind, tiers, input)` says why `submit` or `continue` refuses its `requiresApproval`.
+  `inputRule(input)` gives the rule the runtime keeps with the input or the `continue`, its tiers once each, once
+  `refusedInputRule` took it.
 - `refusedImages(input)` says why `submit` refuses its `images`. `submittedImages(input)` gives the images `submit`
   stores, as `{ mimeType, data }` alone, once `refusedImages` took them.
 - `resultImages(toolName, images)` gives a tool result's images for the model, and throws for anything but a list of
@@ -435,9 +441,9 @@ A runtime's `export` and `import` share core's reading of a snapshot:
 - `snapshotHistory` gives a runtime's history as a snapshot carries it, and `storedHistory` gives a snapshot's history
   as a runtime keeps it, with its images in the image store.
 - `withChildren` gives a history that names its child sessions by their new ids.
-- `carriedRules` gives, for each place in a history, the rule a `continue` there carries on. A history keeps a rule
-  with each input alone, so an import works out with it what each `continue` carried on, and what a `continue` after
-  the move carries on.
+- `carriedRules` gives, for each place in a history, the rule a `continue` there carries on. A history keeps a rule with
+  each input and `continue` alone, so an import works out with it what each `continue` carried on, and what a `continue`
+  after the move carries on.
 - `entryMessages` gives the messages the model reads of a history entry, and `historyEvents` the events it shows a
   session's stream.
 

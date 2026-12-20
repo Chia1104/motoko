@@ -319,6 +319,49 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await imported.import(snapshot);
   },
 
+  async "carries a continue's requiresApproval in its history, which a continue after the move carries on"({
+    instance,
+    imported,
+    script,
+    ran,
+  }) {
+    script([
+      callTool("lookup", { key: "a" }, "look-1"),
+      callTool("lookup", { key: "b" }, "look-2"),
+      callTool("lookup", { key: "c" }, "look-3"),
+    ]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    await session.submit({ text: "Look up a, b and c", requestId: "m1" });
+    await readUntil(session, isRunEnd);
+    await session.continue({ requestId: "c1", requiresApproval: { add: ["read"] } });
+    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-2");
+    await session.approve([{ toolCallId: "look-2", approved: true }]);
+    await readUntil(session, runEnds(2));
+    const snapshot = await instance.export();
+    const continued = snapshot.sessions[0]?.history.find((entry) => entry.type === "continue");
+    assertEqual(
+      continued?.type === "continue" ? continued.requiresApproval : undefined,
+      { add: ["read"] },
+      "the continue's rule",
+    );
+
+    // `imported` checks what an export gives back once the import resolves, as it does for every case.
+    const { sessionIds } = await imported.import(snapshot);
+    const moved = imported.session(sessionIds[id]!);
+    await moved.continue({ requestId: "c2" });
+    const ends = runEnds(3);
+    const items = await readUntil(
+      moved,
+      (event) => (event.type === "approval:request" && event.toolCallId === "look-3") || ends(event),
+    );
+    assertEqual(items.at(-1)?.event.type, "approval:request", "what the moved continue's call waits for");
+    assertEqual(ran, ["lookup a", "lookup b"], "what ran before the third decision");
+    await moved.approve([{ toolCallId: "look-3", approved: true }]);
+    await readUntil(moved, runEnds(3));
+    assertEqual(ran, ["lookup a", "lookup b", "lookup c"], "what the tools ran");
+  },
+
   async "gates the continues after the move as the runs they carry on gated, whose input came with requiresApproval"({
     instance,
     imported,

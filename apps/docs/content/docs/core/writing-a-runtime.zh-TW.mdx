@@ -72,7 +72,8 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 帶有 `requiresApproval` 的 steer，把關它加入之後的各輪，之前的不把關；
 - 帶有 `requiresApproval` 的排隊 input，把關它開始的 run，它在等的 run 則不把關；
 - 接續某個 run 的 `continue`，那個 run 的 input 帶有 `requiresApproval` 時，`continue` 的 run 也要把關；
-- 不是由 agent 的 tier 組成的 `{ add }` 的 `requiresApproval`，被拒絕，什麼都不接受；
+- 帶有 `requiresApproval` 的 `continue`，把關它的 run 和接續它的 `continue`，從失敗的 run 留下的 input 開始的 run 也一樣，之後的 run 則不把關；
+- 不是由 agent 的 tier 組成的 `{ add }` 的 `requiresApproval`，被拒絕，什麼都不接受，`submit` 和 `continue` 都一樣；
 - `autoApprove` 放行的呼叫，以 `auto` 核准且沒有問題，live 和重播都一樣，以及檢查被問到的內容；
 - `autoApprove` 不放行或丟出錯誤的呼叫，由操作者決定，以及沒有規則把關的呼叫，不會問檢查；
 - input 的 `requiresApproval` 把關的呼叫，不會問 `autoApprove`，由操作者決定；
@@ -225,6 +226,7 @@ suite 會檢查每個 resolve 的 import。匯出 import 建立的 instance，�
 - 不帶 child session 的 submission，它的 input 是由 delegate 的呼叫給的；
 - metadata，包括巢狀的 `__proto__` 鍵，以及訊息的 details；
 - input 的 `requiresApproval` 把關的 tier，和 input 一起留在它的歷史紀錄裡；
+- `continue` 的 `requiresApproval` 加上的 tier，和它一起留在歷史紀錄裡，搬移之後的 `continue` 會延續它；
 - 搬移之後，接續某個 run 的 `continue`，若那個 run 的 input 帶有 `requiresApproval`，會像那個 run 一樣把關；排在它後面的訊息自己的 run 則不會；
 - `autoApprove` 做出的決定，前面沒有問題；
 - 模型的下一次請求，讀起來和第一個 runtime 會送出的相同。這在以下情況都成立：compaction 之後；兩則回覆以同一個 id 呼叫、每個呼叫保留自己的結果時；以失敗的 run 留下的 input 由 `continue` 開始的 run 之後；以及 `continue` 發現 session 已被結構化回答那一輪回答之後；
@@ -264,7 +266,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `storedBudget(budget)` 檢查 `budget`，並把它複製成純 JSON。
 - `refusedTitle(title)` 說明 `rename` 為什麼拒絕某個標題。
 - `refusedDetails(input)` 說明 `submit` 為什麼拒絕它的 `details`。
-- `refusedInputRule(kind, tiers, input)` 說明 `submit` 為什麼拒絕它的 `requiresApproval`。`refusedInputRule` 接受之後，`inputRule(input)` 給出 runtime 和 input 一起保存的規則，每個 tier 只出現一次。
+- `refusedInputRule(kind, tiers, input)` 說明 `submit` 或 `continue` 為什麼拒絕它的 `requiresApproval`。`refusedInputRule` 接受之後，`inputRule(input)` 給出 runtime 和 input 或 `continue` 一起保存的規則，每個 tier 只出現一次。
 - `refusedImages(input)` 說明 `submit` 為什麼拒絕它的 `images`。`refusedImages` 接受圖片之後，`submittedImages(input)` 給出 `submit` 儲存的圖片，只有 `{ mimeType, data }`。
 - `resultImages(toolName, images)` 給出要交給模型的工具結果圖片，不是圖片清單的任何值都會丟出錯誤。
 - `refusedAsk(input, canReply)` 說明 `submit` 為什麼拒絕某個 ask。`canReply` 表示 runtime 是否有 `deliverReply`。
@@ -329,7 +331,7 @@ runtime 的 `export` 和 `import` 共用 core 對 snapshot 的讀取方式：
 - `heldSessions(scope, prepared, sessions)` 給出之前匯入這個 snapshot 時建立的 session 的 id。instance 持有其他 session，或只持有部分 session 時，它會丟出錯誤。
 - `snapshotHistory` 把 runtime 的歷史紀錄轉成 snapshot 帶的形式，`storedHistory` 把 snapshot 的歷史紀錄轉成 runtime 保存的形式，並把圖片放進 image store。
 - `withChildren` 給出以新 id 指稱 child session 的歷史紀錄。
-- `carriedRules` 對歷史紀錄裡的每個位置，給出在那裡的 `continue` 會延續的規則。歷史紀錄只把規則和各個 input 一起保存，所以 import 要靠它算出每個 `continue` 延續了什麼，以及搬移之後的 `continue` 會延續什麼。
+- `carriedRules` 對歷史紀錄裡的每個位置，給出在那裡的 `continue` 會延續的規則。歷史紀錄只把規則和各個 input、`continue` 一起保存，所以 import 要靠它算出每個 `continue` 延續了什麼，以及搬移之後的 `continue` 會延續什麼。
 - `entryMessages` 給出模型從一個歷史 entry 讀到的訊息，`historyEvents` 給出它在 session 的 stream 裡顯示的 event。
 
 ### 圖片 [#images]

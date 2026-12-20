@@ -147,6 +147,7 @@ export function continued(input: ContinueInput): Build<SubmitResult> {
     const at = Date.now();
     const result = { submissionId: crypto.randomUUID() };
     const carried = carriedRule(await log());
+    const rule = inputRule(input);
     const taken = takeInputs(doc.queue, "start");
     // The run starts at the continue's own entry, so `wait` finds it, and inputs a failed run left join it.
     const joining = taken.entries.map((entry) =>
@@ -167,7 +168,8 @@ export function continued(input: ContinueInput): Build<SubmitResult> {
             type: "continue",
             at,
             submissionId: result.submissionId,
-            ...(carried !== undefined && { requiresApproval: carried }),
+            ...(rule !== undefined && { requiresApproval: rule }),
+            ...(carried !== undefined && { carried }),
           },
           ...joining,
         ],

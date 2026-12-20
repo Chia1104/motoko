@@ -243,6 +243,11 @@ export interface SubmitResult {
 export interface ContinueInput {
   /** An idempotency key. Continuing with the same one again returns the first continue. */
   readonly requestId: string;
+  /**
+   * Tiers whose calls wait for an operator's decision in the run the continue starts, and in a `continue` of that run,
+   * as an input's `requiresApproval` does, on top of those the run it carries on gated.
+   */
+  readonly requiresApproval?: InputApprovalRule;
 }
 
 /**

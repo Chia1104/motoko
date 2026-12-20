@@ -25,11 +25,12 @@ export type SessionRecord = {
   /** Set once an input of the session came with a `requiresApproval`, so the approval gate reads its runs' inputs. */
   inputRules?: true;
   /**
-   * For a session an import made, the rule its history's last run gated through its inputs. A run that a `continue`
-   * carries on from that history gates with it, and only such a run starts at no input of pi-durable's: one that carries
-   * on a failed run starts where that run did, and one after an answer asks the model nothing.
+   * The tiers the run the newest `continue` started gates besides its inputs': those the continue added, and those it
+   * carried on that no input of pi-durable's holds, as an earlier continue's or an imported history's. `submissionId` is
+   * the continue's, which the run's inputs in `pi.live` name. For a session an import made, before its first continue,
+   * it is absent, and the tiers are those the history's last run gated.
    */
-  carried?: { add: string[] };
+  continued?: { submissionId?: number; add: string[] };
   /**
    * The `tools` selection as `createSession`, `configure` or an import gave it. pi-durable keeps it as the agent's tools
    * to remove, which are worked out again from it once the agent's tools change (`Opened.matchTools`). A record written

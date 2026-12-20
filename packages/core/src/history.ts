@@ -67,6 +67,8 @@ export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
        * not show.
        */
       readonly answered?: AssistantMessage;
+      /** The tiers the continue gated in its run besides those it carried on, from `continue`. */
+      readonly requiresApproval?: InputApprovalRule;
     }
   /** A reply of the model, as pi-ai returned it. */
   | { readonly type: "assistant"; readonly message: AssistantMessage }
@@ -308,9 +310,9 @@ export function historyEvents(
 
 /**
  * For each place in `history`, the approval rule a `continue` there carries on: the tiers the run before it gated
- * through its inputs, with those the `continue` that started that run carried on, or `undefined` for none. The list
- * has one place more than the history, for a `continue` after its last entry. A history keeps the rule with each input
- * alone, so a runtime that imports one works out with it what each of its continues carried on.
+ * through its inputs, with those the `continue` that started that run carried on or added, or `undefined` for none. The
+ * list has one place more than the history, for a `continue` after its last entry. A history keeps a rule with each
+ * input and `continue` alone, so a runtime that imports one works out with it what each of its continues carried on.
  */
 export function carriedRules<I extends StoredImage | MissingImage>(
   history: readonly HistoryEntry<I>[],
@@ -320,9 +322,9 @@ export function carriedRules<I extends StoredImage | MissingImage>(
   const ruleOf = () => (tiers.size === 0 ? undefined : { add: [...tiers] });
   for (const entry of history) {
     carried.push(ruleOf());
-    if (entry.type !== "user") continue;
+    if (entry.type !== "user" && entry.type !== "continue") continue;
     // An input a run starts at starts the run's tiers; a `continue` keeps those of the run it carries on.
-    if (entry.joined === undefined) tiers = new Set();
+    if (entry.type === "user" && entry.joined === undefined) tiers = new Set();
     for (const tier of entry.requiresApproval?.add ?? []) tiers.add(tier);
   }
   carried.push(ruleOf());

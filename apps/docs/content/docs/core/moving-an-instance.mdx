@@ -32,8 +32,9 @@ each session it holds:
   - An input keeps the context its runtime kept with it, such as motoko-pi's [`defineContext`](/docs/pi/context). The
     model reads that context after the input, and the stream does not show it.
   - A result keeps its text and images in the order its tool gave them.
-  - A `continue` keeps the reply its runtime gave the model in place of a request. One such reply is motoko-pi's
-    answer after a [structured answer](/docs/core/structured-answers)'s round.
+  - A `continue` keeps the reply its runtime gave the model in place of a request. One such reply is motoko-pi's answer
+    after a [structured answer](/docs/core/structured-answers)'s round. A `continue` also keeps the tiers its
+    `requiresApproval` added.
   - The history leaves out how its runtime worked, such as a call's claim or a deferred call's reply token.
 - The submissions it admitted, in `requestId` order, each with how it settled. An ask is marked as one, so `withdraw`
   refuses it after the move as it did before. A child session's submissions are left out, because its delegate's call

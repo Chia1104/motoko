@@ -58,8 +58,8 @@ function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
       }
       case "continue": {
         // The tiers a continue carried on are the runtime's own record of the run before it, which a history holds
-        // with that run's inputs.
-        const { submissionId: _submissionId, requiresApproval: _carried, ...rest } = entry;
+        // with that run's inputs and continues.
+        const { submissionId: _submissionId, carried: _carried, ...rest } = entry;
         keep(seq, rest);
         break;
       }
@@ -105,7 +105,7 @@ function logOf(history: readonly HistoryEntry<StoredImage>[]): LoggedEntry[] {
         const rule = carried[index];
         return {
           seq,
-          entry: { ...entry, submissionId: crypto.randomUUID(), ...(rule !== undefined && { requiresApproval: rule }) },
+          entry: { ...entry, submissionId: crypto.randomUUID(), ...(rule !== undefined && { carried: rule }) },
         };
       }
       case "approval":
