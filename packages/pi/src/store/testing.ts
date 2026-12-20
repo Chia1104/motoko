@@ -548,7 +548,7 @@ export function registerStoreConformance<S extends Storage>(
       crashed.lose("expired");
     },
 
-    async "erases a deleted session's rows once the instance closes, and keeps the others"(target) {
+    async "erases a deleted session's rows beside the open instance, which carries on, and keeps the others"(target) {
       const reports: InstanceReport[] = [];
       const { runtime, faux } = runtimeOn(target.store, reports);
       const name = crypto.randomUUID();
@@ -563,6 +563,10 @@ export function registerStoreConformance<S extends Storage>(
       await until(() => runtime.inspect().instances.every((held) => held.operations === 0));
 
       await instance.session(doomed.id).delete();
+      faux.setResponses([fauxAssistantMessage("Kept again.")]);
+      await instance.session(kept.id).submit({ text: "Kept follow-up", requestId: "3" });
+      await until(() => faux.state.callCount === 3);
+      await until(() => runtime.inspect().instances.every((held) => held.operations === 0));
       await instance.close();
       assert.deepEqual(reports, []);
       assert.deepEqual(

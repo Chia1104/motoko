@@ -107,8 +107,8 @@ describe("a session's images", () => {
     const { id } = await instance.createSession();
     await answered(instance, id, "d");
     await instance.session(id).delete();
-    await instance.close();
     expect(asked).toEqual([id]);
+    await instance.close();
     expect(await keysUnder(objects, id)).toHaveLength(1);
     expect(reports).toEqual([]);
   });

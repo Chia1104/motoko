@@ -82,7 +82,7 @@ store 的 lease 和 storage 只能成對使用。storage 用 lease 的那一列�
 - `store.storage(scope, lease)` 在這個 lease 下開啟 storage。每次 commit 都是一個帶守衛的陳述式。這個陳述式也會依資料庫時鐘檢查 lease 的 token 和到期時間，所以失去 lease 的寫入者什麼都寫不進去。
 - lease 的 `release(wake)` 釋放 scope。同一個陳述式會把 instance 留下的東西記在 `wake_active` 和 `wake_at`，也就是可以執行的工作和它最早的睡眠。不帶 `wake` 的 release 會把 scope 記為有可執行的工作。
 - `store.unfinished()` 列出 `runtime.recover()` 會開啟的 scope。它們是釋放時留有可執行工作或睡眠的 scope，以及持有者因當機或失去 lease 而從未釋放、且 lease 已到期的 scope。目前有人持有的 scope 由它的持有者接續。store 在一個部分索引上讀取它們，每 500 個 scope 用一個陳述式。
-- `store.erase(scope, lease, conversations)` 在 instance 的 storage 關閉後，抹除 runtime 刪除的 session。每個對話由一個陳述式抹除，範圍包括這個對話、它的任務產生的對話，以及它們的 entry、任務、submission、文件和修訂版本。這個陳述式和 commit 一樣受到把關。它鎖住 scope 的列，並要求 lease 的 token 相符且未到期。lease 不再成立時，`erase` 會以 `LeaseLostError` reject。陳述式會留下仍有未完成工作的對話，以及有其他對話從它 fork 出去的對話。紀錄 ID 仍維持已佔用，所以 store 絕不會把同一個 ID 發出兩次。
+- `store.erase(scope, lease, conversations)` 在 instance 的 storage 開著時或關閉後，抹除 runtime 刪除的 session。每個對話由一個陳述式抹除，範圍包括這個對話、它的任務產生的對話，以及它們的 entry、任務、submission、文件和修訂版本。這個陳述式和 commit 一樣受到把關。它鎖住 scope 的列，並要求 lease 的 token 相符且未到期。lease 不再成立時，`erase` 會以 `LeaseLostError` reject。陳述式會留下仍有未完成工作的對話，以及有其他對話從它 fork 出去的對話。紀錄 ID 仍維持已佔用，所以 store 絕不會把同一個 ID 發出兩次。
 - `store.deleteScope(scope)` 移除 scope 擁有的一切。沒有這個 scope 時，它 resolve 為 `false`。另一個持有者的 lease 尚未到期時，它會以 `LeaseHeldError` reject。要刪除自己持有的 scope，app 傳入從 `store.lease()` 取得的那個 scope 的 lease，這個 lease 隨後以 `deleted` 失去。之後再次使用的 scope 會從頭編號它的 session。所以 app 會一併刪除 scope 的圖片，並重新建立服務過它的 runtime（[誰刪除圖片](/docs/core/images#who-deletes-an-image)）。
 
 ## 往返 [#round-trips]

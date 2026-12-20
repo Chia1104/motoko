@@ -9,22 +9,28 @@ of them rejects with `SessionNotFoundError`. A child session refuses `delete` wi
 with its parent.
 
 When the data leaves storage depends on the runtime. motoko-durable deletes each session from its store in the call,
-children first. Its session store's `delete` takes the session's log with it
-([The session store](/docs/durable/the-session-store)). motoko-pi erases the data later, as the rest of this page
-describes.
+children first. Its session store's `delete` takes the session's log with it ([The session
+store](/docs/durable/the-session-store)). motoko-pi hands the data to its host to erase in the call, as the rest of this
+page describes.
 
 On either runtime, the session's images stay in the [image store](/docs/core/images#who-deletes-an-image), for the
 app to delete.
 
 ## On motoko-pi
 
-pi-durable cannot delete a conversation under an open Harness. So motoko-pi erases a deleted session's data once the
-instance's storage is closed. When the instance next closes, the runtime hands the deleted sessions to the host's
-[`erase()`](/docs/pi/the-host-contract#optional-capabilities), with the lease held. The close can be an idle close,
-`close()`, or the next close after a crash.
+Once the session's run and background work have stopped, and before `delete` resolves, motoko-pi hands the deleted
+sessions to the host's [`erase()`](/docs/pi/the-host-contract#optional-capabilities). It calls `erase()` with the lease
+held and the instance's storage open, so the host erases them beside that storage. The instance serves its other
+sessions meanwhile.
 
-The runtime reports a failed erase as `erase_failed`, and tries again at the next close. A host without `erase()` only
-hides the session.
+The host skips a conversation that still has unfinished work, such as a task that has yet to stop. So the deleted
+sessions stay on the [sessions record](#the-sessions-record)'s list of conversations to erase until they leave storage.
+The runtime hands that list to `erase()` again each time the instance closes. The close can be an idle close, `close()`,
+or the next close after a crash. pi-durable keeps the records it has read in memory, so a close can hand the host a
+session it already erased, which the host skips.
+
+The runtime reports a failed erase as `erase_failed`, and `delete` still resolves. The next close tries again. A host
+without `erase()` only hides the session.
 
 ## The sessions record
 

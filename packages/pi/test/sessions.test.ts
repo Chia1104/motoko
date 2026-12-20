@@ -500,27 +500,35 @@ describe("deleting a session", () => {
     await expect(session.delete()).rejects.toBeInstanceOf(SessionNotFoundError);
     await eventually(() => runtime.inspect().instances.every((held) => held.operations === 0));
     expect(faux.state.callCount).toBe(1);
-    expect(asked).toEqual([]);
+    expect(asked).toEqual([[Number(doomed.id)]]);
   });
 
-  it("asks the host to erase it once the storage is closed, and again at the next close until it is gone", async () => {
+  it("asks the host to erase it before delete resolves, and again at each close while it is stored", async () => {
     const place = memoryPlace();
     const failing = { now: true };
     const { host, asked } = erasingHost(place, failing);
     const reports: InstanceReport[] = [];
     const { runtime } = setup({ host, reports });
     const instance = runtime.get(agent, "d");
+    const kept = await instance.createSession();
     const { id } = await instance.createSession();
     await instance.session(id).delete();
-    await instance.close();
     expect(asked).toEqual([[Number(id)]]);
     expect(reports).toMatchObject([{ source: "runtime", kind: "erase_failed" }]);
+    expect(await instance.listSessions()).toEqual([kept]);
+    await instance.close();
+    expect(asked).toEqual([[Number(id)], [Number(id)]]);
+    expect(reports).toMatchObject([
+      { source: "runtime", kind: "erase_failed" },
+      { source: "runtime", kind: "erase_failed" },
+    ]);
 
     failing.now = false;
     const again = runtime.get(agent, "d");
-    expect(await again.listSessions()).toEqual([]);
+    expect(await again.listSessions()).toEqual([kept]);
     await again.close();
-    expect(asked).toEqual([[Number(id)], [Number(id)]]);
+    expect(asked).toEqual([[Number(id)], [Number(id)], [Number(id)]]);
+    expect(reports).toHaveLength(2);
   });
 
   it("only hides it on a host that cannot erase", async () => {

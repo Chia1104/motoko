@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
+import type { SqliteDatabase } from "@earendil-works/chord/sqlite";
 import type { Storage } from "@earendil-works/pi-durable";
 import type { NodeSqliteStorageOptions } from "@earendil-works/pi-durable/storage/sqlite/node";
 
@@ -11,7 +12,7 @@ import type { StorageScope } from "@chia1104/motoko-core";
 import { processLeases } from "@chia1104/motoko-pi";
 import type { MotokoStore, Lease } from "@chia1104/motoko-pi";
 
-import { eraseSqliteConversations } from "./erase.ts";
+import { eraseSqliteConversations, eraseThrough } from "./erase.ts";
 
 export { eraseSqliteConversations } from "./erase.ts";
 export { FORWARDED_BY, nodeCluster } from "./forward.ts";
@@ -154,6 +155,14 @@ function fileOf(options: SqliteStorageOptions): (scope: StorageScope) => string 
  * is overwritten. SQLite's file locks do not make two writers safe. The lease does, within its reach.
  */
 export function sqliteStorage(options: SqliteStorageOptions): StorageFactory {
+  return openSqliteStorage(options, undefined);
+}
+
+/** `sqliteStorage`, which keeps each file's database in `held` while a storage holds it open, when it is given. */
+function openSqliteStorage(
+  options: SqliteStorageOptions,
+  held: Map<string, SqliteDatabase> | undefined,
+): StorageFactory {
   const fileFor = fileOf(options);
   return async (scope) => {
     const file = fileFor(scope);
@@ -179,24 +188,53 @@ export function sqliteStorage(options: SqliteStorageOptions): StorageFactory {
       throw error;
     }
     // `SqliteStorage.open` closes the database itself when it fails.
-    return SqliteStorage.open(database, { ...(prefix !== undefined && { prefix }) });
+    return SqliteStorage.open(held === undefined ? database : heldWhileOpen(held, file, database), {
+      ...(prefix !== undefined && { prefix }),
+    });
   };
+}
+
+/** `database`, kept in `held` under `file` until it closes, so an erase reaches a file a storage holds through it. */
+function heldWhileOpen(held: Map<string, SqliteDatabase>, file: string, database: SqliteDatabase): SqliteDatabase {
+  const own: SqliteDatabase = {
+    exec: (sql) => database.exec(sql),
+    run: (sql, ...params) => database.run(sql, ...params),
+    runCounted: (sql, ...params) => database.runCounted(sql, ...params),
+    get: (sql, ...params) => database.get(sql, ...params),
+    all: (sql, ...params) => database.all(sql, ...params),
+    transaction: (callback) => database.transaction(callback),
+    close: async () => {
+      if (held.get(file) === own) held.delete(file);
+      await database.close();
+    },
+  };
+  held.set(file, own);
+  return own;
 }
 
 /**
  * The complete store on SQLite files. Its storage is `sqliteStorage(options)` under `options.lease`, which defaults to
- * `processLeases`. It erases deleted sessions from their files with `eraseSqliteConversations`. With `directory`, it
- * gives `runtime.recover()` every scope it keeps a file for, through `sqliteScopes`. `processHost(sqliteStore(options))`,
- * with `processHost` from `@chia1104/motoko-pi`, is its host.
+ * `processLeases`. It erases deleted sessions from a file its storage holds open through the storage's own connection,
+ * which queues the erase behind the storage's transactions, and from a closed file with `eraseSqliteConversations`.
+ * Either way it overwrites the deleted rows and truncates the write-ahead log. With `directory`, it gives
+ * `runtime.recover()` every scope it keeps a file for, through `sqliteScopes`. `processHost(sqliteStore(options))`, with
+ * `processHost` from `@chia1104/motoko-pi`, is its host.
  */
 export function sqliteStore(options: SqliteStorageOptions & { readonly lease?: LeaseProvider }): MotokoStore {
   const fileFor = fileOf(options);
   const prefix = options.sqlite?.prefix;
+  const held = new Map<string, SqliteDatabase>();
   return {
     lease: options.lease ?? processLeases,
-    storage: sqliteStorage(options),
+    storage: openSqliteStorage(options, held),
     ...("directory" in options && { unfinished: () => sqliteScopes(options.directory) }),
-    erase: (scope, _lease, conversations) =>
-      eraseSqliteConversations(fileFor(scope), conversations, { ...(prefix !== undefined && { prefix }) }),
+    erase: (scope, _lease, conversations) => {
+      const file = fileFor(scope);
+      const open = held.get(file);
+      const erasing = { ...(prefix !== undefined && { prefix }) };
+      return open === undefined
+        ? eraseSqliteConversations(file, conversations, erasing)
+        : eraseThrough(open, file, conversations, erasing);
+    },
   };
 }

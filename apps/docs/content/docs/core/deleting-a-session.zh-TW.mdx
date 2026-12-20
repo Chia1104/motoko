@@ -5,15 +5,17 @@ description: "session.delete 如何立刻隱藏一個 session 和它的 child se
 
 呼叫 `session.delete()` 刪除一個 session 和它的 child session。這個呼叫會停止 session 的 run，以及 session 擁有的背景工作。它會結束它們的讀者，並立刻隱藏它們。`listSessions()` 不列出它們，對它們的每個呼叫都會以 `SessionNotFoundError` reject。child session 會以 `SessionOwnedError` 拒絕 `delete`，因為它跟著它的上層一起刪除。
 
-資料何時離開儲存空間，取決於 runtime。motoko-durable 在這個呼叫裡從它的 store 刪除每個 session，先刪 child。它的 session store 的 `delete` 會連同 session 的 log 一起刪除（[session store 與即時通道](/docs/durable/the-session-store)）。motoko-pi 則晚一點才清除資料，如本頁其餘部分所述。
+資料何時離開儲存空間，取決於 runtime。motoko-durable 在這個呼叫裡從它的 store 刪除每個 session，先刪 child。它的 session store 的 `delete` 會連同 session 的 log 一起刪除（[session store 與即時通道](/docs/durable/the-session-store)）。motoko-pi 則在這個呼叫裡把資料交給它的 host 清除，如本頁其餘部分所述。
 
 不論在哪個 runtime 上，session 的圖片都留在 [image store](/docs/core/images#who-deletes-an-image) 裡，由 app 刪除。
 
 ## 在 motoko-pi 上 [#on-motoko-pi]
 
-Harness 開著時，pi-durable 無法刪除對話。所以 motoko-pi 會等 instance 的儲存空間關閉後，才清除已刪除 session 的資料。instance 下次關閉時，runtime 會在持有 lease 的情況下，把已刪除的 session 交給 host 的 [`erase()`](/docs/pi/the-host-contract#optional-capabilities)。這次關閉可以是閒置關閉、`close()`，或當機後的下一次關閉。
+session 的 run 和背景工作停下後，motoko-pi 會在 `delete` 回傳之前，把已刪除的 session 交給 host 的 [`erase()`](/docs/pi/the-host-contract#optional-capabilities)。runtime 在持有 lease、instance 的儲存空間仍開著時呼叫 `erase()`，所以 host 會在開著的儲存空間旁清除它們。這段期間，instance 照常服務它的其他 session。
 
-清除失敗時，runtime 會回報 `erase_failed`，並在下一次關閉時再試。沒有 `erase()` 的 host 只會隱藏 session。
+host 會略過仍有未完成工作的對話，例如還沒停下的 task。所以已刪除的 session 會留在 [sessions 紀錄](#the-sessions-record)的待清除對話清單裡，直到它們離開儲存空間。instance 每次關閉時，runtime 都會再把這份清單交給 `erase()`。這次關閉可以是閒置關閉、`close()`，或當機後的下一次關閉。pi-durable 會把讀過的紀錄留在記憶體裡，所以關閉時可能把已清除的 session 再交給 host 一次，host 會略過它。
+
+清除失敗時，runtime 會回報 `erase_failed`，`delete` 仍然會回傳。下一次關閉時會再試。沒有 `erase()` 的 host 只會隱藏 session。
 
 ## sessions 紀錄 [#the-sessions-record]
 

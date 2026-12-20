@@ -115,8 +115,8 @@ A value out of range throws a `RangeError` when the app creates the store.
   can run or a sleep, and the scopes whose holder never released them because it crashed or lost its lease, once their
   lease has expired. A scope held now is its holder's to carry on. The store reads them in one statement per 500
   scopes, on a partial index.
-- `store.erase(scope, lease, conversations)` erases the sessions the runtime deleted, once the instance's storage is
-  closed. For each conversation, one statement erases the conversation, the conversations its tasks made, and their
+- `store.erase(scope, lease, conversations)` erases the sessions the runtime deleted, beside the instance's open
+  storage or after it closed. For each conversation, one statement erases the conversation, the conversations its tasks made, and their
   entries, tasks, submissions, documents and revisions. The statement is fenced as a commit is. It locks the scope's
   row and requires the lease's token, unexpired. When the lease no longer holds, `erase` rejects with
   `LeaseLostError`. The statement leaves a conversation that still has unfinished work or that another conversation

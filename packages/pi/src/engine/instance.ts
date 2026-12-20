@@ -604,7 +604,23 @@ export class Instance implements PiInstance, SessionHome {
         for (const id of deleting) this.#deleting.delete(id);
       }
       for (const id of deleted) this.#watches.close(idFromNumber<ConversationId>(id));
+      await this.#eraseDeleted(opened, deleted);
     });
+  }
+
+  /**
+   * Asks the host to erase the conversations of the sessions `delete` just removed, from the instance's open storage
+   * with its lease held. They stay in the record of what to erase, which each close goes through again, so a
+   * conversation the host skips, or fails to erase, is erased at a later close. pi-durable's Harness keeps the records
+   * it read in memory, so it may read a conversation erased beside it as still there, until the instance reopens.
+   */
+  async #eraseDeleted(opened: Opened, deleted: readonly number[]): Promise<void> {
+    const erase = this.#options.host.erase;
+    if (erase === undefined || opened.failed || opened.lease.signal.aborted) return;
+    const conversations = deleted.map((id) => idFromNumber<ConversationId>(id));
+    await erase
+      .call(this.#options.host, this.scope, opened.lease, conversations)
+      .catch((error: unknown) => this.#runtimeReport("erase_failed", error));
   }
 
   heldStreams(): SessionWatches<Opened>["held"] {
