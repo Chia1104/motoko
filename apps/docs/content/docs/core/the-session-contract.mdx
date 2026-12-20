@@ -11,7 +11,7 @@ runtime.get(agent | kind, name): MotokoInstance  // the instance `name` of the a
 runtime.close()                                 // lets go of what it holds; calls on its instances reject afterwards
 instance.scope · instance.agent                 // { kind, name }, and the agent's definition
 instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata?, requestId? })
-instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata? }], oldest first
+instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata?, status }], oldest first
 instance.usage()                                // { total, models }: what its sessions spent
 instance.export()                               // its sessions as a snapshot, once every one has settled
 instance.import(snapshot)                       // { sessionIds }: makes a snapshot's sessions in an instance that holds none; safe to run again

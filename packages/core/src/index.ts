@@ -53,7 +53,7 @@ export {
 } from "./images.ts";
 export type { ImageReader, ImageRetry, ImageStore, ImageStoreOptions, RuntimeImages, UnreadImage } from "./images.ts";
 export type { RunCallOptions } from "./call.ts";
-export type { Image, ImageRef, ReplyAddress, Spent, StoredImage, UsageTotals } from "@chia1104/motoko-wire";
+export type { Image, ImageRef, ReplyAddress, RunStatus, Spent, StoredImage, UsageTotals } from "@chia1104/motoko-wire";
 export { addSpent, nothingSpent, noUsage, overBudget, storedBudget, sumSpent, tokensOf, totalsOf } from "./usage.ts";
 export type {
   MotokoInstance,
@@ -103,6 +103,7 @@ export {
   enabledTools,
   gateOf,
   isGated,
+  listedStatus,
   refusedAsk,
   refusedDetails,
   refusedImages,

@@ -64,6 +64,31 @@ export const persistenceCases: Record<string, RuntimeCase> = {
     assertEqual(await again.wait(submissionId), outcome, "a settled submission's outcome after a restart");
   },
 
+  async "lists a session whose call waits for a decision as awaiting_approval after a restart"({
+    instance,
+    script,
+    reopen,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(instance.session(id), (event) => event.type === "approval:request");
+
+    const { instance: reopened } = await reopen();
+    assertEqual(
+      (await reopened.listSessions()).map((info) => info.status),
+      ["awaiting_approval"],
+      "the listed status after a restart",
+    );
+    await reopened.session(id).approve([{ toolCallId: "rm-1", approved: true }]);
+    await readUntil(reopened.session(id), isRunEnd);
+    assertEqual(
+      (await reopened.listSessions()).map((info) => info.status),
+      ["idle"],
+      "the status once it ended",
+    );
+  },
+
   async "returns the first session and submission to a requestId retried after a restart, and runs neither again"({
     instance,
     script,

@@ -21,7 +21,8 @@ the client applies the call to the answer again. The client drops the answer or 
 one it shows.
 
 Another client's changes, such as another tab's, show at the next listing. So do a name the server gave and each
-session's `updatedAt`, because nothing pushes them. A listing that fails keeps the sessions the client knows, and sets
+session's `updatedAt` and `status`, because nothing pushes them. A sidebar that shows a session running or waiting for
+a decision as it happens follows that session. A listing that fails keeps the sessions the client knows, and sets
 `error` until a listing answers.
 
 ## Titles and metadata

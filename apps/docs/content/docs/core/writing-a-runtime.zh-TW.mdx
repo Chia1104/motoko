@@ -50,6 +50,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 任何字串都可以當 `requestId`，包括物件繼承的名稱，例如 `__proto__`；
 - 從 stream 的任何 cursor 接續而不重播，得到的 view 和從頭就在那裡的讀者折疊出的 view 相同；
 - 以 `live: false` 讀取的 stream 在最新的 commit 結束，得到的 view 和即時讀者折疊出的相同，不論是從開頭、從 cursor，還是在呼叫等待核准時讀取；
+- 每個 session 的 `status` 和它的 view 折疊出的相同，呼叫等待決定時是 `awaiting_approval`，run 進行中時是 `running`，`listSessions`、`rename` 和重試的 `createSession` 都是如此；
 - `configure`，以及換回預設值的 `null`；
 - `rename`，以及換回第一則訊息標題的 `null`；
 - `delete`，之後 session 離開清單，對它的呼叫以 `SessionNotFoundError` reject；
@@ -87,7 +88,8 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - delegate 的 sub-agent 在只由它的呼叫驅動的 child session 裡執行，呼叫回傳它的回答；
 - 每個 delegate 的呼叫都有一個 child session，模型在之後某一輪的呼叫沿用先前呼叫的 id 時也一樣；
 - child session 隨上層的 run 一起中止；
-- 被 sub-agent 把關的呼叫在 child session 裡等待，直到 child 的 `approve` 決定它，而 delegate 的呼叫一旦開始就不會再被把關。
+- 被 sub-agent 把關的呼叫在 child session 裡等待，直到 child 的 `approve` 決定它，而 delegate 的呼叫一旦開始就不會再被把關；
+- child session 的呼叫等待決定時，上層被列為 `awaiting_approval`，雖然上層自己的 view 顯示的是 `running`。
 
 **Deferred 呼叫和 ask：**
 
@@ -155,6 +157,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 **跨越重啟和部署：**
 
 - session、它們的設定、標題、用量和 stream，以及已 settle 的等待；
+- 呼叫等待決定的 session，被列為 `awaiting_approval`；
 - 以重啟前接受過的 `requestId` 重試的 `createSession` 和 `submit`，回傳第一次的 session 和 submission，兩者都不再執行；
 - 以不同工具部署的 agent。`tools` 清單不包含 agent 新增的工具，而 `{ remove }` 和沒有選擇任何工具的 session 會提供它，不論是透過 `createSession` 還是 `configure`；
 - agent 不再有 session 清單指定的某個工具。清單選擇其餘工具，重試列出該清單的 `createSession` 會回傳那個 session；
@@ -278,6 +281,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `assertRunnable(agents, name, runtime)` 拒絕帶有 `runtime` 以外某個 runtime 選項的工具的 agent。用 motoko-pi 的 `definePiTool` 宣告、卻在其他 runtime 上執行的工具就是一例。
 - `gateOf(agent, tool, rule, inputs)` 說明是什麼讓呼叫等待：`operator` 表示它的 run 的 input 加上的 tier，或是不明的 tier，只有操作者能決定；`policy` 表示 session 的規則或 agent 的 policy，`autoApprove` 可以決定。
 - `isGated(agent, tool, rule, inputs)` 說明呼叫在 session 的規則下是否要等待決定，沒有規則時則依 agent 的 policy，而它的 run 的 input 加上的 tier 不論兩者怎麼說都要等待。tier 不明的工具一律等待，agent 的 `answer` 則從不等待。
+- `listedStatus(sessionId, statuses, parentOf)` 是列表為某個 session 顯示的 `status`：`statuses` 裡它自己的狀態，`statuses` 保存每個不是閒置的 session；或者在它任何一層的 child session 是 `awaiting_approval` 時，也是 `awaiting_approval`。`parentOf` 指出擁有某個 child session 的 session。
 
 ### 工具參數 [#tool-arguments]
 

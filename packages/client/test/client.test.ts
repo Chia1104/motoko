@@ -353,8 +353,8 @@ describe("motokoClient", () => {
     const client = motokoClient(transport);
 
     const created = client.createSession();
-    transport.last("createSession").resolve({ id: "9", createdAt: 5, updatedAt: 5, extra: true });
-    expect(await created).toEqual({ id: "9", createdAt: 5, updatedAt: 5 });
+    transport.last("createSession").resolve({ id: "9", createdAt: 5, updatedAt: 5, status: "idle", extra: true });
+    expect(await created).toEqual({ id: "9", createdAt: 5, updatedAt: 5, status: "idle" });
 
     void client.createSession();
     void client.createSession({ requestId: "c-1" });
@@ -364,11 +364,11 @@ describe("motokoClient", () => {
     expect(second?.requestId).toEqual(expect.any(String));
     expect(second?.requestId).not.toBe(first?.requestId);
     expect(named).toEqual({ requestId: "c-1" });
-    for (const call of made.slice(1)) call.resolve({ id: "9", createdAt: 5, updatedAt: 5 });
+    for (const call of made.slice(1)) call.resolve({ id: "9", createdAt: 5, updatedAt: 5, status: "idle" });
 
     const listed = client.listSessions();
-    transport.last("listSessions").resolve([{ id: "9", createdAt: 5, updatedAt: 5 }]);
-    expect(await listed).toEqual([{ id: "9", createdAt: 5, updatedAt: 5 }]);
+    transport.last("listSessions").resolve([{ id: "9", createdAt: 5, updatedAt: 5, status: "idle" }]);
+    expect(await listed).toEqual([{ id: "9", createdAt: 5, updatedAt: 5, status: "idle" }]);
 
     const submitted = client.submit("7", { text: "Go", requestId: "r-1", whenBusy: "reject" });
     expect(transport.last("submit").params).toEqual({
@@ -485,7 +485,7 @@ describe("motokoClient", () => {
 
 describe("the session list", () => {
   const answersArrive = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const session = (id: string, createdAt = Number(id)) => ({ id, createdAt, updatedAt: createdAt });
+  const session = (id: string, createdAt = Number(id)) => ({ id, createdAt, updatedAt: createdAt, status: "idle" });
   const listings = (transport: FakeTransport) => transport.calls.filter(({ method }) => method === "listSessions");
 
   it("is listed for its first watcher alone, and again for the first after all left", async () => {

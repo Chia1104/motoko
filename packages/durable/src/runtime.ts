@@ -5,6 +5,7 @@ import {
   assertScope,
   BudgetExceededError,
   InvalidRequestError,
+  listedStatus,
   nothingSpent,
   overBudget,
   ownsImage,
@@ -24,6 +25,7 @@ import type {
   MotokoInstance,
   MotokoRuntime,
   MotokoSession,
+  RunStatus,
   SessionInfo,
   SessionOptions,
   SessionSettings,
@@ -47,7 +49,7 @@ import {
   tiersOf,
   withdrawn,
 } from "./engine/calls.ts";
-import { familySpent, infoOf, ownSubmission } from "./engine/doc.ts";
+import { familySpent, infoOf, ownSubmission, statusOf } from "./engine/doc.ts";
 import { Engine } from "./engine/engine.ts";
 import { events, wait } from "./engine/readers.ts";
 import { advance } from "./engine/step.ts";
@@ -121,6 +123,41 @@ async function remove(engine: Engine, ref: SessionRef): Promise<void> {
   await removeWithChildren(ref.sessionId);
 }
 
+/**
+ * The scope's sessions as `listSessions` lists them, each with its status. Only a session whose document says a run
+ * goes on has its run's log read, and a call of a child session that waits for a decision shows on the session that
+ * owns it.
+ */
+async function listed(engine: Engine, scope: StorageScope): Promise<SessionInfo[]> {
+  const sessions = await engine.store.list(scope);
+  const statuses = new Map<string, RunStatus>();
+  await Promise.all(
+    sessions.map(async ({ id, doc }) => {
+      if (doc.run === undefined) return;
+      const status = statusOf(await engine.entries({ scope, sessionId: id }, doc, doc.run));
+      if (status !== "idle") statuses.set(id, status);
+    }),
+  );
+  const parents = new Map(
+    sessions.flatMap(({ id, doc }) => (doc.parent === undefined ? [] : [[id, doc.parent.sessionId]])),
+  );
+  return sessions
+    .filter(({ doc }) => doc.parent === undefined)
+    .map((stored) =>
+      infoOf(
+        stored,
+        listedStatus(stored.id, statuses, (id) => parents.get(id)),
+      ),
+    );
+}
+
+/** The session as `listSessions` lists it now. */
+async function listedOne(engine: Engine, scope: StorageScope, sessionId: string): Promise<SessionInfo> {
+  const info = (await listed(engine, scope)).find(({ id }) => id === sessionId);
+  if (info === undefined) throw new SessionNotFoundError(sessionId);
+  return info;
+}
+
 function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): MotokoSession {
   const read = async () => {
     engine.checkOpen(ref.scope);
@@ -173,10 +210,11 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
       if (engine.images === undefined || !(await ownsImage(ref.sessionId, image))) return undefined;
       return engine.images.reader.read(ref.scope, image);
     },
-    rename: (title) => {
+    rename: async (title) => {
       const refused = title === null ? undefined : refusedTitle(title);
-      if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
-      return engine.mutate(ref, renamed(title));
+      if (refused !== undefined) throw new InvalidRequestError(refused);
+      await engine.mutate(ref, renamed(title));
+      return listedOne(engine, ref.scope, ref.sessionId);
     },
     delete: async () => {
       const { doc } = await read();
@@ -223,14 +261,12 @@ export function createDurableRuntime<Ports>(options: DurableRuntimeOptions<Ports
           ? undefined
           : (await engine.store.list(scope)).find((stored) => stored.requestId === requestId);
       if (known === undefined) throw error;
-      return infoOf(known);
+      return listedOne(engine, scope, known.id);
     }
-    const stored = await engine.store.create(scope, {
-      id: crypto.randomUUID(),
-      doc,
-      ...(requestId !== undefined && { requestId }),
-    });
-    return infoOf(stored);
+    const id = crypto.randomUUID();
+    const stored = await engine.store.create(scope, { id, doc, ...(requestId !== undefined && { requestId }) });
+    // A retry gets the session the first call made, as it is now.
+    return stored.id === id ? infoOf(stored, "idle") : listedOne(engine, scope, stored.id);
   };
 
   return {
@@ -248,7 +284,7 @@ export function createDurableRuntime<Ports>(options: DurableRuntimeOptions<Ports
         createSession: (sessionOptions) => createSession(scope, known, sessionOptions),
         listSessions: async () => {
           engine.checkOpen(scope);
-          return (await engine.store.list(scope)).filter(({ doc }) => doc.parent === undefined).map(infoOf);
+          return listed(engine, scope);
         },
         usage: async () => {
           engine.checkOpen(scope);

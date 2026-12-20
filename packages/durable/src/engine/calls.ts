@@ -22,7 +22,6 @@ import type {
   ReplyInput,
   ReplyResult,
   SessionChange,
-  SessionInfo,
   SessionOptions,
   StoredImage,
   SubmitInput,
@@ -35,7 +34,7 @@ import { carriedRule } from "../log.ts";
 import type { Entry } from "../log.ts";
 import type { CompactionState, PendingReply, QueuedInput, SessionDoc, StoredSession } from "../store.ts";
 
-import { compacting, infoOf, ownSubmission, takeInputs, withCompaction, withoutQueue } from "./doc.ts";
+import { compacting, ownSubmission, takeInputs, withCompaction, withoutQueue } from "./doc.ts";
 import type { Build } from "./doc.ts";
 
 function refuseOwned({ id, doc }: StoredSession): void {
@@ -344,12 +343,12 @@ export function configured(
   };
 }
 
-export function renamed(title: string | null): Build<SessionInfo> {
+export function renamed(title: string | null): Build<void> {
   return ({ stored }) => {
     refuseOwned(stored);
     const { title: _title, ...rest } = stored.doc;
     const named = title === null ? undefined : titleOf(title);
     const doc = { ...rest, ...(named !== undefined && { title: named }) };
-    return { result: infoOf({ ...stored, doc }), change: { doc } };
+    return { result: undefined, change: { doc } };
   };
 }

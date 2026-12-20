@@ -9,6 +9,7 @@ import type {
   StoredToolSelection,
 } from "@chia1104/motoko-core";
 import { titleOf } from "@chia1104/motoko-wire";
+import type { RunStatus } from "@chia1104/motoko-wire";
 
 import type { EpochMs } from "./calls.ts";
 
@@ -118,6 +119,7 @@ export const isJsonObject = (value: unknown): value is MetadataObject =>
 export function infoOf(
   id: string,
   { createdAt, updatedAt, title, firstMessage, metadata }: SessionRecord,
+  status: RunStatus,
 ): SessionInfo {
   const named = title ?? firstMessage;
   return {
@@ -128,6 +130,7 @@ export function infoOf(
     // SAFETY: the runtime checked the metadata was a JSON object. A JSON copy, because a commit's document is a
     // pi-durable proxy that `structuredClone` cannot copy.
     ...(metadata !== undefined && { metadata: JSON.parse(JSON.stringify(metadata)) as MetadataObject }),
+    status,
   };
 }
 

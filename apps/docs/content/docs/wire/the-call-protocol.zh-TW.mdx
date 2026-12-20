@@ -27,7 +27,7 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 `createSession`、`listSessions` 和 `renameSession` 回應的 session，和 session 清單顯示的樣子相同：
 
 ```ts
-{ id, createdAt, updatedAt, title?, metadata? }
+{ id, createdAt, updatedAt, title?, metadata?, status }
 ```
 
 `createdAt` 和 `updatedAt` 是 epoch 毫秒。`updatedAt` 是 session 建立的時間，或它最後接受的 `submit` 或 `continue` 的時間。ask 不會改動 `updatedAt`。`createSession` 的 `requestId` 和 `submit` 的一樣，讓重試回傳第一次呼叫建立的 session。
@@ -35,6 +35,8 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 `title` 是 `renameSession` 給 session 取的名字，沒有的話就是提交給它的第一則訊息的開頭。兩者都還沒有時，`title` 不存在。`titleOf(text)` 從文字產生標題。它把每段連續空白換成一個空格，修剪結果，再截到 `MAX_TITLE_LENGTH` 個字元，也就是 100。`renameSession` 也讓標題經過 `titleOf`，所以標題只有一行。標題是空白或超過 100 個字元時，`renameSession` 以 `invalid_request` 拒絕。`title: null` 的 `renameSession` 會把標題改回第一則訊息的開頭。
 
 `metadata` 是伺服器給 session 的 JSON 物件，例如 session 歸檔的專案。用戶端沒有任何呼叫可以設定它。
+
+`status` 是 `idle`、`running` 或 `awaiting_approval`，和呼叫回應時 session 的 view 折疊出的狀態相同。child session 的呼叫在等決定時，它的 parent 也是 `awaiting_approval`。用戶端要跟隨 session 才看得到它的變化。
 
 `deleteSession` 刪除 session 和它的 child session，並停止它的 run。之後對它們的呼叫會以 `session_not_found` 失敗。
 

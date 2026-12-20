@@ -10,8 +10,9 @@ import {
   totalsOf,
 } from "@chia1104/motoko-core";
 import type { AgentDefinition, SessionInfo, Spent, StoredImage, SubmitResult } from "@chia1104/motoko-core";
+import type { RunStatus } from "@chia1104/motoko-wire";
 
-import { answerOf, startsRun } from "../log.ts";
+import { answerOf, nextStep, startsRun } from "../log.ts";
 import type { EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry } from "../log.ts";
 import type {
   CompactionState,
@@ -78,7 +79,7 @@ export function withCompaction(doc: SessionDoc, state: CompactionState | undefin
   return state === undefined ? rest : { ...rest, compaction: state };
 }
 
-export const infoOf = ({ id, doc }: StoredSession): SessionInfo => {
+export const infoOf = ({ id, doc }: StoredSession, status: RunStatus): SessionInfo => {
   const title = doc.title ?? doc.firstMessage;
   return {
     id,
@@ -86,8 +87,21 @@ export const infoOf = ({ id, doc }: StoredSession): SessionInfo => {
     updatedAt: doc.updatedAt,
     ...(title !== undefined && { title }),
     ...(doc.metadata !== undefined && { metadata: doc.metadata }),
+    status,
   };
 };
+
+/**
+ * A session's own status as its view folds its log: `running` while a run goes on, and `awaiting_approval` while a
+ * call of the run's newest round was asked about and has neither a decision nor a result. `run` is the log from the
+ * entry that started the run the document says goes on.
+ */
+export function statusOf(run: readonly LoggedEntry[]): RunStatus {
+  const step = nextStep(run);
+  if (step.kind === "idle") return "idle";
+  const waiting = step.kind === "tools" && step.calls.some(({ asked, decision }) => asked && decision === undefined);
+  return waiting ? "awaiting_approval" : "running";
+}
 
 /**
  * The document and the numbered entries a change commits on top of `before`. What the entries say of the run, the

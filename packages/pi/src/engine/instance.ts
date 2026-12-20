@@ -17,7 +17,9 @@ import {
   defineAgent,
   InstanceClosedError,
   isGated,
+  listedStatus,
   MotokoRuntimeError,
+  SessionNotFoundError,
   sessionModel,
   storedBudget,
   storedTools,
@@ -41,7 +43,7 @@ import type {
   StoredToolSelection,
 } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
-import type { StreamItem } from "@chia1104/motoko-wire";
+import type { RunStatus, StreamItem } from "@chia1104/motoko-wire";
 
 import type { HostWake, Lease } from "../host.ts";
 import { idFromNumber } from "../ids.ts";
@@ -113,6 +115,12 @@ export interface RuntimeCore {
 }
 
 const ignore = (_error: unknown): void => undefined;
+
+/** The session that owns each child session of `sessions`. */
+const parentIn =
+  (sessions: Readonly<Record<string, SessionRecord>>) =>
+  (sessionId: string): string | undefined =>
+    sessions[sessionId]?.parent?.sessionId;
 
 const toollessAgent = (kind: string): AgentDefinition => defineAgent({ kind, instructions: "", tools: [] });
 
@@ -655,11 +663,11 @@ export class Instance implements PiInstance, SessionHome {
     }
     return this.#lifecycle.run(async (opened) => {
       const requiresApproval = options?.requiresApproval;
-      const session = await opened.harness.commit(async (tx): Promise<SessionInfo> => {
+      const made = await opened.harness.commit(async (tx): Promise<{ id: string; created: boolean }> => {
         const doc = await tx.doc(SessionsDoc);
         if (requestId !== undefined) {
           for (const [id, record] of Object.entries(doc.sessions)) {
-            if (record.requestId === requestId) return infoOf(id, record);
+            if (record.requestId === requestId) return { id, created: false };
           }
         }
         if (refused !== undefined) throw refused.error;
@@ -684,20 +692,53 @@ export class Instance implements PiInstance, SessionHome {
         };
         doc.sessions[String(id)] = record;
         if (tools !== undefined) doc.agentTools = opened.toolNames();
-        return infoOf(String(id), record);
+        return { id: String(id), created: true };
       }, context);
-      await opened.readSessions();
-      return session;
+      const sessions = (await opened.readSessions())?.sessions ?? {};
+      const record = sessions[made.id];
+      if (record === undefined) throw new SessionNotFoundError(made.id);
+      return infoOf(made.id, record, made.created ? "idle" : await this.statusOf(opened, made.id));
     });
   }
 
   listSessions(): Promise<SessionInfo[]> {
     return this.#lifecycle.run(async (opened) => {
       const sessions = (await opened.readSessions())?.sessions ?? {};
+      const statuses = await this.#statuses(opened, Object.keys(sessions));
       return Object.entries(sessions)
-        .flatMap(([id, record]) => (record.parent === undefined ? [infoOf(id, record)] : []))
+        .flatMap(([id, record]) =>
+          record.parent === undefined ? [infoOf(id, record, listedStatus(id, statuses, parentIn(sessions)))] : [],
+        )
         .sort((a, b) => Number(a.id) - Number(b.id));
     });
+  }
+
+  async statusOf(opened: Opened, sessionId: string): Promise<RunStatus> {
+    const sessions = opened.sessions?.sessions ?? {};
+    const statuses = await this.#statuses(opened, withChildren(sessions, sessionId));
+    return listedStatus(sessionId, statuses, parentIn(sessions));
+  }
+
+  /**
+   * The status of each of `sessionIds` that runs or waits for a decision, read from its watch. pi-durable lists the
+   * instance's live tasks in one read, and a session with none of them is idle, so its watch is not read.
+   */
+  async #statuses(opened: Opened, sessionIds: readonly string[]): Promise<Map<string, RunStatus>> {
+    const { harness } = opened;
+    const { tasks } = await harness.inspect(context);
+    const live = new Set(tasks.flatMap((task) => task.record.conversationId ?? []));
+    const wanted = new Set(sessionIds);
+    const statuses = new Map<string, RunStatus>();
+    await Promise.all(
+      [...live].map(async (id) => {
+        if (!wanted.has(String(id))) return;
+        const conversation = await harness.conversation(id, context);
+        if (conversation === undefined) return;
+        const status = await this.#watches.status(opened, conversation);
+        if (status !== "idle") statuses.set(String(id), status);
+      }),
+    );
+    return statuses;
   }
 
   usage(): Promise<Spent> {

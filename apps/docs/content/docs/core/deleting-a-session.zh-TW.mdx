@@ -31,7 +31,7 @@ motoko-pi 把它的 session 存在一份文件 `runtime.sessions` 裡。每個 s
 
 這份文件也列出還要清除的對話。這些是已刪除 session 的對話，以及還沒讓 session 落地的 import 的對話。
 
-`listSessions()` 是對這份文件的一次讀取。對話只有在這份文件列出它時才是 session。刪除 session 的 commit 會整份儲存這份文件，pi-durable 也會隨之丟掉這份文件先前的 revision。所以已刪除 session 的標題、第一則訊息和 metadata，會在那個 commit 裡離開儲存空間，早於 host 清除它的對話。
+`listSessions()` 讀一次這份文件。它只對在 pi-durable 裡有活著的 task 的 session 讀取狀態，而一次讀取就能列出整個 instance 的這些 task。對話只有在這份文件列出它時才是 session。刪除 session 的 commit 會整份儲存這份文件，pi-durable 也會隨之丟掉這份文件先前的 revision。所以已刪除 session 的標題、第一則訊息和 metadata，會在那個 commit 裡離開儲存空間，早於 host 清除它的對話。
 
 ## 在 SQLite 上清除 [#erasing-on-sqlite]
 

@@ -12,7 +12,7 @@ description: "watchSessions 和 useMotokoSessions 如何為側邊欄保存 insta
 
 在呼叫之前送出的列表請求仍在進行時，這兩條規則也成立。那次列表請求的回答可能還沒反映這個呼叫，所以 client 會把呼叫再套用到回答上一次。列表請求如果比目前顯示的那次更早送出，client 會丟掉它的回答或失敗。
 
-其他 client 的變更，例如另一個分頁的變更，會在下一次列表請求時出現。伺服器取的名稱和每個 session 的 `updatedAt` 也一樣，因為沒有任何東西會推送它們。失敗的列表請求會保留 client 已知的 session，並設定 `error`，直到有列表請求回答為止。
+其他 client 的變更，例如另一個分頁的變更，會在下一次列表請求時出現。伺服器取的名稱和每個 session 的 `updatedAt` 與 `status` 也一樣，因為沒有任何東西會推送它們。側邊欄要即時顯示 session 正在跑或在等決定，就要跟隨那個 session。失敗的列表請求會保留 client 已知的 session，並設定 `error`，直到有列表請求回答為止。
 
 ## 標題和 metadata [#titles-and-metadata]
 

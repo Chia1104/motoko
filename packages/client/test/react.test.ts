@@ -47,7 +47,7 @@ describe("useMotokoSessions", () => {
     socket.open();
     const client = motokoClient(webSocketTransport(socket));
     client.watchSessions(() => undefined);
-    socket.reply(socket.last("listSessions"), [{ id: "7", createdAt: 1, updatedAt: 1 }]);
+    socket.reply(socket.last("listSessions"), [{ id: "7", createdAt: 1, updatedAt: 1, status: "idle" }]);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     let handle: MotokoSessionsHandle | undefined;

@@ -58,7 +58,7 @@ import type {
   WithdrawResult,
 } from "@chia1104/motoko-core";
 import { titleOf } from "@chia1104/motoko-wire";
-import type { StreamItem } from "@chia1104/motoko-wire";
+import type { RunStatus, StreamItem } from "@chia1104/motoko-wire";
 
 import { idFromString } from "../ids.ts";
 
@@ -114,6 +114,8 @@ export interface SessionHome {
   untilEnded<T>(work: Promise<T>): Promise<T>;
   /** Whether a `deleteSession` is deleting the session: its abort settles the session's inputs. */
   isDeleting(sessionId: string): boolean;
+  /** The session's status as a list shows it, after `readSessions`. */
+  statusOf(opened: Opened, sessionId: string): Promise<RunStatus>;
   deleteSession(sessionId: string): Promise<void>;
 }
 
@@ -565,17 +567,18 @@ export class Session implements MotokoSession {
     const refused = title === null ? undefined : refusedTitle(title);
     if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
     const sessionId = this.id;
+    const home = this.#home;
     return this.#serve(OWN, async ({ opened }) => {
-      const renamed = await opened.harness.commit(async (tx) => {
+      await opened.harness.commit(async (tx) => {
         const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
         if (record === undefined) throw new SessionNotFoundError(sessionId);
         const named = title === null ? undefined : titleOf(title);
         if (named === undefined) delete record.title;
         else record.title = named;
-        return infoOf(sessionId, record);
       }, context);
-      await opened.readSessions();
-      return renamed;
+      const record = (await opened.readSessions())?.sessions[sessionId];
+      if (record === undefined) throw new SessionNotFoundError(sessionId);
+      return infoOf(sessionId, record, await home.statusOf(opened, sessionId));
     });
   }
 

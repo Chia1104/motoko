@@ -1,5 +1,5 @@
 import { imageSchema, MAX_TITLE_LENGTH, replyAddressSchema, titleOf } from "@chia1104/motoko-wire";
-import type { Image } from "@chia1104/motoko-wire";
+import type { Image, RunStatus } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { isJsonObject } from "./json.ts";
@@ -242,4 +242,25 @@ export function resultImages(toolName: string, images: unknown): readonly Image[
   if (parsed === undefined)
     throw new TypeError(`Tool \`${toolName}\` returned \`images\` that are not a list of images`);
   return parsed;
+}
+
+/**
+ * The status `listSessions` shows for a session: its own, or `awaiting_approval` while a call of one of its child
+ * sessions, at any depth, waits for a decision. `statuses` holds each session that is not idle, and `parentOf` names the
+ * session that owns a child session.
+ */
+export function listedStatus(
+  sessionId: string,
+  statuses: ReadonlyMap<string, RunStatus>,
+  parentOf: (sessionId: string) => string | undefined,
+): RunStatus {
+  const own = statuses.get(sessionId) ?? "idle";
+  if (own === "awaiting_approval") return own;
+  for (const [id, status] of statuses) {
+    if (status !== "awaiting_approval") continue;
+    for (let parent = parentOf(id); parent !== undefined; parent = parentOf(parent)) {
+      if (parent === sessionId) return "awaiting_approval";
+    }
+  }
+  return own;
 }

@@ -62,6 +62,58 @@ export const sessionsCases: Record<string, RuntimeCase> = {
     );
   },
 
+  async "answers each session with its status as its view folds it: awaiting_approval while a call waits for a decision, running while the run goes on, idle before and after"({
+    instance,
+    script,
+    release,
+  }) {
+    script([callTool("erase", { key: "a" }, "er-1"), fauxAssistantMessage("Erased.")]);
+    const created = await instance.createSession({ requestId: "create-1" });
+    assertEqual(created.status, "idle", "the created session's status");
+    const other = await instance.createSession();
+    const session = instance.session(created.id);
+    const statuses = async () => (await instance.listSessions()).map(({ id, status }) => ({ id, status }));
+    const viewed = async () => foldEvents((await readToNow(session)).map((item) => item.event)).status;
+    await session.submit({ text: "Erase a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(
+      await statuses(),
+      [
+        { id: created.id, status: "awaiting_approval" },
+        { id: other.id, status: "idle" },
+      ],
+      "the listed statuses while the call waits",
+    );
+    assertEqual(await viewed(), "awaiting_approval", "the view's status while the call waits");
+    assertEqual((await session.rename("Erasing")).status, "awaiting_approval", "the renamed session's status");
+    assertEqual(
+      (await instance.createSession({ requestId: "create-1" })).status,
+      "awaiting_approval",
+      "the status a retried createSession answers",
+    );
+    await session.approve([{ toolCallId: "er-1", approved: true }]);
+    await readUntil(session, (event) => event.type === "approval:resolved");
+    assertEqual(
+      await statuses(),
+      [
+        { id: created.id, status: "running" },
+        { id: other.id, status: "idle" },
+      ],
+      "the listed statuses while the call runs",
+    );
+    assertEqual(await viewed(), "running", "the view's status while the call runs");
+    release();
+    await readUntil(session, isRunEnd);
+    assertEqual(
+      await statuses(),
+      [
+        { id: created.id, status: "idle" },
+        { id: other.id, status: "idle" },
+      ],
+      "the listed statuses once the run ended",
+    );
+  },
+
   async "admits one submission per requestId, so a retry starts no second run"({ instance, script }) {
     script([fauxAssistantMessage("One."), fauxAssistantMessage("Two.")]);
     const { id } = await instance.createSession();

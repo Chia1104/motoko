@@ -14,7 +14,7 @@ import type {
 
 import { InvalidCursorError } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor } from "@chia1104/motoko-wire";
-import type { MotokoEvent, Cursor, CursorPosition, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, Cursor, CursorPosition, RunStatus, StreamItem } from "@chia1104/motoko-wire";
 
 import { decisionsOf, gateOfTask } from "./approvals.ts";
 import { callsOf } from "./calls.ts";
@@ -397,6 +397,17 @@ export class SessionWatch {
     }
   }
 
+  /** The session's status as its view folds the commits the watch has seen, which it reads in turn after them. */
+  async status(): Promise<RunStatus> {
+    const release = this.hold();
+    try {
+      await this.ready;
+      return await this.#inChain(async () => this.#transcriber.status);
+    } finally {
+      release();
+    }
+  }
+
   /**
    * The events a reader from the session's start reads up to its newest commit, without following it on, each with the
    * committed entry it came from.
@@ -510,6 +521,11 @@ export class SessionWatches<Source extends WatchSource> {
   /** The events a reader from the session's start reads up to its newest commit, each with the entry it came from. */
   transcript(source: Source, conversation: Conversation): Promise<Transcribed[]> {
     return this.of(source, conversation).transcript();
+  }
+
+  /** The session's status as its view folds its newest commit. */
+  status(source: Source, conversation: Conversation): Promise<RunStatus> {
+    return this.of(source, conversation).status();
   }
 
   /** Runs `work` with the session's events followed, so what it commits reaches the session's readers. */
