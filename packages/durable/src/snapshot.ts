@@ -1,4 +1,5 @@
 import {
+  carriedRules,
   heldSessions,
   InvalidRequestError,
   nothingSpent,
@@ -56,7 +57,9 @@ function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
         break;
       }
       case "continue": {
-        const { submissionId: _submissionId, ...rest } = entry;
+        // The tiers a continue carried on are the runtime's own record of the run before it, which a history holds
+        // with that run's inputs.
+        const { submissionId: _submissionId, requiresApproval: _carried, ...rest } = entry;
         keep(seq, rest);
         break;
       }
@@ -91,12 +94,20 @@ function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
  * an id of its own, which no `wait` names.
  */
 function logOf(history: readonly HistoryEntry<StoredImage>[]): LoggedEntry[] {
+  const carried = carriedRules(history);
   return history.map((entry, index): LoggedEntry => {
     const seq = index + 1;
     switch (entry.type) {
       case "user":
-      case "continue":
         return { seq, entry: { ...entry, submissionId: crypto.randomUUID() } };
+      case "continue": {
+        // A continue keeps the tiers it carried on, which `carriedRule` reads for the next one.
+        const rule = carried[index];
+        return {
+          seq,
+          entry: { ...entry, submissionId: crypto.randomUUID(), ...(rule !== undefined && { requiresApproval: rule }) },
+        };
+      }
       case "approval":
         return { seq, entry: { ...entry, type: "ask" } };
       case "compaction":

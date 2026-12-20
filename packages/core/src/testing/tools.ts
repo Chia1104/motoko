@@ -1,6 +1,6 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 
-import { ApprovalNotPendingError, SessionNotFoundError, SessionOwnedError } from "../errors.ts";
+import { ApprovalNotPendingError, InvalidRequestError, SessionNotFoundError, SessionOwnedError } from "../errors.ts";
 
 import {
   fail,
@@ -18,6 +18,7 @@ import {
   callTool,
   PIXEL,
   runEnds,
+  replayedEvents,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
@@ -213,6 +214,153 @@ export const toolsCases: Record<string, RuntimeCase> = {
     );
     await readUntil(session, isRunEnd);
     assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "gates the calls of the tiers an input's requiresApproval adds in the run that takes it, whatever the session's rule, and no later run's"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([
+      callTool("lookup", { key: "a" }, "look-1"),
+      fauxAssistantMessage("Apples."),
+      callTool("lookup", { key: "b" }, "look-2"),
+      fauxAssistantMessage("Bananas."),
+    ]);
+    const { id } = await instance.createSession({ requiresApproval: [] });
+    const session = instance.session(id);
+    await session.submit({ text: "Look up a", requestId: "m1", requiresApproval: { add: ["read"] } });
+    const asked = await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(
+      eventOf(asked, "approval:request"),
+      { type: "approval:request", toolCallId: "look-1", toolName: "lookup", tier: "read", args: { key: "a" } },
+      "the question",
+    );
+    assertEqual(ran, [], "what ran before the decision");
+    await session.approve([{ toolCallId: "look-1", approved: true }]);
+    await readUntil(session, isRunEnd);
+    await session.submit({ text: "Look up b", requestId: "m2" });
+    const items = await readUntil(session, runEnds(2));
+    assertEqual(
+      replayedEvents(items).flatMap((event) => (event.type === "approval:request" ? [event.toolCallId] : [])),
+      ["look-1"],
+      "the calls that waited",
+    );
+    assertEqual(ran, ["lookup a", "lookup b"], "what the tools ran");
+    assertEqual((await session.settings()).requiresApproval, [], "the session's rule");
+  },
+
+  async "gates the rounds after a steer with requiresApproval joins its run, and none before"({
+    instance,
+    script,
+    release,
+    ran,
+  }) {
+    script([
+      callTool("hold", {}, "hold-1"),
+      callTool("lookup", { key: "a" }, "look-1"),
+      fauxAssistantMessage("Apples."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Hold on", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await session.submit({
+      text: "Look up a",
+      requestId: "m2",
+      whenBusy: "steer",
+      requiresApproval: { add: ["read"] },
+    });
+    release();
+    const asked = await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(eventOf(asked, "approval:request")?.toolCallId, "look-1", "the call that waits");
+    assertEqual(ran, ["hold"], "what ran before the decision");
+    await session.approve([{ toolCallId: "look-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(
+      inputsOf(items),
+      [
+        { text: "Hold on", steer: undefined },
+        { text: "Look up a", steer: true },
+      ],
+      "the run's inputs",
+    );
+    assertEqual(ran, ["hold", "lookup a"], "what the tools ran");
+  },
+
+  async "gates the run a queued input with requiresApproval starts, and not the run it waits behind"({
+    instance,
+    script,
+    release,
+    ran,
+  }) {
+    script([
+      callTool("hold", {}, "hold-1"),
+      callTool("lookup", { key: "a" }, "look-1"),
+      fauxAssistantMessage("Apples."),
+      callTool("lookup", { key: "b" }, "look-2"),
+      fauxAssistantMessage("Bananas."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Hold on, then look up a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await session.submit({ text: "Look up b", requestId: "m2", requiresApproval: { add: ["read"] } });
+    release();
+    const asked = await readUntil(session, (event) => event.type === "approval:request");
+    assertEqual(eventOf(asked, "approval:request")?.toolCallId, "look-2", "the call that waits");
+    assertEqual(ran, ["hold", "lookup a"], "what ran before the decision");
+    await session.approve([{ toolCallId: "look-2", approved: true }]);
+    const items = await readUntil(session, runEnds(2));
+    assertEqual(
+      replayedEvents(items).flatMap((event) => (event.type === "approval:request" ? [event.toolCallId] : [])),
+      ["look-2"],
+      "the calls that waited",
+    );
+    assertEqual(ran, ["hold", "lookup a", "lookup b"], "what the tools ran");
+  },
+
+  async "gates a continue's run as it gated the run it carries on, whose input came with requiresApproval"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([callTool("lookup", { key: "a" }, "look-1"), callTool("lookup", { key: "b" }, "look-2")]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    await session.submit({ text: "Look up a and b", requestId: "m1", requiresApproval: { add: ["read"] } });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.approve([{ toolCallId: "look-1", approved: true }]);
+    assertEqual(eventOf(await readUntil(session, isRunEnd), "run:end")?.code, "turn_limit", "the first run's end");
+    await session.continue({ requestId: "c1" });
+    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-2");
+    assertEqual(ran, ["lookup a"], "what ran before the second decision");
+    await session.approve([{ toolCallId: "look-2", approved: true }]);
+    await readUntil(session, runEnds(2));
+    assertEqual(ran, ["lookup a", "lookup b"], "what the tools ran");
+  },
+
+  async "refuses a requiresApproval that is not { add } of the agent's tiers, admitting nothing"({ instance }) {
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const refused: unknown[] = [
+      ["read"],
+      { add: ["read"], remove: ["write"] },
+      { add: "read" },
+      { add: [1] },
+      { add: ["admin"] },
+      {},
+      null,
+    ];
+    for (const rule of refused) {
+      await assertRejects(
+        // SAFETY: what a caller that does not typecheck may send.
+        () => session.submit({ text: "Look", requestId: "m1", requiresApproval: rule as never }),
+        InvalidRequestError,
+        `submit with requiresApproval ${show(rule)}`,
+      );
+    }
+    assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
   },
 
   async "runs a delegate's sub-agent in a child session only its call drives, and returns the sub-agent's answer"({

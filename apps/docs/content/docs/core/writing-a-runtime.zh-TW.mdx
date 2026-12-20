@@ -68,6 +68,11 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 需要核准的呼叫會暫停到被核准，然後執行一次；
 - 被拒絕的呼叫從不執行，模型會讀到操作者的意見；
 - 一批決定裡有不在等待中的呼叫時，`ApprovalNotPendingError` 會整批拒絕；
+- input 的 `requiresApproval` 加上的 tier，在接手它的 run 裡要把關，不論 session 的規則，之後的 run 則不用；
+- 帶有 `requiresApproval` 的 steer，把關它加入之後的各輪，之前的不把關；
+- 帶有 `requiresApproval` 的排隊 input，把關它開始的 run，它在等的 run 則不把關；
+- 接續某個 run 的 `continue`，那個 run 的 input 帶有 `requiresApproval` 時，`continue` 的 run 也要把關；
+- 不是由 agent 的 tier 組成的 `{ add }` 的 `requiresApproval`，被拒絕，什麼都不接受；
 - 含有循序呼叫的一輪會依呼叫順序執行，所以沒有呼叫會越過等待決定的呼叫；
 - `configure` 移除設定這個順序的循序工具之後，那一輪仍保留呼叫順序。
 
@@ -89,7 +94,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - ask 開始的 run 一結束，ask 的回答就遞送給發問的呼叫，它的 `submit` 結果裡沒有標題；
 - 再次 submit 的 ask 會回傳第一個 submission，回答只遞送一次；
 - ask 的 input 在 run 之前被中止丟掉時，遞送一個錯誤給它；
-- `submit` 拒絕的 ask，也就是 steer、reject 或帶有 `metadata` 或 `details` 的 ask，以及被拒絕的 ask 的 `withdraw`。
+- `submit` 拒絕的 ask，也就是 steer、reject 或帶有 `metadata`、`details` 或 `requiresApproval` 的 ask，以及被拒絕的 ask 的 `withdraw`。
 
 **Input 和等待：**
 
@@ -214,6 +219,8 @@ suite 會檢查每個 resolve 的 import。匯出 import 建立的 instance，�
 - submission 依 `requestId` 排序帶過去，不論 `requestId` 是什麼；
 - 不帶 child session 的 submission，它的 input 是由 delegate 的呼叫給的；
 - metadata，包括巢狀的 `__proto__` 鍵，以及訊息的 details；
+- input 的 `requiresApproval` 把關的 tier，和 input 一起留在它的歷史紀錄裡；
+- 搬移之後，接續某個 run 的 `continue`，若那個 run 的 input 帶有 `requiresApproval`，會像那個 run 一樣把關；排在它後面的訊息自己的 run 則不會；
 - 模型的下一次請求，讀起來和第一個 runtime 會送出的相同。這在以下情況都成立：compaction 之後；兩則回覆以同一個 id 呼叫、每個呼叫保留自己的結果時；以失敗的 run 留下的 input 由 `continue` 開始的 run 之後；以及 `continue` 發現 session 已被結構化回答那一輪回答之後；
 - 圖片，依位元組讀回，以及 store 已不再持有的圖片，以遺失的形式帶過去，讓模型讀到那裡曾經有一張圖片；
 - 呼叫的 details，維持工具給的樣子，包括像 delegate 那樣指稱 session 的 details，以及沿用 delegate 呼叫 id 的之後呼叫，它的 details 指稱 delegate 的 child；
@@ -251,13 +258,14 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `storedBudget(budget)` 檢查 `budget`，並把它複製成純 JSON。
 - `refusedTitle(title)` 說明 `rename` 為什麼拒絕某個標題。
 - `refusedDetails(input)` 說明 `submit` 為什麼拒絕它的 `details`。
+- `refusedInputRule(kind, tiers, input)` 說明 `submit` 為什麼拒絕它的 `requiresApproval`。`refusedInputRule` 接受之後，`inputRule(input)` 給出 runtime 和 input 一起保存的規則，每個 tier 只出現一次。
 - `refusedImages(input)` 說明 `submit` 為什麼拒絕它的 `images`。`refusedImages` 接受圖片之後，`submittedImages(input)` 給出 `submit` 儲存的圖片，只有 `{ mimeType, data }`。
 - `resultImages(toolName, images)` 給出要交給模型的工具結果圖片，不是圖片清單的任何值都會丟出錯誤。
 - `refusedAsk(input, canReply)` 說明 `submit` 為什麼拒絕某個 ask。`canReply` 表示 runtime 是否有 `deliverReply`。
 - `sessionModel(agent, named, fallback)` 是 session 的模型：指定的模型，否則是 agent 的，再否則是 runtime 的預設值。都沒有時會丟出錯誤。
 - `agentsOf(roots)` 依 kind 給出 roots 能觸及的每個 agent，包括 sub-agent。兩個定義用了同一個 kind 時會丟出錯誤。
 - `assertRunnable(agents, name, runtime)` 拒絕帶有 `runtime` 以外某個 runtime 選項的工具的 agent。用 motoko-pi 的 `definePiTool` 宣告、卻在其他 runtime 上執行的工具就是一例。
-- `isGated(agent, tool, rule)` 說明呼叫在 session 的規則下是否要等待決定，沒有規則時則依 agent 的 policy。tier 不明的工具一律等待，agent 的 `answer` 則從不等待。
+- `isGated(agent, tool, rule, inputs)` 說明呼叫在 session 的規則下是否要等待決定，沒有規則時則依 agent 的 policy，而它的 run 的 input 加上的 tier 不論兩者怎麼說都要等待。tier 不明的工具一律等待，agent 的 `answer` 則從不等待。
 
 ### 工具參數 [#tool-arguments]
 
@@ -314,6 +322,7 @@ runtime 的 `export` 和 `import` 共用 core 對 snapshot 的讀取方式：
 - `heldSessions(scope, prepared, sessions)` 給出之前匯入這個 snapshot 時建立的 session 的 id。instance 持有其他 session，或只持有部分 session 時，它會丟出錯誤。
 - `snapshotHistory` 把 runtime 的歷史紀錄轉成 snapshot 帶的形式，`storedHistory` 把 snapshot 的歷史紀錄轉成 runtime 保存的形式，並把圖片放進 image store。
 - `withChildren` 給出以新 id 指稱 child session 的歷史紀錄。
+- `carriedRules` 對歷史紀錄裡的每個位置，給出在那裡的 `continue` 會延續的規則。歷史紀錄只把規則和各個 input 一起保存，所以 import 要靠它算出每個 `continue` 延續了什麼，以及搬移之後的 `continue` 會延續什麼。
 - `entryMessages` 給出模型從一個歷史 entry 讀到的訊息，`historyEvents` 給出它在 session 的 stream 裡顯示的 event。
 
 ### 圖片 [#images]

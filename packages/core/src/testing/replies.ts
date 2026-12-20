@@ -307,7 +307,7 @@ export const repliesCases: Record<string, RuntimeCase> = {
     );
   },
 
-  async "refuses an ask that steers, rejects or takes metadata or details, and refuses to withdraw one"({
+  async "refuses an ask that steers, rejects or takes metadata, details or requiresApproval, and refuses to withdraw one"({
     instance,
     script,
   }) {
@@ -320,6 +320,7 @@ export const repliesCases: Record<string, RuntimeCase> = {
       { whenBusy: "reject" as const },
       { metadata: { a: 1 } },
       { details: { a: 1 } },
+      { requiresApproval: { add: ["read"] } },
     ];
     for (const refused of asks) {
       await assertRejects(

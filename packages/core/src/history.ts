@@ -13,6 +13,7 @@ import { imageContentOf, sha256, storeImages } from "./images.ts";
 import type { RuntimeImages } from "./images.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
+import type { InputApprovalRule } from "./session.ts";
 
 /**
  * An image the runtime a snapshot came from no longer held, as its app deleted it: its type, and the SHA-256 of its
@@ -48,6 +49,8 @@ export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
       readonly metadata?: JsonObject;
       /** The app's view model of the input for clients, from `submit`, which its `user` event carries. */
       readonly details?: JsonObject;
+      /** The tiers the input gated in its run, from `submit`, which its stream does not show. */
+      readonly requiresApproval?: InputApprovalRule;
       /**
        * What the runtime kept with the input for the model, which the model reads after it and its stream does not
        * show: on motoko-pi, the context of its app extensions, a text each.
@@ -294,6 +297,29 @@ export function historyEvents(
 }
 
 // ─── Moving a history ─────────────────────────────────────────────────────────
+
+/**
+ * For each place in `history`, the approval rule a `continue` there carries on: the tiers the run before it gated
+ * through its inputs, with those the `continue` that started that run carried on, or `undefined` for none. The list
+ * has one place more than the history, for a `continue` after its last entry. A history keeps the rule with each input
+ * alone, so a runtime that imports one works out with it what each of its continues carried on.
+ */
+export function carriedRules<I extends StoredImage | MissingImage>(
+  history: readonly HistoryEntry<I>[],
+): (InputApprovalRule | undefined)[] {
+  const carried: (InputApprovalRule | undefined)[] = [];
+  let tiers = new Set<string>();
+  const ruleOf = () => (tiers.size === 0 ? undefined : { add: [...tiers] });
+  for (const entry of history) {
+    carried.push(ruleOf());
+    if (entry.type !== "user") continue;
+    // An input a run starts at starts the run's tiers; a `continue` keeps those of the run it carries on.
+    if (entry.joined === undefined) tiers = new Set();
+    for (const tier of entry.requiresApproval?.add ?? []) tiers.add(tier);
+  }
+  carried.push(ruleOf());
+  return carried;
+}
 
 /**
  * A history with the child sessions it names by the ids `ids` maps them to, as a runtime that imports it gives its

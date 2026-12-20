@@ -99,6 +99,26 @@ await instance.session(id).configure({
 - `metadata` belongs to the app ([Listing and naming sessions](/docs/core/listing-and-naming-sessions)).
   `configure({ metadata })` replaces it whole, and `null` takes it away.
 
+## An input's approval rule
+
+An app passes `requiresApproval: { add }` to `submit` to gate more calls for one message, such as a message from a
+device the operator does not watch. The calls of the tiers in `add` wait for a decision in the run that takes the
+message, whatever the session's rule and the agent's policy say. That run is the one the message starts, or the one it
+joins as a steer, from its next tool round on. A `continue` that carries the run on gates them too. A later run does
+not, and neither does the run a queued message waits behind.
+
+```ts
+// A message from a paired phone: every write and trade call of its run waits for the operator.
+await session.submit({ text, requestId, requiresApproval: { add: ["write", "trade"] } });
+```
+
+The rule only adds to what waits, so it takes no `remove`, and it leaves the session's settings as they were. Its tiers
+are of the agent's tools, and on motoko-pi the tiers of the app extensions' tools count too. An ask takes no rule, and
+neither does the wire's `submit`, because the app's server decides which messages it trusts. A delegate's child session
+runs under its sub-agent's own policy, so the rule does not reach it. An app that wants the operator to decide whether a
+sub-agent runs at all adds the delegate's own tier. An instance [moved](/docs/core/moving-an-instance) to another
+runtime carries each message's rule with it. So a `continue` after the move gates as the run it carries on did.
+
 ## What is refused
 
 These calls reject and change nothing:
@@ -106,6 +126,8 @@ These calls reject and change nothing:
 - `tools` that names a tool the agent does not have rejects with a `TypeError`.
 - `requiresApproval` that names a tier none of the agent's tools carries rejects with a `TypeError`. On motoko-pi, the
   tiers of the app extensions' tools count too.
+- A `submit` whose `requiresApproval` is not `{ add }` of such tiers rejects with `InvalidRequestError`, and admits
+  nothing.
 - `configure` on a child session rejects with `SessionOwnedError`, because its delegate chose what it runs with.
 
 The wire's `createSession` call takes none of these settings, because the app chooses what a session runs with.

@@ -1,6 +1,7 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
 import type {
+  InputApprovalRule,
   JsonObject,
   ModelRef,
   StorageScope,
@@ -70,6 +71,8 @@ export interface QueuedInput {
   readonly metadata?: JsonObject;
   /** The app's view model of the input for clients. */
   readonly details?: JsonObject;
+  /** The tiers the input gates in the run that takes it. */
+  readonly requiresApproval?: InputApprovalRule;
   /** Set for an ask. */
   readonly ask?: true;
 }

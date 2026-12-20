@@ -1,4 +1,3 @@
-import type { JsonValue } from "@earendil-works/chord/json";
 import { contentText } from "@earendil-works/pi-ai";
 import type { AssistantMessage, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import {
@@ -8,7 +7,6 @@ import {
   InboxDoc,
   LiveDoc,
   ToolResultEntry,
-  UserEntry,
 } from "@earendil-works/pi-durable";
 import type {
   ConversationView,
@@ -33,11 +31,12 @@ import type {
   Usage,
 } from "@chia1104/motoko-wire";
 
-import { isObject, NO_DECISION_IN_TIME } from "./approvals.ts";
+import { NO_DECISION_IN_TIME } from "./approvals.ts";
 import type { Decisions } from "./approvals.ts";
 import { startedCall } from "./calls.ts";
 import type { Calls } from "./calls.ts";
 import { historyOfRecord, HistoryRecord } from "./history.ts";
+import { detailsOf, inputContent, isInput, joinsRun } from "./inputs.ts";
 
 export interface ToolInfo {
   readonly label: string;
@@ -264,38 +263,11 @@ function awaitedReply(slot: ToolSlot, calls: Calls) {
 
 const deferred = (slot: ToolSlot, calls: Calls) => startedCall(calls, slot.callId, slot.taskId)?.kind === "reply";
 
-export const STEER_ENTRY = "motoko.steer";
-
-/** pi-durable's `pi.user` holds no data. */
-export const INPUT_ENTRY = "motoko.input";
-
-/**
- * An input's own content: what was submitted, without the context its app extensions put after it, whose names its
- * entry's `data` lists.
- */
-export function inputContent(data: unknown, content: UserMessage["content"]): UserMessage["content"] {
-  const context =
-    typeof data === "object" && data !== null && "context" in data && Array.isArray(data.context)
-      ? data.context.length
-      : 0;
-  return context === 0 || typeof content === "string" ? content : content.slice(0, -context);
-}
-
-/** The details an input's entry keeps for clients, from `submit`, or `undefined` for an entry that keeps none. */
-export function detailsOf(data: JsonValue | undefined): JsonObject | undefined {
-  const details = isObject(data) ? data.details : undefined;
-  return isObject(details) ? details : undefined;
-}
-
 /** The images of a user message's content, as the wire carries them: by reference when the image store keeps them. */
 function imagesOf(content: UserMessage["content"]): StoredImage[] {
   if (typeof content === "string") return [];
   return content.flatMap((part) => (part.type === "image" ? [storedImageOf(part)] : []));
 }
-
-export const isInput = (entry: EntryRecord) =>
-  (UserEntry.is(entry) || entry.kind === INPUT_ENTRY || entry.kind === STEER_ENTRY) &&
-  entry.model?.[0]?.role === "user";
 
 /**
  * pi-durable's continue places no entry, so without this marker history could not tell where the failed run it carries
@@ -311,35 +283,6 @@ export const ContinueEntry = defineEntry<{ submissionId: number }>("motoko.conti
 export const AnsweredEntry = defineEntry<never>("motoko.answered");
 
 export const mayStartRun = (entry: EntryRecord) => isInput(entry) || ContinueEntry.is(entry);
-
-/** A boundary gives every input it places the same time. */
-const placedAt = (entry: EntryRecord) => (entry.model?.[0] as UserMessage | undefined)?.timestamp;
-
-/**
- * pi-durable places a steer at its tool round's post-tools boundary. It places every other input in one of three
- * places. The first is after a run's answer, by the generation that answered, whose reply asked for no tools. The
- * second is into a session no run holds, by no task. The last is where a run failed and hands what waits to the next
- * run, with `afterFailedRun: "continue"`. The entries alone miss one case of the last. A steer that waited for a round
- * whose boundary failed its run reads as joining it.
- */
-export function joinsRun(
-  entry: EntryRecord,
-  previous: EntryRecord | undefined,
-  reply: EntryRecord | undefined,
-): "with" | "steer" | undefined {
-  if (
-    previous !== undefined &&
-    isInput(previous) &&
-    previous.byTaskId === entry.byTaskId &&
-    placedAt(previous) === placedAt(entry)
-  ) {
-    return "with";
-  }
-  const [message] = reply?.model ?? [];
-  const round = message?.role === "assistant" && message.stopReason === "toolUse";
-  const placed = entry.byTaskId !== undefined && reply?.byTaskId === entry.byTaskId;
-  return entry.kind === STEER_ENTRY && round && placed ? "steer" : undefined;
-}
 
 const sameFailure = (a: RunFailure | undefined, b: RunFailure | undefined) =>
   a === b || (a !== undefined && b !== undefined && a.taskId === b.taskId && a.reason === b.reason);

@@ -66,6 +66,7 @@ export type {
   ContinueInput,
   DeliverReply,
   EventsOptions,
+  InputApprovalRule,
   ModelsResolver,
   ModelsSource,
   OutgoingReply,
@@ -101,6 +102,8 @@ export {
   refusedAsk,
   refusedDetails,
   refusedImages,
+  refusedInputRule,
+  inputRule,
   refusedTitle,
   resultImages,
   sessionModel,
@@ -129,6 +132,7 @@ export type {
 export { JSON_SCHEMA_TARGET, omitOfferedNulls, validated } from "./schema.ts";
 export type { Schema, SchemaOutput, ToolJsonSchema } from "./schema.ts";
 export {
+  carriedRules,
   entryMessages,
   historyEvents,
   historyMessage,

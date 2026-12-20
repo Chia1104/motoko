@@ -1,5 +1,4 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
 import type { JsonValue as ModelJsonValue } from "@earendil-works/pi-ai";
 import { defineDoc, defineSignal, hook, LiveDoc, ToolTask } from "@earendil-works/pi-durable";
 import type { ConversationId, Harness, HookRegistration, JsonObject, TaskId } from "@earendil-works/pi-durable";
@@ -12,6 +11,7 @@ import { callsOf, startedCall } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
 import { MODEL_ARGS } from "./extensions.ts";
 import type { GatedTool } from "./extensions.ts";
+import { isObject, runRules } from "./inputs.ts";
 import { SessionsDoc } from "./sessions.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -61,9 +61,6 @@ const GATE_UNTIL = "motoko.gate.until";
 
 export const NO_DECISION_IN_TIME = "No decision arrived in time.";
 
-export const isObject = (value: JsonValue | undefined): value is JsonObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const isList = (value: ModelJsonValue): value is readonly ModelJsonValue[] => Array.isArray(value);
 
 /** Whether two JSON values are equal whatever the order of their objects' keys. A JSON column may reorder the keys. */
@@ -110,8 +107,9 @@ export function approvalGate(
           ? undefined
           : { block: "The call's arguments changed after the operator was asked about it." };
       }
-      const rule = ruleOf(await api.snapshot(SessionsDoc, context), api.conversationId);
-      if (!isGated(agent, toolOf(call.name), rule)) return undefined;
+      const own = (await api.snapshot(SessionsDoc, context))?.sessions[String(api.conversationId)];
+      const inputs = own?.inputRules === true ? await runRules(api, context, own.carried) : [];
+      if (!isGated(agent, toolOf(call.name), own?.requiresApproval, inputs)) return undefined;
       // SAFETY: pi-ai's JSON arguments differ from pi-durable's JSON only in typing their arrays readonly.
       await api.memo(GATE_ARGS, call.arguments as JsonObject, context);
       const signals = [ApprovalSignal.key(call.id)];

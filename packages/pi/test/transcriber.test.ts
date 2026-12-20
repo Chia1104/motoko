@@ -31,7 +31,8 @@ import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { ApprovalsDoc } from "../src/engine/approvals.ts";
 import { CallsDoc } from "../src/engine/calls.ts";
-import { STEER_ENTRY, Transcriber } from "../src/engine/transcriber.ts";
+import { STEER_ENTRY } from "../src/engine/inputs.ts";
+import { Transcriber } from "../src/engine/transcriber.ts";
 import type { Endings, History, Position, Transcribed } from "../src/engine/transcriber.ts";
 import { historyOf } from "../src/engine/watch.ts";
 

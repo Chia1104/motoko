@@ -19,6 +19,8 @@ import {
   refusedAsk,
   refusedDetails,
   refusedImages,
+  refusedInputRule,
+  inputRule,
   refusedTitle,
   replyAnswer,
   submittedImages,
@@ -133,7 +135,11 @@ async function resolvedInput(
   const contexts = opened.app.current.contextsOf(agent.kind);
   const plain = {
     content: ownContent(input.text, input.images),
-    entry: inputEntry(input.steer, { metadata: input.metadata, details: input.details }),
+    entry: inputEntry(input.steer, {
+      metadata: input.metadata,
+      details: input.details,
+      requiresApproval: input.requiresApproval,
+    }),
   };
   if (contexts.length === 0) return plain;
   const known = await opened.harness.commit((tx) => tx.submissionByRequest(conversationId, requestId), context);
@@ -255,9 +261,12 @@ export class Session implements MotokoSession {
       starting("refresh", async () => {
         const { harness } = opened;
         const { text, requestId } = input;
+        const refusedRule = refusedInputRule(agent.kind, opened.app.current.catalog.tiers(agent.kind), input);
+        if (refusedRule !== undefined) throw new InvalidRequestError(refusedRule);
         const carried = await carriedResult(harness, conversation.id, requestId);
         if (carried !== undefined) return carried;
         const steer = input.whenBusy === "steer";
+        const rule = inputRule(input);
         await refuseOverBudget(harness, opened.sessions, conversation.id, requestId);
         const resolved = await resolvedInput(opened, conversation.id, agent, requestId, {
           session: contextSession(sessionId, opened.sessions?.sessions[sessionId]?.metadata),
@@ -265,6 +274,7 @@ export class Session implements MotokoSession {
           images: await keptImages(this.#home, harness, conversation.id, input),
           ...(input.metadata !== undefined && { metadata: input.metadata }),
           ...(input.details !== undefined && { details: input.details }),
+          ...(rule !== undefined && { requiresApproval: rule }),
           steer,
         });
         if (replyTo !== undefined) {
@@ -288,6 +298,7 @@ export class Session implements MotokoSession {
             if (known === undefined) {
               const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
               touch(record, text);
+              if (rule !== undefined && record !== undefined) record.inputRules = true;
               const title = record?.title ?? record?.firstMessage;
               if (title !== undefined) titles[String(admitted)] = title;
             }

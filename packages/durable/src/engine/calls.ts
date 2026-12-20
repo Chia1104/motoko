@@ -1,5 +1,6 @@
 import {
   ApprovalNotPendingError,
+  inputRule,
   InvalidRequestError,
   ReplyNotPendingError,
   sameReplyToken,
@@ -30,6 +31,7 @@ import type {
 } from "@chia1104/motoko-core";
 import { titleOf } from "@chia1104/motoko-wire";
 
+import { carriedRule } from "../log.ts";
 import type { Entry } from "../log.ts";
 import type { CompactionState, PendingReply, QueuedInput, SessionDoc, StoredSession } from "../store.ts";
 
@@ -46,7 +48,7 @@ function checkMaxTurns(value: unknown): asserts value is number {
   }
 }
 
-const tiersOf = (agent: AgentDefinition) => new Set(agent.tools.map((tool) => tool.tier));
+export const tiersOf = (agent: AgentDefinition) => new Set(agent.tools.map((tool) => tool.tier));
 
 /** The document of a new session of `agent`. Throws for options `createSession` refuses. */
 export function created(
@@ -95,6 +97,7 @@ export function submitted(
     if (doc.run !== undefined && input.whenBusy === "reject") throw new SessionBusyError(stored.id);
     const at = Date.now();
     const submissionId = crypto.randomUUID();
+    const rule = inputRule(input);
     const queued: QueuedInput = {
       submissionId,
       text: input.text,
@@ -103,6 +106,7 @@ export function submitted(
       at,
       ...(input.metadata !== undefined && { metadata: input.metadata }),
       ...(input.details !== undefined && { details: input.details }),
+      ...(rule !== undefined && { requiresApproval: rule }),
       ...(replyTo !== undefined && { ask: true }),
     };
     let admitted: SessionDoc;
@@ -134,7 +138,7 @@ export function submitted(
 }
 
 export function continued(input: ContinueInput): Build<SubmitResult> {
-  return ({ stored }) => {
+  return async ({ stored, log }) => {
     const { doc } = stored;
     refuseOwned(stored);
     const known = ownSubmission(doc.submissions, input.requestId);
@@ -142,6 +146,7 @@ export function continued(input: ContinueInput): Build<SubmitResult> {
     if (doc.run !== undefined) throw new SessionBusyError(stored.id);
     const at = Date.now();
     const result = { submissionId: crypto.randomUUID() };
+    const carried = carriedRule(await log());
     const taken = takeInputs(doc.queue, "start");
     // The run starts at the continue's own entry, so `wait` finds it, and inputs a failed run left join it.
     const joining = taken.entries.map((entry) =>
@@ -157,7 +162,15 @@ export function continued(input: ContinueInput): Build<SubmitResult> {
           active: true,
           submissions: { ...doc.submissions, [input.requestId]: result },
         },
-        entries: [{ type: "continue", at, submissionId: result.submissionId }, ...joining],
+        entries: [
+          {
+            type: "continue",
+            at,
+            submissionId: result.submissionId,
+            ...(carried !== undefined && { requiresApproval: carried }),
+          },
+          ...joining,
+        ],
       },
       restart: true,
     };

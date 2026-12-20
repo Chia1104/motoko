@@ -298,6 +298,80 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await imported.import(await instance.export());
   },
 
+  async "carries the tiers an input gated with the input in its history, which the other runtime keeps"({
+    instance,
+    imported,
+    script,
+  }) {
+    script([fauxAssistantMessage("Hello.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const { submissionId } = await session.submit({
+      text: "Hi",
+      requestId: "m1",
+      requiresApproval: { add: ["write"] },
+    });
+    await session.wait(submissionId);
+    const snapshot = await instance.export();
+    const user = snapshot.sessions[0]?.history.find((entry) => entry.type === "user");
+    assertEqual(user?.type === "user" ? user.requiresApproval : undefined, { add: ["write"] }, "the input's rule");
+    // `imported` checks what an export gives back once the import resolves, as it does for every case.
+    await imported.import(snapshot);
+  },
+
+  async "gates the continues after the move as the runs they carry on gated, whose input came with requiresApproval"({
+    instance,
+    imported,
+    script,
+    ran,
+  }) {
+    script([
+      callTool("lookup", { key: "a" }, "look-1"),
+      callTool("lookup", { key: "b" }, "look-2"),
+      callTool("lookup", { key: "c" }, "look-3"),
+      callTool("lookup", { key: "d" }, "look-4"),
+      fauxAssistantMessage("Done."),
+      callTool("lookup", { key: "e" }, "look-5"),
+      fauxAssistantMessage("Fine."),
+    ]);
+    const { id } = await instance.createSession({ maxTurns: 1 });
+    const session = instance.session(id);
+    await session.submit({ text: "Look up a, b, c and d", requestId: "m1", requiresApproval: { add: ["read"] } });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.approve([{ toolCallId: "look-1", approved: true }]);
+    await readUntil(session, isRunEnd);
+    await session.continue({ requestId: "c1" });
+    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-2");
+    await session.approve([{ toolCallId: "look-2", approved: true }]);
+    await readUntil(session, runEnds(2));
+
+    const { sessionIds } = await imported.import(await instance.export());
+    const moved = imported.session(sessionIds[id]!);
+    await moved.continue({ requestId: "c2" });
+    const ends = runEnds(3);
+    const items = await readUntil(
+      moved,
+      (event) => (event.type === "approval:request" && event.toolCallId === "look-3") || ends(event),
+    );
+    assertEqual(items.at(-1)?.event.type, "approval:request", "what the moved continue's call waits for");
+    assertEqual(ran, ["lookup a", "lookup b"], "what ran before the third decision");
+    await moved.approve([{ toolCallId: "look-3", approved: true }]);
+    await readUntil(moved, runEnds(3));
+    await moved.configure({ maxTurns: 2 });
+    await moved.continue({ requestId: "c3" });
+    await readUntil(moved, (event) => event.type === "approval:request" && event.toolCallId === "look-4");
+    // A message queued behind the run starts a run of its own once it answers, which gates nothing of the earlier runs'.
+    await moved.submit({ text: "Look up e", requestId: "m2" });
+    await moved.approve([{ toolCallId: "look-4", approved: true }]);
+    const later = await readUntil(moved, runEnds(5));
+    assertEqual(
+      later.flatMap(({ event }) => (event.type === "approval:request" ? [event.toolCallId] : [])),
+      ["look-1", "look-2", "look-3", "look-4"],
+      "the calls that waited",
+    );
+    assertEqual(ran, ["lookup a", "lookup b", "lookup c", "lookup d", "lookup e"], "what the tools ran");
+  },
+
   async "keeps a call's details as its tool gave them, also ones that name a session as a delegate's do"({
     instance,
     imported,

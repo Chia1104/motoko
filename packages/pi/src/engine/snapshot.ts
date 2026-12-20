@@ -4,6 +4,7 @@ import { AgentDoc, AssistantEntry, CompactionEntry, configure, ToolResultEntry }
 import type { Conversation, ConversationId, Cursor, EntryId, EntryRecord, Tx } from "@earendil-works/pi-durable";
 
 import {
+  carriedRules,
   heldSessions,
   InvalidRequestError,
   prepareSnapshot,
@@ -34,11 +35,12 @@ import { idFromString } from "../ids.ts";
 
 import { extensionName } from "./bind.ts";
 import { historyOfRecord, HistoryRecord, ImportedDoc, recordOf } from "./history.ts";
+import { detailsOf, inputContent, inputRuleOf } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
-import { AnsweredEntry, ContinueEntry, detailsOf, inputContent } from "./transcriber.ts";
+import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
 import type { Transcribed } from "./transcriber.ts";
 import { sessionsSpent } from "./usage.ts";
 
@@ -156,6 +158,7 @@ function historyOf(
         begin(at);
         const metadata = metadataOf(entry);
         const details = detailsOf(entry.data);
+        const rule = inputRuleOf(entry.data);
         const context = contextOf(entry);
         keep(
           {
@@ -166,6 +169,7 @@ function historyOf(
             ...(!opening && { joined: event.steer === true ? "round" : "start" }),
             ...(metadata !== undefined && { metadata }),
             ...(details !== undefined && { details }),
+            ...(rule !== undefined && { requiresApproval: rule }),
             ...(context.length > 0 && { context }),
           },
           source,
@@ -528,6 +532,7 @@ export async function importSessions(
       }
       const { tools, requiresApproval: rule, budget } = session.settings;
       const parent = session.parent === undefined ? undefined : ids.get(session.parent.sessionId);
+      const carried = carriedRules(session.history).at(-1);
       doc.sessions[id] = {
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
@@ -535,6 +540,7 @@ export async function importSessions(
         ...(session.firstMessage !== undefined && { firstMessage: session.firstMessage }),
         ...(session.metadata !== undefined && { metadata: session.metadata }),
         ...(rule !== undefined && { requiresApproval: rule }),
+        ...(carried !== undefined && { inputRules: true, carried: { add: [...carried.add] } }),
         ...(tools !== undefined && { tools }),
         ...(budget !== undefined && { budget }),
         ...(session.requestId !== undefined && { requestId: session.requestId }),

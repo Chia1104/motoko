@@ -2,7 +2,7 @@ import { getCurrentSystemMessage, getToolStateChanges } from "@earendil-works/pi
 import type { AssistantMessage, Message, SystemMessage, Tool, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
 import { entryMessages, historyEvents, replyAnswer, summaryText, unansweredAnswer } from "@chia1104/motoko-core";
-import type { AgentDefinition, JsonObject, JsonValue, ResultPart } from "@chia1104/motoko-core";
+import type { AgentDefinition, InputApprovalRule, JsonObject, JsonValue, ResultPart } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type {
   MotokoEvent,
@@ -31,6 +31,8 @@ export interface UserEntry {
   readonly metadata?: JsonObject;
   /** The app's view model of the input for clients, from `submit`, which its `user` event carries. */
   readonly details?: JsonObject;
+  /** The tiers the input gates in its run, from `submit`. */
+  readonly requiresApproval?: InputApprovalRule;
   /**
    * What the model reads after the input and the stream does not show: the context the runtime an import carried it
    * from kept with it.
@@ -47,6 +49,8 @@ export interface ContinueEntry {
   readonly submissionId: string;
   /** The reply the runtime an import carried it from gave the model in place of a request, which the model reads. */
   readonly answered?: AssistantMessage;
+  /** The tiers the inputs of the run it carries on gated, which its run gates too. */
+  readonly requiresApproval?: InputApprovalRule;
 }
 
 /** A tool as a system entry declares it to the model, with the JSON text of its parameters' schema. */
@@ -250,6 +254,8 @@ export type Step =
       /** Whether the round runs its calls in call order. */
       readonly sequential: boolean;
       readonly calls: readonly OpenCall[];
+      /** The approval rules of the run's inputs, and of the run a `continue` carries on, which the gate adds. */
+      readonly inputs: readonly InputApprovalRule[];
     };
 
 const IDLE: Step = { kind: "idle" };
@@ -259,6 +265,25 @@ export const callsOf = (message: AssistantMessage): ToolCall[] =>
 
 export const startsRun = (entry: Entry) =>
   entry.type === "continue" || (entry.type === "user" && entry.joined === undefined);
+
+/** The approval rules a run's entries hold: its inputs', and those a `continue` it started at carries on. */
+const rulesOf = (entries: readonly Entry[]): InputApprovalRule[] =>
+  entries.flatMap((entry) =>
+    (entry.type === "user" || entry.type === "continue") && entry.requiresApproval !== undefined
+      ? [entry.requiresApproval]
+      : [],
+  );
+
+/**
+ * The tiers the newest run of `log` gated through its inputs, which a `continue` that carries it on gates too, or
+ * `undefined` for none.
+ */
+export function carriedRule(log: readonly LoggedEntry[]): InputApprovalRule | undefined {
+  const start = log.findLastIndex(({ entry }) => startsRun(entry));
+  if (start === -1) return undefined;
+  const tiers = new Set(rulesOf(log.slice(start).map(({ entry }) => entry)).flatMap(({ add }) => add));
+  return tiers.size === 0 ? undefined : { add: [...tiers] };
+}
 
 export function openRun(log: readonly LoggedEntry[]): number | undefined {
   const start = log.findLastIndex(({ entry }) => startsRun(entry));
@@ -297,7 +322,9 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
         ...(delegate !== undefined && { delegate }),
       };
     });
-  if (calls.length > 0) return { kind: "tools", run, sequential: reply.sequential === true, calls };
+  if (calls.length > 0) {
+    return { kind: "tools", run, sequential: reply.sequential === true, calls, inputs: rulesOf(entries) };
+  }
   const rounds = replies.filter((entry) => callsOf(entry.message).length > 0).length;
   const steeredThisRound = after.some((entry) => entry.type === "user" && entry.joined === "round");
   return { kind: "model", run, rounds, afterTools: true, steeredThisRound, continued };

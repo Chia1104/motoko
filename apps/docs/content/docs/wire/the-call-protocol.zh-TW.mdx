@@ -39,7 +39,7 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 
 ## Input [#inputs]
 
-`submit` 把文字送到 session。它的 `images` 是模型和文字一起讀取的圖片，依序排列（[圖片](/docs/core/images)）。它不接受 `details`，只有 app 的伺服器能給 input `details`（[訊息的 details](/docs/wire/events#a-messages-details)）。它的 `whenBusy` 是預設值 `queue`、`steer` 或 `reject`（[Steer 和佇列](/docs/wire/events#steering-and-the-queue)）。只有在 run 或收尾進行中時，`whenBusy` 才有作用。其他時候，每個 input 都會開始一次 run。結果的 `submissionId` 是 `withdraw` 在 input 等待期間收回它時要用的值。結果的 `title` 是伺服器接受這個 input 當下 session 的標題，和 `listSessions` 那時列出的相同。ask 的結果沒有 `title`，還沒有標題的 session 也沒有。
+`submit` 把文字送到 session。它的 `images` 是模型和文字一起讀取的圖片，依序排列（[圖片](/docs/core/images)）。它不接受 `details` 和 `requiresApproval`，只有 app 的伺服器能給 input 這些（[訊息的 details](/docs/wire/events#a-messages-details)、[Input 的核准規則](/docs/core/what-a-session-runs-with#an-inputs-approval-rule)）。它的 `whenBusy` 是預設值 `queue`、`steer` 或 `reject`（[Steer 和佇列](/docs/wire/events#steering-and-the-queue)）。只有在 run 或收尾進行中時，`whenBusy` 才有作用。其他時候，每個 input 都會開始一次 run。結果的 `submissionId` 是 `withdraw` 在 input 等待期間收回它時要用的值。結果的 `title` 是伺服器接受這個 input 當下 session 的標題，和 `listSessions` 那時列出的相同。ask 的結果沒有 `title`，還沒有標題的 session 也沒有。
 
 `withdraw` 收回仍在等待 run 的 input。它的 `outcome` 是以下三個值之一：
 
