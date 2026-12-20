@@ -73,7 +73,8 @@ The author of a store checks it with the suites on [Writing a session store](/do
 A step publishes `changed` after each commit. It publishes `live` for what streams before the step commits, which is a
 reply's text and thinking, and a tool call's progress. A reader reads the store again on `changed`. It shows a `live`
 event only while it has read exactly up to the head the event names. It drops a `live` event whose commit it has read
-already.
+already. A reader with `live: false` reads the store once, up to its head, and subscribes to no notice. So it shows
+nothing that streams before a step commits.
 
 The channel carries notices from the worker whose step streams to every reader of the session. `memoryLiveChannel`
 reaches only the readers in its own process. Across processes, the app backs the channel with its own pub/sub, such as

@@ -349,9 +349,14 @@ export class SessionWatch {
     return position;
   }
 
+  /**
+   * The session's events after `from`, then on as they commit. With `live` false, it ends at the newest commit: a
+   * catch-up ends where it joins the log, and a reader still in the log ends at the log's end as it found it.
+   */
   async *read(
     from: Cursor | string | undefined,
     signal: AbortSignal | undefined,
+    live = true,
   ): AsyncGenerator<StreamItem, void, undefined> {
     const release = this.hold();
     let reader: Reader | undefined;
@@ -363,12 +368,13 @@ export class SessionWatch {
         reader = { seq: start.log.seq, position: start };
         this.#readers.add(reader);
       }
+      const until = live ? Number.POSITIVE_INFINITY : this.#end;
       while (!this.#closed && !signal?.aborted) {
         if (reader === undefined) {
           reader = yield* this.#catchUp(position);
-          if (reader === undefined) return;
+          if (reader === undefined || !live) return;
         }
-        while (reader.seq >= this.#base && reader.seq < this.#end) {
+        while (reader.seq >= this.#base && reader.seq < Math.min(this.#end, until)) {
           const logged = this.#log[reader.seq - this.#base]!;
           reader.seq += 1;
           reader.position = logged.position;
@@ -382,7 +388,7 @@ export class SessionWatch {
           reader = undefined;
           continue;
         }
-        if (this.#closed || signal?.aborted) return;
+        if (!live || this.#closed || signal?.aborted) return;
         await this.#next(signal);
       }
     } finally {

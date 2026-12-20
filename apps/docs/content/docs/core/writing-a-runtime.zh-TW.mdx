@@ -49,6 +49,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 每個 `requestId` 一個 submission，所以重試不會開始第二次 run；
 - 任何字串都可以當 `requestId`，包括物件繼承的名稱，例如 `__proto__`；
 - 從 stream 的任何 cursor 接續而不重播，得到的 view 和從頭就在那裡的讀者折疊出的 view 相同；
+- 以 `live: false` 讀取的 stream 在最新的 commit 結束，得到的 view 和即時讀者折疊出的相同，不論是從開頭、從 cursor，還是在呼叫等待核准時讀取；
 - `configure`，以及換回預設值的 `null`；
 - `rename`，以及換回第一則訊息標題的 `null`；
 - `delete`，之後 session 離開清單，對它的呼叫以 `SessionNotFoundError` reject；

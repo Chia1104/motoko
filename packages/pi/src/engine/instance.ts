@@ -560,7 +560,7 @@ export class Instance implements PiInstance, SessionHome {
 
   async *#stream(opened: Opened, sessionId: string, options: EventsOptions | undefined) {
     const conversation = await opened.conversation(sessionId);
-    yield* this.#watches.of(opened, conversation).read(options?.from, options?.signal);
+    yield* this.#watches.of(opened, conversation).read(options?.from, options?.signal, options?.live);
   }
 
   untilEnded<T>(work: Promise<T>): Promise<T> {
