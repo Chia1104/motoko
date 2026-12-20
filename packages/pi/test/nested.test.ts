@@ -7,7 +7,7 @@ import { afterAll, afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { ApprovalNotPendingError, defineAgent, defineTool } from "@chia1104/motoko-core";
-import type { ToolContext } from "@chia1104/motoko-core";
+import type { ApprovedBy, ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, MotokoEventOf, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
@@ -28,6 +28,8 @@ import {
 
 interface Ports {
   readonly deleted: string[];
+  /** Who approved each call of `remove`, as it read it. */
+  readonly approvedBy?: (ApprovedBy | undefined)[];
   readonly pause?: () => Promise<void>;
 }
 
@@ -36,8 +38,9 @@ const remove = defineTool({
   description: "Delete a note",
   tier: "write",
   parameters: z.object({ key: z.string() }),
-  async execute({ key }, { ports }: ToolContext<Ports>) {
+  async execute({ key }, { ports, approvedBy }: ToolContext<Ports>) {
     ports.deleted.push(key);
+    ports.approvedBy?.push(approvedBy);
     return { text: `deleted ${key}` };
   },
 });
@@ -114,7 +117,8 @@ describe("a nested call the gate holds", () => {
     const place = memoryPlace();
     const models = fauxModels();
     const deleted: string[] = [];
-    let { faux, instance } = start(durableMemoryHost(place), { deleted }, { models });
+    const approvedBy: (ApprovedBy | undefined)[] = [];
+    let { faux, instance } = start(durableMemoryHost(place), { deleted, approvedBy }, { models });
     faux.setResponses(deleteByScript);
     const { id } = await instance.createSession();
     let reader = follow(instance.session(id));
@@ -142,7 +146,7 @@ describe("a nested call the gate holds", () => {
     await reader.stop();
     await runtime!.close();
 
-    ({ instance } = start(durableMemoryHost(place), { deleted }, { models }));
+    ({ instance } = start(durableMemoryHost(place), { deleted, approvedBy }, { models }));
     reader = follow(instance.session(id));
     await reader.until((items) => questions(items).length > 0);
     expect(questions(reader.items)).toEqual([question]);
@@ -152,6 +156,7 @@ describe("a nested call the gate holds", () => {
     const items = [...(await reader.until((read) => read.some(({ event }) => isRunEnd(event))))];
 
     expect(deleted).toEqual(["a"]);
+    expect(approvedBy).toEqual(["operator"]);
     expect(settledTypes(items)).toEqual([
       "run:start",
       "user",

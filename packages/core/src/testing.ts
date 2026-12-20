@@ -10,7 +10,7 @@ import type { ImageStoreOptions } from "./images.ts";
 import type { ApprovalCall, AutoApprove, MotokoRuntime, DeliverReply, OutgoingReply } from "./session.ts";
 import { answersCases } from "./testing/answers.ts";
 import { fail, show, caseAgent, extractorAgent, testImageStore } from "./testing/harness.ts";
-import type { AgentChange, Asking, RuntimeCase } from "./testing/harness.ts";
+import type { AgentChange, Approval, Asking, RuntimeCase } from "./testing/harness.ts";
 import { imagesCases } from "./testing/images.ts";
 import { inputsCases } from "./testing/inputs.ts";
 import { persistenceCases } from "./testing/persistence.ts";
@@ -152,7 +152,8 @@ export function registerSnapshotConformance(
         const { models, defaultModel, script, requests } = scripted();
         const ran: string[] = [];
         const asking: Asking = { asked: [], cancelled: [] };
-        const agent = caseAgent(ran, Promise.withResolvers<void>().promise, asking);
+        const approvals: Approval[] = [];
+        const agent = caseAgent(ran, Promise.withResolvers<void>().promise, asking, approvals);
         const images = testImageStore();
         const setup: RuntimeConformanceSetup = {
           agents: [agent, extractorAgent(ran)],
@@ -173,7 +174,7 @@ export function registerSnapshotConformance(
               const instance = source.get(agent, crypto.randomUUID());
               const redeploy = async (change?: AgentChange) => {
                 await target.close();
-                const deployed = caseAgent(ran, Promise.withResolvers<void>().promise, asking, change);
+                const deployed = caseAgent(ran, Promise.withResolvers<void>().promise, asking, approvals, change);
                 target = givingBack(openTarget({ ...setup, agents: [deployed, extractorAgent(ran)] }));
                 return target;
               };
@@ -235,7 +236,8 @@ async function runCase(
   const ran: string[] = [];
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
   const asking: Asking = { asked: [], cancelled: [] };
-  const agent = caseAgent(ran, released, asking);
+  const approvals: Approval[] = [];
+  const agent = caseAgent(ran, released, asking, approvals);
   const extractor = extractorAgent(ran);
   let current: Opened | undefined;
   const opened: Opened[] = [];
@@ -294,12 +296,13 @@ async function runCase(
           asking.onStart = onStart;
         },
         checked,
+        approvals,
         autoApprove: (next) => {
           check = next;
         },
         delivered,
         images,
-        deployed: (change) => caseAgent(ran, released, asking, change),
+        deployed: (change) => caseAgent(ran, released, asking, approvals, change),
         async reopen(agents = setup.agents) {
           await current?.runtime.close();
           return start(agents);

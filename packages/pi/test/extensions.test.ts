@@ -10,10 +10,11 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { ApprovalNotPendingError, defineAgent, defineDelegate, defineTool } from "@chia1104/motoko-core";
+import type { ApprovedBy, AutoApprove } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoSessionView, MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
+import { approvedBy, createPiRuntime } from "../src/index.ts";
 import type { MotokoHost, PiRuntime, AppExtension, ExtensionsResolver } from "../src/index.ts";
 
 import { durableMemoryHost, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil, runEnds } from "./helpers.ts";
@@ -92,6 +93,7 @@ function start(
     host?: MotokoHost;
     extensions?: readonly AppExtension[] | ExtensionsResolver;
     models?: ReturnType<typeof fauxModels>;
+    autoApprove?: AutoApprove;
   } = {},
 ) {
   const models = options.models ?? fauxModels();
@@ -103,6 +105,7 @@ function start(
     ports: { deleted: [] },
     defaultModel: models.model,
     extensionsFor: typeof extensions === "function" ? extensions : () => extensions,
+    ...(options.autoApprove !== undefined && { autoApprove: options.autoApprove }),
   });
   return { faux: models.faux, instance: runtime.get(desk, "alice") };
 }
@@ -162,6 +165,41 @@ describe("app extensions", () => {
     expect(toolItem(view, "w-1")).toMatchObject({ toolName: "weather", tier: "network", status: "ok" });
     expect(items.at(-1)?.event).toMatchObject({ type: "run:end", reason: "done" });
     expect(asked(items)).toHaveLength(1);
+  });
+
+  it("tells an app tool who approved its call with approvedBy: the operator, autoApprove, or no one", async () => {
+    const seen: [string, ApprovedBy | undefined][] = [];
+    const stamping = (name: string) =>
+      definePiDurableTool({
+        name,
+        description: `The ${name} tool`,
+        parameters: { type: "object", properties: {} },
+        async execute(_args, api, context) {
+          seen.push([api.callId, await approvedBy(api, context)]);
+          return { output: text("done") };
+        },
+      });
+    const stamps = defineExtension({ name: "stamps", tools: [stamping("stamp"), stamping("peek")] });
+    const { faux, instance } = start({
+      extensions: [{ extension: stamps, tier: (name) => (name === "stamp" ? "network" : "read") }],
+      autoApprove: ({ toolCallId }) => toolCallId === "auto-1",
+    });
+    faux.setResponses([
+      call("stamp", {}, "op-1"),
+      call("stamp", {}, "auto-1"),
+      call("peek", {}, "read-1"),
+      fauxAssistantMessage("Done."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Stamp it", requestId: "1" });
+    await readUntil(session, isAsked);
+    await session.approve([{ toolCallId: "op-1", approved: true }]);
+    await readUntil(session, isRunEnd);
+    expect(seen).toEqual([
+      ["op-1", "operator"],
+      ["auto-1", "auto"],
+      ["read-1", undefined],
+    ]);
   });
 
   it("asks before every call of a tool the app gives no tier, whatever the session's rule says", async () => {

@@ -1,6 +1,6 @@
 ---
 title: "App extensions"
-description: "How extensionsFor gives each instance the app's own pi-durable tools, prompt sections, hooks and tasks, how sessions select and refresh them, and the input context and metadata they read."
+description: "How extensionsFor gives each instance the app's own pi-durable tools, prompt sections, hooks and tasks, how sessions select and refresh them, and the input context, metadata and decisions they read."
 ---
 
 The app passes `extensionsFor(scope)` to `createPiRuntime` to give each instance the app's own pi-durable extensions.
@@ -152,6 +152,20 @@ The open fails with a `TypeError` for a `context` that is not a function.
 A call that a tool makes through pi-durable's `executeTool()`, such as a code mode script's call, passes the gate too.
 It is asked about and decided under the call that made it
 ([Nested calls](/docs/pi/durable-approval#nested-calls)).
+
+## Who approved a call
+
+An app tool reads who approved its call with `approvedBy`, as an agent's own tool reads the `approvedBy` of its
+[`ToolContext`](/docs/core/definitions#tools):
+
+```ts
+approvedBy(api: ToolExecutionApi, context: Context): Promise<"operator" | "auto" | undefined>
+```
+
+It gives `operator` for a call an operator approved, `auto` for one the app's `autoApprove` let run, and `undefined`
+for a call that waited for no decision. It reads the decision that `runtime.approvals` stores for the call's own task,
+so a safe call that runs again after a restart reads the same, and a later call that reuses its ID reads none. A nested
+call reads its own decision.
 
 ## Input metadata
 

@@ -76,6 +76,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 帶有 `requiresApproval` 的 `continue`，把關它的 run 和接續它的 `continue`，從失敗的 run 留下的 input 開始的 run 也一樣，之後的 run 則不把關；
 - 不是由 agent 的 tier 組成的 `{ add }` 的 `requiresApproval`，被拒絕，什麼都不接受，`submit` 和 `continue` 都一樣；
 - `autoApprove` 放行的呼叫，以 `auto` 核准且沒有問題，live 和重播都一樣，以及檢查被問到的內容；
+- 工具讀到的每個呼叫的 `approvedBy`：`operator`、`auto`，或是沒有等待決定的呼叫就沒有，沿用已核准呼叫 ID 的呼叫也一樣；
 - `autoApprove` 不放行或丟出錯誤的呼叫，由操作者決定，以及沒有規則把關的呼叫，不會問檢查；
 - input 的 `requiresApproval` 把關的呼叫，不會問 `autoApprove`，由操作者決定；
 - 含有循序呼叫的一輪會依呼叫順序執行，所以沒有呼叫會越過等待決定的呼叫；
@@ -192,6 +193,7 @@ registerRecoveryConformance({ describe, it }, name, async (use) => {
 - 被當機打斷的模型請求會再送一次，它的 run 只結束一次；
 - 被當機打斷的 [unsafe](/docs/core/definitions#tools) 呼叫以 `aborted` 結束，不再執行，run 繼續進行；
 - 等待核准的呼叫繼續等待，被核准後執行一次；
+- 核准後被當機打斷的 [safe](/docs/core/definitions#tools) 呼叫會再執行一次，它的工具讀到相同的 `approvedBy`；
 - [deferred 呼叫](/docs/core/deferred-tools)保留它的回覆地址，並接收送給它的回覆；
 - 遞送被當機打斷的 ask 回答，會在 runtime 復原後送達。
 

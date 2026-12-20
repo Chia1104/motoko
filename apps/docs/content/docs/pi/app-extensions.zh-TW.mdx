@@ -1,6 +1,6 @@
 ---
 title: "App extension"
-description: "extensionsFor 如何給每個 instance 提供 app 自己的 pi-durable 工具、prompt 區段、hook 和任務，session 如何選用並重新整理它們，以及它們讀取的 input context 和 metadata。"
+description: "extensionsFor 如何給每個 instance 提供 app 自己的 pi-durable 工具、prompt 區段、hook 和任務，session 如何選用並重新整理它們，以及它們讀取的 input context、metadata 和決定。"
 ---
 
 app 把 `extensionsFor(scope)` 傳給 `createPiRuntime`，讓每個 instance 拿到 app 自己的 pi-durable extension。extension 裡放的是使用 app 資源的工具、prompt 區段、hook、wrap 和任務。agent 定義不能放這些，因為 client 可能會 import 它。`extensionsFor` 可以是 async。
@@ -97,6 +97,16 @@ app extension 的 `context` 會把 app 的 context 加到選用這個 extension 
 ## 巢狀呼叫 [#nested-calls]
 
 工具用 pi-durable 的 `executeTool()` 發出的呼叫，例如 code mode 腳本的呼叫，也要通過關卡。它在發出它的呼叫底下被詢問和決定（[巢狀呼叫](/docs/pi/durable-approval#nested-calls)）。
+
+## 誰核准了呼叫 [#who-approved-a-call]
+
+app 的工具用 `approvedBy` 讀出誰核准了它的呼叫，就像 agent 自己的工具讀 [`ToolContext`](/docs/core/definitions#tools) 的 `approvedBy`：
+
+```ts
+approvedBy(api: ToolExecutionApi, context: Context): Promise<"operator" | "auto" | undefined>
+```
+
+操作者核准的呼叫是 `operator`，app 的 `autoApprove` 放行的是 `auto`，沒有等待決定的呼叫是 `undefined`。它讀的是 `runtime.approvals` 為呼叫自己的任務保存的決定，所以重啟後再執行一次的 safe 呼叫讀到的也一樣，之後沿用同一個 ID 的呼叫則讀不到。巢狀呼叫讀它自己的決定。
 
 ## Input metadata [#input-metadata]
 

@@ -97,7 +97,7 @@ const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
   metadata?.approvals === "auto" && checks[toolName]?.(args) === true;
 ```
 
-- 檢查放行的呼叫以 `auto` 核准。它的 stream 不會有 `approval:request`，只有一個帶 `auto: true` 的 `approval:resolved`，live 和重播都一樣。[搬移](/docs/core/moving-an-instance)到另一個 runtime 的 instance 會帶著這個決定。
+- 檢查放行的呼叫以 `auto` 核准。它的 stream 不會有 `approval:request`，只有一個帶 `auto: true` 的 `approval:resolved`，live 和重播都一樣。[搬移](/docs/core/moving-an-instance)到另一個 runtime 的 instance 會帶著這個決定。它的工具讀到 `approvedBy: "auto"`（[工具](/docs/core/definitions#tools)），操作者核准的呼叫則讀到 `"operator"`。
 - 檢查不放行的呼叫，和其他要把關的呼叫一樣等待操作者。檢查丟出錯誤或 reject 的呼叫也一樣，runtime 會把它回報為 `auto_approve_failed`。
 - runtime 對每個呼叫只問一次並保留答案，所以重啟後不會再問。只有中途被 crash 打斷的檢查會再問一次。先送達的操作者決定會決定這個呼叫。
 - input 的 `requiresApproval` 把關的呼叫，以及 tier 不明的工具呼叫，都不會問檢查，只有操作者能決定它們。沒有任何規則把關的呼叫也不會問檢查。

@@ -184,7 +184,7 @@ describe("the approval gate", () => {
       content: [{ type: "text", text: "noon" }],
     });
     expect(await decisionsOf(harness, id)).toEqual({
-      "c-1": { approved: true, args: { key: "a" }, at: expect.any(Number) },
+      "c-1": { approved: true, args: { key: "a" }, taskId: expect.any(Number), at: expect.any(Number) },
     });
   });
 
@@ -202,7 +202,7 @@ describe("the approval gate", () => {
     });
     expect(deleted).toEqual([]);
     expect(await decisionsOf(harness, id)).toEqual({
-      "rm-1": { approved: false, args: { key: "a" }, at: expect.any(Number) },
+      "rm-1": { approved: false, args: { key: "a" }, taskId: expect.any(Number), at: expect.any(Number) },
     });
   });
 
@@ -220,7 +220,7 @@ describe("the approval gate", () => {
     expect(await result()).toMatchObject({ isError: false, content: [{ type: "text", text: "deleted a" }] });
     expect(deleted).toEqual(["a"]);
     expect(await decisionsOf(harness, id)).toEqual({
-      "rm-1": { approved: true, args: { key: "a" }, at: expect.any(Number) },
+      "rm-1": { approved: true, args: { key: "a" }, taskId: expect.any(Number), at: expect.any(Number) },
     });
   });
 
@@ -256,7 +256,7 @@ describe("the arguments a decision is made on", () => {
     });
     expect(deleted).toEqual(["b1"]);
     expect(await decisionsOf(harness, id)).toEqual({
-      "rm-1": { approved: true, args: { key: "b1" }, at: expect.any(Number) },
+      "rm-1": { approved: true, args: { key: "b1" }, taskId: expect.any(Number), at: expect.any(Number) },
     });
   });
 });

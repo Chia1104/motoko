@@ -40,7 +40,7 @@ import { isPiTool } from "../tools.ts";
 
 import { answerOf } from "./answers.ts";
 import type { Settled } from "./answers.ts";
-import { approvalGate } from "./approvals.ts";
+import { approvalGate, approvedBy } from "./approvals.ts";
 import type { GateAuto } from "./approvals.ts";
 import { CallsDoc, startedCall } from "./calls.ts";
 import type { AppExtensions } from "./extensions.ts";
@@ -95,12 +95,17 @@ function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed 
         portsFailed(target, error);
         throw new PortsUnavailableError(tool.name, error);
       }
+      const approver = await approvedBy(api, context);
+      // A call stopped while its ports and decision were read starts no work, since a tool that waits for the abort
+      // listens only from its start.
+      signal.throwIfAborted();
       const result = await tool.execute(parsed.data, {
         ports,
         signal,
         scope,
         sessionId: target.sessionId,
         toolCallId: api.callId,
+        ...(approver !== undefined && { approvedBy: approver }),
         output: (text) => api.output(text),
         update: (details) => api.details(details, context),
       });
