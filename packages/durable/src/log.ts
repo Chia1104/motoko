@@ -233,6 +233,8 @@ export function current(logged: LoggedEntry): LoggedEntry {
 
 export interface OpenCall {
   readonly call: ToolCall;
+  /** The `seq` of the reply that made the call, which tells it from another round's call of the same id. */
+  readonly round: number;
   readonly asked: boolean;
   readonly decision?: DecisionEntry;
   readonly claimed: boolean;
@@ -298,13 +300,16 @@ export function openRun(log: readonly LoggedEntry[]): number | undefined {
 export function nextStep(log: readonly LoggedEntry[]): Step {
   const run = openRun(log);
   if (run === undefined) return IDLE;
-  const entries = log.filter(({ seq }) => seq >= run).map(({ entry }) => entry);
+  const logged = log.filter(({ seq }) => seq >= run);
+  const entries = logged.map(({ entry }) => entry);
   const continued = entries[0]?.type === "continue";
   const replies = entries.filter((entry): entry is AssistantEntry => entry.type === "assistant");
   const reply = replies.at(-1);
   if (reply === undefined)
     return { kind: "model", run, rounds: 0, afterTools: false, steeredThisRound: false, continued };
-  const after = entries.slice(entries.lastIndexOf(reply) + 1);
+  const at = entries.lastIndexOf(reply);
+  const round = logged[at]!.seq;
+  const after = entries.slice(at + 1);
   const ended = new Set(after.flatMap((entry) => (entry.type === "result" ? [entry.toolCallId] : [])));
   const calls = callsOf(reply.message)
     .filter((call) => !ended.has(call.id))
@@ -317,6 +322,7 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
       const delegate = of("delegate") as DelegateEntry | undefined;
       return {
         call,
+        round,
         asked: of("ask") !== undefined,
         ...(decision !== undefined && { decision }),
         claimed: of("claim") !== undefined,

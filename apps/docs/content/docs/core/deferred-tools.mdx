@@ -37,7 +37,8 @@ its tier by then.
   starts must be idempotent by `requestId`, as `submit` is.
 </Callout>
 
-The runtime makes the `requestId` from the scope, the session and the call, so it is unique across instances.
+The runtime makes the `requestId` from the scope, the session and the call, so it is unique across instances. Each call
+has its own, also when the model gives a later call the id of an earlier one.
 
 `signal` aborts when this run of the call is stopped, because the session is aborted or the instance closes. When the
 tool has a `cancel(args, context)`, the runtime runs it with the same context when the call is stopped while it waits,

@@ -294,12 +294,13 @@ async function deferred(
   engine: Engine,
   ref: SessionRef,
   run: number,
-  { call, defer, waiting, reply }: OpenCall,
+  open: OpenCall,
   tool: DeferredDefinition,
   args: unknown,
   head: number,
   finish: Finish,
 ): Promise<AdvanceResult> {
+  const { call, defer, waiting, reply } = open;
   if (reply !== undefined) return finish(reply.isError ? "error" : "ok", reply.text);
   if (defer === undefined) {
     const entry: Entry = {
@@ -316,7 +317,7 @@ async function deferred(
   const work = engine.work(ref, run);
   let failure: string | undefined;
   try {
-    const context = await deferredContext(engine, ref, call, defer, work.signal);
+    const context = await deferredContext(engine, ref, open, defer, work.signal);
     work.signal.throwIfAborted();
     if (context instanceof PortsUnavailableError) failure = context.message;
     else await tool.start(args, context);
@@ -398,7 +399,7 @@ async function delegate(
 async function deferredContext(
   engine: Engine,
   ref: SessionRef,
-  call: ToolCall,
+  { call, round }: OpenCall,
   defer: DeferEntry,
   signal: AbortSignal,
 ): Promise<DeferredContext<unknown> | PortsUnavailableError> {
@@ -410,7 +411,7 @@ async function deferredContext(
     scope: ref.scope,
     sessionId: ref.sessionId,
     toolCallId: call.id,
-    requestId: deferredRequestId(ref.scope, ref.sessionId, call.id),
+    requestId: deferredRequestId(ref.scope, ref.sessionId, call.id, round),
     replyTo: { scope: ref.scope, sessionId: ref.sessionId, toolCallId: call.id, token: defer.token },
   };
 }
@@ -434,12 +435,13 @@ export async function cancel(
     }
   }
   const closing = engine.closing.signal;
-  for (const { call, defer } of open) {
+  for (const each of open) {
+    const { call, defer } = each;
     const tool = agent.tool(call.name);
     if (defer === undefined || tool?.kind !== "deferred" || tool.cancel === undefined) continue;
     const parsed = validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
     if (!parsed.success) continue;
-    const context = await deferredContext(engine, ref, call, defer, closing);
+    const context = await deferredContext(engine, ref, each, defer, closing);
     if (context instanceof PortsUnavailableError) continue;
     try {
       await tool.cancel(parsed.data, context);

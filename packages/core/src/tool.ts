@@ -160,8 +160,8 @@ export interface DeferredContext<Ports = unknown> {
   readonly toolCallId: string;
   /**
    * The call's idempotency key for the work it starts. It is the same in every run of `start` and unique across
-   * instances. `start` may run again after a crash, so the work it starts must be idempotent by this key, as `submit`
-   * is by `requestId`.
+   * instances and calls, also for a later round's call that the model gave an earlier call's id. `start` may run again
+   * after a crash, so the work it starts must be idempotent by this key, as `submit` is by `requestId`.
    */
   readonly requestId: string;
   /** Where the work's answer goes. An ask hands it to the asked instance as `submit`'s `replyTo`. */
