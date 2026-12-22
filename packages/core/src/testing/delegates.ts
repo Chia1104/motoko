@@ -4,6 +4,7 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { foldEvents } from "@chia1104/motoko-wire";
 
 import { ApprovalNotPendingError, SessionNotFoundError, SessionOwnedError } from "../errors.ts";
+import type { ToolResult } from "../tool.ts";
 import { sumSpent } from "../usage.ts";
 
 import {
@@ -419,12 +420,36 @@ export const delegatesCases: Record<string, RuntimeCase> = {
       fauxAssistantMessage("Too bad."),
     ]);
     await session.submit({ text: "Again?", requestId: "m2" });
+    await readUntil(session, runEnds(2));
     const items = await readUntil(session, runEnds(2));
     const end = items.findLast(({ event }) => event.type === "tool:end")?.event;
     assertEqual(end?.type === "tool:end" && end.status, "error", "the end of the call whose finish threw");
     if (lastMessages.at(-1)?.includes("Nobody counted.") !== true) fail("the model did not read what finish threw");
     // A task without a key goes by its agent's kind.
     assertEqual(childrenOf(items, "c-2")[0]?.key, "conformance-researcher", "the child the call shows");
+  },
+
+  async "shows the details finish gives, `null` too, and none for a finish that gives none"({
+    instance,
+    script,
+    council,
+  }) {
+    council.start = async (question, { researcher }) => ({ tasks: [{ agent: researcher, task: question }] });
+    const session = instance.session((await instance.createSession()).id);
+    const given: Pick<ToolResult, "details">[] = [{ details: { votes: 1 } }, { details: null }, {}];
+    for (const [index, details] of given.entries()) {
+      council.finish = async () => ({ text: "Counted.", ...details });
+      script([
+        callTool("council", { question: "Which?" }, `c-${index}`),
+        fauxAssistantMessage("Red ones."),
+        fauxAssistantMessage("Noted."),
+      ]);
+      await session.submit({ text: "Which fruit?", requestId: `m${index}` });
+      const items = await readUntil(session, runEnds(index + 1));
+      const end = items.findLast(({ event }) => event.type === "tool:end")?.event;
+      if (end?.type !== "tool:end") return fail(`no call ended; read ${show(items)}`);
+      assertEqual("details" in end ? { details: end.details } : {}, details, "the details of the call's end");
+    }
   },
 
   async "runs a child session on its task's model, else its parent's, with the parent's thinking level and turns"({
@@ -465,6 +490,41 @@ export const delegatesCases: Record<string, RuntimeCase> = {
       [{ modelId: reasoningModel.modelId, reasoning: "low" }],
       "the requests to the task's model",
     );
+  },
+
+  async "aborts the child sessions still at work when their call ends because the session lost its delegate"({
+    instance,
+    script,
+    council,
+    ran,
+    release,
+  }) {
+    council.start = async (question, { researcher }) => ({
+      tasks: ["first", "second"].map((key) => ({ agent: researcher, key, task: `${key}: ${question}` })),
+    });
+    const held = Promise.withResolvers<void>();
+    script([
+      callTool("council", { question: "Which?" }, "c-1"),
+      ...inAnyOrder({
+        "first: Which?": async () => {
+          await held.promise;
+          return fauxAssistantMessage("Red ones.");
+        },
+        "second: Which?": callTool("wait", {}, "w-1"),
+      }),
+      fauxAssistantMessage("The council is gone."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Which fruit?", requestId: "m1" });
+    const [, second] = childrenOf(await readUntil(session, showsChild), "c-1");
+    await eventually(() => ran.length === 1, "the second sub-agent's call of wait");
+    await session.configure({ tools: { remove: ["council"] } });
+    held.resolve();
+    release();
+    assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "done", "the end of the parent's run");
+    const items = await readUntil(instance.session(second!.sessionId), isRunEnd);
+    assertEqual(runEndsOf(items)[0]?.reason, "aborted", "the end of the run of the sub-agent still at work");
+    assertEqual(council.finished, [], "what finish ran on");
   },
 
   async "aborts every child session of a call with its parent's run, and never finishes the call"({

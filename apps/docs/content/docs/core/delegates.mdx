@@ -53,7 +53,9 @@ what their answers mean. The parts of it:
 - **Keys.** A task's `key` tells it from the call's others. It defaults to its agent's kind, so two tasks of one agent
   need keys.
 - **Models.** A child runs on its task's `model`, else on its agent's own, else on the parent session's.
-- **State.** `state` is JSON of the app's own that `finish` gets back. Without one, `finish` gets `null`.
+- **State.** `state` is JSON of the app's own that `finish` gets back. A `start` that gives one gives it whenever it
+  hands out tasks. From a `start` that never does, `finish` gets `null`. A `start` with a return type of its own names
+  `DelegateTasksWithState<State>` for tasks with a state, and `DelegateTasks` for tasks without one.
 - **A result at once.** A `start` that returns a tool's result, such as `{ text }`, ends the call with it and makes no
   child.
 - **Answers.** An answer is `{ key, agent, sessionId, text, isError, data? }`. For an agent with an
@@ -89,6 +91,10 @@ An app follows a child session, decides in it and aborts it like any session, un
   `aborted` without running `finish`. Its `children` stay, so a reader that comes later still finds them. Aborting a
   child ends that child's run alone. `finish` then gets an error for it, and a delegate without a `finish` returns an
   error result.
+- **Losing the delegate.** When the session's `tools` or a deploy takes the delegate away while its children work, the
+  call ends with an error result, no later than when the next of its children's runs ends, and the children still at
+  work are aborted. Until then the children go on, and one that waits for an approval keeps waiting. Abort the parent
+  to end them at once.
 - **Deleting.** Deleting the parent deletes its child sessions in the same commit. Their readers end, their calls
   reject with `SessionNotFoundError`, and the host erases them with the parent.
 

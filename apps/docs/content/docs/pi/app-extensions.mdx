@@ -28,6 +28,8 @@ The runtime installs every extension in the instance's registry. A session selec
 its agent's kind, in the order `extensionsFor` lists them, and then its agent's own. The approval gate belongs to the
 agent's own, so it runs last and judges the arguments the call runs with. `beforeTool` hooks, prompt sections and
 `afterTool` hooks run in selection order. Each `beforeTool` hook sees the arguments that the hook before it returned.
+An `afterTool` hook sees the `details` a delegate's `start` or `finish` gave, and may replace them, while the call keeps
+its `children`. The details of a delegate's call that an abort cut off are the runtime's own.
 
 An extension without `agents` names the instance's own agent alone. A delegate's sub-agent runs an app extension only
 when the extension's `agents` names the sub-agent's kind. A hook meant for every session, such as tracing, names the

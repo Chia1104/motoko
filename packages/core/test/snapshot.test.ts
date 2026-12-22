@@ -64,6 +64,43 @@ describe("a snapshot an import takes", () => {
     expect(Object.getPrototypeOf(nested)).toBe(Object.prototype);
   });
 
+  it.each([
+    ["as a snapshot held it before a call could make several child sessions", { sessionId: "s2", agent: "helper" }],
+    [
+      "that ended before then, from a snapshot exported since",
+      { children: [{ key: "helper", sessionId: "s2", agent: "helper" }] },
+    ],
+  ])("takes a delegate's call %s, without the details that named its child", (_name, made) => {
+    const result = { type: "result", toolName: "help", status: "ok", content: [], at: 1 } as const;
+    const details = { sessionId: "s2", agent: "helper" };
+    const value = snapshotOf([
+      { type: "user", text: "Look", at: 1 },
+      { type: "delegate", toolCallId: "d1", ...made } as unknown as HistoryEntry,
+      { ...result, toolCallId: "d1", details },
+      // A later call of the same id is another tool's, whose details are its own.
+      { ...result, toolCallId: "d1", details },
+      { type: "end", reason: "done", at: 2 },
+    ]);
+    const [root] = value.sessions;
+    const child = {
+      ...root!,
+      id: "s2",
+      parent: { sessionId: "s1", toolCallId: "d1" },
+      agent: "helper",
+      history: turn("Look", 1),
+    };
+    const taken = parseSnapshot({ ...value, sessions: [root, child] });
+    expect(taken.sessions[0]!.history[1]).toEqual({
+      type: "delegate",
+      toolCallId: "d1",
+      children: [{ key: "helper", sessionId: "s2", agent: "helper" }],
+    });
+    expect(taken.sessions[0]!.history.slice(2, 4)).toEqual([
+      { ...result, toolCallId: "d1" },
+      { ...result, toolCallId: "d1", details },
+    ]);
+  });
+
   it("leaves out a key whose value is undefined, and takes a -0 as 0, as JSON does", () => {
     const value = snapshotOf(turn("Hi", 1));
     const [session] = value.sessions;

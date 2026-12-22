@@ -111,8 +111,10 @@ The suite registers the cases every runtime must pass, through the contract alon
 - an error among the answers for a sub-agent whose run ended without one;
 - a `start` that returns a result, throws or gives tasks no runtime takes, which ends the call without a child session;
 - the images `finish` gives, and an error result when it throws, with the call's children still shown;
+- the `details` that `finish` gives, `null` too, and none for a `finish` that gives none;
 - a child session on its task's model, else its parent's, with the parent's thinking level and turns;
 - the child sessions of a call aborted with their parent's run, whose `finish` never runs;
+- the child sessions still at work aborted when their call ends because the session lost the delegate;
 - a call the sub-agent gates, which waits in the child session until the child's `approve` decides it, and a
   delegate's call that is never gated again once it started;
 - a parent listed as `awaiting_approval` while a call of its child session waits for a decision, though its own view
@@ -126,6 +128,7 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a waiting call stopped with its run, whose `cancel` runs with its address, after which no reply lands;
 - a request ID of its own for each call, also for a later round's call that the model gave an earlier call's id;
 - a waiting call kept past the gate after the session's rule comes to gate its tier;
+- a replied call whose tool the session lost, which ends with an error result and whose `cancel` never runs;
 - a reply that comes while `start` still runs;
 - an ask's answer delivered to the call that asked once the run it starts ends, with no title in its `submit`'s result;
 - an ask submitted again, which returns the first submission and delivers its answer once;
@@ -190,7 +193,8 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a tool result's images kept in the store, whose bytes the model reads;
 - a `submit` whose images the store cannot keep, rejected with nothing admitted, and taken when tried again;
 - a retried `submit` that returns the first submission while the store cannot keep its images;
-- a tool call whose images the store cannot keep, which ends with an error result the model reads;
+- a tool call whose images the store cannot keep, which ends with an error result the model reads, and a delegate's
+  call whose `finish` gave them, which still shows its children;
 - an image's bytes by reference for the session that stored it, and none for another session;
 - a deleted session's images left in the store for the app to delete, and given to no one;
 - text in place of an image the store no longer holds;

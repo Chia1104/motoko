@@ -150,7 +150,12 @@ export async function callTools(
     return CONTINUE;
   };
   const tool = offered.get(call.name);
-  if (tool === undefined) return finish(doc.head, "error", `Tool \`${call.name}\` is not available in this session`);
+  if (tool === undefined || (next.delegate !== undefined && tool.kind !== "delegate")) {
+    // The child sessions of a delegate that went away stop with its call. A deferred tool's `cancel` is for a call that
+    // is stopped, and a reply may be what woke this one.
+    if (next.delegate !== undefined) await cancel(engine, ref, agent, [next]);
+    return finish(doc.head, "error", `Tool \`${call.name}\` is not available in this session`);
+  }
   if (gated(next)) {
     if (next.decision === undefined) {
       if (!next.asked) {
@@ -188,7 +193,11 @@ export async function callTools(
     if (!next.decision.approved) return finish(doc.head, "error", declinedText(next.decision.comment));
   }
   const parsed = validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
-  if (!parsed.success) return finish(doc.head, "error", parsed.error);
+  if (!parsed.success) {
+    // A deploy may change the parameters of a delegate whose child sessions still work.
+    await cancel(engine, ref, agent, [next]);
+    return finish(doc.head, "error", parsed.error);
+  }
   // The agent's `answer` runs no app code and takes no ports. A round of it alone ends the run.
   if (tool === agent.answer) return finish(doc.head, "ok", "Answered.");
   if (tool.kind === "deferred") {

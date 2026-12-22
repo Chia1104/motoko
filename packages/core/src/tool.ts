@@ -163,11 +163,16 @@ export interface DelegateTask<Ports = any> {
   readonly model?: ModelRef;
 }
 
-/** What a delegate's `start` hands its sub-agents, and a state of its own that `finish` gets back. */
-export interface DelegateTasks<State extends JsonValue = JsonValue> {
+/** What a delegate's `start` hands its sub-agents. One that keeps a state gives `DelegateTasksWithState`. */
+export interface DelegateTasks<State extends JsonValue = null> {
   /** One or more, whose child sessions run at once. */
   readonly tasks: readonly DelegateTask[];
   readonly state?: State;
+}
+
+/** What a delegate's `start` hands its sub-agents, with a state of its own that `finish` gets back. */
+export interface DelegateTasksWithState<State extends JsonValue> extends DelegateTasks<State> {
+  readonly state: State;
 }
 
 /** What came of one of a delegate's tasks. */
@@ -183,9 +188,11 @@ export interface DelegateAnswer {
   readonly data?: JsonValue;
 }
 
+/** `Tasks` is what `start` gives when it hands out work: `state` too, unless `finish` takes `null` for it. */
 export interface DelegateTasksSpec<
   Ports,
   Params extends Schema,
+  Tasks extends DelegateTasks<JsonValue>,
   State extends JsonValue,
   Details extends JsonValue,
 > extends DelegateBase {
@@ -197,10 +204,7 @@ export interface DelegateTasksSpec<
    * call passed its gate. The runtime stores what it gives before it makes a child, and `start` never runs again after
    * that. A throw ends the call with an error result the model reads.
    */
-  start(
-    args: SchemaOutput<Params>,
-    context: DelegateContext<Ports>,
-  ): Promise<DelegateTasks<State> | ToolResult<Details>>;
+  start(args: SchemaOutput<Params>, context: DelegateContext<Ports>): Promise<Tasks | ToolResult<Details>>;
   /**
    * Makes the call's result of its answers, in the order of the tasks, once every child session's run ended. It does
    * not run for a call that is stopped. A throw ends the call with an error result the model reads.
@@ -233,7 +237,7 @@ export interface DelegateDefinition<Ports = any> {
   readonly parameters: Schema;
   readonly jsonSchema: ToolJsonSchema;
   readonly agents: readonly AgentDefinition<Ports>[];
-  start?(args: unknown, context: DelegateContext<Ports>): Promise<DelegateTasks | ToolResult>;
+  start?(args: unknown, context: DelegateContext<Ports>): Promise<DelegateTasks<JsonValue> | ToolResult>;
   finish?(
     args: unknown,
     result: { readonly answers: readonly DelegateAnswer[]; readonly state: JsonValue },
@@ -336,18 +340,26 @@ const delegateJsonSchema = toolJsonSchema("A delegate's parameters", delegatePar
 /**
  * Declares a delegate, a tool whose call runs sub-agents in child sessions of the caller's session. With `agent`, it
  * hands that agent the task the model writes and returns its answer. With `start` and `finish`, it takes parameters of
- * its own, `start` hands tasks to any of `agents`, and `finish` makes the result of their answers. A sub-agent's
+ * its own, `start` hands tasks to any of `agents`, and `finish` makes the result of their answers. A `start` that gives
+ * a `state` gives it whenever it hands out tasks, and `finish` gets `null` from one that never does. A sub-agent's
  * definition is complete before the delegate is, so delegates never loop.
  */
 export function defineDelegate<Ports = unknown>(spec: DelegateSpec<Ports>): DelegateDefinition<Ports>;
+// The form with a state comes first, since TypeScript types `finish`'s parameters by the first form it tries. It infers
+// the state's own type from `DelegateTasks`, which may leave it out, as the results a `start` gives beside tasks do.
 export function defineDelegate<
   Ports = unknown,
   Params extends Schema = Schema,
-  State extends JsonValue = null,
+  State extends JsonValue = JsonValue,
   Details extends JsonValue = JsonValue,
->(spec: DelegateTasksSpec<Ports, Params, State, Details>): DelegateDefinition<Ports>;
+>(
+  spec: DelegateTasksSpec<Ports, Params, DelegateTasks<State> & DelegateTasksWithState<JsonValue>, State, Details>,
+): DelegateDefinition<Ports>;
+export function defineDelegate<Ports = unknown, Params extends Schema = Schema, Details extends JsonValue = JsonValue>(
+  spec: DelegateTasksSpec<Ports, Params, DelegateTasks, null, Details>,
+): DelegateDefinition<Ports>;
 export function defineDelegate<Ports>(
-  spec: DelegateSpec<Ports> | DelegateTasksSpec<Ports, Schema, JsonValue, JsonValue>,
+  spec: DelegateSpec<Ports> | DelegateTasksSpec<Ports, Schema, DelegateTasks<JsonValue>, JsonValue, JsonValue>,
 ): DelegateDefinition<Ports> {
   checkTool(spec);
   const base = {
@@ -427,7 +439,7 @@ export async function startDelegate(
     if (keys.has(key)) throw new TypeError(`Delegate \`${tool.name}\` gave two tasks the key \`${key}\``);
     keys.add(key);
   }
-  const { state = null } = started as DelegateTasks;
+  const { state = null } = started as DelegateTasks<JsonValue>;
   if (!isJson(state)) throw new TypeError(`Delegate \`${tool.name}\` gave a state that is not JSON`);
   return { tasks, state };
 }

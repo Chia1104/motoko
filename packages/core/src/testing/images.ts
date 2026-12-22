@@ -11,6 +11,7 @@ import {
   assertEqual,
   assertRejects,
   callTool,
+  childrenOf,
   eventOf,
   fail,
   isRunEnd,
@@ -19,6 +20,7 @@ import {
   replayedEvents,
   runEnds,
   show,
+  showsChild,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
@@ -150,6 +152,31 @@ export const imagesCases: Record<string, RuntimeCase> = {
     if (said?.includes("image store") !== true) fail(`the error result says ${show(parts)}`);
     assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
     assertEqual(images.objects.size, 0, "the images the store holds");
+  },
+
+  async "still shows the children of a delegate's call whose finish gave images the image store cannot keep"({
+    instance,
+    script,
+    images,
+    council,
+  }) {
+    council.start = async (question, { researcher }) => ({ tasks: [{ agent: researcher, task: question }] });
+    council.finish = async () => ({ text: "A chart.", images: [PIXEL], details: { charts: 1 } });
+    script([
+      callTool("council", { question: "Which?" }, "c-1"),
+      fauxAssistantMessage("Red ones."),
+      fauxAssistantMessage("Noted."),
+    ]);
+    images.failPuts = 99;
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Which fruit?", requestId: "m1" });
+    const live = childrenOf(await readUntil(session, showsChild), "c-1");
+    await readUntil(session, isRunEnd);
+    // A reader that comes once the run ended reads the call as it was stored.
+    const items = await readUntil(session, isRunEnd);
+    const end = eventOf(items, "tool:end");
+    assertEqual({ status: end?.status, details: end?.details }, { status: "error" }, "the call's end");
+    assertEqual(childrenOf(items, "c-1"), live, "the children the ended call shows");
   },
 
   async "gives an image's bytes by reference to the session that stored it, and none to another session"({

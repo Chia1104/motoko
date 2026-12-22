@@ -14,7 +14,15 @@ import {
   startDelegate,
   validated,
 } from "../src/index.ts";
-import type { DelegateContext, DelegateTasks, JsonObject, JsonValue, Schema } from "../src/index.ts";
+import type {
+  DelegateContext,
+  DelegateTasks,
+  DelegateTasksWithState,
+  JsonObject,
+  JsonValue,
+  Schema,
+  ToolResult,
+} from "../src/index.ts";
 import { ASYNC_SCHEMA, omitOfferedNulls, toolJsonSchema } from "../src/schema.ts";
 
 /** A schema of no library, which implements Standard Schema and Standard JSON Schema itself. */
@@ -371,14 +379,14 @@ describe("a delegate", () => {
     throw new Error("A delegate without a start needs no ports");
   };
   const context = async () => ({}) as DelegateContext;
-  const starting = (started: DelegateTasks) =>
+  const starting = (started: DelegateTasks<JsonValue>) =>
     defineDelegate({
       name: "council",
       description: "Ask the council",
       tier: "read",
       parameters: z.object({ question: z.string() }),
       agents: [helper],
-      start: async () => started as DelegateTasks<null>,
+      start: async () => started as DelegateTasks,
       finish: async (_args, { answers }) => ({ text: String(answers.length) }),
     });
 
@@ -399,7 +407,7 @@ describe("a delegate", () => {
 
   it("refuses the tasks of a start that no runtime takes", async () => {
     const task = { agent: helper, task: "Look" };
-    const refused: [DelegateTasks, RegExp][] = [
+    const refused: [DelegateTasks<JsonValue>, RegExp][] = [
       [{ tasks: [] }, /started no task/],
       [{ tasks: [task, task] }, /two tasks the key `helper`/],
       [{ tasks: [{ agent: other, task: "Look" }] }, /`other`, which is not one of its agents/],
@@ -436,6 +444,41 @@ describe("a delegate", () => {
         expectTypeOf(state).toEqualTypeOf<{ asked: string }>();
         return { text: state.asked };
       },
+    });
+    const spec = { name: "council", description: "Ask the council", tier: "read", parameters: z.object({}) };
+    defineDelegate({
+      ...spec,
+      agents: [helper],
+      start: async () => ({ tasks: [{ agent: helper, task: "Look" }] }),
+      finish: async () => ({ text: "" }),
+    });
+    defineDelegate({
+      ...spec,
+      agents: [helper],
+      start: async (): Promise<DelegateTasks | ToolResult> => ({ tasks: [{ agent: helper, task: "Look" }] }),
+      finish: async () => ({ text: "" }),
+    });
+    defineDelegate({
+      ...spec,
+      agents: [helper],
+      start: async (): Promise<DelegateTasksWithState<{ needed: number }> | ToolResult> => ({
+        tasks: [{ agent: helper, task: "Look" }],
+        state: { needed: 2 },
+      }),
+      finish: async (_args, { state }) => {
+        expectTypeOf(state).toEqualTypeOf<{ needed: number }>();
+        return { text: "" };
+      },
+    });
+    defineDelegate({
+      ...spec,
+      agents: [helper],
+      start: async () =>
+        // @ts-expect-error -- a start that gives a state on one path gives it on every path, since finish reads it
+        Math.random() > 0.5
+          ? { tasks: [{ agent: helper, task: "Look" }] }
+          : { tasks: [{ agent: helper, task: "Look" }], state: { needed: 2 } },
+      finish: async () => ({ text: "" }),
     });
   });
 });

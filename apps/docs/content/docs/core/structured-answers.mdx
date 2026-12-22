@@ -61,8 +61,9 @@ pi-durable needs this because it owes an answer to a context that ends in tool r
 `text` is the JSON text of `data` when there is `data`. Validating `data` with the output, as zod's `parse` does, gives
 the schema's type, with its transforms applied.
 
-A delegate hands its parent's model this `text`, and an ask's answer to its asker is this `text` too. For a sub-agent
-or an asked agent with an output, that text is the JSON.
+A delegate with one `agent` hands its parent's model this `text`, and an ask's answer to its asker is this `text` too.
+For a sub-agent or an asked agent with an output, that text is the JSON. A delegate's `finish` gets each sub-agent's
+`text` and `data`, and makes the result the model reads ([Delegates](/docs/core/delegates)).
 
 ### Typing the output
 

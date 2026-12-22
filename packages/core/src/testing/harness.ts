@@ -320,7 +320,7 @@ export interface Council {
     readonly answers: readonly DelegateAnswer[];
     readonly state: JsonValue;
   }[];
-  start?: (question: string, members: Members) => Promise<DelegateTasks | ToolResult>;
+  start?: (question: string, members: Members) => Promise<DelegateTasks<JsonValue> | ToolResult>;
   finish?: (answers: readonly DelegateAnswer[]) => Promise<ToolResult>;
 }
 
@@ -496,9 +496,12 @@ export function caseAgent(
       tier: "read",
       parameters: z.object({ question: z.string() }),
       agents: [researcher, skeptic],
-      async start({ question }, { requestId }): Promise<DelegateTasks | ToolResult> {
+      async start({ question }, { requestId }) {
         council.started.push({ question, requestId });
-        if (council.start !== undefined) return council.start(question, { researcher, skeptic });
+        if (council.start !== undefined) {
+          const started = await council.start(question, { researcher, skeptic });
+          return "tasks" in started ? { tasks: started.tasks, state: started.state ?? null } : started;
+        }
         return {
           tasks: [
             { agent: researcher, key: "apples", task: `Apples: ${question}` },

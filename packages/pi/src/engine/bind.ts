@@ -5,8 +5,10 @@ import {
   configure,
   defineExtension,
   defineTool,
+  hook,
   section,
   SubmissionSettled,
+  ToolTask,
 } from "@earendil-works/pi-durable";
 import type {
   ConversationId,
@@ -42,13 +44,14 @@ import {
   startDelegate,
   validated,
 } from "@chia1104/motoko-core";
+import type { ChildSession } from "@chia1104/motoko-wire";
 
 import { isPiTool } from "../tools.ts";
 
 import { answerOf } from "./answers.ts";
 import { approvalGate, approvedBy } from "./approvals.ts";
 import type { GateAuto } from "./approvals.ts";
-import { CallsDoc, delegateDetails, startedCall } from "./calls.ts";
+import { CallsDoc, delegateDetails, shownDetails, startedCall } from "./calls.ts";
 import type { AppExtensions } from "./extensions.ts";
 import { resolveInput } from "./inputs.ts";
 import { REPLY_KEY, ReplySignal } from "./replies.ts";
@@ -156,6 +159,8 @@ function toAnswer(tool: AppToolDefinition): ToolRegistration {
 }
 
 const STARTED = "runtime.delegate";
+const CHILDREN = "runtime.children";
+const GAVE_NULL = "runtime.nullDetails";
 
 const agentIn = (tool: DelegateDefinition, kind: string): AgentDefinition => {
   const agent = tool.agents.find((each) => each.kind === kind);
@@ -169,6 +174,15 @@ const outputOf = (name: string, result: ToolResult) => [
   ...text(result.text),
   ...resultImages(name, result.images).map(({ mimeType, data }) => ({ type: "image" as const, mimeType, data })),
 ];
+
+/**
+ * A delegate's own details, or `null` for none, since pi-durable takes the call's live details in place of none. A memo
+ * tells the `null` a delegate gave from it.
+ */
+async function ownDetails({ details }: ToolResult, api: ToolExecutionApi, context: Context): Promise<JsonValue> {
+  if (details === null) await api.memo(GAVE_NULL, true, context);
+  return details ?? null;
+}
 
 /** The key of the signal a child session's answer comes by. A child without a key was asked before one could have it. */
 const answeredKey = (key: string | undefined) => (key === undefined ? "answered" : `answered:${key}`);
@@ -216,7 +230,8 @@ function toDelegate(
         const given = await startDelegate(tool, parsed.data, contextOf);
         signal.throwIfAborted();
         if ("result" in given) {
-          return { output: outputOf(tool.name, given.result), details: delegateDetails([], given.result.details) };
+          await api.memo(CHILDREN, [], context);
+          return { output: outputOf(tool.name, given.result), details: await ownDetails(given.result, api, context) };
         }
         started = (await api.memo(STARTED, given as unknown as JsonValue, context)) as unknown as StartedDelegate;
       }
@@ -267,6 +282,7 @@ function toDelegate(
         return made;
       }, context);
       const named = children.map(({ key, id, agent }) => ({ key, sessionId: String(id), agent }));
+      await api.memo(CHILDREN, named, context);
       if (api.wake === undefined) await api.details(delegateDetails(named), context);
 
       const settled = await Promise.all(
@@ -319,14 +335,36 @@ function toDelegate(
       }
       try {
         const result = await finishDelegate(tool, parsed.data, { answers, state }, contextOf);
-        return { output: outputOf(tool.name, result), details: delegateDetails(named, result.details) };
+        return { output: outputOf(tool.name, result), details: await ownDetails(result, api, context) };
       } catch (error) {
         if (signal.aborted) throw error;
-        return { output: text(messageOf(error)), isError: true, details: delegateDetails(named) };
+        return { output: text(messageOf(error)), isError: true, details: null };
       }
     },
   });
 }
+
+/**
+ * Keeps the child sessions a delegate's call made in its result's details, beside the details the call ended with. It
+ * runs after the app's hooks and the image store's, so those see the delegate's own details, and a result one of them
+ * replaced still names its children.
+ */
+const keepChildren = (agent: AgentDefinition): HookRegistration =>
+  hook(ToolTask, {
+    async afterTool(call, result, api, context) {
+      if (agent.tool(call.name)?.kind !== "delegate") return undefined;
+      const made = await api.memo<ChildSession[]>(CHILDREN, context);
+      // A call that never got to its children has none to keep. One that made its child before a call could make
+      // several, and that an abort then cut off, still names it in its details.
+      if (made === undefined && result.details === undefined) return undefined;
+      const { children = [], details } = shownDetails(result.details, made === undefined);
+      const none = details === null && (await api.memo(GAVE_NULL, context)) !== true;
+      return {
+        ...result,
+        details: delegateDetails(made ?? children, none ? undefined : (details as JsonValue | undefined)),
+      };
+    },
+  });
 
 // This is a type alias, not an interface, because a memo must be a pi `JsonValue`.
 // oxlint-disable-next-line typescript/consistent-type-definitions
@@ -435,6 +473,7 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
         ),
         options.budgetGate,
         ...options.imageHooks,
+        keepChildren(agent),
         // Only the agent's own sessions take inputs with a `configure`: a child session takes only its delegate's task.
         ...(agent === root ? [options.inputChanges] : []),
       ],

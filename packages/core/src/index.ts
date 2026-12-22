@@ -145,6 +145,7 @@ export type {
   DelegateTask,
   DelegateTasks,
   DelegateTasksSpec,
+  DelegateTasksWithState,
   PortsResolver,
   PortsTarget,
   StartedDelegate,

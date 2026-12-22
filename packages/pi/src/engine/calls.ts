@@ -57,8 +57,8 @@ export const CallsDoc = defineDoc<{ calls: Record<string, CallRecord> }>({
 const CHILDREN = "motoko.children";
 
 /**
- * The details a delegate's call keeps in pi-durable: the child sessions it made beside the details its `finish` gave.
- * So one field of pi-durable's holds both, as a call an abort cuts off keeps its details.
+ * The details a delegate's call keeps in pi-durable: the child sessions it made beside the details its `start` or
+ * `finish` gave. So one field of pi-durable's holds both, as a call an abort cuts off keeps its details.
  */
 export const delegateDetails = (children: readonly ChildSession[], details?: JsonValue): JsonValue => ({
   [CHILDREN]: children.map(({ key, sessionId, agent }) => ({ key, sessionId, agent })),

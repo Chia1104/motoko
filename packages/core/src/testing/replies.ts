@@ -206,6 +206,24 @@ export const repliesCases: Record<string, RuntimeCase> = {
     assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
   },
 
+  async "ends a replied deferred call whose tool the session lost with an error result, and never cancels it"({
+    instance,
+    script,
+    asked,
+    cancelled,
+  }) {
+    script([callTool("ask", { question: "Why?" }, "q-1"), fauxAssistantMessage("Nobody to ask.")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "reply:wait");
+    await session.configure({ tools: { remove: ["ask"] } });
+    await session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Because." });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
+    assertEqual(cancelled, [], "what cancel got");
+  },
+
   async "takes a reply that comes while the deferred call's start still runs"({
     instance,
     script,
