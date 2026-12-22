@@ -3,6 +3,8 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 import {
   declinedText,
   deferredRequestId,
+  delegateRequestId,
+  finishDelegate,
   gateOf,
   isGated,
   newReplyToken,
@@ -10,6 +12,7 @@ import {
   PortsUnavailableError,
   resultImages,
   SessionNotFoundError,
+  startDelegate,
   storeImages,
   validated,
 } from "@chia1104/motoko-core";
@@ -18,9 +21,11 @@ import type {
   ApprovedBy,
   DeferredContext,
   DeferredDefinition,
+  DelegateContext,
   DelegateDefinition,
   Image,
   JsonObject,
+  ToolResult,
 } from "@chia1104/motoko-core";
 import type { MotokoEventOf, StoredImage } from "@chia1104/motoko-wire";
 
@@ -32,7 +37,7 @@ import type { SessionDoc } from "../store.ts";
 import { aborted, submitted } from "./calls.ts";
 import { CALL_ENDED, compacting, cutOffResult, ended, ownSubmission, resultEntry, spend, timeLimit } from "./doc.ts";
 import { CONTINUE, PARK } from "./engine.ts";
-import type { Engine } from "./engine.ts";
+import type { Engine, TimeLeft } from "./engine.ts";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -42,7 +47,28 @@ type Outcome = Pick<ResultEntry, "status" | "details"> & {
   readonly images?: readonly StoredImage[];
 };
 
-type Finish = (status: ResultEntry["status"], text: string, details?: ResultEntry["details"]) => Promise<AdvanceResult>;
+/** What a tool returned, as its call's outcome, its images not in the image store yet. */
+type Returned = Omit<Outcome, "images"> & { readonly images: readonly Image[] };
+
+const returned = (name: string, result: ToolResult): Returned => ({
+  status: "ok",
+  text: result.text,
+  images: resultImages(name, result.images),
+  ...(result.details !== undefined && { details: result.details }),
+});
+
+/** The outcome with its images in the image store, if the runtime has one. */
+async function withStoredImages(engine: Engine, ref: SessionRef, outcome: Returned): Promise<Outcome> {
+  if (engine.images === undefined || outcome.images.length === 0) return outcome;
+  try {
+    return { ...outcome, images: await storeImages(engine.images, ref.scope, ref.sessionId, outcome.images) };
+  } catch (error) {
+    // The tool ran already, so its call ends with an error the model reads instead of running again.
+    return { status: "error", text: messageOf(error) };
+  }
+}
+
+type Finish = (status: ResultEntry["status"], text: string) => Promise<AdvanceResult>;
 
 /** Who approved a call, by its decision in the log: `undefined` for a call that waited for none. */
 const approvedBy = (decision: DecisionEntry | undefined): ApprovedBy | undefined =>
@@ -114,9 +140,8 @@ export async function callTools(
     at: number,
     status: ResultEntry["status"],
     text: string,
-    details?: ResultEntry["details"],
+    { details, images }: Pick<Outcome, "details" | "images"> = {},
     spent = 0,
-    images?: Outcome["images"],
   ) => {
     await engine.commitAt(ref, at, (fresh) => ({
       doc: spend(fresh, spent),
@@ -172,10 +197,17 @@ export async function callTools(
     );
   }
   if (tool.kind === "delegate") {
-    const { task } = tool.parameters.parse(parsed.data);
-    return delegate(engine, ref, doc, next, tool, task, (status, text, details) =>
-      finish(doc.head, status, text, details),
-    );
+    return delegate(engine, ref, {
+      doc,
+      run,
+      open: next,
+      tool,
+      args: parsed.data,
+      time,
+      stopped: async (timedOut) =>
+        time !== undefined && timedOut ? timeUp(engine, ref, agent, doc.head, calls, time.limit) : CONTINUE,
+      finish: (outcome, spent) => finish(doc.head, outcome.status, outcome.text, outcome, spent),
+    });
   }
   let at = doc.head;
   const unsafe = tool.replay === "unsafe";
@@ -183,8 +215,7 @@ export async function callTools(
   // The work watches the session before an unsafe call is claimed, so a live channel that fails to subscribe throws
   // the step before the claim, and the call runs when the step is called again.
   const work = engine.work(ref, run);
-  let outcome: Outcome | undefined;
-  let produced: readonly Image[] = [];
+  let outcome: Returned | { readonly status: "error"; readonly text: string } | undefined;
   try {
     if (unsafe) {
       // The claim reads the session as it commits, so an abort that came before it, which adds no entry and whose
@@ -236,13 +267,7 @@ export async function callTools(
           },
           update: async (details) => update({ details }),
         });
-        produced = resultImages(tool.name, result.images);
-        outcome = {
-          status: "ok",
-          text: result.text,
-          images: produced,
-          ...(result.details !== undefined && { details: result.details }),
-        };
+        outcome = returned(tool.name, result);
       }
     } catch (error) {
       if (!work.signal.aborted) outcome = { status: "error", text: messageOf(error) };
@@ -255,15 +280,8 @@ export async function callTools(
     if (time !== undefined && work.timedOut()) return timeUp(engine, ref, agent, at, calls, time.limit);
     return CONTINUE;
   }
-  if (engine.images !== undefined && outcome.status === "ok" && produced.length > 0) {
-    try {
-      outcome = { ...outcome, images: await storeImages(engine.images, ref.scope, ref.sessionId, produced) };
-    } catch (error) {
-      // The tool ran already, so its call ends with an error the model reads instead of running again.
-      outcome = { status: "error", text: messageOf(error) };
-    }
-  }
-  return finish(at, outcome.status, outcome.text, outcome.details, work.spent(), outcome.images);
+  const kept: Outcome = "images" in outcome ? await withStoredImages(engine, ref, outcome) : outcome;
+  return finish(at, kept.status, kept.text, kept, work.spent());
 }
 
 /** Ends a run whose time is up, after cancelling what its open calls wait for. */
@@ -336,64 +354,155 @@ async function deferred(
   return CONTINUE;
 }
 
+/** What the step of a delegate's call reads of the tool round it is in. */
+interface DelegateStep {
+  readonly doc: SessionDoc;
+  readonly run: number;
+  readonly open: OpenCall;
+  readonly tool: DelegateDefinition;
+  readonly args: unknown;
+  readonly time: TimeLeft | undefined;
+  /** The next step of a run that stopped while the app's part of the call ran, or whose time ran out. */
+  stopped(timedOut: boolean): Promise<AdvanceResult>;
+  finish(outcome: Outcome, spent?: number): Promise<AdvanceResult>;
+}
+
 /**
- * One move of a delegate's call: it makes the sub-agent's child session, then submits the task to it, then parks the
- * run until the child's run ends, and ends the call with the child's answer.
+ * One move of a delegate's call: it starts the call and makes a child session for each of its tasks, then submits the
+ * tasks, then parks the run until every child's run ends, and ends the call with what `finish` makes of the answers.
  */
 async function delegate(
   engine: Engine,
   ref: SessionRef,
-  doc: SessionDoc,
-  { call, delegate }: OpenCall,
-  tool: DelegateDefinition,
-  task: string,
-  finish: Finish,
+  { doc, run, open, tool, args, time, stopped, finish }: DelegateStep,
 ): Promise<AdvanceResult> {
-  const { agent } = tool;
+  const { call, round, delegate } = open;
+  // The app's part of the call, `start` or `finish`, which the run's time limit counts.
+  const ran = async <T>(
+    job: (context: () => Promise<DelegateContext>) => Promise<T>,
+    then: (value: T, spent: number) => Promise<AdvanceResult>,
+  ): Promise<AdvanceResult> => {
+    const work = engine.work(ref, run);
+    work.limit(time);
+    let settled: { readonly value: T } | { readonly failure: string };
+    try {
+      const value = await job(async () => {
+        const ports = await engine.portsOf(ref, call, work.signal);
+        work.signal.throwIfAborted();
+        if (ports instanceof PortsUnavailableError) throw ports;
+        return {
+          ports,
+          signal: work.signal,
+          scope: ref.scope,
+          sessionId: ref.sessionId,
+          toolCallId: call.id,
+          requestId: delegateRequestId(ref.scope, ref.sessionId, call.id, round),
+        };
+      });
+      settled = { value };
+    } catch (error) {
+      if (work.signal.aborted) return await stopped(work.timedOut());
+      settled = { failure: messageOf(error) };
+    } finally {
+      work.end();
+      engine.checkOpen(ref.scope);
+    }
+    return "value" in settled
+      ? then(settled.value, work.spent())
+      : finish({ status: "error", text: settled.failure }, work.spent());
+  };
   if (delegate === undefined) {
-    const at = Date.now();
-    const id = crypto.randomUUID();
-    // The commit of the entry makes the child it names, so a child session is always its call's: a step that runs
-    // again, after a crash or on a second worker, or one whose run an abort ended first, leaves none behind.
-    await engine.commitAt(ref, doc.head, (fresh) => ({
-      doc: fresh,
-      entries: [{ type: "delegate", toolCallId: call.id, sessionId: id, agent: agent.kind }],
-      child: {
-        id,
-        doc: {
-          createdAt: at,
-          updatedAt: at,
-          agent: agent.kind,
-          parent: { sessionId: ref.sessionId, toolCallId: call.id },
-          model: agent.model ?? fresh.model,
-          providerSessionId: crypto.randomUUID(),
-          head: 0,
-          active: false,
-          queue: [],
-          submissions: {},
-        },
+    return ran(
+      async (context) => {
+        const started = await startDelegate(tool, args, context);
+        return "result" in started ? { ended: returned(tool.name, started.result) } : { started };
       },
-    }));
-    return CONTINUE;
+      async (value, spent) => {
+        if (value.ended !== undefined) return finish(await withStoredImages(engine, ref, value.ended), spent);
+        const { started } = value;
+        const at = Date.now();
+        const made = started.tasks.map((task) => ({ ...task, id: crypto.randomUUID() }));
+        // The commit of the entry makes the children it names, so a child session is always its call's: a step that
+        // runs again, after a crash or on a second worker, or one whose run an abort ended first, leaves none behind.
+        await engine.commitAt(ref, doc.head, (fresh) =>
+          fresh.abort === undefined
+            ? {
+                doc: spend(fresh, spent),
+                entries: [
+                  {
+                    type: "delegate",
+                    toolCallId: call.id,
+                    children: made.map(({ key, id, agent }) => ({ key, sessionId: id, agent })),
+                    started,
+                  },
+                ],
+                children: made.map(({ id, agent, model }) => ({
+                  id,
+                  doc: {
+                    createdAt: at,
+                    updatedAt: at,
+                    agent,
+                    parent: { sessionId: ref.sessionId, toolCallId: call.id },
+                    model: model ?? tool.agents.find(({ kind }) => kind === agent)?.model ?? fresh.model,
+                    ...(fresh.thinkingLevel !== undefined && { thinkingLevel: fresh.thinkingLevel }),
+                    ...(fresh.maxTurns !== undefined && { maxTurns: fresh.maxTurns }),
+                    providerSessionId: crypto.randomUUID(),
+                    head: 0,
+                    active: false,
+                    queue: [],
+                    submissions: {},
+                  },
+                })),
+              }
+            : undefined,
+        );
+        return CONTINUE;
+      },
+    );
   }
-  const child: SessionRef = { scope: ref.scope, sessionId: delegate.sessionId };
-  const details = { sessionId: delegate.sessionId, agent: delegate.agent };
-  const stored = await engine.store.read(child.scope, child.sessionId);
-  if (stored === undefined) return finish("error", `The child session ${delegate.sessionId} is gone`, details);
+  // An entry stored before a call kept what it started is of a delegate that hands its one agent the model's `task`.
+  const { tasks, state } = delegate.started ?? {
+    tasks: delegate.children.map(({ key, agent }) => ({ key, agent, task: String(call.arguments.task) })),
+    state: null,
+  };
   const requestId = `delegate:${call.id}`;
-  const { submissions, head } = stored.doc;
-  const known = ownSubmission(submissions, requestId);
-  if (known === undefined) {
-    await engine.mutate(child, submitted({ text: task, requestId }, true));
+  const read = await Promise.all(
+    delegate.children.map(async (child) => {
+      const at: SessionRef = { scope: ref.scope, sessionId: child.sessionId };
+      const stored = await engine.store.read(at.scope, at.sessionId);
+      return { child, at, stored, known: stored && ownSubmission(stored.doc.submissions, requestId) };
+    }),
+  );
+  const unsent = read.filter(({ stored, known }) => stored !== undefined && known === undefined);
+  if (unsent.length > 0) {
+    await Promise.all(
+      unsent.map(({ child, at }) =>
+        engine.mutate(at, submitted({ text: tasks.find(({ key }) => key === child.key)!.task, requestId }, true)),
+      ),
+    );
     return CONTINUE;
   }
-  const log = (await engine.log(child, 0)).filter(({ seq }) => seq <= head);
-  const answer = answerOf(tool.agent, log, known.submissionId, "The sub-agent");
-  if (answer === undefined) {
-    if (stored.doc.active) await engine.start(child);
-    return PARK;
-  }
-  return finish(answer.isError ? "error" : "ok", answer.text, details);
+  const settled = await Promise.all(
+    read.map(async ({ child, at, stored, known }) => {
+      if (stored === undefined || known === undefined) {
+        return { child, answer: { text: `The child session ${child.sessionId} is gone`, isError: true } };
+      }
+      const agent = tool.agents.find(({ kind }) => kind === child.agent);
+      if (agent === undefined) {
+        return { child, answer: { text: `Delegate \`${tool.name}\` has no agent \`${child.agent}\``, isError: true } };
+      }
+      const log = (await engine.log(at, 0)).filter(({ seq }) => seq <= stored.doc.head);
+      const answer = answerOf(agent, log, known.submissionId, "The sub-agent");
+      if (answer === undefined && stored.doc.active) await engine.start(at);
+      return { child, answer };
+    }),
+  );
+  const answers = settled.flatMap(({ child, answer }) => (answer === undefined ? [] : [{ ...child, ...answer }]));
+  if (answers.length < settled.length) return PARK;
+  return ran(
+    async (context) => returned(tool.name, await finishDelegate(tool, args, { answers, state }, context)),
+    async (outcome, spent) => finish(await withStoredImages(engine, ref, outcome), spent),
+  );
 }
 
 async function deferredContext(
@@ -417,7 +526,7 @@ async function deferredContext(
 }
 
 /**
- * Cancels what the open calls of a run that stops wait for: it aborts a delegate's child session, and calls a deferred
+ * Cancels what the open calls of a run that stops wait for: it aborts a delegate's child sessions, and calls a deferred
  * tool's `cancel`, whose failure is reported as `cancel_failed`.
  */
 export async function cancel(
@@ -426,10 +535,9 @@ export async function cancel(
   agent: AgentDefinition,
   open: readonly OpenCall[],
 ): Promise<void> {
-  for (const { delegate } of open) {
-    if (delegate === undefined) continue;
+  for (const { sessionId } of open.flatMap(({ delegate }) => delegate?.children ?? [])) {
     try {
-      await engine.mutate({ scope: ref.scope, sessionId: delegate.sessionId }, aborted);
+      await engine.mutate({ scope: ref.scope, sessionId }, aborted);
     } catch (error) {
       if (!(error instanceof SessionNotFoundError)) throw error;
     }

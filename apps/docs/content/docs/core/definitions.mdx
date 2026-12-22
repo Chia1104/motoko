@@ -67,10 +67,15 @@ and value reaches validation as the model sent it.
 
 ```ts
 defineDelegate({ name, description, label?, tier, executionMode?, agent })
+defineDelegate({ name, description, label?, tier, executionMode?, parameters, agents, start, finish })
 ```
 
-A delegate is a tool whose call runs the sub-agent `agent` in a child session and returns the sub-agent's answer
-([Delegates](/docs/core/delegates)). It takes `{ task: string }` and is always `replay: "safe"`.
+A delegate is a tool whose call runs sub-agents in child sessions ([Delegates](/docs/core/delegates)). It is always
+`replay: "safe"`. It takes one of two forms:
+
+- With `agent`, it takes `{ task: string }`, hands that task to the one sub-agent and returns its answer.
+- With `agents`, `start` and `finish`, it takes `parameters` of its own. `start` hands tasks to any of `agents`, and
+  `finish` makes the result of their answers. `defineDelegate` throws a `TypeError` for an empty `agents`.
 
 ## Deferred tools
 

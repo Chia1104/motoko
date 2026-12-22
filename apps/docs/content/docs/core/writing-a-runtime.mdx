@@ -106,7 +106,13 @@ The suite registers the cases every runtime must pass, through the contract alon
 
 - a delegate's sub-agent run in a child session that only its call drives, whose answer the call returns;
 - a child session for each delegate's call, also for a later round's call that the model gave an earlier call's id;
-- a child session aborted with its parent's run;
+- a delegate's tasks run at once, each in a child session of its own, and `finish` run once with their answers in the
+  order of the tasks, their `data`, the state `start` gave, and the `requestId` that `start` had;
+- an error among the answers for a sub-agent whose run ended without one;
+- a `start` that returns a result, throws or gives tasks no runtime takes, which ends the call without a child session;
+- the images `finish` gives, and an error result when it throws, with the call's children still shown;
+- a child session on its task's model, else its parent's, with the parent's thinking level and turns;
+- the child sessions of a call aborted with their parent's run, whose `finish` never runs;
 - a call the sub-agent gates, which waits in the child session until the child's `approve` decides it, and a
   delegate's call that is never gated again once it started;
 - a parent listed as `awaiting_approval` while a call of its child session waits for a decision, though its own view
@@ -248,6 +254,8 @@ middle of a run. Another runtime opens on the same storage and recovers, and the
 - a [safe](/docs/core/definitions#tools) call the crash cut off after it was approved runs again, and its tool reads
   the same `approvedBy`;
 - a [deferred call](/docs/core/deferred-tools) keeps its reply address, and takes the reply sent to it;
+- a [delegate's call](/docs/core/delegates) keeps its child sessions, its `start` runs no more, and it finishes with
+  every answer;
 - an ask's answer whose delivery the crash cut off is delivered once the runtime recovers.
 
 How a runtime recovers depends on where it runs. So the provider returns the runtime with a way to crash it and a way
@@ -285,7 +293,7 @@ store lost as lost. Their `deliverReply` delivers nowhere, since no case holds t
 
 The suite checks every import that resolves. An export of the instance the import made must hold what the snapshot
 held, under the sessions' new ids. Both must name each child session by the one delegate's call that made it, in its
-parent's history and in that call's result.
+parent's history.
 
 The cases check:
 
@@ -310,9 +318,9 @@ The cases check:
   round;
 - the images, read back by their bytes, and an image the store no longer holds, which goes as missing so the model
   reads that an image was there;
-- a call's details, kept as its tool gave them, also details that name a session as a delegate's do, and a later call
-  given a delegate's call's id, whose details name the delegate's child;
-- each delegate's call with the child it made, also when a later delegate's or deferred call was given its id, and
+- a call's details, kept as its tool gave them, also details that name a session, and a later call given a delegate's
+  call's id, whose details name the delegate's child;
+- each delegate's call with every child it made, also when a later delegate's or deferred call was given its id, and
   when an abort cut the delegate's call off;
 - a `{ remove }` selection that keeps a tool out of a session once the agent it moved to, which lacked the tool, has
   it again. The model is not offered the tool, and a call of it runs nothing;
@@ -445,6 +453,21 @@ Every runtime makes a deferred call's reply address and an ask's answer the same
 - `replyRetryOption(given)` checks a runtime's `replyRetry` option and fills each field left out from `REPLY_RETRY`.
   `REPLY_DEADLINE_PASSED` is the error of the last `reply_failed` report for a try that came later than `giveUpMs`
   ([The courier](/docs/core/deferred-tools#the-courier)).
+
+### Delegate calls
+
+A runtime runs both forms of a delegate the same way, with what core exports:
+
+- `startDelegate(tool, args, context)` gives what the call started, `{ tasks, state }`, or `{ result }`, which ends the
+  call without a child. What a call started is JSON, with each task's agent by its kind. Store it before the first
+  child exists, so `start` never runs again after that. `startDelegate` rejects with what `start` threw, and with a
+  `TypeError` for tasks no runtime takes.
+- `finishDelegate(tool, args, { answers, state }, context)` gives the call's result once every task has its answer. It
+  rejects with what the model reads as the call's error.
+- `context` is a function that resolves the ports and makes the `DelegateContext`. Neither helper calls it for a
+  delegate without a `start` and a `finish`.
+- `delegateRequestId(scope, sessionId, toolCallId, call)` is the context's `requestId`, with `call` as
+  `deferredRequestId` takes it.
 
 ### Compaction summaries
 

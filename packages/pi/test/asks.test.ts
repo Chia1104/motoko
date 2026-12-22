@@ -20,7 +20,7 @@ import {
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
 import type { DeferredContext, DeliverReply, ReplyAddress } from "@chia1104/motoko-core";
-import { delegateOf, foldEvents } from "@chia1104/motoko-wire";
+import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
@@ -175,7 +175,7 @@ describe("a deferred call", () => {
     const call = toolItem(ended, "q-1")!;
     expect(call).toMatchObject({ toolName: "ask", label: "Ask", tier: "ask", status: "ok" });
     expect(call.replyBy).toBeUndefined();
-    expect(delegateOf(call)).toBeUndefined();
+    expect(call.children).toBeUndefined();
     expect(resultOf(requests)).toMatchObject({
       role: "toolResult",
       toolCallId: "q-1",

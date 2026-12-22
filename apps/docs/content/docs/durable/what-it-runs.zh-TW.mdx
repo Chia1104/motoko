@@ -91,7 +91,7 @@ app 傳入 `maxRunMs`，限制 run 工作的時間。run 在模型請求和 app 
 - compaction 的摘要請求；
 - deferred 呼叫的 `start`。
 
-時間用完時，runtime 會停下正在進行的請求或呼叫，或停下送出請求之前的圖片讀取。這一輪尚未結束的呼叫以 `aborted` 結束。delegate 的呼叫結束時，details 會指名它的 child。runtime 會中止這些 delegate 呼叫的 child session，並為每個持有回覆位址的 deferred 呼叫執行 `cancel`。run 以 `error` 結束，錯誤碼是 `time_limit`。
+時間用完時，runtime 會停下正在進行的請求或呼叫，或停下送出請求之前的圖片讀取。這一輪尚未結束的呼叫以 `aborted` 結束。runtime 會中止這些 delegate 呼叫的 child session，並為每個持有回覆位址的 deferred 呼叫執行 `cancel`。run 以 `error` 結束，錯誤碼是 `time_limit`。
 
 忽略 signal、很晚才回傳的呼叫，會保留它的結果。run 接著在下一次請求或呼叫之前結束。它也會在 steer 加入之前結束，steer 會等下一次 run。run 的時間用完後，runtime 不再請求任何核准，原本要等核准的呼叫以 `aborted` 結束。
 
@@ -107,13 +107,16 @@ app 傳入 `maxRunMs`，限制 run 工作的時間。run 在模型請求和 app 
 
 ## Delegate [#delegates]
 
-[delegate](/docs/core/delegates) 的呼叫會在呼叫端 session 的 child session 裡執行它的 sub-agent，scope 相同。child 的 `agent` 和 `parent` 欄位分別指名 sub-agent，以及擁有 child 的 session 和呼叫。child 使用 sub-agent 的模型；sub-agent 沒有指定模型時，使用父 session 的模型。`get` 只服務 runtime 收到的 agent，所以 sub-agent 沒有自己的 instance。
+[delegate](/docs/core/delegates) 的呼叫會在呼叫端 session 的 child session 裡執行它的每個任務，scope 相同。child 的 `agent` 和 `parent` 欄位分別指名它的 sub-agent，以及擁有它的 session 和呼叫。child 使用任務的模型；沒有時使用 sub-agent 的模型；再沒有時使用父 session 的模型。`get` 只服務 runtime 收到的 agent，所以 sub-agent 沒有自己的 instance。
 
-通過關卡後，呼叫會經歷三種步驟：
+通過關卡後，呼叫會經歷四種步驟：
 
-1. 它 commit 一個帶有 child 的 ID 和 sub-agent 的 `delegate` entry，這次 commit 就建立了 child（[session store 與即時通道](/docs/durable/the-session-store)）。stream 把這個 entry 顯示為呼叫的 `tool:update`，details 裡帶有 `{ sessionId, agent }`。多個步驟可能同時執行這一步，例如當機之後，或在第二個 worker 上。只有一次 commit 會成功，所以呼叫只有一個 child，commit 失敗的步驟不會建立 child。因此 run 已經先由 `abort` 結束的步驟，不會留下 child。模型在之後某一輪給出相同 ID 的呼叫，會建立自己的 child。
-2. 它以請求 ID `delegate:<call>` 把任務送給 child，所以 child 只接收一次。
-3. 在 child 的 run 結束之前，它回傳 `park`，不 commit 任何東西。父 session 保持活躍，因為它的 driver 仍然要負責它。run 結束後，child 的下一步會在 child 轉為不活躍之前，啟動父 session 的 driver。兩者之間發生當機時，會再啟動一次。父 session 的下一步從 child 的日誌讀取回答，和 ask 一樣，並以這個回答結束呼叫。沒有回答就結束的 child 會產生錯誤結果，例如 `The sub-agent ended without an answer (aborted).`
+1. delegate 有 `start` 時，它執行 `start`，然後 commit 一個 `delegate` entry，記錄這個呼叫開始了什麼，以及每個 child 的 ID、key 和 sub-agent。這次 commit 就建立了每個 child（[session store 與即時通道](/docs/durable/the-session-store)）。stream 把這個 entry 顯示為呼叫的 `tool:update`，帶有 `children`。多個步驟可能同時執行這一步，例如當機之後，或在第二個 worker 上，所以 `start` 可能執行不只一次。只有一次 commit 會成功，所以每個任務只有一個 child，commit 失敗的步驟不會建立 child。因此 run 已經先由 `abort` 結束的步驟，不會留下 child。模型在之後某一輪給出相同 ID 的呼叫，會建立自己的 child。
+2. 它以請求 ID `delegate:<call>` 把每個任務送給它的 child，所以 child 只接收一次。
+3. 在每個 child 的 run 都結束之前，它回傳 `park`，不 commit 任何東西。父 session 保持活躍，因為它的 driver 仍然要負責它。child 的 run 結束後，child 的下一步會在它轉為不活躍之前，啟動父 session 的 driver。兩者之間發生當機時，會再啟動一次。
+4. 它從 child 的日誌讀取回答，和 ask 一樣。delegate 有 `finish` 時執行 `finish`，然後以結果結束呼叫。沒有回答就結束的 child 會給出錯誤，例如 `The sub-agent ended without an answer (aborted).`
+
+`start` 和 `finish` 花的時間會計入 run 的[時間上限](#time-limit)，和工具呼叫一樣。
 
 已經通過關卡的呼叫不會再過一次關卡，不論 session 的規則屆時怎麼說。
 

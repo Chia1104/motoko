@@ -46,7 +46,7 @@ interface MotokoSessionsState {
   error?: MotokoError;                              // 最後一次列表請求失敗的原因，直到有列表請求回答為止
 }
 class MotokoError extends Error { code: MotokoErrorCode | "connection_closed" }
-isBusy(view) · canContinue(view) · delegateOf(item)  // wire 的函式，連同 view 的型別：MotokoSessionView、SessionViewItem、...
+isBusy(view) · canContinue(view)  // wire 的函式，連同 view 的型別：MotokoSessionView、SessionViewItem、...
 
 // @chia1104/motoko-client/react
 useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & {

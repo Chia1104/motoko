@@ -17,7 +17,7 @@ registerDriverConformance(runner, name, (advance, use) => ...)  // from @chia110
 
 - asks the model once, or asks it for a compaction's summary;
 - ends one tool call, or starts a deferred call's work;
-- makes a delegate's child session, or submits the task to it;
+- makes a delegate's child sessions, submits the tasks to them, or finishes its call;
 - takes a steer after a tool round;
 - delivers an ask's answer;
 - parks the run at a gated call or a delegate's call;
@@ -28,8 +28,8 @@ The result tells the driver what to do next:
 - `continue`: call `advance` again now.
 - `sleep`: call it again after `ms`. A step sleeps after a model request that failed for a passing reason, while a
   deferred call waits for its reply, and before an ask's answer is delivered again.
-- `park`: stop. The run waits for an operator's decision, or for a delegate's child session to answer. The child's end
-  starts the driver again.
+- `park`: stop. The run waits for an operator's decision, or for a delegate's child sessions to answer. Each child's
+  end starts the driver again.
 - `done`: stop. The session has nothing left to do.
 
 `memoryDriver` is the driver the runtime runs in its own process when the app gives no `start`. It keeps one loop per

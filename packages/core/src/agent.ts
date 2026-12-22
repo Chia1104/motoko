@@ -138,7 +138,7 @@ export function agentsOf(roots: readonly AgentDefinition[]): Map<string, AgentDe
     if (known === agent) return;
     if (known !== undefined) throw new TypeError(`Two agent definitions of kind \`${agent.kind}\``);
     agents.set(agent.kind, agent);
-    for (const tool of agent.tools) if (tool.kind === "delegate") visit(tool.agent);
+    for (const tool of agent.tools) if (tool.kind === "delegate") tool.agents.forEach(visit);
   };
   for (const root of roots) visit(root);
   return agents;

@@ -1,10 +1,13 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 
 import type { SubmitResult } from "../session.ts";
 
+import { inAnyOrder } from "./delegates.ts";
 import {
   assertEqual,
   callTool,
+  childrenOf,
   eventOf,
   eventually,
   fail,
@@ -14,6 +17,7 @@ import {
   replayedEvents,
   runEndsOf,
   show,
+  showsChild,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
@@ -162,6 +166,49 @@ export const recoveryCases: Record<string, RuntimeCase> = {
     );
     if (!lastMessages.at(-1)?.includes("Because."))
       fail(`the model never read the reply; it read ${show(lastMessages)}`);
+  },
+
+  async "keeps the child sessions of a delegate's call across a crash, starts it no more, and finishes it with every answer"({
+    instance,
+    script,
+    council,
+    crash,
+  }) {
+    const crashed = Promise.withResolvers<void>();
+    let requests = 0;
+    const cutOff: FauxResponseStep = async () => {
+      requests += 1;
+      await crashed.promise;
+      return fauxAssistantMessage("Too late.");
+    };
+    script([
+      callTool("council", { question: "Which?" }, "c-1"),
+      ...inAnyOrder({ "Apples: Which?": cutOff, "Bananas: Which?": cutOff, "Doubt: Which?": cutOff }),
+      ...inAnyOrder({
+        "Apples: Which?": fauxAssistantMessage("Red ones."),
+        "Bananas: Which?": fauxAssistantMessage("Ripe ones."),
+        "Doubt: Which?": callTool("answer", { doubt: "All." }, "a-1"),
+      }),
+      fauxAssistantMessage("Both."),
+    ]);
+    const { id } = await instance.createSession();
+    const { submissionId } = await instance.session(id).submit({ text: "Which fruit?", requestId: "m1" });
+    const children = childrenOf(await readUntil(instance.session(id), showsChild), "c-1");
+    await eventually(() => requests === 3, "every sub-agent's request");
+
+    const { instance: recovered } = await crash();
+    crashed.resolve();
+    const session = recovered.session(id);
+    assertEqual(await session.wait(submissionId), { status: "answered", text: "Both." }, "the answer");
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(childrenOf(items, "c-1"), children, "the call's child sessions");
+    assertEqual(council.started.length, 1, "the runs of start");
+    assertEqual(
+      council.finished.map(({ answers }) => answers.map(({ text }) => text)),
+      [["Red ones.", "Ripe ones.", '{"doubt":"All."}']],
+      "what finish ran on",
+    );
+    assertEqual((await recovered.export()).sessions.length, 4, "the sessions the instance holds");
   },
 
   async "delivers an ask's answer that a crash cut off once the runtime recovers"({

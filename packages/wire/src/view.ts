@@ -1,9 +1,8 @@
-import * as z from "zod";
-
 import { UNKNOWN_TIER } from "./events.ts";
 import type {
   MotokoEvent,
   MotokoEventOf,
+  ChildSession,
   CompactionReason,
   InputDetails,
   StoredImage,
@@ -67,18 +66,10 @@ export interface ToolItem {
   readonly approval?: Approval;
   /** A deferred call's deadline in epoch milliseconds, while it waits for its reply. */
   readonly replyBy?: number;
+  /** The child sessions a delegate's call made, in the order of its tasks, for a client to follow. They outlast it. */
+  readonly children?: readonly ChildSession[];
   /** The calls it made that were asked about, in the order they asked, while it runs. They end with it. */
   readonly nestedApprovals?: readonly NestedApproval[];
-}
-
-/** A delegate's call's details, from its start: the child session its sub-agent runs in, and the sub-agent's kind. */
-export const delegateDetailsSchema = z.object({ sessionId: z.string(), agent: z.string() });
-export type DelegateDetails = z.output<typeof delegateDetailsSchema>;
-
-/** The child session a delegate's call runs its sub-agent in, for a client to follow; undefined for any other call. */
-export function delegateOf(item: ToolItem): DelegateDetails | undefined {
-  const parsed = delegateDetailsSchema.safeParse(item.details);
-  return parsed.success ? parsed.data : undefined;
 }
 
 export interface CompactionItem {
@@ -370,6 +361,7 @@ export function applyEvent(view: MotokoSessionView, event: MotokoEvent): MotokoS
         ...(tool.status === "awaiting_reply" && { status: "running" }),
         ...(event.output !== undefined && { progress: event.output }),
         ...(event.details !== undefined && { details: event.details }),
+        ...(event.children !== undefined && { children: event.children }),
       };
       return settle(view, items);
     }

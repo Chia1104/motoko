@@ -58,9 +58,9 @@ SQLite setup, and how to wait for an answer.
 - **Steer a run while it is going.** A message sent during a run either joins it once the current
   tool round has its results, or waits as a follow-up that starts the next run. A queued message can
   be withdrawn before the agent reads it.
-- **Agents that work together.** A delegate runs a sub-agent in a child session and returns its
-  answer as the tool's result. A deferred tool asks another instance and waits for its reply. Neither
-  holds a process while it waits.
+- **Agents that work together.** A delegate runs one sub-agent, or several at once, in child sessions
+  and makes the tool's result of their answers. A deferred tool asks another instance and waits for
+  its reply. Neither holds a process while it waits.
 - **One client, resumable by cursor.** Each session's events come from committed state. The client
   folds them into a view and resumes from its cursor after a dropped connection or a server restart,
   over a WebSocket to a Durable Object or HTTP and SSE to a Node server. `/react` adds hooks for a

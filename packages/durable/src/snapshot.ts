@@ -75,8 +75,13 @@ function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
         keep(seq, { ...entry, firstKept: firstKept === -1 ? history.length : firstKept });
         break;
       }
+      case "delegate": {
+        // What the call started is the runtime's own, which ended with the call.
+        const { started: _started, ...rest } = entry;
+        keep(seq, rest);
+        break;
+      }
       case "decision":
-      case "delegate":
       case "result":
       case "end":
         keep(seq, entry);

@@ -25,12 +25,12 @@ export type { HttpHeaders, HttpTransportOptions } from "./http.ts";
 export { webSocketTransport } from "./web-socket.ts";
 export type { MotokoSocket } from "./web-socket.ts";
 export type { MotokoErrorCode } from "@chia1104/motoko-wire/socket";
-export { canContinue, delegateOf, isBusy } from "@chia1104/motoko-wire";
+export { canContinue, isBusy } from "@chia1104/motoko-wire";
 export type {
   MotokoSessionView,
+  ChildSession,
   CompactionItem,
   CompactionState,
-  DelegateDetails,
   MessageItem,
   NestedApproval,
   QueuedInput,

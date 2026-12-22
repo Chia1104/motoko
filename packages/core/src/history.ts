@@ -1,6 +1,7 @@
 import type { AssistantMessage, Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
 import type {
+  ChildSession,
   CompactionReason,
   Image,
   MotokoEvent,
@@ -88,8 +89,8 @@ export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
       readonly comment?: string;
       readonly auto?: true;
     }
-  /** A delegate's call made its child session, which runs `agent`. */
-  | { readonly type: "delegate"; readonly toolCallId: string; readonly sessionId: string; readonly agent: string }
+  /** A delegate's call made its child sessions, in the order of its tasks. */
+  | { readonly type: "delegate"; readonly toolCallId: string; readonly children: readonly ChildSession[] }
   /** How a call ended, and the text and images the model read for it, in order. */
   | {
       readonly type: "result";
@@ -278,7 +279,7 @@ export function historyEvents(
         {
           type: "tool:update",
           toolCallId: entry.toolCallId,
-          details: { sessionId: entry.sessionId, agent: entry.agent },
+          children: entry.children.map(({ key, sessionId, agent }) => ({ key, sessionId, agent })),
         },
       ];
     case "result":
@@ -333,31 +334,34 @@ export function carriedRules<I extends StoredImage | MissingImage>(
 
 /**
  * A history with the child sessions it names by the ids `ids` maps them to, as a runtime that imports it gives its
- * sessions ids of its own. A history names a child in its delegate's entry and in the details of that delegate's
- * result, the next result of the delegate's call. The details of any other call are its tool's, and stay as they are
- * whatever they hold.
+ * sessions ids of its own. A history names a child only in its delegate's entry. A call's details are its tool's, and
+ * stay as they are whatever they hold.
  */
 export function withChildren<I extends StoredImage | MissingImage>(
   history: readonly HistoryEntry<I>[],
   ids: ReadonlyMap<string, string>,
 ): HistoryEntry<I>[] {
-  // The child each delegate's call made, by the call's id, until the call's result.
-  const delegated = new Map<string, string>();
-  return history.map((entry) => {
-    if (entry.type === "delegate") {
-      delegated.set(entry.toolCallId, entry.sessionId);
-      return { ...entry, sessionId: ids.get(entry.sessionId) ?? entry.sessionId };
-    }
-    if (entry.type !== "result") return entry;
-    const child = delegated.get(entry.toolCallId);
-    if (child === undefined) return entry;
-    delegated.delete(entry.toolCallId);
-    const { details } = entry;
-    if (typeof details !== "object" || details === null || Array.isArray(details) || details.sessionId !== child) {
-      return entry;
-    }
-    return { ...entry, details: { ...details, sessionId: ids.get(child) ?? child } };
-  });
+  return history.map((entry) =>
+    entry.type === "delegate"
+      ? {
+          ...entry,
+          children: entry.children.map((child) => ({
+            ...child,
+            sessionId: ids.get(child.sessionId) ?? child.sessionId,
+          })),
+        }
+      : entry,
+  );
+}
+
+/**
+ * The children of a `delegate` entry a runtime stored, which one stored before a call could make several names as its
+ * one `sessionId` and `agent`.
+ */
+export function storedChildren(
+  entry: { readonly children: readonly ChildSession[] } | { readonly sessionId: string; readonly agent: string },
+): readonly ChildSession[] {
+  return "children" in entry ? entry.children : [{ key: entry.agent, sessionId: entry.sessionId, agent: entry.agent }];
 }
 
 /** A history with its images, in order, as `convert` gives back all of them at once. */

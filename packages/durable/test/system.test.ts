@@ -331,6 +331,24 @@ describe("a durable session whose tools keep changing", () => {
   });
 });
 
+describe("a durable log written before a delegate's call could make several child sessions", () => {
+  it("reads a call's one child session by its sub-agent's kind", () => {
+    // SAFETY: an entry as the runtime wrote it before, which no `Entry` holds now.
+    const earlier = {
+      seq: 2,
+      entry: { type: "delegate", toolCallId: "d-1", sessionId: "c-1", agent: "researcher" },
+    } as unknown as LoggedEntry;
+    expect(current(earlier)).toEqual({
+      seq: 2,
+      entry: {
+        type: "delegate",
+        toolCallId: "d-1",
+        children: [{ key: "researcher", sessionId: "c-1", agent: "researcher" }],
+      },
+    });
+  });
+});
+
 describe("a durable log written before a result kept its content in order", () => {
   it("reads a result as its text, then its images, as the model read it when it was written", () => {
     const image = { mimeType: "image/png", data: "AA==" } as const;

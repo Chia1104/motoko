@@ -2,6 +2,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import * as z from "zod";
 
 import {
+  childSessionSchema,
   compactionReasonSchema,
   IMAGE_TYPES,
   imageSchema,
@@ -165,7 +166,11 @@ const historyEntry = z.discriminatedUnion("type", [
     comment: z.string().optional(),
     auto: z.literal(true).optional(),
   }),
-  z.strictObject({ type: z.literal("delegate"), toolCallId: z.string(), sessionId: z.string(), agent: z.string() }),
+  z.strictObject({
+    type: z.literal("delegate"),
+    toolCallId: z.string(),
+    children: z.array(childSessionSchema.strict()).min(1),
+  }),
   z.strictObject({
     type: z.literal("result"),
     toolCallId: z.string(),
@@ -303,11 +308,11 @@ function refusedSession(
   }
   for (const entry of history) {
     if (entry.type !== "delegate") continue;
-    const child = all.get(entry.sessionId);
-    if (child === undefined) return `Session ${id} names child session ${entry.sessionId}, which it lacks`;
-    const made = child.parent?.sessionId === id && child.parent.toolCallId === entry.toolCallId;
-    if (!made || child.agent !== entry.agent) {
-      return `Child session ${child.id} is not the one its delegate's call made`;
+    for (const { sessionId, agent: runs } of entry.children) {
+      const child = all.get(sessionId);
+      if (child === undefined) return `Session ${id} names child session ${sessionId}, which it lacks`;
+      const made = child.parent?.sessionId === id && child.parent.toolCallId === entry.toolCallId;
+      if (!made || child.agent !== runs) return `Child session ${child.id} is not one its delegate's call made`;
     }
   }
   return undefined;

@@ -24,6 +24,10 @@ export function sameReplyToken(expected: string, given: string): boolean {
 export const deferredRequestId = (scope: StorageScope, sessionId: string, toolCallId: string, call: number): string =>
   `deferred:${scopeKey(scope)}:${sessionId}:${toolCallId}:${call}`;
 
+/** The `requestId` a delegate's `start` and `finish` get, with `call` as `deferredRequestId` takes it. */
+export const delegateRequestId = (scope: StorageScope, sessionId: string, toolCallId: string, call: number): string =>
+  `delegate:${scopeKey(scope)}:${sessionId}:${toolCallId}:${call}`;
+
 /**
  * How a runtime tries an ask's answer that `deliverReply` failed to deliver again: after `firstMs`, then twice as long
  * each time, up to `maxMs`, until `giveUpMs` after its first try.

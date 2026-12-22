@@ -45,6 +45,7 @@ const info = (toolName: string) => ({
   tier: toolName === "remove" ? "write" : "read",
   gated: toolName === "remove",
   answer: false,
+  delegate: false,
 });
 
 const TASK = 1 as TaskId;

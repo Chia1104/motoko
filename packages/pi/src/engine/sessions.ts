@@ -41,7 +41,11 @@ export type SessionRecord = {
   budget?: { maxCost?: number; maxTokens?: number };
   requestId?: string;
   agent?: string;
-  parent?: { sessionId: string; toolCallId: string };
+  /**
+   * The session and the delegate's call that own a child session, and the key of its task. A child made before a call
+   * could make several has no key, and neither has one an import made.
+   */
+  parent?: { sessionId: string; toolCallId: string; key?: string };
   /**
    * For a session an `import` made: its id in the snapshot, and the snapshot's digest, by which an import of that
    * snapshot finds it and an import of another is refused.
@@ -63,11 +67,12 @@ type Sessions = {
 
 export const SessionsDoc = defineDoc<Sessions>({
   kind: "runtime.sessions",
-  version: 3,
+  version: 4,
   scope: "session",
   initial: () => ({ sessions: {}, erasing: [] }),
-  // Version 2 gave a record its `budget`, and version 3 its `tools` and `imported`, and the document its `agentTools`.
-  // SAFETY: a document of an earlier version has none of them, so it is a document of version 3 as it is.
+  // Version 2 gave a record its `budget`, version 3 its `tools` and `imported`, and the document its `agentTools`, and
+  // version 4 gave a record's `parent` its `key`.
+  // SAFETY: a document of an earlier version has none of them, so it is a document of version 4 as it is.
   migrate: (value) => value as Sessions,
   // A change that removes a session is stored whole, and pi-durable then drops the document's earlier revisions, since a
   // session-scoped document keeps only its current state. So the removed record's title, first message and metadata

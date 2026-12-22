@@ -46,7 +46,7 @@ interface MotokoSessionsState {
   error?: MotokoError;                              // why the last listing failed, until one answers
 }
 class MotokoError extends Error { code: MotokoErrorCode | "connection_closed" }
-isBusy(view) · canContinue(view) · delegateOf(item)  // wire's, with the view's types: MotokoSessionView, SessionViewItem, ...
+isBusy(view) · canContinue(view)  // wire's, with the view's types: MotokoSessionView, SessionViewItem, ...
 
 // @chia1104/motoko-client/react
 useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & {

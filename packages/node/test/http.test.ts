@@ -20,7 +20,7 @@ import {
 } from "@chia1104/motoko-core";
 import { createPiRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
 import type { PiRuntime } from "@chia1104/motoko-pi";
-import { delegateOf, encodeCursor, foldEvents, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
+import { encodeCursor, foldEvents, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { motokoHandler, sessionEventStream, statusOf } from "../src/http.ts";
@@ -699,7 +699,7 @@ describe("following a session over SSE", () => {
     await eventually(() => has(parent.items, "run:end"));
     await parent.stop();
     const tool = foldEvents(parent.items.map(({ event }) => event)).items.find((item) => item.kind === "tool");
-    const child = delegateOf(tool!)!.sessionId;
+    const child = tool!.children![0]!.sessionId;
 
     const sse = await openFollow(base, child);
     expect(sse.response.status).toBe(200);

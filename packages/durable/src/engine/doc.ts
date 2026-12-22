@@ -26,19 +26,20 @@ import type {
   CompactionState,
   PendingReply,
   QueuedInput,
+  SessionCommit,
   SessionDoc,
   StoredSession,
   StoredSubmission,
 } from "../store.ts";
 
 /**
- * What a commit changes: the document as it becomes, the entries it appends to the log, and the child session it
+ * What a commit changes: the document as it becomes, the entries it appends to the log, and the child sessions it
  * makes as it lands, for the commit of a `delegate` entry.
  */
 export interface Change {
   readonly doc: SessionDoc;
   readonly entries?: readonly Entry[];
-  readonly child?: { readonly id: string; readonly doc: SessionDoc };
+  readonly children?: SessionCommit["children"];
 }
 
 /** What a call reads to build its change: the session as stored, and its whole log if the call asks for it. */
@@ -227,18 +228,9 @@ export function resultEntry(
   };
 }
 
-/**
- * The result of an open call that its run's end cut off, which the model reads as `text`. A delegate's call that made
- * its child session still names it in its details, as the result of its sub-agent's answer does.
- */
-export const cutOffResult = ({ call, delegate }: OpenCall, text: string): ResultEntry =>
-  resultEntry(
-    call.id,
-    call.name,
-    "aborted",
-    text,
-    delegate && { sessionId: delegate.sessionId, agent: delegate.agent },
-  );
+/** The result of an open call that its run's end cut off, which the model reads as `text`. */
+export const cutOffResult = ({ call }: OpenCall, text: string): ResultEntry =>
+  resultEntry(call.id, call.name, "aborted", text);
 
 /**
  * The inputs a run takes from the queue and what the queue keeps. At its start a run takes the first steer and the
@@ -322,8 +314,9 @@ export function nextReply(
   | undefined {
   let next: number | undefined;
   for (const pending of doc.replies ?? []) {
-    const answer = pending.answer ?? answerOf(agent, log, pending.submissionId, "The asked agent");
-    if (answer === undefined) continue;
+    const found = pending.answer ?? answerOf(agent, log, pending.submissionId, "The asked agent");
+    if (found === undefined) continue;
+    const answer = { text: found.text, isError: found.isError };
     const at = pending.failed?.at ?? 0;
     if (at <= Date.now()) return { pending, answer };
     next = Math.min(next ?? at, at);

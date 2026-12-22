@@ -2,7 +2,8 @@ import * as z from "zod";
 
 import type { Image, ReplyAddress } from "@chia1104/motoko-wire";
 
-import type { AgentDefinition } from "./agent.ts";
+import type { AgentDefinition, ModelRef } from "./agent.ts";
+import { isJson } from "./json.ts";
 import type { JsonValue } from "./json.ts";
 import { toolJsonSchema } from "./schema.ts";
 import type { Schema, SchemaOutput, ToolJsonSchema } from "./schema.ts";
@@ -115,24 +116,110 @@ export interface AppToolDefinition<
   readonly runtime?: string;
 }
 
-export interface DelegateSpec<Ports> {
+interface DelegateBase {
   readonly name: string;
-  /** What the model reads to decide when to hand a task to the sub-agent. */
+  /** What the model reads to decide when to hand work to the sub-agents. */
   readonly description: string;
   /** The label clients show. It defaults to `name`. */
   readonly label?: string;
   /** The agent's policy decides from the tier whether a call needs approval, as for any tool. */
   readonly tier: string;
   readonly executionMode?: ToolExecutionMode;
-  /** The sub-agent the call runs in a child session. */
+}
+
+export interface DelegateSpec<Ports> extends DelegateBase {
+  /** The sub-agent the call runs in a child session, with the task the model writes. */
   readonly agent: AgentDefinition<Ports>;
+}
+
+/** What a delegate's `start` and `finish` get besides its arguments. */
+export interface DelegateContext<Ports = unknown> {
+  /** The app's ports, which are the runtime's `ports` or what its `portsFor` resolved for this call. */
+  readonly ports: Ports;
+  /** Aborts when the call is stopped, because the session is aborted or the instance closes. */
+  readonly signal: AbortSignal;
+  /** The agent instance the call runs in. */
+  readonly scope: StorageScope;
+  readonly sessionId: string;
+  readonly toolCallId: string;
+  /**
+   * The call's idempotency key. It is the same in every run of `start` and `finish` and unique across instances and
+   * calls, also for a later round's call that the model gave an earlier call's id. Either may run again after a crash,
+   * so an effect of theirs must be idempotent by this key.
+   */
+  readonly requestId: string;
+}
+
+/** A task a delegate's `start` hands a sub-agent, which works on it in a child session of its own. */
+// oxlint-disable-next-line typescript/no-explicit-any -- any sub-agent fits, whatever its ports
+export interface DelegateTask<Ports = any> {
+  /** One of the delegate's `agents`. */
+  readonly agent: AgentDefinition<Ports>;
+  /** What the sub-agent reads, which sees nothing else of the caller's conversation. */
+  readonly task: string;
+  /** What tells the task from the call's others. It defaults to the agent's kind. */
+  readonly key?: string;
+  /** The model the child session runs on, in place of the agent's own, else the caller's session's. */
+  readonly model?: ModelRef;
+}
+
+/** What a delegate's `start` hands its sub-agents, and a state of its own that `finish` gets back. */
+export interface DelegateTasks<State extends JsonValue = JsonValue> {
+  /** One or more, whose child sessions run at once. */
+  readonly tasks: readonly DelegateTask[];
+  readonly state?: State;
+}
+
+/** What came of one of a delegate's tasks. */
+export interface DelegateAnswer {
+  readonly key: string;
+  /** The sub-agent's kind. */
+  readonly agent: string;
+  readonly sessionId: string;
+  /** The sub-agent's answer, or, with `isError`, why its run ended without one. */
+  readonly text: string;
+  readonly isError: boolean;
+  /** The answer as JSON, for a sub-agent with an `output` that gave one it takes. */
+  readonly data?: JsonValue;
+}
+
+export interface DelegateTasksSpec<
+  Ports,
+  Params extends Schema,
+  State extends JsonValue,
+  Details extends JsonValue,
+> extends DelegateBase {
+  readonly parameters: Params;
+  /** Every sub-agent `start` may hand a task. */
+  readonly agents: readonly AgentDefinition<Ports>[];
+  /**
+   * Gives the tasks the call's child sessions work on, or a result, which ends the call without any. It runs once the
+   * call passed its gate. The runtime stores what it gives before it makes a child, and `start` never runs again after
+   * that. A throw ends the call with an error result the model reads.
+   */
+  start(
+    args: SchemaOutput<Params>,
+    context: DelegateContext<Ports>,
+  ): Promise<DelegateTasks<State> | ToolResult<Details>>;
+  /**
+   * Makes the call's result of its answers, in the order of the tasks, once every child session's run ended. It does
+   * not run for a call that is stopped. A throw ends the call with an error result the model reads.
+   */
+  finish(
+    args: SchemaOutput<Params>,
+    result: { readonly answers: readonly DelegateAnswer[]; readonly state: State },
+    context: DelegateContext<Ports>,
+  ): Promise<ToolResult<Details>>;
 }
 
 const delegateParameters = z.object({
   task: z.string().describe("The task, complete in itself: the sub-agent sees nothing else of this conversation."),
 });
 
-/** A delegate. Its call runs its sub-agent in a child session and returns the sub-agent's answer. */
+/**
+ * A delegate. Its call runs sub-agents in child sessions. One without `start` and `finish` hands its one agent the
+ * `task` the model wrote and returns the answer. A runtime runs either with `startDelegate` and `finishDelegate`.
+ */
 // oxlint-disable-next-line typescript/no-explicit-any -- any delegate fits, whatever its sub-agent's ports
 export interface DelegateDefinition<Ports = any> {
   readonly kind: "delegate";
@@ -143,9 +230,15 @@ export interface DelegateDefinition<Ports = any> {
   readonly executionMode?: ToolExecutionMode;
   /** A rerun after a crash finds the child and the submission the first run made. */
   readonly replay: "safe";
-  readonly parameters: typeof delegateParameters;
+  readonly parameters: Schema;
   readonly jsonSchema: ToolJsonSchema;
-  readonly agent: AgentDefinition<Ports>;
+  readonly agents: readonly AgentDefinition<Ports>[];
+  start?(args: unknown, context: DelegateContext<Ports>): Promise<DelegateTasks | ToolResult>;
+  finish?(
+    args: unknown,
+    result: { readonly answers: readonly DelegateAnswer[]; readonly state: JsonValue },
+    context: DelegateContext<Ports>,
+  ): Promise<ToolResult>;
 }
 
 /** What a deferred call's `start` and `cancel` get besides its arguments. */
@@ -241,24 +334,118 @@ export function defineTool<Ports = unknown, Params extends Schema = Schema, Deta
 const delegateJsonSchema = toolJsonSchema("A delegate's parameters", delegateParameters);
 
 /**
- * Declares a delegate, a tool whose call runs `agent` in a child session of the caller's session with the task the
- * model writes, and returns its answer. The sub-agent's definition is complete before the delegate is, so delegates
- * never loop.
+ * Declares a delegate, a tool whose call runs sub-agents in child sessions of the caller's session. With `agent`, it
+ * hands that agent the task the model writes and returns its answer. With `start` and `finish`, it takes parameters of
+ * its own, `start` hands tasks to any of `agents`, and `finish` makes the result of their answers. A sub-agent's
+ * definition is complete before the delegate is, so delegates never loop.
  */
-export function defineDelegate<Ports = unknown>(spec: DelegateSpec<Ports>): DelegateDefinition<Ports> {
+export function defineDelegate<Ports = unknown>(spec: DelegateSpec<Ports>): DelegateDefinition<Ports>;
+export function defineDelegate<
+  Ports = unknown,
+  Params extends Schema = Schema,
+  State extends JsonValue = null,
+  Details extends JsonValue = JsonValue,
+>(spec: DelegateTasksSpec<Ports, Params, State, Details>): DelegateDefinition<Ports>;
+export function defineDelegate<Ports>(
+  spec: DelegateSpec<Ports> | DelegateTasksSpec<Ports, Schema, JsonValue, JsonValue>,
+): DelegateDefinition<Ports> {
   checkTool(spec);
-  return Object.freeze({
-    kind: "delegate",
+  const base = {
+    kind: "delegate" as const,
     name: spec.name,
     description: spec.description,
     label: spec.label ?? spec.name,
     tier: spec.tier,
     ...(spec.executionMode !== undefined && { executionMode: spec.executionMode }),
-    replay: "safe",
-    parameters: delegateParameters,
-    jsonSchema: delegateJsonSchema,
-    agent: spec.agent,
+    replay: "safe" as const,
+  };
+  if ("agent" in spec) {
+    return Object.freeze({
+      ...base,
+      parameters: delegateParameters,
+      jsonSchema: delegateJsonSchema,
+      agents: Object.freeze([spec.agent]),
+    });
+  }
+  if (spec.agents.length === 0) throw new TypeError(`Delegate \`${spec.name}\` needs an agent`);
+  return Object.freeze({
+    ...base,
+    parameters: spec.parameters,
+    jsonSchema: toolJsonSchema(`Tool \`${spec.name}\`'s parameters`, spec.parameters),
+    agents: Object.freeze([...spec.agents]),
+    start: (args: unknown, context: DelegateContext<Ports>) => spec.start(args, context),
+    finish: (
+      args: unknown,
+      result: { readonly answers: readonly DelegateAnswer[]; readonly state: JsonValue },
+      context: DelegateContext<Ports>,
+    ) => spec.finish(args, result, context),
   });
+}
+
+/** A task as a runtime stores it: with its key, its agent by kind. */
+export interface StartedTask {
+  readonly key: string;
+  readonly agent: string;
+  readonly task: string;
+  readonly model?: ModelRef;
+}
+
+/** What a delegate's call started, as a runtime stores it. It is JSON. */
+export interface StartedDelegate {
+  readonly tasks: readonly StartedTask[];
+  readonly state: JsonValue;
+}
+
+/**
+ * Starts a delegate's call for a runtime: the tasks it hands out and the state `finish` gets back, or the result that
+ * ends the call without any. `args` are the arguments the delegate's parameters validated, and `context` makes what
+ * `start` gets, called only for a delegate that has one. It rejects with what `start` threw, and with a `TypeError`
+ * for tasks no runtime takes: none, two of one key, or one for an agent that is not the delegate's.
+ */
+export async function startDelegate(
+  tool: DelegateDefinition,
+  args: unknown,
+  context: () => Promise<DelegateContext>,
+): Promise<StartedDelegate | { readonly result: ToolResult }> {
+  const started =
+    tool.start === undefined
+      ? { tasks: [{ agent: tool.agents[0]!, task: delegateParameters.parse(args).task }] }
+      : await tool.start(args, await context());
+  if (!("tasks" in started)) return { result: started };
+  const tasks = started.tasks.map(({ agent, task, key = agent.kind, model }): StartedTask => ({
+    key,
+    agent: agent.kind,
+    task,
+    ...(model !== undefined && { model: { provider: model.provider, modelId: model.modelId } }),
+  }));
+  if (tasks.length === 0) throw new TypeError(`Delegate \`${tool.name}\` started no task`);
+  const keys = new Set<string>();
+  for (const [index, { key, agent }] of tasks.entries()) {
+    if (!tool.agents.includes(started.tasks[index]!.agent)) {
+      throw new TypeError(`Delegate \`${tool.name}\` gave a task to \`${agent}\`, which is not one of its agents`);
+    }
+    if (keys.has(key)) throw new TypeError(`Delegate \`${tool.name}\` gave two tasks the key \`${key}\``);
+    keys.add(key);
+  }
+  const { state = null } = started as DelegateTasks;
+  if (!isJson(state)) throw new TypeError(`Delegate \`${tool.name}\` gave a state that is not JSON`);
+  return { tasks, state };
+}
+
+/**
+ * Ends a delegate's call for a runtime, once every task of `started` has its answer: its result, by `finish`, or the
+ * one answer for a delegate without one. It rejects with what `finish` threw, or with the reason the one answer gives.
+ */
+export async function finishDelegate(
+  tool: DelegateDefinition,
+  args: unknown,
+  result: { readonly answers: readonly DelegateAnswer[]; readonly state: JsonValue },
+  context: () => Promise<DelegateContext>,
+): Promise<ToolResult> {
+  if (tool.finish !== undefined) return tool.finish(args, result, await context());
+  const [answer] = result.answers;
+  if (answer === undefined || answer.isError) throw new Error(answer?.text ?? "The sub-agent never answered.");
+  return { text: answer.text };
 }
 
 const DAY = 24 * 60 * 60 * 1000;

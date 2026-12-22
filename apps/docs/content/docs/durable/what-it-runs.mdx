@@ -152,13 +152,13 @@ A model request's time includes reading its images from the [image store](/docs/
 waits between a read's tries. A tool call's time starts after its claim, so a claim slow to commit spends none of it.
 These do not count:
 
-- waits for an operator's decision, a deferred call's reply, a child session or a retry of a model request;
+- waits for an operator's decision, a deferred call's reply, child sessions or a retry of a model request;
 - a compaction's summary request;
 - a deferred call's `start`.
 
 When the time runs out, the runtime stops the request or call going on, or the read of images before a request is
-sent. The round's calls that have not ended end as `aborted`. A delegate's call ends with details that name its child.
-The runtime aborts the child sessions of those delegate calls, and runs the `cancel` of each deferred call that holds
+sent. The round's calls that have not ended end as `aborted`. The runtime aborts the child sessions of those
+delegate calls, and runs the `cancel` of each deferred call that holds
 a reply address. The run ends as `error` with the code `time_limit`.
 
 A call that ignores its signal and returns late keeps its result. The run then ends before its next request or call.
@@ -184,25 +184,29 @@ A call that went past the gate is never gated again, whatever the session's rule
 
 ## Delegates
 
-A [delegate's](/docs/core/delegates) call runs its sub-agent in a child session of the caller's, in the same scope.
-The child's `agent` and `parent` fields name the sub-agent, and the session and call that own the child. The child runs
-on the sub-agent's model, or on the parent session's model when the sub-agent names none. `get` serves only the agents
-the runtime was given, so a sub-agent has no instances of its own.
+A [delegate's](/docs/core/delegates) call runs each of its tasks in a child session of the caller's, in the same scope.
+A child's `agent` and `parent` fields name its sub-agent, and the session and call that own it. A child runs on its
+task's model, else on the sub-agent's, else on the parent session's. `get` serves only the agents the runtime was given,
+so a sub-agent has no instances of its own.
 
-After the gate, the call takes three kinds of step:
+After the gate, the call takes four kinds of step:
 
-1. It commits a `delegate` entry with the child's ID and sub-agent, and that commit makes the child
+1. It runs the delegate's `start`, if it has one, and commits a `delegate` entry with what the call started and the
+   ID, key and sub-agent of each child. That commit makes every child
    ([The session store](/docs/durable/the-session-store)). The stream shows the entry as the call's `tool:update`,
-   with `{ sessionId, agent }` in its details. Steps may take this one at once, after a crash or on a second worker.
-   Only one commit lands, so the call has one child, and a step whose commit lost makes none. So a step whose run an
-   `abort` ended first leaves no child behind. A call of a later round that the model gave the same ID makes a child
-   of its own.
-2. It submits the task to the child with the request ID `delegate:<call>`, so the child takes it once.
-3. Until the child's run ends, it returns `park` and commits nothing. The parent stays active, since its driver is
-   still responsible for it. After the run ends, the child's next step starts the parent's driver before the child
-   goes inactive. A crash between the two starts it again. The parent's next step reads the answer from the child's
-   log, as an ask does, and ends the call with it. A child that ends without an answer gives an error result, such as
+   with `children`. Steps may take this one at once, after a crash or on a second worker, so `start` may run more than
+   once. Only one commit lands, so the call has one child for each task, and a step whose commit lost makes none. So a
+   step whose run an `abort` ended first leaves no child behind. A call of a later round that the model gave the same
+   ID makes children of its own.
+2. It submits each task to its child with the request ID `delegate:<call>`, so the child takes it once.
+3. Until every child's run ends, it returns `park` and commits nothing. The parent stays active, since its driver is
+   still responsible for it. After a child's run ends, the child's next step starts the parent's driver before the
+   child goes inactive. A crash between the two starts it again.
+4. It reads the answers from the children's logs, as an ask does, runs the delegate's `finish`, if it has one, and ends
+   the call with the result. A child that ended without an answer gives an error, such as
    `The sub-agent ended without an answer (aborted).`
+
+The time `start` and `finish` take counts toward the run's [time limit](#time-limit), as a tool call's does.
 
 A call that went past the gate is never gated again, whatever the session's rule says by then.
 

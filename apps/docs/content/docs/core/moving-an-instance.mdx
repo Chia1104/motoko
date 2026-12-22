@@ -69,9 +69,9 @@ Export and import move the data. The app moves where the instance is served.
 ## What the import does
 
 - **New ids.** Each session gets a new id of the runtime's own, never one a deleted session had. `sessionIds` maps
-  each session's id in the snapshot to its new id. A delegate's call names its child by the child's new id. The details
-  of every other call stay as its tool gave them. A stream's cursor belongs to the old runtime, so a client reads a
-  moved session from its start.
+  each session's id in the snapshot to its new id. A delegate's call names its children by their new ids. The details
+  of every call stay as its tool gave them. A stream's cursor belongs to the old runtime, so a client reads a moved
+  session from its start.
 - **A copy first.** The import copies the snapshot before it reads or writes anything. A value that changes during the
   import changes nothing of what the import writes. A key whose value is `undefined` counts as left out, as JSON leaves
   it out.
@@ -110,7 +110,7 @@ Export and import move the data. The app moves where the instance is served.
   - a session that admitted one `requestId` twice;
   - a child session created with a `requestId`, or one that names no agent;
   - a child session that comes before the session that owns it, a session that names a child the snapshot lacks, and
-    a child that is not the one its delegate's call made;
+    a child that is not one its delegate's call made;
   - a title `rename` would refuse;
   - a reply without what the runtime reads of it, such as what it used;
   - a compaction that keeps an entry after itself;

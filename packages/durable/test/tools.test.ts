@@ -122,7 +122,7 @@ describe("the durable runtime's tool calls", () => {
     const store: SessionStore = {
       ...memory,
       async commit(scope, id, change) {
-        if (change.child !== undefined) {
+        if (change.children !== undefined) {
           makes();
           await released;
         }

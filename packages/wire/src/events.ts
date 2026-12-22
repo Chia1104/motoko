@@ -94,6 +94,10 @@ export const queuedInputSchema = z.object({
 });
 export type QueuedInput = z.infer<typeof queuedInputSchema>;
 
+/** A child session a delegate's call made: the key of the task it works on, and the kind of the sub-agent it runs. */
+export const childSessionSchema = z.object({ key: z.string(), sessionId: z.string(), agent: z.string() });
+export type ChildSession = z.infer<typeof childSessionSchema>;
+
 export const motokoEventSchema = z.discriminatedUnion("type", [
   /** A run started. The agent works on an input, or carries on a run that ended unanswered after a `continue`. */
   z.object({ type: z.literal("run:start") }),
@@ -152,12 +156,13 @@ export const motokoEventSchema = z.discriminatedUnion("type", [
     tier: z.string(),
     args: z.unknown(),
   }),
-  /** Progress a running call published: its retained output and its latest details. */
+  /** Progress of a running call: its retained output, its latest details, or the child sessions it made. */
   z.object({
     type: z.literal("tool:update"),
     toolCallId: z.string(),
     output: z.string().optional(),
     details: z.unknown().optional(),
+    children: z.array(childSessionSchema).optional(),
   }),
   z.object({
     type: z.literal("tool:end"),
