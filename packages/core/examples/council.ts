@@ -19,11 +19,13 @@ const council = defineDelegate({
   async start({ proposal }) {
     if (proposal.trim() === "") return { text: "The council votes on no blank proposal." };
     return {
-      tasks: [
-        { agent: engineer, task: `Vote on this proposal:\n${proposal}` },
-        { agent: lawyer, task: `Vote on this proposal:\n${proposal}` },
-        { agent: customer, task: `Vote on this proposal:\n${proposal}` },
-      ],
+      // A vote needs no thinking, and a member whose answers don't fit `vote` stops after three tries.
+      tasks: [engineer, lawyer, customer].map((agent) => ({
+        agent,
+        task: `Vote on this proposal:\n${proposal}`,
+        thinkingLevel: "off" as const,
+        maxTurns: 3,
+      })),
       // What `finish` gets back as `state`, however long the votes take.
       state: { needed: 2 },
     };

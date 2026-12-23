@@ -170,6 +170,59 @@ describe("Tools for pi", () => {
     expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Closed both." });
   });
 
+  it("keeps a delegate from scripts, which neither list it nor start it, while the model calls it", async () => {
+    const started: string[] = [];
+    const voter = defineAgent({ kind: "voter", instructions: "You vote.", tools: [] });
+    const propose = defineDelegate({
+      name: "propose_order",
+      description: "Put an order to the vote",
+      tier: "read",
+      parameters: z.object({ symbol: z.string() }),
+      agents: [voter],
+      async start({ symbol }) {
+        started.push(symbol);
+        return { tasks: [{ agent: voter, task: `Vote on ${symbol}` }] };
+      },
+      finish: async (_args, { answers }) => ({ text: `Proposed: ${answers[0]!.text}` }),
+    });
+    const ask = defineDelegate({ name: "ask_voter", description: "Ask a voter", tier: "read", agent: voter });
+    const clock = defineTool({
+      name: "clock",
+      description: "The time",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async () => ({ text: "Noon." }),
+    });
+    const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [propose, ask, clock] });
+    const script = `
+      for (const name of ["clock", "propose_order", "ask_voter"])
+        text((await describeTool(name)) === undefined ? "missing " + name : "listed " + name);
+      for (const call of [() => tools.propose_order({ symbol: "SCRIPT" }), () => tools.ask_voter({ task: "SCRIPT" })])
+        try { text("answered: " + await call()); } catch { text("refused"); }
+    `;
+    const { outcome, requests } = await answer(
+      desk,
+      [codemode],
+      [
+        call("codemode", { code: script }, "cm-1"),
+        call("propose_order", { symbol: "MODEL" }, "p-1"),
+        fauxAssistantMessage("Yes."),
+        fauxAssistantMessage("Done."),
+      ],
+    );
+    expect(outcome).toEqual({ status: "answered", text: "Done." });
+    expect(offered(requests[0]!)).toEqual(["ask_voter", "clock", "codemode", "propose_order"]);
+    expect(lastText(requests[1]!).match(/listed \w+|missing \w+|answered: \w+|refused/g)).toEqual([
+      "listed clock",
+      "missing propose_order",
+      "missing ask_voter",
+      "refused",
+      "refused",
+    ]);
+    expect(started).toEqual(["MODEL"]);
+    expect(lastText(requests[3]!)).toContain("Proposed: Yes.");
+  });
+
   it("counts a lazy tool and a tool for other tools among a session's tools, so writing them back keeps both", async () => {
     const weather = definePiTool({
       name: "weather",

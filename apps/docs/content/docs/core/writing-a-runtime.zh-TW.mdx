@@ -92,7 +92,8 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - `start` 回傳結果、丟出錯誤，或給出任何 runtime 都不接受的任務時，呼叫直接結束，不建立 child session；
 - `finish` 給出的圖片，以及它丟出錯誤時的錯誤結果，此時仍顯示呼叫的 child；
 - `finish` 給出的 `details`，`null` 也一樣，沒有給的 `finish` 則沒有 `details`；
-- child session 使用任務的模型，沒有時用上層的模型，並帶著上層的 thinking level 和回合上限；
+- child session 使用任務的模型、thinking level 和回合上限，沒有時用上層的；
+- sub-agent 的回答一直不被它的 `output` 接受時，在任務的 `maxTurns` 結束，成為回答之中的一個錯誤；
 - 呼叫的 child session 隨上層的 run 一起中止，它的 `finish` 從不執行；
 - session 失去 delegate 使呼叫結束時，還在工作的 child session 會被中止；
 - 被 sub-agent 把關的呼叫在 child session 裡等待，直到 child 的 `approve` 決定它，而 delegate 的呼叫一旦開始就不會再被把關；

@@ -22,6 +22,8 @@ run goes on.
 
 - **A tool like any other.** The agent's policy and the session's rule judge a delegate's tier. A call that started is
   never gated again, whatever the rule says by then.
+- **Only for the model.** No other tool can call a delegate. On motoko-pi, a code mode script neither sees a delegate
+  among its tools nor can start one ([Tools for pi](/docs/pi/tools-for-pi#tool-search-and-code-mode)).
 - **Each session sees its own agent.** A session sees only its own agent's tools and instructions. motoko-pi sets
   pi-durable's default extension selection, `settings.extensions`, to the instance's agent, after the app extensions
   that select it. So a top-level session never sees a sub-agent's tools, even one made before its agent had delegates.
@@ -39,7 +41,7 @@ in a child session of its own, and all of them run at once. This one puts a prop
 <include meta='title="examples/council.ts"'>../../../../../packages/core/examples/council.ts</include>
 
 1. `start(args, context)` runs once the call passed its gate. It returns `{ tasks, state? }`. A task is
-   `{ agent, task, key?, model? }`.
+   `{ agent, task, key?, model?, thinkingLevel?, maxTurns? }`.
 2. The runtime stores what `start` returned. Then it makes one child session for each task, all in one commit, submits
    the tasks, and parks the call.
 3. Once every child's run ended, `finish(args, { answers, state }, context)` makes the call's result. `answers` come in
@@ -53,6 +55,12 @@ what their answers mean. The parts of it:
 - **Keys.** A task's `key` tells it from the call's others. It defaults to its agent's kind, so two tasks of one agent
   need keys.
 - **Models.** A child runs on its task's `model`, else on its agent's own, else on the parent session's.
+- **Thinking and turns.** A child takes its task's `thinkingLevel` and `maxTurns`, else the parent session's. `"off"`
+  turns thinking off whatever the parent's level is. `maxTurns` bounds the child's run as it bounds
+  [a session's](/docs/core/what-a-session-runs-with). Give it to a task for an agent with an
+  [`output`](/docs/core/structured-answers), since a parent without a `maxTurns` leaves no limit on how often the
+  agent may give an answer its `output` refuses. A child that reaches the limit gives an error, such as
+  `The sub-agent ended without an answer (turn_limit: 3 turns).`
 - **State.** `state` is JSON of the app's own that `finish` gets back. A `start` that gives one gives it whenever it
   hands out tasks. From a `start` that never does, `finish` gets `null`. A `start` with a return type of its own names
   `DelegateTasksWithState<State>` for tasks with a state, and `DelegateTasks` for tasks without one.
@@ -62,7 +70,8 @@ what their answers mean. The parts of it:
   [`output`](/docs/core/structured-answers), `data` is the answer as JSON. For a child whose run ended without an
   answer, `isError` is `true` and `text` says why. `finish` decides what a missing answer means for the call.
 - **Errors.** A `start` or `finish` that throws ends the call with an error result the model reads. So does a `start`
-  that gives no task, two tasks with one key, a task for an agent `agents` lacks, or a state that is not JSON.
+  that gives no task, two tasks with one key, a task for an agent `agents` lacks, a `maxTurns` that is not an integer
+  of 1 or more, or a state that is not JSON.
 
 `context` is `{ ports, signal, scope, sessionId, toolCallId, requestId }`. A crash may run `start` again before the
 runtime stored what it returned, and `finish` again before the call's result landed. `requestId` is the same in every
@@ -71,9 +80,9 @@ once a child exists. Neither runs for a call that was stopped.
 
 ## Child sessions
 
-A child session starts with its parent's `thinkingLevel` and `maxTurns`. It has all of its sub-agent's tools, whatever
-the parent's selection is, and no budget of its own. What it spends counts in the parent's
-[usage](/docs/core/usage-and-budgets).
+A child session starts with its parent's `thinkingLevel` and `maxTurns`, unless its task sets its own. It has all of
+its sub-agent's tools, whatever the parent's selection is, and no budget of its own. What it spends counts in the
+parent's [usage](/docs/core/usage-and-budgets).
 
 An app follows a child session, decides in it and aborts it like any session, under its sub-agent:
 

@@ -92,5 +92,8 @@ namespace, the tools that only scripts call. Code mode's `codemode` tool needs `
   that offers it. A script may call `search_issues` at once, and gets its issues as data.
 - The model is never offered `close_issue`. A script that closes many issues calls it once per issue. Each call waits
   for its own decision under the script's call, as an `approval:request` with `parentToolCallId`.
+- A [delegate](/docs/core/delegates) is only for the model. Code mode lists none to a script, and a script's call of one
+  fails. A script would hold its process while the sub-agents work, and a nested call names no child sessions to follow
+  or decide in.
 - An app's MCP tools fit the same way. The app gives an extension per server, with the server's namespace, and the
   server's tools are lazy or only for scripts.
