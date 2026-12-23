@@ -16,13 +16,13 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
   type={{
     lazy: {
       type: "boolean",
-      description: "只在 tool_search 之類的工具載入它之後，才提供給模型。其他工具隨時都能呼叫它。",
+      description: "只在 tool_search 之類的工具載入它之後，才提供給模型。它的 callers 允許的其他工具隨時都能呼叫它。",
       default: "false",
     },
     callers: {
       type: '("model" | "tools")[]',
       description: "誰可以呼叫它：模型、code mode 腳本之類的其他工具，或兩者皆可。",
-      default: "both",
+      default: '["model"]',
     },
     namespace: {
       type: "{ name, description, instructions? }",
@@ -41,8 +41,9 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
 />
 
 - `lazy` 就是 pi-durable 的 `deferred`。pi-durable 的 `tool_search` 之類的工具載入 lazy 工具之後，從下一次請求起就會把它提供給模型，即使 run 已經在進行中也一樣。lazy 工具和 [deferred tool](/docs/core/deferred-tools) 無關，deferred tool 的呼叫會等待回覆。
-- `callers: ["tools"]` 讓模型無法使用這個工具。只有用 pi-durable 的 `executeTool()` 呼叫它的工具，例如 code mode 腳本，才能呼叫它。`callers: ["model"]` 讓腳本無法使用這個工具。`callers` 是空的，或列出 `"model"` 和 `"tools"` 以外的值時，`definePiTool` 會拋出 `TypeError`。
+- `callers` 指定誰可以呼叫這個工具。預設只有模型可以，和 `defineTool` 宣告的每個工具一樣，所以腳本看不到這個工具，也無法呼叫它。`"tools"` 允許用 pi-durable 的 `executeTool()` 呼叫它的工具，例如 code mode 腳本。`callers: ["model", "tools"]` 讓兩者都能呼叫它，`callers: ["tools"]` 則讓模型無法使用它。`callers` 是空的，或列出 `"model"` 和 `"tools"` 以外的值時，`definePiTool` 會拋出 `TypeError`。
 - `structuredOutput` 是一個 [schema](/docs/core/definitions#schemas)。`definePiTool` 只轉換一次，把它的輸出端轉成 JSON Schema，pi-durable 用它檢查每次呼叫的 `structuredOutput`。
+- 只有程式會讀取 `structuredOutput`，所以帶有它的工具要在 `callers` 裡列出 `"tools"`。
 - 腳本呼叫有 schema 的工具時，拿到的是工具的 `structuredOutput`，模型則讀取 `text`。腳本呼叫沒有 schema 的工具時，拿到的是工具的文字。
 - pi 工具和其他工具一樣，是它 agent 的工具之一。session 的 [`tools`](/docs/core/what-a-session-runs-with) 會選用它，它的 `tier` 也要經過 agent 的 policy。[關卡](/docs/pi/durable-approval#nested-calls)在腳本呼叫它之前會詢問，和在模型呼叫它之前一樣。
 - 只要 session 可以使用某個 pi 工具，session 的設定就會列出它，即使這時沒有把這個工具提供給模型也一樣。因此尚未載入的 lazy 工具，以及只有其他工具會呼叫的工具，在 app 把設定的 `tools` 寫回時，仍然保持啟用。
@@ -68,8 +69,8 @@ pi-durable 的 `tool_search` 和 code mode 都是 app extension（[App extension
 
 <include meta='title="examples/tool-search-and-code-mode.ts"'>../../../../../packages/pi/examples/tool-search-and-code-mode.ts</include>
 
-- 第一次請求不提供 `search_issues`。`tool_search` 依描述找到它，之後的那次請求就會提供它。腳本可以立刻呼叫 `search_issues`，並以資料的形式拿到 issue。
+- 第一次請求不提供 `search_issues`。`tool_search` 依描述找到它，之後的那次請求就會提供它。它的 `callers` 也允許腳本，所以腳本可以立刻呼叫 `search_issues`，並以資料的形式拿到 issue。
 - 模型永遠不會拿到 `close_issue`。要關閉很多 issue 的腳本，會對每個 issue 各呼叫它一次。每次呼叫都在腳本的呼叫底下等待自己的決定，以帶有 `parentToolCallId` 的 `approval:request` 出現。
 - [delegate](/docs/core/delegates) 只給模型呼叫。code mode 不會向腳本列出它，腳本呼叫它也會失敗。否則 sub-agent 工作時，腳本會一直佔用行程，而巢狀呼叫不會列出 child session，也就無從跟隨它們或在其中做決定。
 - [deferred tool](/docs/core/deferred-tools) 也只給模型呼叫。否則呼叫等待時，腳本會一直佔用行程，而回覆只能送達模型發出的呼叫。
-- app 的 MCP 工具也用同樣的方式接入。app 為每個伺服器提供一個 extension，帶有該伺服器的命名空間，伺服器的工具則是 lazy 或只給腳本用。
+- app 的 MCP 工具也用同樣的方式接入。app 為每個伺服器提供一個 extension，帶有該伺服器的命名空間，伺服器的工具則是 lazy 或只給腳本用。extension 的工具是 pi-durable 自己的工具，所以沒有指定 `callers` 時，模型和腳本都能呼叫它們。

@@ -98,6 +98,7 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistrati
     description: tool.description,
     parameters: offered,
     replay: tool.replay,
+    callers: ["model"],
     ...(tool.executionMode !== undefined && { executionMode: tool.executionMode }),
     ...pi,
     prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
@@ -142,7 +143,7 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistrati
 
 /**
  * The agent's `answer`: it runs no app code and takes no ports, and asks to end the run, which pi-durable does once
- * every call of the round asks it.
+ * every call of the round asks it. Only the model may call it, since a script's call ends no run.
  */
 function toAnswer(tool: AppToolDefinition): ToolRegistration {
   const { schema, offered } = tool.jsonSchema;
@@ -151,6 +152,7 @@ function toAnswer(tool: AppToolDefinition): ToolRegistration {
     description: tool.description,
     parameters: offered,
     replay: "safe",
+    callers: ["model"],
     prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args) {
       const parsed = validated(tool.parameters, args);

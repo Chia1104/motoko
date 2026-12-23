@@ -101,7 +101,8 @@ Each tool has a `kind`, which is one of three:
 | `deferred` | `defineDeferredTool` | the runtime       |
 
 All three carry `name`, `description`, `label` and `tier`. The approval gate, a session's tool selection and its
-approval rule treat them alike.
+approval rule treat them alike. Only the model calls them. On motoko-pi, an app that lets its scripts call a tool too
+declares it with [`definePiTool`](/docs/pi/tools-for-pi) and adds `"tools"` to its `callers`.
 
 A runtime package may declare app tools with options of its own, such as motoko-pi's
 [`definePiTool`](/docs/pi/tools-for-pi). Such a tool names its runtime in `runtime`. Any other runtime refuses an

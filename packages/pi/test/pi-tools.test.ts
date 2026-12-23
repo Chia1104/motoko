@@ -170,6 +170,51 @@ describe("Tools for pi", () => {
     expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Closed both." });
   });
 
+  it("keeps a tool from scripts, which neither list it nor call it, unless its callers name them", async () => {
+    const ran: string[] = [];
+    const spec = {
+      description: "Read the clock",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async () => {
+        ran.push("ran");
+        return { text: "Noon." };
+      },
+    };
+    const desk = defineAgent({
+      kind: "desk",
+      instructions: "You run the desk.",
+      tools: [
+        defineTool({ ...spec, name: "plain" }),
+        definePiTool({ ...spec, name: "pi_plain" }),
+        definePiTool({ ...spec, name: "shared", callers: ["model", "tools"] }),
+      ],
+      output: z.object({}),
+    });
+    const script = `
+      for (const name of ["plain", "pi_plain", "answer", "shared"]) {
+        text((await describeTool(name)) === undefined ? "missing " + name : "listed " + name);
+        try { await tools[name]({}); text("called " + name); } catch { text("refused " + name); }
+      }
+    `;
+    const { requests } = await answer(
+      desk,
+      [codemode],
+      [call("codemode", { code: script }, "cm-1"), fauxAssistantMessage("Done."), fauxAssistantMessage("Done.")],
+    );
+    expect(lastText(requests[1]!).match(/(listed|missing|called|refused) \w+/g)).toEqual([
+      "missing plain",
+      "refused plain",
+      "missing pi_plain",
+      "refused pi_plain",
+      "missing answer",
+      "refused answer",
+      "listed shared",
+      "called shared",
+    ]);
+    expect(ran).toEqual(["ran"]);
+  });
+
   it("keeps a delegate from scripts, which neither list it nor start it, while the model calls it", async () => {
     const started: string[] = [];
     const voter = defineAgent({ kind: "voter", instructions: "You vote.", tools: [] });
@@ -195,7 +240,7 @@ describe("Tools for pi", () => {
     });
     const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [propose, ask, clock] });
     const script = `
-      for (const name of ["clock", "propose_order", "ask_voter"])
+      for (const name of ["propose_order", "ask_voter"])
         text((await describeTool(name)) === undefined ? "missing " + name : "listed " + name);
       for (const call of [() => tools.propose_order({ symbol: "SCRIPT" }), () => tools.ask_voter({ task: "SCRIPT" })])
         try { text("answered: " + await call()); } catch { text("refused"); }
@@ -213,7 +258,6 @@ describe("Tools for pi", () => {
     expect(outcome).toEqual({ status: "answered", text: "Done." });
     expect(offered(requests[0]!)).toEqual(["ask_voter", "clock", "codemode", "propose_order"]);
     expect(lastText(requests[1]!).match(/listed \w+|missing \w+|answered: \w+|refused/g)).toEqual([
-      "listed clock",
       "missing propose_order",
       "missing ask_voter",
       "refused",
