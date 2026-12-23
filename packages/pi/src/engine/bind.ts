@@ -5,14 +5,16 @@ import {
   configure,
   defineExtension,
   defineTool,
+  hook,
   section,
   SubmissionSettled,
+  ToolTask,
 } from "@earendil-works/pi-durable";
 import type {
+  ConversationId,
   EntryId,
   Extension,
   HookRegistration,
-  SignalState,
   ToolExecutionApi,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
@@ -23,26 +25,33 @@ import type {
   AppToolDefinition,
   DeferredContext,
   DeferredDefinition,
+  DelegateAnswer,
+  DelegateContext,
   DelegateDefinition,
   PortsTarget,
+  StartedDelegate,
+  ToolResult,
 } from "@chia1104/motoko-core";
 import {
   deferredRequestId,
+  delegateRequestId,
+  finishDelegate,
   instructionsOf,
   newReplyToken,
   PortsUnavailableError,
   omitOfferedNulls,
   resultImages,
+  startDelegate,
   validated,
 } from "@chia1104/motoko-core";
+import type { ChildSession } from "@chia1104/motoko-wire";
 
 import { isPiTool } from "../tools.ts";
 
 import { answerOf } from "./answers.ts";
-import type { Settled } from "./answers.ts";
 import { approvalGate, approvedBy } from "./approvals.ts";
 import type { GateAuto } from "./approvals.ts";
-import { CallsDoc, startedCall } from "./calls.ts";
+import { CallsDoc, delegateDetails, shownDetails, startedCall } from "./calls.ts";
 import type { AppExtensions } from "./extensions.ts";
 import { resolveInput } from "./inputs.ts";
 import { REPLY_KEY, ReplySignal } from "./replies.ts";
@@ -68,7 +77,18 @@ interface BindOptions {
   readonly inputChanges: HookRegistration;
 }
 
-function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed }: BindOptions): ToolRegistration {
+/** The app's ports for a call. A resolver that fails is reported, and rejects with a `PortsUnavailableError`. */
+async function portsFor({ ports, portsFailed }: BindOptions, target: PortsTarget): Promise<unknown> {
+  try {
+    return await ports(target);
+  } catch (error) {
+    portsFailed(target, error);
+    throw new PortsUnavailableError(target.toolName, error);
+  }
+}
+
+function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistration {
+  const { scope } = options;
   const { schema, offered } = tool.jsonSchema;
   const pi = isPiTool(tool) ? tool.pi : undefined;
   return defineTool({
@@ -90,13 +110,7 @@ function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed 
         toolName: tool.name,
         signal,
       };
-      let ports: unknown;
-      try {
-        ports = await portsOf(target);
-      } catch (error) {
-        portsFailed(target, error);
-        throw new PortsUnavailableError(tool.name, error);
-      }
+      const ports = await portsFor(options, target);
       const approver = await approvedBy(api, context);
       // A call stopped while its ports and decision were read starts no work, since a tool that waits for the abort
       // listens only from its start.
@@ -115,12 +129,8 @@ function toPiTool(tool: AppToolDefinition, { scope, ports: portsOf, portsFailed 
       // schema, which is a schema of JSON.
       const structuredOutput =
         pi === undefined ? undefined : (result as { readonly structuredOutput?: JsonValue }).structuredOutput;
-      const images = resultImages(tool.name, result.images);
       return {
-        output: [
-          { type: "text", text: result.text },
-          ...images.map(({ mimeType, data }) => ({ type: "image" as const, mimeType, data })),
-        ],
+        output: outputOf(tool.name, result),
         ...(result.details !== undefined && { details: result.details }),
         ...(structuredOutput !== undefined && { structuredOutput }),
       };
@@ -148,31 +158,42 @@ function toAnswer(tool: AppToolDefinition): ToolRegistration {
   });
 }
 
-const ANSWERED = "answered";
+const STARTED = "runtime.delegate";
+const CHILDREN = "runtime.children";
+const GAVE_NULL = "runtime.nullDetails";
+
+const agentIn = (tool: DelegateDefinition, kind: string): AgentDefinition => {
+  const agent = tool.agents.find((each) => each.kind === kind);
+  if (agent === undefined) throw new Error(`Delegate \`${tool.name}\` has no agent \`${kind}\``);
+  return agent;
+};
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
-async function delegateResult(
-  settled: SignalState<Settled>,
-  api: ToolExecutionApi,
-  agent: AgentDefinition,
-  context: Context,
-) {
-  if (settled.kind === "expired") return { output: text("The sub-agent never answered."), isError: true };
-  const record = settled.value;
-  const details = { sessionId: String(record.conversationId), agent: agent.kind };
-  const read = (id: EntryId) => api.commit((tx) => tx.entry(AssistantEntry, id), context);
-  const answer = await answerOf(agent, record, read, "The sub-agent", api);
-  return { output: text(answer.text), ...(answer.isError && { isError: true }), details };
+const outputOf = (name: string, result: ToolResult) => [
+  ...text(result.text),
+  ...resultImages(name, result.images).map(({ mimeType, data }) => ({ type: "image" as const, mimeType, data })),
+];
+
+/**
+ * A delegate's own details, or `null` for none, since pi-durable takes the call's live details in place of none. A memo
+ * tells the `null` a delegate gave from it.
+ */
+async function ownDetails({ details }: ToolResult, api: ToolExecutionApi, context: Context): Promise<JsonValue> {
+  if (details === null) await api.memo(GAVE_NULL, true, context);
+  return details ?? null;
 }
+
+/** The key of the signal a child session's answer comes by. A child without a key was asked before one could have it. */
+const answeredKey = (key: string | undefined) => (key === undefined ? "answered" : `answered:${key}`);
 
 function toDelegate(
   tool: DelegateDefinition,
   extensionOf: (agent: AgentDefinition) => Extension,
-  app: () => AppExtensions,
+  options: BindOptions,
 ): ToolRegistration {
   const { schema, offered } = tool.jsonSchema;
-  const { agent } = tool;
+  const { scope, app } = options;
   return defineTool({
     name: tool.name,
     description: tool.description,
@@ -183,62 +204,167 @@ function toDelegate(
     async execute(args, api, context: Context) {
       const parsed = validated(tool.parameters, args);
       if (!parsed.success) throw new Error(parsed.error);
-      const settled = await api.readSignal(SubmissionSettled, ANSWERED, context);
-      if (settled !== undefined) return delegateResult(settled, api, agent, context);
+      const signal = context.abortSignal ?? NEVER;
+      const sessionId = String(api.conversationId);
+      const contextOf = async (): Promise<DelegateContext> => {
+        const ports = await portsFor(options, {
+          scope,
+          sessionId,
+          toolCallId: api.callId,
+          toolName: tool.name,
+          signal,
+        });
+        signal.throwIfAborted();
+        return {
+          ports,
+          signal,
+          scope,
+          sessionId,
+          toolCallId: api.callId,
+          requestId: delegateRequestId(scope, sessionId, api.callId, api.taskId),
+        };
+      };
+      // SAFETY: what a delegate started is JSON, which a memo keeps as it is.
+      let started = (await api.memo(STARTED, context)) as StartedDelegate | undefined;
+      if (started === undefined) {
+        const given = await startDelegate(tool, parsed.data, contextOf);
+        signal.throwIfAborted();
+        if ("result" in given) {
+          await api.memo(CHILDREN, [], context);
+          return { output: outputOf(tool.name, given.result), details: await ownDetails(given.result, api, context) };
+        }
+        started = (await api.memo(STARTED, given as unknown as JsonValue, context)) as unknown as StartedDelegate;
+      }
+      const { tasks, state } = started;
       const requestId = `delegate:${api.callId}`;
-      const { childId, submitted } = await api.commit(async (tx) => {
+      const children = await api.commit(async (tx) => {
         // Table reads come before the commit's first write.
-        const owned = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
-        if (owned !== undefined) {
-          return { childId: owned.id, submitted: (await tx.submissionByRequest(owned.id, requestId)) !== undefined };
+        const owned = (await tx.scanConversations({ ownerTaskId: api.taskId }, tasks.length)).items;
+        const submitted = new Set<ConversationId>();
+        for (const { id } of owned) {
+          if ((await tx.submissionByRequest(id, requestId)) !== undefined) submitted.add(id);
         }
         const sessions = await tx.doc(SessionsDoc);
-        const calls = await tx.doc(CallsDoc, api.conversationId);
-        const { id } = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
-        // The child starts as a copy of its parent's agent. It takes the sub-agent's extension after the app's
-        // extensions that select the sub-agent, all of the sub-agent's tools, and its model when it names one.
-        await configure(tx, id, {
-          extensions: app().selectionOf(agent.kind, extensionOf(agent)),
-          tools: null,
-          ...(agent.model !== undefined && { model: agent.model }),
-        });
-        const createdAt = Date.now();
-        sessions.sessions[String(id)] = {
-          createdAt,
-          updatedAt: createdAt,
-          agent: agent.kind,
-          parent: { sessionId: String(api.conversationId), toolCallId: api.callId },
-        };
-        calls.calls[api.callId] = { kind: "delegate", sessionId: String(id), taskId: api.taskId };
-        return { childId: id, submitted: false };
-      }, context);
-      const details: JsonValue = { sessionId: String(childId), agent: agent.kind };
-      await api.details(details, context);
-      const child = await api.conversation(childId, context);
-      if (child === undefined) throw new Error(`The child session ${childId} of call ${api.callId} is gone`);
-      const { task } = parsed.data;
-      // A rerun that finds the task submitted resubmits it plain, since the submission returns the first as it is.
-      const resolved = submitted
-        ? { content: task, entry: undefined }
-        : await resolveInput(app().contextsOf(agent.kind), {
-            session: { id: String(childId) },
-            text: task,
-            steer: false,
+        if (owned.length > 0) {
+          return tasks.map((task) => {
+            const child = owned.find(({ id }) => {
+              const record = sessions.sessions[String(id)];
+              return (record?.parent?.key ?? record?.agent) === task.key;
+            });
+            if (child === undefined) throw new Error(`The child session of task \`${task.key}\` is gone`);
+            const key = sessions.sessions[String(child.id)]?.parent?.key;
+            return { ...task, id: child.id, answered: answeredKey(key), submitted: submitted.has(child.id) };
           });
-      await child.submit(
-        {
-          type: "input",
-          content: resolved.content,
-          requestId,
-          ...(resolved.entry !== undefined && { entry: resolved.entry }),
-          notify: { taskId: api.taskId, key: ANSWERED },
-        },
-        context,
+        }
+        const calls = await tx.doc(CallsDoc, api.conversationId);
+        const made = [];
+        for (const task of tasks) {
+          const agent = agentIn(tool, task.agent);
+          const model = task.model ?? agent.model;
+          const { id } = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
+          // The child starts as a copy of its parent's agent. It takes the sub-agent's extension after the app's
+          // extensions that select the sub-agent, all of the sub-agent's tools, and the task's or its own model.
+          await configure(tx, id, {
+            extensions: app().selectionOf(agent.kind, extensionOf(agent)),
+            tools: null,
+            ...(model !== undefined && { model }),
+          });
+          const createdAt = Date.now();
+          sessions.sessions[String(id)] = {
+            createdAt,
+            updatedAt: createdAt,
+            agent: agent.kind,
+            parent: { sessionId, toolCallId: api.callId, key: task.key },
+          };
+          made.push({ ...task, id, answered: answeredKey(task.key), submitted: false });
+        }
+        calls.calls[api.callId] = { kind: "delegate", taskId: api.taskId };
+        return made;
+      }, context);
+      const named = children.map(({ key, id, agent }) => ({ key, sessionId: String(id), agent }));
+      await api.memo(CHILDREN, named, context);
+      if (api.wake === undefined) await api.details(delegateDetails(named), context);
+
+      const settled = await Promise.all(
+        children.map(({ answered }) => api.readSignal(SubmissionSettled, answered, context)),
       );
-      return { kind: "sleep", signals: [SubmissionSettled.key(ANSWERED)] };
+      const waiting = children.filter((_child, index) => settled[index] === undefined);
+      if (waiting.length > 0) {
+        // Every input is resolved before any is submitted, so an app's `context` that throws ends the call with no
+        // child at work.
+        const inputs = await Promise.all(
+          waiting
+            .filter(({ submitted }) => !submitted)
+            .map(async ({ id, agent, task, answered }) => ({
+              id,
+              answered,
+              resolved: await resolveInput(app().contextsOf(agent), {
+                session: { id: String(id) },
+                text: task,
+                steer: false,
+              }),
+            })),
+        );
+        for (const { id, answered, resolved } of inputs) {
+          const child = await api.conversation(id, context);
+          if (child === undefined) throw new Error(`The child session ${id} of call ${api.callId} is gone`);
+          await child.submit(
+            {
+              type: "input",
+              content: resolved.content,
+              requestId,
+              ...(resolved.entry !== undefined && { entry: resolved.entry }),
+              notify: { taskId: api.taskId, key: answered },
+            },
+            context,
+          );
+        }
+        return { kind: "sleep", signals: waiting.map(({ answered }) => SubmissionSettled.key(answered)) };
+      }
+
+      const read = (id: EntryId) => api.commit((tx) => tx.entry(AssistantEntry, id), context);
+      const answers: DelegateAnswer[] = [];
+      for (const [index, child] of named.entries()) {
+        const signalled = settled[index]!;
+        answers.push({
+          ...child,
+          ...(signalled.kind === "expired"
+            ? { text: "The sub-agent never answered.", isError: true }
+            : await answerOf(agentIn(tool, child.agent), signalled.value, read, "The sub-agent", api)),
+        });
+      }
+      try {
+        const result = await finishDelegate(tool, parsed.data, { answers, state }, contextOf);
+        return { output: outputOf(tool.name, result), details: await ownDetails(result, api, context) };
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return { output: text(messageOf(error)), isError: true, details: null };
+      }
     },
   });
 }
+
+/**
+ * Keeps the child sessions a delegate's call made in its result's details, beside the details the call ended with. It
+ * runs after the app's hooks and the image store's, so those see the delegate's own details, and a result one of them
+ * replaced still names its children.
+ */
+const keepChildren = (agent: AgentDefinition): HookRegistration =>
+  hook(ToolTask, {
+    async afterTool(call, result, api, context) {
+      if (agent.tool(call.name)?.kind !== "delegate") return undefined;
+      const made = await api.memo<ChildSession[]>(CHILDREN, context);
+      // A call that never got to its children has none to keep. One that made its child before a call could make
+      // several, and that an abort then cut off, still names it in its details.
+      if (made === undefined && result.details === undefined) return undefined;
+      const { children = [], details } = shownDetails(result.details, made === undefined);
+      const none = details === null && (await api.memo(GAVE_NULL, context)) !== true;
+      return {
+        ...result,
+        details: delegateDetails(made ?? children, none ? undefined : (details as JsonValue | undefined)),
+      };
+    },
+  });
 
 // This is a type alias, not an interface, because a memo must be a pi `JsonValue`.
 // oxlint-disable-next-line typescript/consistent-type-definitions
@@ -246,22 +372,13 @@ type Waiting = { token: string; until: number };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function toDeferred(tool: DeferredDefinition, { scope, ports: portsOf, portsFailed }: BindOptions): ToolRegistration {
+function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistration {
   const { schema, offered } = tool.jsonSchema;
-  const contextOf = async (
-    api: ToolExecutionApi,
-    waiting: Waiting,
-    signal: AbortSignal,
-  ): Promise<DeferredContext | PortsUnavailableError> => {
+  const { scope } = options;
+  const contextOf = async (api: ToolExecutionApi, waiting: Waiting, signal: AbortSignal): Promise<DeferredContext> => {
     const sessionId = String(api.conversationId);
-    const target: PortsTarget = { scope, sessionId, toolCallId: api.callId, toolName: tool.name, signal };
-    let ports: unknown;
-    try {
-      ports = await portsOf(target);
-    } catch (error) {
-      portsFailed(target, error);
-      return new PortsUnavailableError(tool.name, error);
-    }
+    const target = { scope, sessionId, toolCallId: api.callId, toolName: tool.name, signal };
+    const ports = await portsFor(options, target);
     return {
       ports,
       signal,
@@ -301,7 +418,6 @@ function toDeferred(tool: DeferredDefinition, { scope, ports: portsOf, portsFail
         }
       }, context);
       const deferred = await contextOf(api, waiting, context.abortSignal ?? NEVER);
-      if (deferred instanceof PortsUnavailableError) throw deferred;
       try {
         await tool.start(parsed.data, deferred);
       } catch (error) {
@@ -313,8 +429,9 @@ function toDeferred(tool: DeferredDefinition, { scope, ports: portsOf, portsFail
       const waiting = await api.memo<Waiting>("runtime.deferred", context);
       const parsed = validated(tool.parameters, args);
       if (tool.cancel === undefined || waiting === undefined || !parsed.success) return;
-      const deferred = await contextOf(api, waiting, context.abortSignal ?? NEVER);
-      if (deferred instanceof PortsUnavailableError) return;
+      // Ports that fail to resolve are reported, and leave nothing to cancel with.
+      const deferred = await contextOf(api, waiting, context.abortSignal ?? NEVER).catch(() => undefined);
+      if (deferred === undefined) return;
       await tool.cancel(parsed.data, deferred);
     },
   });
@@ -338,7 +455,7 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
             case "app":
               return toPiTool(tool, options);
             case "delegate":
-              return toDelegate(tool, extensionOf, options.app);
+              return toDelegate(tool, extensionOf, options);
             case "deferred":
               return toDeferred(tool, options);
           }
@@ -356,12 +473,13 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
         ),
         options.budgetGate,
         ...options.imageHooks,
+        keepChildren(agent),
         // Only the agent's own sessions take inputs with a `configure`: a child session takes only its delegate's task.
         ...(agent === root ? [options.inputChanges] : []),
       ],
     });
     extensions.set(agent.kind, extension);
-    for (const tool of agent.tools) if (tool.kind === "delegate") extensionOf(tool.agent);
+    for (const tool of agent.tools) if (tool.kind === "delegate") tool.agents.forEach(extensionOf);
     return extension;
   };
   const own = extensionOf(root);

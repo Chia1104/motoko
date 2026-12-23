@@ -18,7 +18,7 @@ import {
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
 import type { MotokoSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
-import { delegateOf, foldEvents } from "@chia1104/motoko-wire";
+import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
@@ -150,14 +150,13 @@ const toolItem = (view: MotokoSessionView, toolCallId: string) =>
 async function withChild(parent: MotokoSession, toolCallId = "d-1"): Promise<MotokoSessionView> {
   return fold(
     await readUntil(parent, (_event, read) => {
-      const item = toolItem(fold(read), toolCallId);
-      return item !== undefined && delegateOf(item) !== undefined;
+      return toolItem(fold(read), toolCallId)?.children !== undefined;
     }),
   );
 }
 
 const childOf = async (parent: MotokoSession, toolCallId = "d-1") =>
-  delegateOf(toolItem(await withChild(parent, toolCallId), toolCallId)!)!.sessionId;
+  toolItem(await withChild(parent, toolCallId), toolCallId)!.children![0]!.sessionId;
 
 type Models = ReturnType<typeof fauxModels>;
 
@@ -257,7 +256,7 @@ describe("a delegate", () => {
     expect(view).toMatchObject({ status: "running", pendingApprovals: [] });
     const call = toolItem(view, "d-1")!;
     expect(call.status).toBe("running");
-    expect(delegateOf(call)).toEqual({ sessionId: expect.any(String), agent: "researcher" });
+    expect(call.children).toEqual([{ key: "researcher", sessionId: expect.any(String), agent: "researcher" }]);
 
     answer.release();
     expect(toolItem(fold(await readUntil(parent, isRunEnd)), "d-1")).toMatchObject({ status: "ok" });
@@ -502,6 +501,19 @@ const after = (first: (writes: readonly StorageWrite[]) => boolean) => {
   };
 };
 
+const council = defineDelegate({
+  name: "council",
+  description: "Ask two researchers",
+  tier: "delegate",
+  parameters: z.object({ question: z.string() }),
+  agents: [researcher],
+  start: async ({ question }) => ({
+    tasks: ["red", "green"].map((key) => ({ agent: researcher, key, task: `${key}: ${question}` })),
+  }),
+  finish: async (_args, { answers }) => ({ text: answers.map(({ key, text }) => `${key}: ${text}`).join("; ") }),
+});
+const chair = defineAgent<Ports>({ kind: "chair", instructions: "You chair the council.", tools: [council] });
+
 describe("a delegate's call cut off by a crash", () => {
   it.each([
     ["the commit that makes the child", () => makesChild],
@@ -532,5 +544,47 @@ describe("a delegate's call cut off by a crash", () => {
     });
     await again.close();
     expect(await stored(place, notes, "alice")).toEqual({ children: 1, submissions: 1 });
+  });
+
+  it.each([
+    ["the commit that makes the children", () => makesChild],
+    ["the first commit after the children are made", () => after(makesChild)],
+    ["the commit that submits the first task", () => submitsTask],
+    ["the first commit after the first task is submitted", () => after(submitsTask)],
+  ])("at %s makes each task's child and submission once when the instance recovers", async (_point, crashes) => {
+    const place = memoryPlace();
+    const models = fauxModels();
+    const open = (host: MotokoHost) =>
+      createPiRuntime({
+        agents: [chair],
+        host,
+        models: models.models,
+        ports: { deleted: [] },
+        defaultModel: models.model,
+        settings: { retry: { baseDelayMs: 1 } },
+      });
+    runtime = open(crashingHost(place, crashes()));
+    const requests = script(models.faux, {
+      parent: [
+        fauxAssistantMessage(fauxToolCall("council", { question: "Which?" }, { id: "d-1" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("Done."),
+      ],
+      child: Array.from({ length: 4 }, () => fauxAssistantMessage("apples")),
+    });
+    const first = runtime.get(chair, "alice");
+    const { id } = await first.createSession();
+    await first.session(id).submit({ text: "Which?", requestId: "1" });
+    await eventually(() => first.state === "failed");
+    await runtime.close();
+
+    runtime = open(durableMemoryHost(place));
+    const again = runtime.get(chair, "alice");
+    const call = toolItem(fold(await readUntil(again.session(id), isRunEnd)), "d-1");
+    expect(call).toMatchObject({ status: "ok", children: [{ key: "red" }, { key: "green" }] });
+    expect(lastOf(requests.parent, requests.parent.length - 1)).toMatchObject({
+      content: [{ type: "text", text: "red: apples; green: apples" }],
+    });
+    await again.close();
+    expect(await stored(place, chair, "alice")).toEqual({ children: 2, submissions: 2 });
   });
 });

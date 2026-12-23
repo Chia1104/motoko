@@ -39,9 +39,13 @@ runtime 只轉換一次，把 schema 轉成 JSON Schema，pi 用它驗證並轉�
 
 ```ts
 defineDelegate({ name, description, label?, tier, executionMode?, agent })
+defineDelegate({ name, description, label?, tier, executionMode?, parameters, agents, start, finish })
 ```
 
-delegate 是一種工具，它的呼叫會在 child session 裡執行 sub-agent `agent`，並回傳 sub-agent 的回答（[Delegate](/docs/core/delegates)）。它接受 `{ task: string }`，而且一律是 `replay: "safe"`。
+delegate 是一種工具，它的呼叫會在 child session 裡執行 sub-agent（[Delegate](/docs/core/delegates)）。它一律是 `replay: "safe"`。它有兩種形式：
+
+- 帶有 `agent` 時，它接受 `{ task: string }`，把任務交給那一個 sub-agent，並回傳它的回答。
+- 帶有 `agents`、`start` 和 `finish` 時，它有自己的 `parameters`。`start` 把任務交給 `agents` 裡的任何 agent，`finish` 用它們的回答產生結果。`agents` 是空的時候，`defineDelegate` 會拋出 `TypeError`。
 
 ## Deferred tool [#deferred-tools]
 

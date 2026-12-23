@@ -2,6 +2,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import * as z from "zod";
 
 import {
+  childSessionSchema,
   compactionReasonSchema,
   IMAGE_TYPES,
   imageSchema,
@@ -9,11 +10,12 @@ import {
   spentSchema,
   toolEndStatusSchema,
 } from "@chia1104/motoko-wire";
-import type { Spent } from "@chia1104/motoko-wire";
+import type { ChildSession, Spent } from "@chia1104/motoko-wire";
 
 import { agentsOf } from "./agent.ts";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { InvalidRequestError } from "./errors.ts";
+import { storedChildren } from "./history.ts";
 import type { HistoryEntry } from "./history.ts";
 import { sha256 } from "./images.ts";
 import { isJson, isJsonObject } from "./json.ts";
@@ -165,7 +167,11 @@ const historyEntry = z.discriminatedUnion("type", [
     comment: z.string().optional(),
     auto: z.literal(true).optional(),
   }),
-  z.strictObject({ type: z.literal("delegate"), toolCallId: z.string(), sessionId: z.string(), agent: z.string() }),
+  z.strictObject({
+    type: z.literal("delegate"),
+    toolCallId: z.string(),
+    children: z.array(childSessionSchema.strict()).min(1),
+  }),
   z.strictObject({
     type: z.literal("result"),
     toolCallId: z.string(),
@@ -196,6 +202,43 @@ const historyEntry = z.discriminatedUnion("type", [
     at: z.number(),
   }),
 ]);
+
+const earlierDelegate = z.strictObject({
+  type: z.literal("delegate"),
+  toolCallId: z.string(),
+  sessionId: z.string(),
+  agent: z.string(),
+});
+
+/** An entry, with a delegate's as a snapshot exported before a call could make several child sessions holds it too. */
+const carriedEntry = z.preprocess((value) => {
+  const earlier = earlierDelegate.safeParse(value);
+  if (!earlier.success) return value;
+  const { type, toolCallId, ...child } = earlier.data;
+  return { type, toolCallId, children: storedChildren(child) };
+}, historyEntry);
+
+/**
+ * A history without the details a runtime gave a delegate's call before `children` named its child session. They name
+ * the child by the id it had where the snapshot comes from. One exported since still holds them, for a call that ended
+ * before.
+ */
+function withoutChildDetails(history: z.output<typeof historyEntry>[]): z.output<typeof historyEntry>[] {
+  // The child sessions each delegate's call made, by the call's id, until the call's result.
+  const made = new Map<string, readonly ChildSession[]>();
+  return history.map((entry) => {
+    if (entry.type === "delegate") made.set(entry.toolCallId, entry.children);
+    if (entry.type !== "result") return entry;
+    const children = made.get(entry.toolCallId) ?? [];
+    made.delete(entry.toolCallId);
+    const { details, ...rest } = entry;
+    const named =
+      isJsonObject(details) &&
+      Object.keys(details).length === 2 &&
+      children.some(({ sessionId, agent }) => details.sessionId === sessionId && details.agent === agent);
+    return named ? rest : entry;
+  });
+}
 
 const outcome = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("answered"), text: z.string(), data: json.optional() }),
@@ -232,7 +275,7 @@ const sessionSnapshot = z.strictObject({
       .strictObject({ maxCost: z.number().min(0).optional(), maxTokens: z.number().min(0).optional() })
       .optional(),
   }),
-  history: z.array(historyEntry),
+  history: z.array(carriedEntry).transform(withoutChildDetails),
   submissions: z.array(
     z.strictObject({
       requestId: z.string(),
@@ -303,11 +346,11 @@ function refusedSession(
   }
   for (const entry of history) {
     if (entry.type !== "delegate") continue;
-    const child = all.get(entry.sessionId);
-    if (child === undefined) return `Session ${id} names child session ${entry.sessionId}, which it lacks`;
-    const made = child.parent?.sessionId === id && child.parent.toolCallId === entry.toolCallId;
-    if (!made || child.agent !== entry.agent) {
-      return `Child session ${child.id} is not the one its delegate's call made`;
+    for (const { sessionId, agent: runs } of entry.children) {
+      const child = all.get(sessionId);
+      if (child === undefined) return `Session ${id} names child session ${sessionId}, which it lacks`;
+      const made = child.parent?.sessionId === id && child.parent.toolCallId === entry.toolCallId;
+      if (!made || child.agent !== runs) return `Child session ${child.id} is not one its delegate's call made`;
     }
   }
   return undefined;

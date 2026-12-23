@@ -5,8 +5,9 @@ import { defineExtension, defineTool as definePiDurableTool, hook, ToolTask } fr
 import type { JsonObject, ToolHooks } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import * as z from "zod";
 
-import { defineAgent } from "@chia1104/motoko-core";
+import { defineAgent, defineDelegate } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
@@ -274,5 +275,47 @@ describe("a call approved before it parked", () => {
     expect(cities).toEqual(["Taipei", "Tainan"]);
     expect(ran.at(-1)).toEqual({ city: "Tainan" });
     expect(model.read()).toMatchObject({ role: "toolResult", toolCallId: "w-2", isError: false });
+  });
+});
+
+describe("an app's afterTool hook on a delegate's call", () => {
+  it("sees the details finish gave, and replaces them without losing the call's child sessions", async () => {
+    const helper = defineAgent({ kind: "helper", instructions: "You help.", tools: [] });
+    const council = defineDelegate({
+      name: "council",
+      description: "Ask the council",
+      tier: "read",
+      parameters: z.object({}),
+      agents: [helper],
+      start: async () => ({ tasks: [{ agent: helper, task: "Vote" }] }),
+      finish: async () => ({ text: "Approved.", details: { approved: true } }),
+    });
+    const chair = defineAgent({ kind: "chair", instructions: "You chair.", tools: [council] });
+    const seen: unknown[] = [];
+    const redact = hooks("redact", {
+      afterTool(_call, result) {
+        seen.push(result.details);
+        return { ...result, details: { redacted: true } };
+      },
+    });
+    const { faux, models, model } = fauxModels();
+    runtime = createPiRuntime({
+      agents: [chair],
+      host: memoryHost(),
+      models,
+      ports: {},
+      defaultModel: model,
+      extensionsFor: () => [redact],
+    });
+    faux.setResponses([call("council", {}, "c-1"), fauxAssistantMessage("Yes."), fauxAssistantMessage("Approved.")]);
+    const instance = runtime.get(chair, "alice");
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Vote", requestId: "1" });
+    const { items } = foldEvents((await readUntil(session, isRunEnd)).map(({ event }) => event));
+    expect(seen).toEqual([{ approved: true }]);
+    expect(items.find((item) => item.kind === "tool")).toMatchObject({
+      details: { redacted: true },
+      children: [{ key: "helper", agent: "helper" }],
+    });
   });
 });

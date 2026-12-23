@@ -48,8 +48,8 @@ same [session contract](/docs/core/the-session-contract).
   after its current tool round. A queued message waits for the run's answer and then starts the next run.
   `session.withdraw` takes back a queued message before a run reads it
   ([The session contract](/docs/core/the-session-contract)).
-- **Agents that work together.** A [delegate](/docs/core/delegates) runs a sub-agent in a child session and returns its
-  answer as the tool's result. A [deferred tool](/docs/core/deferred-tools) starts work elsewhere, such as in another
+- **Agents that work together.** A [delegate](/docs/core/delegates) runs one sub-agent, or several at once, in child
+  sessions and makes the tool's result of their answers. A [deferred tool](/docs/core/deferred-tools) starts work elsewhere, such as in another
   instance, and its result is the reply that the work sends back. Neither holds a process while it waits.
 - **One client, resumable by cursor.** The runtime reads each session's events from committed state, and the client
   folds them into a view. After a dropped connection or a server restart, the client resumes from its cursor. It talks

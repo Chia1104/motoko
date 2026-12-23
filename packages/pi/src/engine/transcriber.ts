@@ -33,7 +33,7 @@ import type {
 
 import { NO_DECISION_IN_TIME } from "./approvals.ts";
 import type { Decisions, GateMemo } from "./approvals.ts";
-import { startedCall } from "./calls.ts";
+import { shownDetails, startedCall } from "./calls.ts";
 import type { Calls } from "./calls.ts";
 import { historyOfRecord, HistoryRecord } from "./history.ts";
 import { detailsOf, inputContent, isInput, joinsRun } from "./inputs.ts";
@@ -44,6 +44,7 @@ export interface ToolInfo {
   readonly gated: boolean;
   /** It is the session's agent's `answer`, whose round, called alone, ends the run when its every call is `ok`. */
   readonly answer: boolean;
+  readonly delegate: boolean;
 }
 
 export interface RunEnding {
@@ -184,7 +185,7 @@ const wrapupOf = (live: LiveState | undefined): Wrapup => ({
 
 const UNFINISHED = new Set(["aborted", "abandoned", "interrupted"]);
 
-function toolEndOf(entry: EntryRecord, message: ToolResultMessage): MotokoEventOf<"tool:end"> {
+function toolEndOf(entry: EntryRecord, message: ToolResultMessage, details: unknown): MotokoEventOf<"tool:end"> {
   const diagnostics = ToolResultEntry.is(entry) ? entry.data.diagnostics : [];
   const unfinished = diagnostics.some((diagnostic) => UNFINISHED.has(diagnostic.code ?? ""));
   const status = unfinished ? "aborted" : message.isError ? "error" : "ok";
@@ -194,7 +195,7 @@ function toolEndOf(entry: EntryRecord, message: ToolResultMessage): MotokoEventO
     toolName: message.toolName,
     status,
     ...(status === "error" && { error: clip(contentText(message.content, "\n")) }),
-    ...(message.details !== undefined && { details: message.details }),
+    ...(details !== undefined && { details }),
   };
 }
 
@@ -797,10 +798,14 @@ export class Transcriber {
     if (ToolResultEntry.is(entry) && message?.role === "toolResult") {
       const result: ToolResultMessage = message;
       if (this.#open.has(result.toolCallId)) this.#decision(result.toolCallId, decisions);
-      const end = toolEndOf(entry, result);
+      const { children, details } = shownDetails(result.details, this.#info(result.toolName).delegate);
+      const end = toolEndOf(entry, result, details);
       if (end.status === "aborted") this.#pending = { type: "run:end", reason: "aborted", code: "aborted" };
       this.#open.delete(result.toolCallId);
       this.#awaiting.delete(result.toolCallId);
+      // A reader that comes after the call ended learns its child sessions here, as a history's `delegate` entry shows
+      // them.
+      if (children !== undefined) this.#emit({ type: "tool:update", toolCallId: result.toolCallId, children });
       this.#emit(end);
       // pi-durable ends a run whose round's every call asks it to, which only the agent's `answer` does when `ok`. The
       // run then ends where a run without a final reply ends, so a resumed stream ends it in the same place.
@@ -895,13 +900,16 @@ export class Transcriber {
 
   #progress(slot: ToolSlot, previous: ToolSlot | undefined) {
     const output = slot.output !== previous?.output ? slot.output : undefined;
-    const details = slot.details !== previous?.details ? slot.details : undefined;
-    if (output === undefined && details === undefined) return;
+    const shown =
+      slot.details === previous?.details
+        ? {}
+        : shownDetails(slot.details, this.#info(this.#open.get(slot.callId)?.name ?? "").delegate);
+    if (output === undefined && shown.children === undefined && shown.details === undefined) return;
     this.#emit({
       type: "tool:update",
       toolCallId: slot.callId,
       ...(output !== undefined && { output }),
-      ...(details !== undefined && { details }),
+      ...shown,
     });
   }
 

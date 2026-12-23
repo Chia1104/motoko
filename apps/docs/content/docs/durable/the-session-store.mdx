@@ -15,7 +15,7 @@ interface SessionStore {
   list(scope): Promise<StoredSession[]>                           // oldest first
   read(scope, id): Promise<StoredSession | undefined>
   entries(scope, id, after): Promise<LoggedEntry[]>               // the log after seq `after`, in order
-  commit(scope, id, { version, doc, entries, child? }): Promise<boolean> // atomic; false when the version moved on
+  commit(scope, id, { version, doc, entries, children? }): Promise<boolean> // atomic; false when the version moved on
   delete(scope, id): Promise<void>
 }
 interface StoredSession { id: string; version: number; doc: SessionDoc; requestId?: string }
@@ -41,7 +41,7 @@ A session is one JSON document and one append-only log of entries, numbered from
   [import](/docs/core/moving-an-instance) made names its id in the snapshot and the snapshot's digest.
 - The entries record what happened. They hold inputs, a `continue`, what the model is told of the agent's instructions
   and tools ([What the model is told](/docs/durable/what-it-runs#what-the-model-is-told)), replies, approval questions
-  and decisions, claims, a delegate's child, results, and the end of each run.
+  and decisions, claims, a delegate's children, results, and the end of each run.
 
 What the model reads and what the stream sends both derive from the log. A reader that replays the log and a reader
 that followed it live fold the same view.
@@ -56,9 +56,10 @@ The store saves the document and the entries as JSON and returns them unchanged.
 to a session is a `commit`. A commit replaces the document and appends the entries in one atomic write, while the
 session is still at `version`. So the store needs no lock and no lease.
 
-A commit can carry a `child`, `{ id, doc }`. The same write then makes that session, at version 1 with an empty log.
-The commit of a [delegate's](/docs/durable/what-it-runs#delegates) entry makes the child session that the entry names.
-So a child exists only with the entry of the call that owns it.
+A commit can carry `children`, a list of `{ id, doc }`. The same write then makes those sessions, each at version 1 with
+an empty log, and lists them after the scope's others in the order given. The commit of a
+[delegate's](/docs/durable/what-it-runs#delegates) entry makes the child sessions that the entry names. So a child
+exists only with the entry of the call that owns it.
 
 An [import](/docs/core/moving-an-instance) makes its sessions with one `import`. The store writes them with their logs
 in one atomic write while the scope holds no session, and writes nothing when the scope holds one. Of imports that race

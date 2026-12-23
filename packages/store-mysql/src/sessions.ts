@@ -141,7 +141,7 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
       );
       return rows.map(({ seq, entry }): LoggedEntry => ({ seq, entry: JSON.parse(entry) as LoggedEntry["entry"] }));
     },
-    async commit(scope, id, { version, doc, entries, child }) {
+    async commit(scope, id, { version, doc, entries, children = [] }) {
       const nonce = randomBytes(16);
       const scopeKey = scopeKeyOf(scope.kind, scope.name);
       const sessionId = key(id);
@@ -156,9 +156,9 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
       const append = sql`INSERT INTO ${e} (session, seq, entry)
         SELECT s.position, logged.seq, logged.entry FROM ${t} AS s, (VALUES ${logged}) AS logged (seq, entry)
           WHERE ${ours}`;
-      // The child's row goes in only where the session's row holds the commit's nonce, after the scope's others, as
-      // its position keeps.
-      const make = (made: NonNullable<typeof child>) => {
+      // A child's row goes in only where the session's row holds the commit's nonce, after the scope's others, as its
+      // position keeps, so each takes a statement of its own, in order.
+      const make = (made: (typeof children)[number]) => {
         const childId = key(made.id);
         assertFits(childId, INDEXED_LENGTHS.durableSessionId, "A durable session's ID");
         return sql`INSERT INTO ${t} (scope_kind, scope_name, id, version, doc)
@@ -170,7 +170,7 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
       const row = await checkedPacket(db, [
         update,
         ...(entries.length === 0 ? [] : [append]),
-        ...(child === undefined ? [] : [make(child)]),
+        ...children.map(make),
         outcome,
       ]);
       return Number(row.committed) === 1;

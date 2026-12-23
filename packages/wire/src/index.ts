@@ -1,5 +1,6 @@
 export {
   motokoEventSchema,
+  childSessionSchema,
   compactionReasonSchema,
   deltaChannelSchema,
   IMAGE_REF_PATTERN,
@@ -20,6 +21,7 @@ export type {
   MotokoEvent,
   MotokoEventOf,
   MotokoEventType,
+  ChildSession,
   CompactionReason,
   DeltaChannel,
   Image,
@@ -35,21 +37,12 @@ export type {
 } from "./events.ts";
 export { cursorSchema, decodeCursor, encodeCursor, streamItemSchema } from "./cursor.ts";
 export type { Cursor, CursorPosition, StreamItem } from "./cursor.ts";
-export {
-  applyEvent,
-  canContinue,
-  delegateDetailsSchema,
-  delegateOf,
-  emptySessionView,
-  foldEvents,
-  isBusy,
-} from "./view.ts";
+export { applyEvent, canContinue, emptySessionView, foldEvents, isBusy } from "./view.ts";
 export type {
   MotokoSessionView,
   Approval,
   CompactionItem,
   CompactionState,
-  DelegateDetails,
   MessageItem,
   NestedApproval,
   RunNoticeItem,

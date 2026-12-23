@@ -3,7 +3,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 
-import { delegateDetailsSchema, foldEvents } from "@chia1104/motoko-wire";
+import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "../agent.ts";
@@ -15,11 +15,13 @@ import type { MotokoInstance, MotokoRuntime, MotokoSession } from "../session.ts
 import { parseSnapshot } from "../snapshot.ts";
 import type { ImportResult, InstanceSnapshot } from "../snapshot.ts";
 
+import { inAnyOrder } from "./delegates.ts";
 import {
   assertEqual,
   assertRejects,
   callTool,
   childOf,
+  childrenOf,
   eventOf,
   fail,
   isRunEnd,
@@ -76,11 +78,11 @@ function viewOf(items: readonly StreamItem[], ids?: Readonly<Record<string, stri
     if (event.type === "assistant:end" || event.type === "session:compacted") {
       return { ...event, messageId: named(event.messageId) };
     }
-    if (event.type === "tool:update" || event.type === "tool:end") {
-      const parsed = delegateDetailsSchema.safeParse(event.details);
-      if (parsed.success && ids !== undefined) {
-        return { ...event, details: { ...parsed.data, sessionId: ids[parsed.data.sessionId] ?? "" } };
-      }
+    if (event.type === "tool:update" && event.children !== undefined && ids !== undefined) {
+      return {
+        ...event,
+        children: event.children.map((child) => ({ ...child, sessionId: ids[child.sessionId] ?? "" })),
+      };
     }
     return event;
   });
@@ -124,24 +126,18 @@ function carriedBy(snapshot: InstanceSnapshot, ids: Readonly<Record<string, stri
 
 /**
  * Checks that each child session of `snapshot` is named by the one delegate's entry of the call that made it, in the
- * session that owns it, and that the call's result names it too when its details are a delegate's: what an import gives
- * a child its new id by. A round trip alone misses a link the first export lost.
+ * session that owns it: what an import gives a child its new id by. A round trip alone misses a link the first export
+ * lost.
  */
 function assertLinked(snapshot: InstanceSnapshot, what: string): void {
   const sessions = new Map(snapshot.sessions.map((session) => [session.id, session]));
   for (const { id, parent } of snapshot.sessions) {
     if (parent === undefined) continue;
     const history = sessions.get(parent.sessionId)?.history ?? [];
-    const naming = history.flatMap((entry, at) => (entry.type === "delegate" && entry.sessionId === id ? [at] : []));
-    const calls = naming.map((at) => (history[at] as { readonly toolCallId: string }).toolCallId);
+    const calls = history.flatMap((entry) =>
+      entry.type === "delegate" && entry.children.some(({ sessionId }) => sessionId === id) ? [entry.toolCallId] : [],
+    );
     assertEqual(calls, [parent.toolCallId], `the delegates' calls in ${what} that name child session ${id}`);
-    const result = history
-      .slice(naming[0]! + 1)
-      .find((entry) => entry.type === "result" && entry.toolCallId === parent.toolCallId);
-    const details = result?.type === "result" ? delegateDetailsSchema.safeParse(result.details) : undefined;
-    if (details?.success === true) {
-      assertEqual(details.data.sessionId, id, `the child the result of its call names in ${what}`);
-    }
   }
 }
 
@@ -658,13 +654,16 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await turn(session, "Open a ticket about it", "m2");
     const { sessionIds } = await home.import(await instance.export());
     const imported = home.session(sessionIds[id]!);
-    const detailsOf = async (each: MotokoSession) =>
-      (await streamOf(each, 2)).flatMap(({ event }) => (event.type === "tool:end" ? [event.details] : []));
-    const [delegated, ticket] = await detailsOf(session);
+    const items = await streamOf(imported, 2);
     assertEqual(
-      await detailsOf(imported),
-      [{ ...(delegated as JsonObject), sessionId: sessionIds[child] }, ticket],
-      "the details of the calls after the move: the delegate's names the child by its new id, the ticket's as it was",
+      items.flatMap(({ event }) => (event.type === "tool:update" ? (event.children ?? []) : [])),
+      [{ key: "conformance-researcher", sessionId: sessionIds[child], agent: "conformance-researcher" }],
+      "the child the delegate's call shows after the move, by its new id",
+    );
+    assertEqual(
+      items.flatMap(({ event }) => (event.type === "tool:end" ? [event.details] : [])),
+      [undefined, { sessionId: child, agent: "support", order: 42 }],
+      "the details of the calls after the move, the ticket's as they were",
     );
     await readAlike({ script, requests }, [session, imported], "what the next request read");
   },
@@ -693,17 +692,48 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await turn(session, "Ask around", "m3");
     const { sessionIds } = await home.import(await instance.export());
     const imported = home.session(sessionIds[id]!);
-    const childrenOf = async (each: MotokoSession) =>
-      (await streamOf(each, 3)).flatMap(({ event }) => {
-        const details = event.type === "tool:end" ? delegateDetailsSchema.safeParse(event.details) : undefined;
-        return details?.success === true ? [details.data.sessionId] : [];
-      });
-    const [first, second] = await childrenOf(session);
+    const childrenShown = async (each: MotokoSession) =>
+      (await streamOf(each, 3)).flatMap(({ event }) =>
+        event.type === "tool:update" ? (event.children ?? []).map(({ sessionId }) => sessionId) : [],
+      );
+    const [first, second] = await childrenShown(session);
     assertEqual(
-      await childrenOf(imported),
+      await childrenShown(imported),
       [sessionIds[first!], sessionIds[second!]],
       "the children the delegates' calls name after the move",
     );
+    await readAlike({ script, requests }, [session, imported], "what the next request read");
+  },
+
+  async "links a delegate's call to each child session its tasks ran in, and keeps the details finish gave"({
+    instance,
+    imported: home,
+    script,
+    requests,
+  }) {
+    script([
+      callTool("council", { question: "Which?" }, "c-1"),
+      ...inAnyOrder({
+        "Apples: Which?": fauxAssistantMessage("Red ones."),
+        "Bananas: Which?": fauxAssistantMessage("Ripe ones."),
+        "Doubt: Which?": callTool("answer", { doubt: "All." }, "a-1"),
+      }),
+      fauxAssistantMessage("Both."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await turn(session, "Which fruit?", "m1");
+    const before = await streamOf(session, 1);
+    const { sessionIds } = await home.import(await instance.export());
+    const imported = home.session(sessionIds[id]!);
+    const after = await streamOf(imported, 1);
+    assertEqual(
+      childrenOf(after, "c-1"),
+      childrenOf(before, "c-1").map((child) => ({ ...child, sessionId: sessionIds[child.sessionId] })),
+      "the children the call shows after the move",
+    );
+    assertEqual(eventOf(after, "tool:end")?.details, { answers: 3 }, "the details of the call after the move");
+    assertEqual(await imported.usage(), await session.usage(), "the usage of the session and its children");
     await readAlike({ script, requests }, [session, imported], "what the next request read");
   },
 
@@ -722,7 +752,13 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     // The call never got its sub-agent's answer, and its child session is still the instance's.
     assertEqual(
       snapshot.sessions.find((each) => each.id === id)?.history.filter((entry) => entry.type === "delegate"),
-      [{ type: "delegate", toolCallId: "d-1", sessionId: childId, agent: "conformance-researcher" }],
+      [
+        {
+          type: "delegate",
+          toolCallId: "d-1",
+          children: [{ key: "conformance-researcher", sessionId: childId, agent: "conformance-researcher" }],
+        },
+      ],
       "the delegate's entry of the call the abort cut off",
     );
     const { sessionIds } = await imported.import(snapshot);

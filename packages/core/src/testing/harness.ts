@@ -4,12 +4,13 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { getSystemMessageText } from "@earendil-works/pi-ai/utils/text";
 import * as z from "zod";
 
-import { delegateDetailsSchema, delegateOf, foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
+import { foldEvents } from "@chia1104/motoko-wire";
+import type { ChildSession, MotokoEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
 
 import { defineAgent } from "../agent.ts";
 import type { AgentDefinition, ModelRef } from "../agent.ts";
 import type { ImageStore } from "../images.ts";
+import type { JsonValue } from "../json.ts";
 import type {
   ApprovalCall,
   AutoApprove,
@@ -19,7 +20,14 @@ import type {
   OutgoingReply,
 } from "../session.ts";
 import { defineDeferredTool, defineDelegate, defineTool } from "../tool.ts";
-import type { ApprovedBy, DeferredContext, ToolDefinition } from "../tool.ts";
+import type {
+  ApprovedBy,
+  DeferredContext,
+  DelegateAnswer,
+  DelegateTasks,
+  ToolDefinition,
+  ToolResult,
+} from "../tool.ts";
 
 const TIMEOUT_MS = 10_000;
 
@@ -162,14 +170,20 @@ export const PIXEL = {
   data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
 } as const;
 
-export const showsChild = (event: MotokoEvent) =>
-  event.type === "tool:update" && delegateDetailsSchema.safeParse(event.details).success;
+export const showsChild = (event: MotokoEvent) => event.type === "tool:update" && event.children !== undefined;
 
-export function childOf(items: readonly StreamItem[], toolCallId: string): string {
+/** The child sessions the call `toolCallId` shows once `items` are folded, in the order of its tasks. */
+export function childrenOf(items: readonly StreamItem[], toolCallId: string): readonly ChildSession[] {
   const view = foldEvents(items.map((item) => item.event));
   const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === toolCallId);
-  const details = call?.kind === "tool" ? delegateOf(call) : undefined;
-  return details?.sessionId ?? fail(`call ${toolCallId} names no child session`);
+  return (call?.kind === "tool" ? call.children : undefined) ?? fail(`call ${toolCallId} names no child session`);
+}
+
+/** The one child session the call `toolCallId` shows. */
+export function childOf(items: readonly StreamItem[], toolCallId: string): string {
+  const children = childrenOf(items, toolCallId);
+  assertEqual(children.length, 1, `the child sessions of call ${toolCallId}`);
+  return children[0]!.sessionId;
 }
 
 interface Case {
@@ -190,6 +204,7 @@ interface Case {
   readonly asked: Asked[];
   readonly cancelled: Asked[];
   whenAsked(onStart: (asked: Asked) => Promise<void>): void;
+  readonly council: Council;
   /** The calls the runtime's `autoApprove` was asked about, in order. */
   readonly checked: ApprovalCall[];
   /** Each run of a call of `lookup`, `remove` or `erase`, in order, with who approved it. */
@@ -286,6 +301,31 @@ export interface Asking {
   onStart?: (asked: Asked) => Promise<void>;
 }
 
+/** The sub-agents of `council`: one that answers in text, and one with an `output`. */
+interface Members {
+  readonly researcher: AgentDefinition;
+  readonly skeptic: AgentDefinition;
+}
+
+/**
+ * How the case's `council`, a delegate with a `start` and a `finish`, runs, which a case changes, and the runs of both.
+ * Until a case gives its own, `start` hands the question to the researcher twice, by the keys `apples` and `bananas`,
+ * and to the skeptic, and `finish` joins the answers.
+ */
+export interface Council {
+  readonly started: { readonly question: string; readonly requestId: string }[];
+  readonly finished: {
+    readonly question: string;
+    readonly requestId: string;
+    readonly answers: readonly DelegateAnswer[];
+    readonly state: JsonValue;
+  }[];
+  start?: (question: string, members: Members) => Promise<DelegateTasks<JsonValue> | ToolResult>;
+  finish?: (answers: readonly DelegateAnswer[]) => Promise<ToolResult>;
+}
+
+export const newCouncil = (): Council => ({ started: [], finished: [] });
+
 /** A model request's model, and the thinking level a request to a model that reasons carries. */
 export interface Requested {
   readonly modelId: string;
@@ -303,6 +343,7 @@ export function caseAgent(
   released: Promise<void>,
   asking: Asking,
   approvals: Approval[],
+  council: Council,
   change: AgentChange = {},
 ): AgentDefinition {
   const approved = (toolCallId: string, approvedBy: ApprovedBy | undefined) =>
@@ -428,6 +469,12 @@ export function caseAgent(
     tools: [lookup, remove, wait],
     policy: { requiresApproval: ["write"] },
   });
+  const skeptic = defineAgent({
+    kind: "conformance-skeptic",
+    instructions: "You doubt the notes.",
+    tools: [],
+    output: z.object({ doubt: z.string() }),
+  });
   const tools: ToolDefinition[] = [
     lookup,
     remove,
@@ -442,6 +489,36 @@ export function caseAgent(
       description: "Hand a task to the researcher",
       tier: "read",
       agent: researcher,
+    }),
+    defineDelegate({
+      name: "council",
+      description: "Ask the council",
+      tier: "read",
+      parameters: z.object({ question: z.string() }),
+      agents: [researcher, skeptic],
+      async start({ question }, { requestId }) {
+        council.started.push({ question, requestId });
+        if (council.start !== undefined) {
+          const started = await council.start(question, { researcher, skeptic });
+          return "tasks" in started ? { tasks: started.tasks, state: started.state ?? null } : started;
+        }
+        return {
+          tasks: [
+            { agent: researcher, key: "apples", task: `Apples: ${question}` },
+            { agent: researcher, key: "bananas", task: `Bananas: ${question}` },
+            { agent: skeptic, task: `Doubt: ${question}` },
+          ],
+          state: { asked: question },
+        };
+      },
+      async finish({ question }, { answers, state }, { requestId }) {
+        council.finished.push({ question, requestId, answers, state });
+        if (council.finish !== undefined) return council.finish(answers);
+        return {
+          text: answers.map(({ key, text }) => `${key}: ${text}`).join("; "),
+          details: { answers: answers.length },
+        };
+      },
     }),
     defineDeferredTool(ask),
     defineDeferredTool({ ...ask, name: "ask_briefly", description: "Ask a teammate for 200 ms", timeoutMs: 200 }),

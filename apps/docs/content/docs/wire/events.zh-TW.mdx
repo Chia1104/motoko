@@ -14,7 +14,7 @@ description: "每個 wire event、steer、compaction 和收尾各自送出什麼
 | `assistant:end`            | `messageId`, `text`, `thinking?`, `stopReason`, `error?`, `usage?`, `at?`         | 儲存下來的回覆，使用它的 entry id。它取代串流過的回覆。失敗或中途截斷的回覆也會結束，並帶著它的 `stopReason`。失敗的回覆由 `error` 存放 provider 的訊息。                                                                                                                                                           |
 | `tool:draft`               | `toolCallId`, `toolName`                                                          | 串流中的回覆開始了一個呼叫，模型還在寫它的參數。                                                                                                                                                                                                                                                                    |
 | `tool:start`               | `toolCallId`, `toolName`, `label`, `tier`, `args`                                 | 模型呼叫了一個工具。這個 event 來自儲存下來的回覆，所以重播和即時的結果一致。                                                                                                                                                                                                                                       |
-| `tool:update`              | `toolCallId`, `output?`, `details?`                                               | 執行中的呼叫發布了進度。這個 event 只帶有變動的欄位。                                                                                                                                                                                                                                                               |
+| `tool:update`              | `toolCallId`, `output?`, `details?`, `children?`                                  | 執行中的呼叫發布了進度。這個 event 只帶有變動的欄位。`children` 是 [delegate 的呼叫](#following-a-delegates-child)的 child session。                                                                                                                                                                                |
 | `tool:end`                 | `toolCallId`, `toolName`, `status` (`ok`/`error`/`aborted`), `error?`, `details?` | 呼叫結束。失敗的呼叫，`error` 是模型讀到的內容，經過裁切。`details` 是工具自己給用戶端的 view model。                                                                                                                                                                                                               |
 | `approval:request`         | `toolCallId`, `toolName`, `tier`, `args`, `parentToolCallId?`                     | 呼叫在等待操作者的決定。`args` 是它執行時使用的參數。                                                                                                                                                                                                                                                               |
 | `approval:resolved`        | `toolCallId`, `approved`, `comment?`, `auto?`                                     | 決定結果。拒絕的呼叫接著結束，模型讀到的結果是 `This call was declined: <comment>`。`auto: true` 標示 app 的 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 放行的呼叫，它之前沒有 `approval:request`。                                                                                 |
@@ -94,13 +94,12 @@ app 的 `afterRun` hook 會要求在 run 回答之後執行一些任務，例如
 
 ## Follow delegate 的 child [#following-a-delegates-child]
 
-delegate 的呼叫在它自己的 child session 裡執行一個 sub-agent。從呼叫開始，它的 details 就是 `{ sessionId, agent }`，由 `delegateDetailsSchema` 解析。`sessionId` 是 child session，`agent` 是 sub-agent 的 kind。`delegateOf(item)` 從工具項目讀出它們，遇到其他呼叫則回傳 `undefined`。child 工作期間，這個呼叫在 parent 的 view 裡維持 `running`。UI follow child 的方式，和 follow 任何 session 一樣：
+delegate 的呼叫讓每個任務都在自己的 child session 裡執行。child 一建立，這個呼叫的 `tool:update` 就會在 `children` 裡列出它們。view 把它們留在這個呼叫的工具項目上，呼叫結束之後也一樣。每個 child 是 `{ key, sessionId, agent }`。`key` 用來區分這個呼叫的各個任務，`sessionId` 是 child session，`agent` 是 sub-agent 的 kind。其他呼叫都沒有 `children`。有 child 在工作時，這個呼叫在 parent 的 view 裡維持 `running`。UI follow child 的方式，和 follow 任何 session 一樣：
 
 ```ts
 for (const item of view.items) {
   if (item.kind !== "tool") continue;
-  const child = delegateOf(item);
-  if (child !== undefined) follow(child.sessionId); // sub-agent 自己的訊息、呼叫和提問
+  for (const { sessionId } of item.children ?? []) follow(sessionId); // sub-agent 自己的訊息、呼叫和提問
 }
 ```
 

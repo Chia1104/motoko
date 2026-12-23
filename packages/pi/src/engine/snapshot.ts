@@ -30,7 +30,7 @@ import type {
   StorageScope,
   StoredToolSelection,
 } from "@chia1104/motoko-core";
-import type { MotokoEvent, StoredImage } from "@chia1104/motoko-wire";
+import type { ChildSession, MotokoEvent, StoredImage } from "@chia1104/motoko-wire";
 
 import { idFromString } from "../ids.ts";
 
@@ -103,10 +103,10 @@ const partOf = (part: ToolResultMessage["content"][number]): ResultPart<StoredIm
   part.type === "text" ? { type: "text", text: part.text } : { type: "image", ...storedImageOf(part) };
 
 /**
- * The child session a delegate's call made, by the task that ran the call and wrote its result, which owns the child,
- * or `undefined` for a call of another tool. A model may give two calls one id, but each runs in a task of its own.
+ * The child sessions a delegate's call made, by the task that ran the call and wrote its result, which owns them: none
+ * for any other call. A model may give two calls one id, but each runs in a task of its own.
  */
-type DelegateOf = (taskId: number | undefined) => { readonly sessionId: string; readonly agent: string } | undefined;
+type MadeBy = (taskId: number | undefined) => readonly ChildSession[];
 
 /**
  * A session's history, from the entries it committed, in order: what the model read comes from each entry, and what
@@ -118,7 +118,7 @@ type DelegateOf = (taskId: number | undefined) => { readonly sessionId: string; 
 function historyOf(
   transcribed: readonly Transcribed[],
   entries: readonly EntryRecord[],
-  delegateOf: DelegateOf,
+  madeBy: MadeBy,
 ): HistoryEntry<StoredImage>[] {
   const shown = new Map<number | undefined, MotokoEvent[]>();
   for (const { event, from } of transcribed) {
@@ -231,8 +231,8 @@ function historyOf(
         break;
       case "tool:end": {
         const result = resultOf(entry, event.toolCallId);
-        const delegate = result === undefined ? undefined : delegateOf(entry?.byTaskId);
-        if (delegate !== undefined) keep({ type: "delegate", toolCallId: event.toolCallId, ...delegate }, source);
+        const children = result === undefined ? [] : madeBy(entry?.byTaskId);
+        if (children.length > 0) keep({ type: "delegate", toolCallId: event.toolCallId, children }, source);
         at = result?.timestamp ?? at;
         keep(
           {
@@ -306,13 +306,15 @@ function historyOf(
 }
 
 /** The conversations a conversation's tasks own, by the task that owns each: the child sessions its delegates made. */
-async function childrenByTask(opened: Opened, conversationId: ConversationId): Promise<Map<number, string>> {
-  const owned = new Map<number, string>();
+async function childrenByTask(opened: Opened, conversationId: ConversationId): Promise<Map<number, string[]>> {
+  const owned = new Map<number, string[]>();
   let cursor: Cursor | undefined;
   do {
     const query = { ownerConversationId: conversationId };
     const { items, next } = await opened.storage.scanConversations(query, PAGE, cursor, context);
-    for (const { id, owner } of items) if (owner !== undefined) owned.set(owner.taskId, String(id));
+    for (const { id, owner } of items) {
+      if (owner !== undefined) owned.set(owner.taskId, [...(owned.get(owner.taskId) ?? []), String(id)]);
+    }
     cursor = next;
   } while (cursor !== undefined);
   return owned;
@@ -377,15 +379,22 @@ async function sessionOf(
     record.tools ??
     (state.tools !== undefined && !Array.isArray(state.tools) ? { remove: [...state.tools.remove] } : undefined);
   const owned = await childrenByTask(opened, conversation.id);
-  const delegateOf: DelegateOf = (taskId) => {
-    const child = taskId === undefined ? undefined : owned.get(taskId);
-    const agent = child === undefined ? undefined : sessions[child]?.agent;
-    return agent === undefined ? undefined : { sessionId: child!, agent };
-  };
+  // Ids go up, so a call's children come in the order it made them, which is its tasks'.
+  const madeBy: MadeBy = (taskId) =>
+    ((taskId === undefined ? undefined : owned.get(taskId)) ?? [])
+      .toSorted((a, b) => Number(a) - Number(b))
+      .flatMap((sessionId) => {
+        const child = sessions[sessionId];
+        return child?.agent === undefined
+          ? []
+          : [{ key: child.parent?.key ?? child.agent, sessionId, agent: child.agent }];
+      });
   const transcribed = await home.transcript(opened, conversation);
   return {
     id,
-    ...(record.parent !== undefined && { parent: { ...record.parent } }),
+    ...(record.parent !== undefined && {
+      parent: { sessionId: record.parent.sessionId, toolCallId: record.parent.toolCallId },
+    }),
     ...(record.agent !== undefined && { agent: record.agent }),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
@@ -407,7 +416,7 @@ async function sessionOf(
     history: await snapshotHistory(
       home.images,
       home.scope,
-      historyOf(transcribed, await entriesOf(conversation), delegateOf),
+      historyOf(transcribed, await entriesOf(conversation), madeBy),
     ),
     // A child session's one submission is its delegate's, by a requestId of the runtime's own, which stays behind.
     submissions: record.parent === undefined ? await submissionsOf(opened, conversation, agent) : [],

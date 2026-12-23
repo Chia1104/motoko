@@ -87,7 +87,14 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 
 - delegate 的 sub-agent 在只由它的呼叫驅動的 child session 裡執行，呼叫回傳它的回答；
 - 每個 delegate 的呼叫都有一個 child session，模型在之後某一輪的呼叫沿用先前呼叫的 id 時也一樣；
-- child session 隨上層的 run 一起中止；
+- delegate 的任務同時執行，每個都在自己的 child session 裡，`finish` 執行一次，拿到依任務順序排列的回答、它們的 `data`、`start` 給的 state，以及和 `start` 相同的 `requestId`；
+- sub-agent 的 run 沒有回答就結束時，回答之中有一個錯誤；
+- `start` 回傳結果、丟出錯誤，或給出任何 runtime 都不接受的任務時，呼叫直接結束，不建立 child session；
+- `finish` 給出的圖片，以及它丟出錯誤時的錯誤結果，此時仍顯示呼叫的 child；
+- `finish` 給出的 `details`，`null` 也一樣，沒有給的 `finish` 則沒有 `details`；
+- child session 使用任務的模型，沒有時用上層的模型，並帶著上層的 thinking level 和回合上限；
+- 呼叫的 child session 隨上層的 run 一起中止，它的 `finish` 從不執行；
+- session 失去 delegate 使呼叫結束時，還在工作的 child session 會被中止；
 - 被 sub-agent 把關的呼叫在 child session 裡等待，直到 child 的 `approve` 決定它，而 delegate 的呼叫一旦開始就不會再被把關；
 - child session 的呼叫等待決定時，上層被列為 `awaiting_approval`，雖然上層自己的 view 顯示的是 `running`。
 
@@ -99,6 +106,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 等待中的呼叫隨它的 run 停止，它的 `cancel` 會帶著它的地址執行，之後不會有回覆落地；
 - 每個呼叫都有自己的 request ID，模型在之後某一輪的呼叫沿用先前呼叫的 id 時也一樣；
 - session 的規則開始把關它的 tier 之後，等待中的呼叫仍維持已通過關卡；
+- 已收到回覆、但 session 失去它的工具的呼叫，會以錯誤結果結束，它的 `cancel` 從不執行；
 - 在 `start` 還在執行時送到的回覆；
 - ask 開始的 run 一結束，ask 的回答就遞送給發問的呼叫，它的 `submit` 結果裡沒有標題；
 - 再次 submit 的 ask 會回傳第一個 submission，回答只遞送一次；
@@ -155,7 +163,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 工具結果的圖片存在 store 裡，模型讀它們的位元組；
 - store 無法保存圖片的 `submit` 會 reject，什麼都不接受，再試一次時則被接受；
 - store 無法保存圖片時，重試的 `submit` 會回傳第一個 submission；
-- store 無法保存圖片的工具呼叫，會以模型讀得到的錯誤結果結束；
+- store 無法保存圖片的工具呼叫，會以模型讀得到的錯誤結果結束；圖片由 `finish` 給出的 delegate 呼叫也一樣，並仍顯示它的 child；
 - 儲存圖片的 session 可以依參照取得圖片的位元組，其他 session 取不到；
 - 已刪除 session 的圖片留在 store 裡由 app 刪除，不交給任何人；
 - store 已不再持有的圖片，以文字取代；
@@ -206,6 +214,7 @@ registerRecoveryConformance({ describe, it }, name, async (use) => {
 - 等待核准的呼叫繼續等待，被核准後執行一次；
 - 核准後被當機打斷的 [safe](/docs/core/definitions#tools) 呼叫會再執行一次，它的工具讀到相同的 `approvedBy`；
 - [deferred 呼叫](/docs/core/deferred-tools)保留它的回覆地址，並接收送給它的回覆；
+- [delegate 的呼叫](/docs/core/delegates)保留它的 child session，它的 `start` 不再執行，並以每個回答完成；
 - 遞送被當機打斷的 ask 回答，會在 runtime 復原後送達。
 
 runtime 如何復原，取決於它在哪裡執行。所以 provider 回傳 runtime 時，會附上讓它當機的方法和讓它復原的方法。當機不是 `close()`。當機的 runtime 不再寫入任何東西，也不釋放任何東西。它送出中的請求永遠不會回來。它的 lease 立刻到期，讓下一個 runtime 可以接手。suite 會關閉它建立的每個 runtime，當機的也一樣。
@@ -229,7 +238,7 @@ registerSnapshotConformance({ describe, it }, name, exporting, importing);
 
 兩個 runtime 把圖片存在同一個 image store 裡，而且都不把圖片留在記憶體中，所以 runtime 會把 store 遺失的圖片讀成遺失。它們的 `deliverReply` 不遞送到任何地方，因為沒有案例持有發問者。
 
-suite 會檢查每個 resolve 的 import。匯出 import 建立的 instance，必須得到 snapshot 原有的內容，只是換成 session 的新 id。兩者都必須以建立 child session 的那一個 delegate 呼叫來指稱它，不論是在上層的歷史紀錄裡，還是在那個呼叫的結果裡。
+suite 會檢查每個 resolve 的 import。匯出 import 建立的 instance，必須得到 snapshot 原有的內容，只是換成 session 的新 id。兩者都必須在上層的歷史紀錄裡，以建立 child session 的那一個 delegate 呼叫來指稱它。
 
 這些案例檢查：
 
@@ -245,8 +254,8 @@ suite 會檢查每個 resolve 的 import。匯出 import 建立的 instance，�
 - `autoApprove` 做出的決定，前面沒有問題；
 - 模型的下一次請求，讀起來和第一個 runtime 會送出的相同。這在以下情況都成立：compaction 之後；兩則回覆以同一個 id 呼叫、每個呼叫保留自己的結果時；以失敗的 run 留下的 input 由 `continue` 開始的 run 之後；以及 `continue` 發現 session 已被結構化回答那一輪回答之後；
 - 圖片，依位元組讀回，以及 store 已不再持有的圖片，以遺失的形式帶過去，讓模型讀到那裡曾經有一張圖片；
-- 呼叫的 details，維持工具給的樣子，包括像 delegate 那樣指稱 session 的 details，以及沿用 delegate 呼叫 id 的之後呼叫，它的 details 指稱 delegate 的 child；
-- 每個 delegate 的呼叫和它建立的 child，包括之後的 delegate 或 deferred 呼叫沿用它的 id 時，以及中止打斷 delegate 的呼叫時；
+- 呼叫的 details，維持工具給的樣子，包括指稱 session 的 details，以及沿用 delegate 呼叫 id 的之後呼叫，它的 details 指稱 delegate 的 child；
+- 每個 delegate 的呼叫和它建立的每個 child，包括之後的 delegate 或 deferred 呼叫沿用它的 id 時，以及中止打斷 delegate 的呼叫時；
 - `{ remove }` 選擇在它搬過去的 agent 原本缺少某個工具、之後又有了這個工具時，仍把工具排除在 session 之外。模型不會被提供這個工具，對它的呼叫什麼都不執行；
 - 什麼都不執行的 import，以及再執行一次或同一個 snapshot 的 import 互相競爭時，不再多建立任何東西；
 - 一次 import 建立的、含有許多 session 和很長歷史紀錄的 snapshot；
@@ -326,6 +335,15 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `DROPPED_ASK_ANSWER` 是中止或 budget 的停止丟掉 ask 的 input 時，ask 得到的回答。
 - `unansweredAnswer(who, end)` 是 run 沒有回答就結束時，delegate 的上層和發問者讀到的回答。它的內容是 `<who> ended without an answer (<code>: <error>).`，取自 run 的 `run:end` 的 `code`（沒有時用 `reason`）和 `error`。
 - `replyRetryOption(given)` 檢查 runtime 的 `replyRetry` 選項，並從 `REPLY_RETRY` 補上省略的欄位。`REPLY_DEADLINE_PASSED` 是嘗試晚於 `giveUpMs` 時，最後一次 `reply_failed` 回報的錯誤（[信差](/docs/core/deferred-tools#the-courier)）。
+
+### Delegate 的呼叫 [#delegate-calls]
+
+runtime 用 core 匯出的東西，以相同方式執行 delegate 的兩種形式：
+
+- `startDelegate(tool, args, context)` 給出呼叫開始了什麼，也就是 `{ tasks, state }`；或給出 `{ result }`，讓呼叫直接結束，不建立 child。呼叫開始的內容是 JSON，每個任務以 kind 指名它的 agent。要在第一個 child 存在之前把它存下來，這樣之後 `start` 就不會再執行。`startDelegate` 會以 `start` 丟出的錯誤 reject；任務是任何 runtime 都不接受的時候，則以 `TypeError` reject。
+- `finishDelegate(tool, args, { answers, state }, context)` 在每個任務都有回答之後，給出呼叫的結果。它 reject 的錯誤，就是模型讀到的呼叫錯誤。
+- `context` 是一個函式，它解析 ports 並產生 `DelegateContext`。對沒有 `start` 和 `finish` 的 delegate，兩個 helper 都不會呼叫它。
+- `delegateRequestId(scope, sessionId, toolCallId, call)` 是 context 的 `requestId`，`call` 和 `deferredRequestId` 接受的相同。
 
 ### Compaction 摘要 [#compaction-summaries]
 

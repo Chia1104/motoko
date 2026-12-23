@@ -171,10 +171,10 @@ export interface SessionCommit {
   /** Entries appended to the session's log, numbered on from the head the commit read. */
   readonly entries: readonly LoggedEntry[];
   /**
-   * A session the commit makes as it lands: the child session of a delegate's call, which the entry that names it
-   * commits with. Its id is one no session of the scope has.
+   * Sessions the commit makes as it lands, in order: the child sessions of a delegate's call, which the entry that
+   * names them commits with. Each has an id no session of the scope has, and no two share one.
    */
-  readonly child?: { readonly id: string; readonly doc: SessionDoc };
+  readonly children?: readonly { readonly id: string; readonly doc: SessionDoc }[];
 }
 
 /**
@@ -205,8 +205,8 @@ export interface SessionStore {
   /** The session's entries after seq `after`, in order. */
   entries(scope: StorageScope, id: string, after: number): Promise<LoggedEntry[]>;
   /**
-   * Replaces the document, appends the entries and makes `change.child`, at version 1 with an empty log and after the
-   * scope's other sessions, in one atomic write, if the session is still at `change.version`. Resolves false, writing
+   * Replaces the document, appends the entries and makes `change.children`, each at version 1 with an empty log and
+   * after the scope's other sessions, in one atomic write, if the session is still at `change.version`. Resolves false, writing
    * nothing, when it is not or when the session is gone.
    */
   commit(scope: StorageScope, id: string, change: SessionCommit): Promise<boolean>;
@@ -303,18 +303,22 @@ export function memorySessionStore(): SessionStore {
           ?.entries.filter(({ seq }) => seq > after) ?? [],
       );
     },
-    async commit(scope, id, { version, doc, entries, child }) {
+    async commit(scope, id, { version, doc, entries, children = [] }) {
       const sessions = sessionsOf(scope);
       const session = sessions.get(id);
       if (session === undefined || session.version !== version) return false;
-      if (child !== undefined && sessions.has(child.id)) throw new Error(`The scope holds a session ${child.id}`);
+      const held = children.find((child) => sessions.has(child.id));
+      if (held !== undefined) throw new Error(`The scope holds a session ${held.id}`);
       // Everything is copied before anything is set, so a commit that cannot be copied leaves the scope as it was.
       const next = { doc: copy(doc), entries: copy([...entries]) };
-      const made: MemorySession | undefined = child && { version: 1, doc: copy(child.doc), entries: [] };
+      const made = children.map((child): [string, MemorySession] => [
+        child.id,
+        { version: 1, doc: copy(child.doc), entries: [] },
+      ]);
       session.version += 1;
       session.doc = next.doc;
       session.entries.push(...next.entries);
-      if (child !== undefined && made !== undefined) sessions.set(child.id, made);
+      for (const [child, session] of made) sessions.set(child, session);
       return true;
     },
     async delete(scope, id) {

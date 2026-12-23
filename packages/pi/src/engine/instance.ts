@@ -261,6 +261,7 @@ export class Instance implements PiInstance, SessionHome {
         tier: tool.tier ?? UNKNOWN_TIER,
         gated: isGated(agent, tool, ruleOf(opened.sessions, conversationId)),
         answer: name === agent.answer?.name,
+        delegate: agent.tool(name)?.kind === "delegate",
       };
     };
   }

@@ -4,8 +4,25 @@ import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import * as z from "zod";
 import * as zm from "zod/mini";
 
-import { defineAgent, defineDeferredTool, defineTool, isGated, validated } from "../src/index.ts";
-import type { JsonObject, JsonValue, Schema } from "../src/index.ts";
+import {
+  defineAgent,
+  defineDeferredTool,
+  defineDelegate,
+  defineTool,
+  finishDelegate,
+  isGated,
+  startDelegate,
+  validated,
+} from "../src/index.ts";
+import type {
+  DelegateContext,
+  DelegateTasks,
+  DelegateTasksWithState,
+  JsonObject,
+  JsonValue,
+  Schema,
+  ToolResult,
+} from "../src/index.ts";
 import { ASYNC_SCHEMA, omitOfferedNulls, toolJsonSchema } from "../src/schema.ts";
 
 /** A schema of no library, which implements Standard Schema and Standard JSON Schema itself. */
@@ -352,5 +369,116 @@ describe("tool parameters", () => {
     expect(gatedIn("remove", { remove: ["write"] })).toBe(false);
     expect(gatedIn("remove", { add: ["read"] })).toBe(true);
     expect([gatedIn("clock", []), gatedIn("clock", { remove: ["read", "write"] })]).toEqual([true, true]);
+  });
+});
+
+describe("a delegate", () => {
+  const helper = defineAgent({ kind: "helper", instructions: "", tools: [] });
+  const other = defineAgent({ kind: "other", instructions: "", tools: [] });
+  const noContext = async (): Promise<DelegateContext> => {
+    throw new Error("A delegate without a start needs no ports");
+  };
+  const context = async () => ({}) as DelegateContext;
+  const starting = (started: DelegateTasks<JsonValue>) =>
+    defineDelegate({
+      name: "council",
+      description: "Ask the council",
+      tier: "read",
+      parameters: z.object({ question: z.string() }),
+      agents: [helper],
+      start: async () => started as DelegateTasks,
+      finish: async (_args, { answers }) => ({ text: String(answers.length) }),
+    });
+
+  it("without a start hands its one agent the task the model writes, and returns or throws what came of it", async () => {
+    const tool = defineDelegate({ name: "help", description: "Ask for help", tier: "read", agent: helper });
+    expect(tool.agents).toEqual([helper]);
+    expect(await startDelegate(tool, { task: "Look" }, noContext)).toEqual({
+      tasks: [{ key: "helper", agent: "helper", task: "Look" }],
+      state: null,
+    });
+    const answer = { key: "helper", agent: "helper", sessionId: "1", text: "Found.", isError: false };
+    expect(await finishDelegate(tool, {}, { answers: [answer], state: null }, noContext)).toEqual({ text: "Found." });
+    const failed = { ...answer, text: "It was stopped.", isError: true };
+    await expect(finishDelegate(tool, {}, { answers: [failed], state: null }, noContext)).rejects.toThrow(
+      "It was stopped.",
+    );
+  });
+
+  it("refuses the tasks of a start that no runtime takes", async () => {
+    const task = { agent: helper, task: "Look" };
+    const refused: [DelegateTasks<JsonValue>, RegExp][] = [
+      [{ tasks: [] }, /started no task/],
+      [{ tasks: [task, task] }, /two tasks the key `helper`/],
+      [{ tasks: [{ agent: other, task: "Look" }] }, /`other`, which is not one of its agents/],
+      [{ tasks: [task], state: new Date() as unknown as JsonValue }, /a state that is not JSON/],
+    ];
+    for (const [started, message] of refused) {
+      const starts = startDelegate(starting(started), { question: "Which?" }, context);
+      await expect(starts).rejects.toThrow(TypeError);
+      await expect(startDelegate(starting(started), { question: "Which?" }, context)).rejects.toThrow(message);
+    }
+    expect(() =>
+      defineDelegate({
+        name: "council",
+        description: "Ask nobody",
+        tier: "read",
+        parameters: z.object({}),
+        agents: [],
+        start: async () => ({ tasks: [] }),
+        finish: async () => ({ text: "" }),
+      }),
+    ).toThrow(new TypeError("Delegate `council` needs an agent"));
+  });
+
+  it("types finish by its parameters and by the state its start gives", () => {
+    defineDelegate({
+      name: "council",
+      description: "Ask the council",
+      tier: "read",
+      parameters: z.object({ question: z.string() }),
+      agents: [helper],
+      start: async ({ question }) => ({ tasks: [{ agent: helper, task: question }], state: { asked: question } }),
+      finish: async ({ question }, { state }) => {
+        expectTypeOf(question).toEqualTypeOf<string>();
+        expectTypeOf(state).toEqualTypeOf<{ asked: string }>();
+        return { text: state.asked };
+      },
+    });
+    const spec = { name: "council", description: "Ask the council", tier: "read", parameters: z.object({}) };
+    defineDelegate({
+      ...spec,
+      agents: [helper],
+      start: async () => ({ tasks: [{ agent: helper, task: "Look" }] }),
+      finish: async () => ({ text: "" }),
+    });
+    defineDelegate({
+      ...spec,
+      agents: [helper],
+      start: async (): Promise<DelegateTasks | ToolResult> => ({ tasks: [{ agent: helper, task: "Look" }] }),
+      finish: async () => ({ text: "" }),
+    });
+    defineDelegate({
+      ...spec,
+      agents: [helper],
+      start: async (): Promise<DelegateTasksWithState<{ needed: number }> | ToolResult> => ({
+        tasks: [{ agent: helper, task: "Look" }],
+        state: { needed: 2 },
+      }),
+      finish: async (_args, { state }) => {
+        expectTypeOf(state).toEqualTypeOf<{ needed: number }>();
+        return { text: "" };
+      },
+    });
+    defineDelegate({
+      ...spec,
+      agents: [helper],
+      start: async () =>
+        // @ts-expect-error -- a start that gives a state on one path gives it on every path, since finish reads it
+        Math.random() > 0.5
+          ? { tasks: [{ agent: helper, task: "Look" }] }
+          : { tasks: [{ agent: helper, task: "Look" }], state: { needed: 2 } },
+      finish: async () => ({ text: "" }),
+    });
   });
 });

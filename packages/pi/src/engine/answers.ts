@@ -8,7 +8,7 @@ import type {
 } from "@earendil-works/pi-durable";
 
 import { replyAnswer, unansweredAnswer } from "@chia1104/motoko-core";
-import type { AgentDefinition } from "@chia1104/motoko-core";
+import type { AgentDefinition, JsonValue } from "@chia1104/motoko-core";
 
 import { failureOf, stoppedOr } from "./transcriber.ts";
 import { budgetStopOf } from "./usage.ts";
@@ -19,6 +19,8 @@ export type Settled = typeof SubmissionSettled extends SignalToken<infer T> ? T 
 export interface Answer {
   readonly text: string;
   readonly isError: boolean;
+  /** The answer as JSON, for an agent with an `output` that gave one it takes. */
+  readonly data?: JsonValue;
 }
 
 /**
@@ -52,5 +54,5 @@ export async function answerOf(
   if (message.stopReason === "error" || message.stopReason === "aborted") {
     return { text: `${who}'s answer failed: ${message.errorMessage ?? message.stopReason}`, isError: true };
   }
-  return { text: replyAnswer(agent, message).text, isError: false };
+  return { ...replyAnswer(agent, message), isError: false };
 }

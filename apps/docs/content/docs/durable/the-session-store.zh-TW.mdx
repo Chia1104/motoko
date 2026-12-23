@@ -12,7 +12,7 @@ interface SessionStore {
   list(scope): Promise<StoredSession[]>                           // 最舊的在前
   read(scope, id): Promise<StoredSession | undefined>
   entries(scope, id, after): Promise<LoggedEntry[]>               // seq `after` 之後的日誌，依序排列
-  commit(scope, id, { version, doc, entries, child? }): Promise<boolean> // 原子寫入；版本已經前進時為 false
+  commit(scope, id, { version, doc, entries, children? }): Promise<boolean> // 原子寫入；版本已經前進時為 false
   delete(scope, id): Promise<void>
 }
 interface StoredSession { id: string; version: number; doc: SessionDoc; requestId?: string }
@@ -37,7 +37,7 @@ session 是一份 JSON 文件，加上一份只能附加的 entry 日誌，entry
 
 store 把文件和 entry 存成 JSON，並原樣還回來。它從不讀取其中的內容。對 session 的每次寫入都是一次 `commit`。commit 在 session 仍處於 `version` 時，以一次原子寫入取代文件並附加 entry。所以 store 不需要鎖，也不需要 lease。
 
-commit 可以帶一個 `child`，也就是 `{ id, doc }`。同一次寫入會建立那個 session，版本為 1，日誌為空。[delegate](/docs/durable/what-it-runs#delegates) entry 的 commit 會建立該 entry 指名的 child session。所以 child 只會和擁有它的呼叫的 entry 一起存在。
+commit 可以帶 `children`，也就是一串 `{ id, doc }`。同一次寫入會建立這些 session，每個的版本都是 1，日誌為空，並依給定的順序列在 scope 的其他 session 之後。[delegate](/docs/durable/what-it-runs#delegates) entry 的 commit 會建立該 entry 指名的 child session。所以 child 只會和擁有它的呼叫的 entry 一起存在。
 
 [匯入](/docs/core/moving-an-instance)以一次 `import` 建立它的 session。scope 沒有任何 session 時，store 以一次原子寫入寫入這些 session 和它們的日誌；scope 已有 session 時，store 什麼都不寫。多個匯入競相寫入空的 scope 時，store 只讓其中一個寫入。和匯入競爭的 `create` 可能落在匯入的 session 旁邊，所以 app 匯入 instance 時，要確保沒有其他寫入。runtime 為每個匯入的 session 指定新的 ID。所以仍指名已刪除 session 的呼叫，永遠不會碰到匯入建立的 session。
 

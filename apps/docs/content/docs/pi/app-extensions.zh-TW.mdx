@@ -17,7 +17,7 @@ extension 的 `tier(toolName)` 為它的每個工具指定 tier。agent 的 poli
 
 ## 選用 [#selection]
 
-runtime 把每個 extension 都安裝進 instance 的 registry。session 依 `extensionsFor` 列出的順序，選用 `agents` 列有它 agent kind 的 extension，最後才是它 agent 自己的。核准關卡屬於 agent 自己的部分，所以它最後執行，審查呼叫實際執行時的參數。`beforeTool` hook、prompt 區段和 `afterTool` hook 都依選用順序執行。每個 `beforeTool` hook 看到的，是前一個 hook 回傳的參數。
+runtime 把每個 extension 都安裝進 instance 的 registry。session 依 `extensionsFor` 列出的順序，選用 `agents` 列有它 agent kind 的 extension，最後才是它 agent 自己的。核准關卡屬於 agent 自己的部分，所以它最後執行，審查呼叫實際執行時的參數。`beforeTool` hook、prompt 區段和 `afterTool` hook 都依選用順序執行。每個 `beforeTool` hook 看到的，是前一個 hook 回傳的參數。`afterTool` hook 會看到 delegate 的 `start` 或 `finish` 給出的 `details`，也可以替換它們，呼叫的 `children` 不受影響。被中止打斷的 delegate 呼叫，它的 details 是 runtime 自己的。
 
 沒有 `agents` 的 extension 只對應 instance 自己的 agent。只有當 extension 的 `agents` 列出 sub-agent 的 kind，delegate 的 sub-agent 才會執行這個 app extension。要給每個 session 用的 hook，例如追蹤，也要列出 sub-agent 的 kind。kind 和 instance 自己相同的 sub-agent，執行的內容和頂層 session 一樣。
 

@@ -2,7 +2,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 
 import { foldEvents } from "@chia1104/motoko-wire";
 
-import { ApprovalNotPendingError, InvalidRequestError, SessionNotFoundError, SessionOwnedError } from "../errors.ts";
+import { ApprovalNotPendingError, InvalidRequestError } from "../errors.ts";
 
 import {
   fail,
@@ -10,14 +10,11 @@ import {
   assertEqual,
   assertRejects,
   readUntil,
-  readToNow,
   isRunEnd,
   typesOf,
   runEndsOf,
   inputsOf,
   eventOf,
-  showsChild,
-  childOf,
   callTool,
   PIXEL,
   runEnds,
@@ -25,7 +22,7 @@ import {
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
-/** Tool calls: their results, the approval gate, a round's order, and delegates. */
+/** Tool calls: their results, the approval gate, and a round's order. */
 export const toolsCases: Record<string, RuntimeCase> = {
   async "ends a call of a tool the session removed with an error, without running it"({ instance, script, ran }) {
     script([callTool("remove", { key: "a" }, "call-1"), fauxAssistantMessage("I may not delete it.")]);
@@ -630,168 +627,6 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "approval:resolved")?.auto, undefined, "the decision");
     assertEqual(checked, [], "the calls autoApprove was asked about");
-  },
-
-  async "runs a delegate's sub-agent in a child session only its call drives, and returns the sub-agent's answer"({
-    runtime,
-    instance,
-    script,
-    lastMessages,
-  }) {
-    script([
-      callTool("research", { task: "Find the note on a" }, "d-1"),
-      fauxAssistantMessage("Note a says apples."),
-      fauxAssistantMessage("The note says apples."),
-    ]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.submit({ text: "Research a", requestId: "m1" });
-    const items = await readUntil(session, isRunEnd);
-    assertEqual(eventOf(items, "tool:end")?.status, "ok", "the delegate's call");
-    assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
-    if (!lastMessages[2]?.includes("Note a says apples."))
-      fail(`the call did not return the answer; the model read ${show(lastMessages)}`);
-    const child = instance.session(childOf(items, "d-1"));
-    await assertRejects(
-      async () => runtime.get("conformance-researcher", "x"),
-      TypeError,
-      "an instance of the sub-agent",
-    );
-    const childItems = await readUntil(child, isRunEnd);
-    assertEqual(inputsOf(childItems), [{ text: "Find the note on a", steer: undefined }], "the child's input");
-    assertEqual((await child.settings()).tools, ["lookup", "remove", "wait"], "the child's tools");
-    assertEqual(
-      (await instance.listSessions()).map((info) => info.id),
-      [id],
-      "the instance's sessions",
-    );
-    const owned: [string, () => Promise<unknown>][] = [
-      ["submit", () => child.submit({ text: "Hi", requestId: "c1" })],
-      ["continue", () => child.continue({ requestId: "c2" })],
-      ["withdraw", () => child.withdraw("1")],
-      ["configure", () => child.configure({ maxTurns: 2 })],
-      ["compact", () => child.compact()],
-      ["rename", () => child.rename("Notes")],
-      ["delete", () => child.delete()],
-    ];
-    for (const [what, operation] of owned) await assertRejects(operation, SessionOwnedError, `the child's ${what}`);
-    await session.delete();
-    await assertRejects(
-      () => child.settings(),
-      SessionNotFoundError,
-      "the child's settings once its parent is deleted",
-    );
-  },
-
-  async "makes a child session for each delegate's call, also a later round's call the model gave an earlier call's id"({
-    instance,
-    script,
-  }) {
-    script([
-      callTool("research", { task: "Find the note on a" }, "same"),
-      fauxAssistantMessage("Note a says apples."),
-      fauxAssistantMessage("The note says apples."),
-      callTool("research", { task: "Find the note on b" }, "same"),
-      fauxAssistantMessage("Note b says bananas."),
-      fauxAssistantMessage("The note says bananas."),
-    ]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.wait((await session.submit({ text: "Research a", requestId: "m1" })).submissionId);
-    const second = await session.submit({ text: "Research b", requestId: "m2" });
-    assertEqual(
-      await session.wait(second.submissionId),
-      { status: "answered", text: "The note says bananas." },
-      "the answer of the run whose call reused the id",
-    );
-    const children = (await readUntil(session, runEnds(2))).flatMap(({ event }) =>
-      event.type === "tool:end" ? [(event.details as { sessionId: string }).sessionId] : [],
-    );
-    assertEqual(new Set(children).size, 2, "the child sessions the two calls made");
-    const last = await readUntil(instance.session(children[1]!), isRunEnd);
-    assertEqual(inputsOf(last), [{ text: "Find the note on b", steer: undefined }], "the second child's input");
-  },
-
-  async "aborts a delegate's child session with its parent's run"({ instance, script }) {
-    script([callTool("research", { task: "Wait" }, "d-1"), callTool("wait", {}, "w-1")]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.submit({ text: "Research", requestId: "m1" });
-    const childId = childOf(await readUntil(session, showsChild), "d-1");
-    const child = instance.session(childId);
-    await readUntil(child, (event) => event.type === "tool:start");
-    await session.abort();
-    const ended = await readUntil(session, isRunEnd);
-    assertEqual(runEndsOf(ended)[0]?.reason, "aborted", "the parent's run's end");
-    assertEqual(runEndsOf(await readUntil(child, isRunEnd))[0]?.reason, "aborted", "the child's run's end");
-    // The call's end keeps its details, so a reader that comes after the abort still finds the child.
-    assertEqual(childOf(ended, "d-1"), childId, "the child the call names once the abort ended it");
-  },
-
-  async "waits in the child session for a call its sub-agent gates, which the child's approve decides, and never gates the delegate's call once it started"({
-    instance,
-    script,
-    ran,
-  }) {
-    script([
-      callTool("research", { task: "Remove a" }, "d-1"),
-      callTool("remove", { key: "a" }, "r-1"),
-      fauxAssistantMessage("Removed a."),
-      fauxAssistantMessage("Done."),
-    ]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.submit({ text: "Research", requestId: "m1" });
-    const child = instance.session(childOf(await readUntil(session, showsChild), "d-1"));
-    await readUntil(child, (event) => event.type === "approval:request");
-    await session.configure({ requiresApproval: { add: ["read"] } });
-    await assertRejects(
-      () => session.approve([{ toolCallId: "r-1", approved: true }]),
-      ApprovalNotPendingError,
-      "the parent's decision for the child's call",
-    );
-    assertEqual(
-      await child.approve([{ toolCallId: "r-1", approved: true }]),
-      [{ toolCallId: "r-1", outcome: "applied" }],
-      "the child's decision",
-    );
-    assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "done", "the parent's run's end");
-    assertEqual(ran, ["remove a"], "what the tools ran");
-  },
-
-  async "lists a session as awaiting_approval while a call of its delegate's child session waits for a decision, which its own view shows as running"({
-    instance,
-    script,
-  }) {
-    script([
-      callTool("research", { task: "Remove a" }, "d-1"),
-      callTool("remove", { key: "a" }, "r-1"),
-      fauxAssistantMessage("Removed a."),
-      fauxAssistantMessage("Done."),
-    ]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.submit({ text: "Research", requestId: "m1" });
-    const child = instance.session(childOf(await readUntil(session, showsChild), "d-1"));
-    await readUntil(child, (event) => event.type === "approval:request");
-    assertEqual(
-      (await instance.listSessions()).map((info) => ({ id: info.id, status: info.status })),
-      [{ id, status: "awaiting_approval" }],
-      "the listed sessions while the child's call waits",
-    );
-    assertEqual(
-      foldEvents((await readToNow(session)).map((item) => item.event)).status,
-      "running",
-      "the parent's own view",
-    );
-    assertEqual((await session.rename("Research")).status, "awaiting_approval", "the renamed parent's status");
-    await child.approve([{ toolCallId: "r-1", approved: true }]);
-    await readUntil(session, isRunEnd);
-    assertEqual(
-      (await instance.listSessions()).map((info) => info.status),
-      ["idle"],
-      "the listed status once the run ended",
-    );
   },
 };
 

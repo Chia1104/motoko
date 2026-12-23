@@ -15,7 +15,7 @@ A client reads a session as a stream of `StreamItem`s, each `{ cursor, event }`,
 | `assistant:end`            | `messageId`, `text`, `thinking?`, `stopReason`, `error?`, `usage?`, `at?`         | The reply as stored, under its entry id. It replaces the streamed reply. A failed or cut-off reply ends too, with its `stopReason`, and `error` holds the provider's message for a failed one.                                                                                                                                                                   |
 | `tool:draft`               | `toolCallId`, `toolName`                                                          | The streaming reply began a call whose arguments the model is still writing.                                                                                                                                                                                                                                                                                     |
 | `tool:start`               | `toolCallId`, `toolName`, `label`, `tier`, `args`                                 | The model called a tool. The event comes from the stored reply, so replay and live agree.                                                                                                                                                                                                                                                                        |
-| `tool:update`              | `toolCallId`, `output?`, `details?`                                               | A running call published progress. The event carries only the fields that changed.                                                                                                                                                                                                                                                                               |
+| `tool:update`              | `toolCallId`, `output?`, `details?`, `children?`                                  | A running call published progress. The event carries only the fields that changed. `children` are the child sessions of a [delegate's call](#following-a-delegates-child).                                                                                                                                                                                       |
 | `tool:end`                 | `toolCallId`, `toolName`, `status` (`ok`/`error`/`aborted`), `error?`, `details?` | The call ended. `error` is what the model read for a failed call, clipped. `details` is the tool's own view model for clients.                                                                                                                                                                                                                                   |
 | `approval:request`         | `toolCallId`, `toolName`, `tier`, `args`, `parentToolCallId?`                     | The call waits for an operator's decision. `args` are the arguments it runs with.                                                                                                                                                                                                                                                                                |
 | `approval:resolved`        | `toolCallId`, `approved`, `comment?`, `auto?`                                     | The decision. A declined call then ends, and the model read `This call was declined: <comment>` as its result. `auto: true` marks a call the app's [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) let run, which no `approval:request` came before.                                                                                  |
@@ -153,16 +153,16 @@ sends the events committed after `entry` before the queue and the compaction sta
 
 ## Following a delegate's child
 
-A delegate's call runs a sub-agent in a child session of its own. From the call's start, its details are
-`{ sessionId, agent }`, which `delegateDetailsSchema` parses. `sessionId` is the child session, and `agent` is the
-sub-agent's kind. `delegateOf(item)` reads them off a tool item, and returns `undefined` for any other call. The call
-stays `running` in the parent's view while the child works. A UI follows the child as it follows any session:
+A delegate's call runs each of its tasks in a child session of its own. Once the children exist, a `tool:update` of
+the call names them in `children`, and the view keeps them on the call's tool item, also after it ended. A child is
+`{ key, sessionId, agent }`. `key` tells the call's tasks apart, `sessionId` is the child session, and `agent` is the
+sub-agent's kind. No other call has `children`. The call stays `running` in the parent's view while a child works. A UI
+follows a child as it follows any session:
 
 ```ts
 for (const item of view.items) {
   if (item.kind !== "tool") continue;
-  const child = delegateOf(item);
-  if (child !== undefined) follow(child.sessionId); // the sub-agent's own messages, calls and questions
+  for (const { sessionId } of item.children ?? []) follow(sessionId); // the sub-agent's own messages, calls and questions
 }
 ```
 

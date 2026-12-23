@@ -53,7 +53,16 @@ export {
 } from "./images.ts";
 export type { ImageReader, ImageRetry, ImageStore, ImageStoreOptions, RuntimeImages, UnreadImage } from "./images.ts";
 export type { RunCallOptions } from "./call.ts";
-export type { Image, ImageRef, ReplyAddress, RunStatus, Spent, StoredImage, UsageTotals } from "@chia1104/motoko-wire";
+export type {
+  ChildSession,
+  Image,
+  ImageRef,
+  ReplyAddress,
+  RunStatus,
+  Spent,
+  StoredImage,
+  UsageTotals,
+} from "@chia1104/motoko-wire";
 export { addSpent, nothingSpent, noUsage, overBudget, storedBudget, sumSpent, tokensOf, totalsOf } from "./usage.ts";
 export type {
   MotokoInstance,
@@ -90,6 +99,7 @@ export type {
 export { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";
 export {
   deferredRequestId,
+  delegateRequestId,
   DROPPED_ASK_ANSWER,
   newReplyToken,
   REPLY_DEADLINE_PASSED,
@@ -121,17 +131,25 @@ export {
   submittedImages,
 } from "./settings.ts";
 export type { StoredApprovalRule, StoredInputChange, StoredToolSelection } from "./settings.ts";
-export { defineDeferredTool, defineDelegate, defineTool } from "./tool.ts";
+export { defineDeferredTool, defineDelegate, defineTool, finishDelegate, startDelegate } from "./tool.ts";
 export type {
   AppToolDefinition,
   ApprovedBy,
   DeferredContext,
   DeferredDefinition,
   DeferredSpec,
+  DelegateAnswer,
+  DelegateContext,
   DelegateDefinition,
   DelegateSpec,
+  DelegateTask,
+  DelegateTasks,
+  DelegateTasksSpec,
+  DelegateTasksWithState,
   PortsResolver,
   PortsTarget,
+  StartedDelegate,
+  StartedTask,
   ToolContext,
   ToolDefinition,
   ToolExecutionMode,
@@ -148,6 +166,7 @@ export {
   historyMessage,
   resultText,
   snapshotHistory,
+  storedChildren,
   storedHistory,
   withChildren,
 } from "./history.ts";

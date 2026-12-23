@@ -41,7 +41,7 @@ motoko-pi 會在這一輪之後放一則 agent 模型的回覆當作回答，之
 
 有 `data` 時，`text` 是 `data` 的 JSON 文字。用 output 驗證 `data`，例如 zod 的 `parse`，就會得到 schema 的型別，並套用它的 transform。
 
-delegate 交給上層模型的就是這個 `text`，ask 交給發問者的回答也是這個 `text`。對有 output 的 sub-agent 或被詢問的 agent 來說，這段文字就是 JSON。
+只有一個 `agent` 的 delegate，交給上層模型的就是這個 `text`；ask 交給發問者的回答也是這個 `text`。對有 output 的 sub-agent 或被詢問的 agent 來說，這段文字就是 JSON。delegate 的 `finish` 會拿到每個 sub-agent 的 `text` 和 `data`，並產生模型讀到的結果（[Delegate](/docs/core/delegates)）。
 
 ### output 的型別 [#typing-the-output]
 

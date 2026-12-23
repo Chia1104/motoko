@@ -1,6 +1,6 @@
 ---
 title: "Delegate"
-description: "delegate 如何在呼叫者的 child session 裡把任務交給 sub-agent，並把 sub-agent 的回答當作工具的結果回傳。"
+description: "delegate 如何在呼叫者的 child session 裡把任務交給 sub-agent，並用它們的回答組成工具的結果。"
 ---
 
 用 `defineDelegate` 宣告 delegate，讓 agent 可以把任務交給 sub-agent。sub-agent 在呼叫者 session 的 child session 裡執行，位在同一個 instance。delegate 的呼叫等待時不占用任何行程。它會暫停，直到 child 的 run 結束，再把 sub-agent 的回答當作它的結果回傳。
@@ -17,19 +17,44 @@ description: "delegate 如何在呼叫者的 child session 裡把任務交給 su
 - **每個 session 只看到自己的 agent。** session 只看到它自己的 agent 的工具和 instructions。motoko-pi 把 pi-durable 的預設 extension 選擇 `settings.extensions` 設成 instance 的 agent，排在選擇它的 app extension 之後。所以頂層 session 從不會看到 sub-agent 的工具，即使是在它的 agent 有 delegate 之前就建立的 session 也一樣。child session 會選擇指定它 sub-agent kind 的 app extension，再加上 sub-agent 自己的。預設情況下，它不選擇 app 的任何 extension（[App extension](/docs/pi/app-extensions)）。
 - **沒有自己的 instance。** sub-agent 沒有自己的 instance。在它們的 agent 和它們的 delegate 能觸及的 sub-agent 之中，有兩個定義用了同一個 kind 時，`createPiRuntime` 和 `createDurableRuntime` 會丟出 `TypeError`。定義一建立就凍結，所以 delegate 永遠不會形成迴圈。
 
+## 一次呼叫交給多個 sub-agent [#several-sub-agents-in-one-call]
+
+帶有 `start` 和 `finish` 的 delegate 可以有自己的參數，並交出任意數量的任務。每個任務都在自己的 child session 裡執行，而且全部同時執行。下面這個 delegate 把提案交給三個投票者：
+
+<include meta='title="examples/council.ts"'>../../../../../packages/core/examples/council.ts</include>
+
+1. 呼叫通過關卡之後，執行 `start(args, context)`。它回傳 `{ tasks, state? }`。每個任務是 `{ agent, task, key?, model? }`。
+2. runtime 把 `start` 回傳的內容存下來。接著它在一個 commit 裡為每個任務建立一個 child session，submit 這些任務，然後讓呼叫暫停。
+3. 每個 child 的 run 都結束之後，由 `finish(args, { answers, state }, context)` 產生呼叫的結果。`answers` 依任務的順序排列，和哪個 child 先結束無關。
+
+模型只等一個工具呼叫，也只讀一個結果。要由哪些 sub-agent 工作、它們的回答代表什麼，規則都留在 app 手上。各個部分如下：
+
+- **Agent。** `agents` 列出 `start` 可以交付任務的每個 sub-agent。同一個 sub-agent 在一次呼叫裡可以接多個任務，也可以一個都不接。
+- **Key。** 任務的 `key` 用來和同一個呼叫的其他任務區分。預設值是它的 agent 的 kind，所以同一個 agent 的兩個任務需要各自的 key。
+- **模型。** child 使用任務的 `model`；沒有時用 agent 自己的模型；再沒有時用上層 session 的模型。
+- **State。** `state` 是 app 自己的 JSON，`finish` 會原樣拿回它。`start` 只要會給 state，每次交出任務時就都要給。從不給 state 的 `start`，`finish` 拿到 `null`。`start` 自己寫出回傳型別時，有 state 的任務用 `DelegateTasksWithState<State>`，沒有的用 `DelegateTasks`。
+- **直接給出結果。** `start` 回傳工具結果時，例如 `{ text }`，呼叫就以它結束，不建立任何 child。
+- **回答。** 每個回答是 `{ key, agent, sessionId, text, isError, data? }`。agent 有 [`output`](/docs/core/structured-answers) 時，`data` 是 JSON 形式的回答。child 的 run 沒有回答就結束時，`isError` 是 `true`，`text` 說明原因。缺少的回答對這個呼叫代表什麼，由 `finish` 決定。
+- **錯誤。** `start` 或 `finish` 丟出錯誤時，呼叫會以模型讀得到的錯誤結果結束。`start` 沒有給出任何任務、兩個任務用了同一個 key、把任務交給 `agents` 沒有列出的 agent，或給出不是 JSON 的 state 時，也是如此。
+
+`context` 是 `{ ports, signal, scope, sessionId, toolCallId, requestId }`。當機可能讓 `start` 在 runtime 存下它的回傳值之前再執行一次，也可能讓 `finish` 在呼叫的結果寫入之前再執行一次。`requestId` 在兩者的每次執行中都相同，而且只屬於這個呼叫，所以兩者產生的每個效果都要以它達成冪等。只要 child 已經存在，`start` 就不會再執行。被停止的呼叫則兩者都不會執行。
+
 ## Child session [#child-sessions]
+
+child session 以上層的 `thinkingLevel` 和 `maxTurns` 開始。不論上層選擇了哪些工具，它都有 sub-agent 的全部工具。它沒有自己的 budget，花費會計入上層的[用量](/docs/core/usage-and-budgets)。
 
 app 跟隨 child session、在其中做決定和中止它的方式，和任何 session 一樣，只是在它的 sub-agent 之下：
 
-- **跟隨。** delegate 的呼叫從一開始就在 details 裡帶著 `{ sessionId, agent }`。wire 的 `delegateOf(item)` 會讀取它們，所以 UI 可以用 `instance.session(sessionId).events()` 跟隨 child。child 工作期間，上層的呼叫在它的 view 裡維持 `running`。
+- **跟隨。** child 一建立，delegate 的呼叫就會在它的工具項目的 `children` 裡列出它們，每個都是 `{ key, sessionId, agent }`，依任務的順序排列。UI 用 `instance.session(sessionId).events()` 跟隨 child。有 child 在工作時，上層的呼叫在它的 view 裡維持 `running`。呼叫的 `details` 是它的 `start` 或 `finish` 回傳的內容。
 - **在其中做決定。** 被 sub-agent 的 policy 把關的呼叫會在 child 裡等待。用 child session 的 `approve()` 核准它。上層不顯示任何問題，上層的 `approve()` 會拒絕 delegate 的呼叫。這段期間，`listSessions()` 把上層列為 `awaiting_approval`。child 的 `settings()` 列出 sub-agent 的工具。
 - **歸呼叫所有。** 只有它的 delegate 會 submit 給 child session。child 的 `submit()`、`continue()`、`withdraw()`、`configure()`、`compact()`、`rename()` 和 `delete()` 都會以 `SessionOwnedError` reject，錯誤碼是 `session_owned`。`listSessions()` 不列出 child。
-- **中止。** 中止上層會透過 pi-durable 的擁有關係中止 child。delegate 的呼叫以 `aborted` 結束，details 維持原樣，所以之後才來的讀者仍找得到 child。中止 child 會結束 child 的 run，上層的呼叫則回傳錯誤結果。
+- **中止。** 中止上層會透過 pi-durable 的擁有關係中止它的 child。delegate 的呼叫以 `aborted` 結束，不會執行 `finish`。它的 `children` 會留著，所以之後才來的讀者仍找得到它們。中止某個 child 只會結束那個 child 的 run。`finish` 會拿到它的錯誤；沒有 `finish` 的 delegate 則回傳錯誤結果。
+- **失去 delegate。** child 還在工作時，session 的 `tools` 或一次部署拿掉了這個 delegate，呼叫最晚會在下一個 child 的 run 結束時，以錯誤結果結束，還在工作的 child 會被中止。在那之前 child 會繼續工作，等待核准的 child 也會繼續等。要立刻結束它們，就中止上層。
 - **刪除。** 刪除上層會在同一個 commit 裡刪除它的 child session。它們的讀者會結束，對它們的呼叫會以 `SessionNotFoundError` reject，host 會連同上層一起清除它們。
 
 ## runtime 記錄什麼 [#what-the-runtime-records]
 
-motoko-pi 的 sessions 紀錄會寫明 child 的 sub-agent `agent`，以及它的上層 `parent`，也就是上層 session 和那個呼叫。一份對話文件 `runtime.calls` 會在建立 child 的 commit 裡記錄每個 delegate 的呼叫。列在那裡的呼叫已經開始。所以它休眠時，是在等它的 child，而不是在關卡前等待。
+motoko-pi 的 sessions 紀錄會寫明 child 的 sub-agent `agent`，以及它的上層 `parent`，也就是上層 session、那個呼叫和任務的 key。`start` 回傳的內容，是這個呼叫的 task 在 pi-durable 裡的 memo。一份對話文件 `runtime.calls` 會在建立 child 的 commit 裡記錄每個 delegate 的呼叫。列在那裡的呼叫已經開始。所以它休眠時，是在等它的 child，而不是在關卡前等待。
 
 ## 在 durable runtime 上 [#on-the-durable-runtime]
 

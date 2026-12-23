@@ -155,18 +155,21 @@ export function createSessionStore(db: Database): SessionStore {
       );
       return rows.map(({ seq, entry }): LoggedEntry => ({ seq, entry: JSON.parse(entry) as LoggedEntry["entry"] }));
     },
-    async commit(scope, id, { version, doc, entries, child }) {
+    async commit(scope, id, { version, doc, entries, children = [] }) {
       const e = durableEntries;
-      // The child's row goes in only where the update landed, after the scope's others, as its position keeps.
+      // The children's rows go in only where the update landed, after the scope's others and in their order, as their
+      // positions keep.
       const made =
-        child === undefined
+        children.length === 0
           ? sql``
           : sql`, made AS (
           INSERT INTO ${t} (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.scopeKey)}, ${name(t.id)},
               ${name(t.version)}, ${name(t.doc)})
-            SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, ${key(child.id)}::text, 1,
-                ${JSON.stringify(child.doc)}::text
-              FROM committed
+            SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, child.id, 1, child.doc
+              FROM committed, unnest(${sql.param(children.map((child) => key(child.id)))}::text[],
+                ${sql.param(children.map((child) => JSON.stringify(child.doc)))}::text[])
+                WITH ORDINALITY AS child (id, doc, place)
+              ORDER BY child.place
         )`;
       const { committed } = await checkedWrite<{ committed: unknown }>(
         db,

@@ -6,7 +6,6 @@ import {
   canContinue,
   cursorSchema,
   decodeCursor,
-  delegateOf,
   emptySessionView,
   encodeCursor,
   foldEvents,
@@ -356,32 +355,31 @@ describe("isBusy and canContinue", () => {
   });
 });
 
-describe("delegateOf", () => {
-  it("names the child session a delegate's call runs, from its start through its end", () => {
-    const start: MotokoEvent = {
-      type: "tool:start",
-      toolCallId: "d1",
-      toolName: "research",
-      label: "Research",
-      tier: "delegate",
-      args: { task: "Find a" },
-    };
-    const details = { sessionId: "12", agent: "researcher" };
-    const running = foldEvents([{ type: "run:start" }, start, { type: "tool:update", toolCallId: "d1", details }]);
+describe("a delegate's call", () => {
+  it("shows its child sessions beside its details, from the event that names them through its end", () => {
+    const children = [
+      { key: "fruit", sessionId: "12", agent: "researcher" },
+      { key: "doubt", sessionId: "13", agent: "skeptic" },
+    ];
+    const running = foldEvents([
+      { type: "run:start" },
+      { type: "tool:start", toolCallId: "d1", toolName: "council", label: "Council", tier: "delegate", args: {} },
+      { type: "tool:update", toolCallId: "d1", children },
+    ]);
     const tool = (view: MotokoSessionView) => view.items.find((item): item is ToolItem => item.kind === "tool")!;
-    expect(delegateOf(tool(running))).toEqual(details);
+    expect(tool(running)).toMatchObject({ status: "running", children });
+    expect(tool(running).details).toBeUndefined();
+    const details = { votes: 2 };
     const ended = applyEvent(running, {
       type: "tool:end",
       toolCallId: "d1",
-      toolName: "research",
+      toolName: "council",
       status: "ok",
       details,
     });
-    expect(delegateOf(tool(ended))).toEqual(details);
-    const other = foldEvents([{ type: "run:start" }, { ...start, toolCallId: "c1", toolName: "rm" }]);
-    expect(delegateOf(tool(other))).toBeUndefined();
-    const noted = applyEvent(other, { type: "tool:update", toolCallId: "c1", details: { sessionId: 12 } });
-    expect(delegateOf(tool(noted))).toBeUndefined();
+    expect(tool(ended)).toMatchObject({ status: "ok", children, details });
+    const stopped = applyEvent(running, { type: "run:end", reason: "aborted", code: "aborted" });
+    expect(tool(stopped)).toMatchObject({ children });
   });
 });
 

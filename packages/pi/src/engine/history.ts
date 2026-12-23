@@ -2,7 +2,7 @@ import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai"
 import { defineDoc, defineEntry } from "@earendil-works/pi-durable";
 import type { EntryRecord, JsonObject, TypedEntryDraft } from "@earendil-works/pi-durable";
 
-import { historyMessage, nothingSpent, storedImageOf } from "@chia1104/motoko-core";
+import { historyMessage, nothingSpent, storedChildren, storedImageOf } from "@chia1104/motoko-core";
 import type { HistoryEntry, ResultPart, SubmissionOutcome } from "@chia1104/motoko-core";
 import type { Spent, StoredImage } from "@chia1104/motoko-wire";
 
@@ -37,6 +37,7 @@ export function historyOfRecord(record: EntryRecord & { readonly data: JsonObjec
   // SAFETY: `recordOf` wrote the data, a history entry but for what the record's `model` holds.
   const data = record.data as unknown as HistoryEntry<StoredImage>;
   if (data.type === "assistant") return { type: "assistant", message: message as AssistantMessage };
+  if (data.type === "delegate") return { ...data, children: storedChildren(data) };
   if (data.type !== "result") return data;
   const content = (message as ToolResultMessage).content.map((part): ResultPart<StoredImage> =>
     part.type === "text" ? part : { type: "image", ...storedImageOf(part) },
