@@ -52,10 +52,12 @@ TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:5432/postgres TEST_MYSQL_URL=
   version the `pi` catalog in `pnpm-workspace.yaml` pins, since pi changes its API even in a patch release, and core
   and pi re-export none of it. Moving to a new pi updates the version the docs name, in every install command, in
   `apps/docs/content/docs/choosing-packages.mdx`'s "The pi version" and in `skills/`, in the same change. Core takes only pi-ai, for its types, so the contract installs without pi-durable.
-- `wire`, `core` and `pi` run in a browser, Electron or a Durable Object, and `client` in a browser: their `src/` uses no
-  `node:*` import and no Node global.
+- `wire`, `core`, `pi` and `durable` run in a browser, Electron or a Durable Object, and `client` in a browser: their
+  `src/` uses no `node:*` import and no Node global.
 - A library reports through the app's `onReport`. `console` is for CLIs, examples, benches and scripts only.
-- `packages/node/test/workspace.test.ts` enforces the import rules above for every package.
+- Two places enforce the import rules above: `packages/node/test/workspace.test.ts` (pi's exact peer version, no
+  re-export of pi, and what `wire`, `core`, `client` and `durable` may import) and the `no-restricted-imports` rules in
+  the root `vite.config.ts` (no `node:*` import in `wire`, `core`, `pi`, `durable` and `client`).
 - Behaviour asserted by `packages/core/src/testing/*` or `registerStoreConformance` stays there rather than being
   duplicated in package-local tests; graduating a contract into a shared conformance suite removes its superseded local
   tests in the same change. Test shared helpers, option validation, retry state machines and `InstanceLifecycle`

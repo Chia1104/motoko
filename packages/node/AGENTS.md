@@ -9,4 +9,5 @@ Motoko in a long-lived Node or Electron process: `sqliteStore` (a SQLite file pe
 - Forwarding (`src/forward.ts`) is experimental. A node refused an instance's lease forwards the request in one hop to
   the lease's `holder`, the home node's internal URL, with the call protocol a browser uses. pi-durable commits before
   it shows, so forwarding needs no message queue. Its end-to-end tests are in `packages/cluster-tests`.
-- `test/workspace.test.ts` guards every package's boundaries. When a boundary changes on purpose, update it there.
+- `test/workspace.test.ts` and the `no-restricted-imports` rules in the root `vite.config.ts` guard the packages'
+  boundaries. When a boundary changes on purpose, update the one that checks it.
