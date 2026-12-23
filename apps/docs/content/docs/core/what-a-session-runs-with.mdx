@@ -120,7 +120,8 @@ await session.continue({ requestId, requiresApproval: { add: ["write", "trade"] 
 the ones it carries on, and so does a `continue` of that run. A later run that a message starts does not.
 
 The rule only adds to what waits, so it takes no `remove`, and it leaves the session's settings as they were. Its tiers
-are of the agent's tools, and on motoko-pi the tiers of the app extensions' tools count too. An ask takes no rule, and
+are the agent's, those of its tools and those its `tiers` declares, and on motoko-pi the tiers of the app extensions'
+tools count too. An ask takes no rule, and
 neither does the wire's `submit`, because the app's server decides which messages it trusts. A delegate's child session
 runs under its sub-agent's own policy, so the rule does not reach it. An app that wants the operator to decide whether a
 sub-agent runs at all adds the delegate's own tier. An instance [moved](/docs/core/moving-an-instance) to another
@@ -197,8 +198,9 @@ const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
 These calls reject and change nothing:
 
 - `tools` that names a tool the agent does not have rejects with a `TypeError`.
-- `requiresApproval` that names a tier none of the agent's tools carries rejects with a `TypeError`. On motoko-pi, the
-  tiers of the app extensions' tools count too.
+- `requiresApproval` that names a tier the agent does not have rejects with a `TypeError`. The agent has the tiers of
+  its tools and those its [`tiers`](/docs/core/definitions#agents) declares. On motoko-pi, the tiers of the app
+  extensions' tools count too.
 - A `submit` or a `continue` whose `requiresApproval` is not `{ add }` of such tiers rejects with
   `InvalidRequestError`, and admits nothing.
 - A `submit` with `whenBusy: "steer"` or `replyTo` and a `configure` rejects with `InvalidRequestError`, and admits

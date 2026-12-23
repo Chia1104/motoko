@@ -90,6 +90,8 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a `continue` of a run whose input came with `requiresApproval`, which gates the continue's run too;
 - a `continue` with `requiresApproval`, which gates its run and a `continue` of it, also a run that starts at the
   inputs a failed run left waiting, and not a later run;
+- a rule that names a tier the agent declares and none of its tools has, taken for a session, a `submit` and a
+  `continue`;
 - a `requiresApproval` that is not `{ add }` of the agent's tiers, refused with nothing admitted, for `submit` and for
   `continue`;
 - a call `autoApprove` lets run, approved as `auto` with no question, live and replayed alike, and what the check was
@@ -373,8 +375,8 @@ A runtime refuses the same settings as every other runtime, with the checks core
   form it was given, which the runtime stores.
 - `enabledTools(agent, stored)` resolves a stored selection against the agent's tools as they are now. It gives their
   names in the agent's order.
-- `storedRule(kind, tiers, rule)` checks a `requiresApproval` rule against the tiers the agent's tools have, and copies
-  it.
+- `storedRule(kind, tiers, rule)` checks a `requiresApproval` rule against `tiers`, the agent's `tiers` and any the
+  runtime's own tools add, and copies it.
 - `storedBudget(budget)` checks a `budget` and copies it into plain JSON.
 - `refusedTitle(title)` says why `rename` refuses a title.
 - `refusedDetails(input)` says why `submit` refuses its `details`.

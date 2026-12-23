@@ -436,6 +436,23 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
   },
 
+  async "takes a rule naming a tier the agent declares and none of its tools has, for a session, a submit and a continue"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([callTool("lookup", { key: "a" }, "look-1"), fauxAssistantMessage("Apples.")]);
+    const rule = { add: ["network"] };
+    const { id } = await instance.createSession({ requiresApproval: rule });
+    const session = instance.session(id);
+    await session.configure({ requiresApproval: ["network"] });
+    assertEqual((await session.settings()).requiresApproval, ["network"], "the session's rule");
+    await session.submit({ text: "Look up a", requestId: "m1", requiresApproval: rule });
+    await readUntil(session, isRunEnd);
+    assertEqual(ran, ["lookup a"], "what ran unasked");
+    await session.wait((await session.continue({ requestId: "c1", requiresApproval: rule })).submissionId);
+  },
+
   async "refuses a continue's requiresApproval that is not { add } of the agent's tiers, admitting nothing"({
     instance,
     script,

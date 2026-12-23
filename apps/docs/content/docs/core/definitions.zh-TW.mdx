@@ -74,7 +74,7 @@ runtime 套件可以用自己的選項宣告 app 工具，例如 motoko-pi 的 [
 ## Agent [#agents]
 
 ```ts
-defineAgent({ kind, instructions, tools, policy?, model?, output? })
+defineAgent({ kind, instructions, tools, policy?, tiers?, model?, output? })
 ```
 
 app 用 `defineAgent` 宣告 agent。定義裡沒有 ports 或憑證，所以 client 或能力清單可以 import 它。
@@ -83,6 +83,7 @@ app 用 `defineAgent` 宣告 agent。定義裡沒有 ports 或憑證，所以 cl
 - `instructions` 是 system prompt，runtime 在每次請求前算繪它。
 - `tools` 列出 agent 的工具。其中兩個同名時，`defineAgent` 會拋出 `TypeError`。
 - `policy.requiresApproval` 是一份 tier 清單，或一個以 `(tier, toolName)` 為參數的函式。它決定哪些呼叫要等操作者核准。沒有 `policy` 時，沒有任何 tier 需要核准。
+- `tiers` 列出 agent 在工具的 tier 之外還有的 tier。`requiresApproval` 規則只能指定 agent 有的 tier（[會被拒絕的情況](/docs/core/what-a-session-runs-with#what-is-refused)）。有些 tier 只有某些時候才有工具帶著，例如 motoko-pi 的 app extension 帶來的 tier，agent 就宣告它。這樣不論當下有哪些工具，規則都能指定它。tier 不是非空字串時，`defineAgent` 會拋出 `TypeError`。
 - `model` 是 pi-durable 的 `ModelRef`，形式為 `{ provider, modelId }`，絕不是金鑰。新的 session 沒有指定自己的模型時就用它。
 - `output` 是 agent 回答的 [schema](#schemas)，必須是 object schema。agent 用自己的工具 `answer` 給出回答（[結構化回答](/docs/core/structured-answers)）。`output` 不是 object schema 時，以及帶有 `output` 的 agent 又宣告了名為 `answer` 的工具時，`defineAgent` 會拋出 `TypeError`。
 

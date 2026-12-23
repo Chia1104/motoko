@@ -15,6 +15,8 @@ extension 的 `tier(toolName)` 為它的每個工具指定 tier。agent 的 poli
 
 `tier` 沒有指定 tier 的工具是 `unknown`，它的每個呼叫都要等待核准。沒有任何 policy 或規則能讓它不經決定就執行，規則也不能指定 `unknown`。
 
+session 或訊息的規則，可以指定 session 的 extension 現在的工具所帶的 tier。工具會來來去去的 tier，就放進 agent 的 [`tiers`](/docs/core/definitions#agents)，這樣規則隨時都能指定它。
+
 ## 選用 [#selection]
 
 runtime 把每個 extension 都安裝進 instance 的 registry。session 依 `extensionsFor` 列出的順序，選用 `agents` 列有它 agent kind 的 extension，最後才是它 agent 自己的。核准關卡屬於 agent 自己的部分，所以它最後執行，審查呼叫實際執行時的參數。`beforeTool` hook、prompt 區段和 `afterTool` hook 都依選用順序執行。每個 `beforeTool` hook 看到的，是前一個 hook 回傳的參數。`afterTool` hook 會看到 delegate 的 `start` 或 `finish` 給出的 `details`，也可以替換它們，呼叫的 `children` 不受影響。被中止打斷的 delegate 呼叫，它的 details 是 runtime 自己的。

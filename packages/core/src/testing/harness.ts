@@ -528,6 +528,7 @@ export function caseAgent(
     instructions: change.instructions ?? "You keep notes.",
     tools: [...tools.filter((tool) => change.remove?.includes(tool.name) !== true), ...(change.add ?? [])],
     policy: { requiresApproval: change.requiresApproval ?? ["write"] },
+    tiers: ["network"],
   });
 }
 

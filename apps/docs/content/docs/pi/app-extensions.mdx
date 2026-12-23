@@ -22,6 +22,9 @@ judge that tier as they judge the tiers of the agent's own tools. `tool:start` a
 A tool that `tier` gives no tier is `unknown`, and every call of it waits for approval. No policy or rule lets it run
 without a decision, and a rule cannot name `unknown`.
 
+A session's or a message's rule may name the tiers of the tools that the session's extensions have now. A tier whose
+tools come and go goes in the agent's [`tiers`](/docs/core/definitions#agents), so a rule may always name it.
+
 ## Selection
 
 The runtime installs every extension in the instance's registry. A session selects the extensions whose `agents` name

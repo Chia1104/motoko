@@ -49,8 +49,6 @@ function checkMaxTurns(value: unknown): asserts value is number {
   }
 }
 
-export const tiersOf = (agent: AgentDefinition) => new Set(agent.tools.map((tool) => tool.tier));
-
 /** The document of a new session of `agent`. Throws for options `createSession` refuses. */
 export function created(
   agent: AgentDefinition,
@@ -58,7 +56,6 @@ export function created(
   defaultModel: ModelRef | undefined,
 ): SessionDoc {
   if (options.maxTurns !== undefined) checkMaxTurns(options.maxTurns);
-  const tiers = tiersOf(agent);
   const at = Date.now();
   return {
     createdAt: at,
@@ -69,7 +66,7 @@ export function created(
     ...(options.maxTurns !== undefined && { maxTurns: options.maxTurns }),
     ...(options.tools !== undefined && { tools: storedTools(agent, options.tools) }),
     ...(options.requiresApproval !== undefined && {
-      requiresApproval: storedRule(agent.kind, tiers, options.requiresApproval),
+      requiresApproval: storedRule(agent.kind, agent.tiers, options.requiresApproval),
     }),
     ...(options.metadata !== undefined && { metadata: options.metadata }),
     ...(options.budget !== undefined && { budget: storedBudget(options.budget) }),
@@ -310,13 +307,12 @@ export function configured(
   change: SessionChange,
   defaultModel: ModelRef | undefined,
 ): Build<void> {
-  const tiers = tiersOf(agent);
   if (change.maxTurns !== undefined && change.maxTurns !== null) checkMaxTurns(change.maxTurns);
   const tools = change.tools === undefined || change.tools === null ? change.tools : storedTools(agent, change.tools);
   const rule =
     change.requiresApproval === undefined || change.requiresApproval === null
       ? change.requiresApproval
-      : storedRule(agent.kind, tiers, change.requiresApproval);
+      : storedRule(agent.kind, agent.tiers, change.requiresApproval);
   const model = change.model === undefined ? undefined : sessionModel(agent, change.model, defaultModel);
   const budget = change.budget === undefined || change.budget === null ? change.budget : storedBudget(change.budget);
   return ({ stored }) => {
