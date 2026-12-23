@@ -120,6 +120,7 @@ async function conversationOf(
       applyChangeOf(agent, () => new Map()),
       () => "one-at-a-time",
     ).hooks,
+    whileFollowing: (_id, work) => work(),
   });
   for (const extension of [...more, own]) registry.install(extension);
   const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);

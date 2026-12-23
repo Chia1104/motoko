@@ -147,6 +147,7 @@ Every page is at `https://motoko.chia1104.dev<path>.md`.
 | get a message's answer, or the reason it has none            | `/docs/core/waiting-for-an-answer`                 |
 | carry on a run that ended without an answer                  | `/docs/core/continuing-a-run`                      |
 | list sessions with their status, title them, keep metadata   | `/docs/core/listing-and-naming-sessions`           |
+| hear every session's events on the server                    | `/docs/pi/events-from-committed-state`             |
 | hand tasks to one sub-agent, or to several at once           | `/docs/core/delegates`                             |
 | wait for work elsewhere, or ask another instance             | `/docs/core/deferred-tools`                        |
 | get an answer as JSON of a schema                            | `/docs/core/structured-answers`                    |

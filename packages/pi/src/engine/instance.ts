@@ -44,7 +44,7 @@ import type {
   StoredToolSelection,
 } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
-import type { RunStatus, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, RunStatus, StreamItem } from "@chia1104/motoko-wire";
 
 import type { HostWake, Lease } from "../host.ts";
 import { idFromNumber } from "../ids.ts";
@@ -138,6 +138,7 @@ export class Instance implements PiInstance, SessionHome {
   readonly #watches = new SessionWatches<Opened>({
     info: (opened, conversation) => this.#toolInfo(opened, conversation.id),
     report: (error) => this.#runtimeReport("listener_error", error),
+    heard: (sessionId, event) => void this.#heard(sessionId, event),
   });
   /** Sessions a `deleteSession` is deleting: its abort settles their inputs, whose waits reject as deleted. */
   readonly #deleting = new Set<string>();
@@ -200,6 +201,15 @@ export class Instance implements PiInstance, SessionHome {
 
   #runtimeReport(kind: PiReportKind, error: unknown) {
     this.#report({ source: "runtime", scope: this.scope, kind, error });
+  }
+
+  /** Calls the app's `onEvent` at once, and reports its throw or, whenever it comes, its rejection. */
+  async #heard(sessionId: string, event: MotokoEvent): Promise<void> {
+    try {
+      await this.#options.onEvent?.({ scope: this.scope, sessionId, event });
+    } catch (error) {
+      this.#runtimeReport("listener_error", error);
+    }
   }
 
   #portsOf = (target: PortsTarget): unknown => {
@@ -270,8 +280,8 @@ export class Instance implements PiInstance, SessionHome {
     const { host } = this.#options;
     const lease = await host.lease(this.scope);
     const detach = new AbortController();
-    // The Harness, for the hooks of the runs it starts as it opens, before `Harness.open` resolves.
-    const opening = Promise.withResolvers<Harness>();
+    // What the instance opens, for the hooks and tools of the runs its Harness starts before `Harness.open` resolves.
+    const opening = Promise.withResolvers<Opened>();
     opening.promise.catch(() => undefined);
     let storage: Storage | undefined;
     let harness: Harness | undefined;
@@ -283,7 +293,6 @@ export class Instance implements PiInstance, SessionHome {
       const { registry, own, courier } = this.#buildRegistry(app, opening.promise);
       const selection = () => app.current.selectionOf(this.agent.kind, own);
       harness = await this.#openHarness(storage, models.forHarness, registry, selection, detach.signal);
-      opening.resolve(harness);
       this.#throwIfEndedBeforeWriting();
       const opened = new Opened({
         harness,
@@ -296,6 +305,7 @@ export class Instance implements PiInstance, SessionHome {
         app,
         courier,
       });
+      opening.resolve(opened);
       this.#endOnLostLeaseOrFailedHarness(opened);
       await opened.matchTools(this.agent);
       await this.#observeTaskGraph(harness);
@@ -328,8 +338,14 @@ export class Instance implements PiInstance, SessionHome {
 
   #buildRegistry(
     app: { readonly current: AppExtensions },
-    harness: Promise<Harness>,
+    opening: Promise<Opened>,
   ): { registry: Registry; own: Extension; courier: Courier } {
+    const harness = opening.then((opened) => opened.harness);
+    harness.catch(() => undefined);
+    const whileFollowing = async <T>(id: ConversationId, work: () => Promise<T>): Promise<T> => {
+      const opened = await opening;
+      return this.#watches.during(opened, await opened.conversation(String(id)), work);
+    };
     const registry = createRegistry();
     const { own, subAgents } = agentExtensions(this.agent, {
       scope: this.scope,
@@ -348,6 +364,7 @@ export class Instance implements PiInstance, SessionHome {
           this.#report({ source: "runtime", scope: this.scope, kind: "image_read_failed", sessionId, ref, error }),
       }),
       inputChanges: this.#changes.hooks,
+      whileFollowing,
     });
     this.#ownTools = new Map((own.tools ?? []).map((tool) => [tool.name, tool]));
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
@@ -364,6 +381,7 @@ export class Instance implements PiInstance, SessionHome {
           conversationId,
           applyChangeOf(this.agent, () => this.#ownTools),
         ),
+      whileFollowing,
     });
     registry.install(asks);
     return { registry, own, courier };

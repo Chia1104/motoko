@@ -76,6 +76,8 @@ interface CourierOptions {
    * starts takes, and of those a run took without applying it, through what it returns, after the admission.
    */
   readonly placed: (tx: Tx, conversationId: ConversationId) => Promise<() => Promise<void>>;
+  /** Runs `work` with an asked session's events followed, so the run it starts there is followed from its start. */
+  readonly whileFollowing: <T>(id: ConversationId, work: () => Promise<T>) => Promise<T>;
 }
 
 const draftDedupedByRequestId = (input: AskInput, courier: TaskId | undefined, { content, entry }: ResolvedInput) =>
@@ -127,7 +129,7 @@ const finish = (runtime: CourierRuntime, requestId: string, ctx: Context) =>
     return { status: "terminal", outcome: { status: "completed", result: null } };
   }, ctx);
 
-export function askCourier({ agent, contexts, deliver, retry, failed, placed }: CourierOptions): {
+export function askCourier({ agent, contexts, deliver, retry, failed, placed, whileFollowing }: CourierOptions): {
   courier: Courier;
   extension: Extension;
 } {
@@ -142,7 +144,7 @@ export function askCourier({ agent, contexts, deliver, retry, failed, placed }: 
         const conversation = (await runtime.conversation(conversationId, ctx))!;
         const resolved = await courierInput(runtime, contexts(), task.input, ctx);
         let firstSubmittedWithoutReplyAddress = false;
-        await runtime.commit(async (tx): Promise<NextTaskState<CourierState, null>> => {
+        const admit = async (tx: Tx): Promise<NextTaskState<CourierState, null>> => {
           const existing = await tx.submissionByRequest(conversationId, task.input.requestId);
           if (existing !== undefined && (existing.notify?.taskId !== task.id || existing.notify.key !== SETTLED)) {
             firstSubmittedWithoutReplyAddress = true;
@@ -153,7 +155,8 @@ export function askCourier({ agent, contexts, deliver, retry, failed, placed }: 
           await conversation.admit(tx, draftDedupedByRequestId(task.input, task.id, resolved));
           await applyPlaced();
           return { status: "sleeping", signals: [SubmissionSettled.key(SETTLED)], checkpoint: { phase: "answer" } };
-        }, ctx);
+        };
+        await whileFollowing(conversationId, () => runtime.commit(admit, ctx));
         if (!firstSubmittedWithoutReplyAddress) return;
         failed({
           sessionId: String(conversationId),

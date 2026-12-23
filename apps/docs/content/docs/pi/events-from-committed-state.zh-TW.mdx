@@ -1,6 +1,6 @@
 ---
 title: "從已 commit 的狀態產生 event"
-description: "motoko-pi 如何從已 commit 的狀態推導出每個 session 的 stream、如何從 cursor 恢復讀取者，以及如何限制它在記憶體中保留的內容。"
+description: "motoko-pi 如何從已 commit 的狀態推導出每個 session 的 stream、如何從 cursor 恢復讀取者、如何把每個 session 的 event 告訴 app，以及如何限制它在記憶體中保留的內容。"
 ---
 
 `session.events()` 提供 session 的 stream。一個 transcriber 從已 commit 的狀態推導出 stream，歷史紀錄和每次新的 commit 都套用相同的規則。transcriber 讀取這些來源：
@@ -41,14 +41,29 @@ cursor 指向已 commit 狀態中的一個位置。它包含 session、client �
 
 從儲存讀出的歷史紀錄，透過 run 的 entry 顯示 run 是怎麼結束的。有一種 run 例外。沒有回答就結束的 run，可能不會留下任何說明原因的 entry，原因例如 `faulted`、`no_model` 或 `turn_limit`。`pi.live.runFailure` 只在下一個 run 開始之前描述這種 run。因此 runtime 改從 run 的 input 或 continue 的 settlement 取得 run 的結束。這個 settlement 是 `unanswered`，帶有相同的原因和細節，pi-durable 會保留它。pi-durable 只在 `Storage` 上掃描 submission，所以 runtime 為此讀取 instance 自己的 `Storage`。
 
+## 每個 session 的 event [#every-sessions-events]
+
+`onEvent` 會聽到 runtime 的 instance 裡每個 session 的 event，形式是 `{ scope, sessionId, event }`。app 不必為此讀取任何 session。它適合用在 app 於對話之外要保持最新的東西，例如側邊欄、系統匣或 trace：
+
+<include meta='title="examples/on-event.ts"'>../../../../../packages/pi/examples/on-event.ts</include>
+
+- `onEvent` 在 event 的 commit 落地之後聽到它，順序和 session 的順序相同。它聽到的內容，就是加入 session 即時 log 的讀取者會讀到的內容，包括串流的 delta。它不會聽到 `stream:reset`。
+- 它也會聽到 child session，從 child session 的 run 開始算起。這時 `sessionId` 是 child session 自己的 id。
+- app 聽到某個 event 時開始的列表請求，會顯示每個 session 在該 event 之後的狀態，或更晚的狀態。
+- 它不會重聽任何東西。instance 開啟時，`onEvent` 聽到的是留在其中的工作如何繼續，不包括先前已 commit 的內容。行程終止當下 commit 的 event 可能沒有被聽到。因此 app 啟動時要先列出 session，而不能漏掉任何 event 的 app，要用 cursor 讀取 session 的 `events()`。
+- 它只聽到這個 runtime 開啟中的 instance。由另一個行程持有的 instance，它的 event 由那個行程聽到。
+- 關閉 instance 或刪除 session 會立刻結束它的 event，所以被停下的 run 的 `run:end` 可能沒有被聽到。
+- app 自己的 extension 的 task 在閒置的 session 裡開始的 run 不會被聽到，除非該 session 有讀取者。
+- runtime 不會等待 `onEvent` 開始的任何工作。它把丟出的錯誤或 reject 回報為 `listener_error`，session 會繼續進行。
+
 ## 記憶體中保留什麼 [#what-is-held-in-memory]
 
 - session 的 stream 由它的 observer、transcriber 和 log 組成。它只在 session 需要時存在：
   - 有讀取者正在迭代時；
-  - 有呼叫正在進行時，也就是 `submit`、`continue`、`approve`、`abort`、`withdraw` 或 `compact` 其中之一，或是讀取 session 狀態的列表請求；
-  - session 有工作時，也就是有 run 或排隊中的 input。
+  - 有呼叫正在進行時，也就是 `submit`、`continue`、`approve`、`abort`、`withdraw` 或 `compact` 其中之一，讀取 session 狀態的列表請求，正在 submit 任務的 delegate 呼叫，或是 instance 重新開啟後 submit 被 crash 打斷的 ask；
+  - session 有工作時，也就是有 run、排隊中的 input 或 compaction。
 
-  沒有讀取者也沒有 run 的 session 不保留任何東西。它的 stream 會關閉，下一個讀取者或呼叫會從已 commit 的狀態重新開啟它。
+  沒有讀取者也沒有工作的 session 不保留任何東西。它的 stream 會關閉，下一個讀取者或呼叫會從已 commit 的狀態重新開啟它。
 
 - stream 存在期間，它的 log 保留目前 run 的 `run:start` 以來的 event。它也保留上一個 run 的 event，但只在已連接的讀取者還沒讀完時才保留。transcriber 保留目前 run 尚未結束的呼叫和問題。限制 stream 保留多少的是 run，不是 session 的歷史紀錄。落後於 log 的讀取者會從已 commit 的狀態接續。
 - 補讀一次讀取一頁歷史紀錄，每頁 200 個 entry，並保留一頁的 event。重建某個 run 的狀態時，會讀取該 run 的 entry。runtime 會為恢復的 client，或在 run 中途開啟的 stream 重建它。

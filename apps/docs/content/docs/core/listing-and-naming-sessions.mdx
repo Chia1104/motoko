@@ -28,7 +28,8 @@ however many sessions there are, and reads further only for the sessions that ha
   view shows `running`. The list leaves the child out, so this is how it shows the question. The delegate's call names
   the child in the parent's view ([Delegates](/docs/core/delegates)), and the child's `approve()` decides the call.
 - `status` does not change as the session goes on. An app that starts up lists the sessions once, and follows the
-  `events()` of those that are not `idle` to see them go on.
+  `events()` of those that are not `idle` to see them go on. On motoko-pi, `onEvent` tells a server when to list again
+  ([Every session's events](/docs/pi/events-from-committed-state#every-sessions-events)).
 - `metadata` belongs to the app and is a JSON object. `createSession({ metadata })` sets it, `configure({ metadata })`
   replaces it whole, `null` takes it away, and `settings()` reads it. A value that is not a JSON object rejects with a
   `TypeError` and changes nothing.

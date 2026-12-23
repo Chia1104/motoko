@@ -1,6 +1,6 @@
 ---
 title: "Events from committed state"
-description: "How motoko-pi derives each session's stream from committed state, resumes a reader from a cursor, and bounds what it holds in memory."
+description: "How motoko-pi derives each session's stream from committed state, resumes a reader from a cursor, tells the app every session's events, and bounds what it holds in memory."
 ---
 
 `session.events()` gives a session's stream. One transcriber derives the stream from committed state, with the same
@@ -68,15 +68,38 @@ the run's end from the settlement of its input, or of its continue. That settlem
 reason and detail, and pi-durable keeps it. pi-durable scans submissions only on the `Storage`, so the runtime reads
 the instance's own `Storage` for it.
 
+## Every session's events
+
+`onEvent` hears the events of every session of the runtime's instances, as `{ scope, sessionId, event }`. The app reads
+no session for it. It suits what the app keeps up to date beside a conversation, such as a sidebar, a tray or a trace:
+
+<include meta='title="examples/on-event.ts"'>../../../../../packages/pi/examples/on-event.ts</include>
+
+- `onEvent` hears each event once its commit landed, in the session's order. It hears what a reader that joined the
+  session's live log would read, streaming deltas included. It never hears `stream:reset`.
+- It hears a child session too, from its run's start. `sessionId` is then the child's own.
+- A listing the app starts as it hears an event shows each session's status as that event left it, or as a later one
+  did.
+- It hears nothing again. When an instance opens, `onEvent` hears how the work left in it goes on, and not what was
+  committed before. An event committed as the process died may go unheard. So an app that starts up lists the sessions
+  first, and an app that must miss nothing reads a session's `events()` from a cursor.
+- It hears only the instances this runtime has open. Another process that holds an instance hears that instance's
+  events.
+- Closing an instance or deleting a session ends its events at once, so the `run:end` of a run it stops may go unheard.
+- A run that a task of the app's own extension starts in an idle session goes unheard, unless the session has a reader.
+- The runtime waits for nothing `onEvent` starts. It reports a throw or rejection as `listener_error`, and the session
+  goes on.
+
 ## What is held in memory
 
 - A session's stream is its observer, transcriber and log. It exists only while the session needs it:
   - while a reader is iterating;
-  - while a call is under way, one of `submit`, `continue`, `approve`, `abort`, `withdraw` or `compact`, or a listing
-    that reads the session's status;
-  - while the session has work, which is a run or queued input.
+  - while a call is under way, one of `submit`, `continue`, `approve`, `abort`, `withdraw` or `compact`, a listing
+    that reads the session's status, a delegate's call that submits its task, or an ask cut off by a crash that the
+    reopened instance submits;
+  - while the session has work, which is a run, queued input or a compaction.
 
-  A session with no reader and no run holds nothing. Its stream closes, and the next reader or call opens it again
+  A session with no reader and no work holds nothing. Its stream closes, and the next reader or call opens it again
   from committed state.
 
 - While the stream exists, its log holds the events since the current run's `run:start`. It also holds the previous

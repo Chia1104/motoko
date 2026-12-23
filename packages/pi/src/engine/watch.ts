@@ -27,7 +27,10 @@ const context = BACKGROUND_CONTEXT;
 const PAGE = 200;
 const WINDOW: ConversationWindow = { min: 1, max: 32 };
 
-const busy = (view: ConversationView) => liveOf(view)?.run !== undefined || (inboxOf(view)?.items.length ?? 0) > 0;
+const busy = (view: ConversationView) => {
+  const live = liveOf(view);
+  return live?.run !== undefined || (live?.compactions?.length ?? 0) > 0 || (inboxOf(view)?.items.length ?? 0) > 0;
+};
 
 // SAFETY: entry ids are numbers under pi-durable's brand; these bound scans of real ids.
 const entryId = (id: number) => id as EntryId;
@@ -150,6 +153,8 @@ export interface SessionWatchOptions {
   readonly conversation: Conversation;
   readonly info: (toolName: string) => ToolInfo;
   readonly report: (error: unknown) => void;
+  /** Hears each event of a commit as it joins the log, whether or not the session has a reader. It must not throw. */
+  readonly heard: (event: MotokoEvent) => void;
   readonly onClose: (watch: SessionWatch) => void;
 }
 
@@ -313,6 +318,7 @@ export class SessionWatch {
       this.#currentRun = seq - 1;
       this.#trim();
     }
+    this.#options.heard(event);
     this.#wake();
   }
 
@@ -474,18 +480,21 @@ export class SessionWatch {
 
 type WatchSource = Pick<SessionWatchOptions, "harness" | "storage">;
 
-/** An instance's watches, one for each of its sessions that has a reader or a call under way. */
+/** An instance's watches, one for each of its sessions that has a reader, a call under way or work. */
 export class SessionWatches<Source extends WatchSource> {
   readonly #watches = new Map<Conversation["id"], SessionWatch>();
   readonly #info: (source: Source, conversation: Conversation) => SessionWatchOptions["info"];
   readonly #report: SessionWatchOptions["report"];
+  readonly #heard: (sessionId: string, event: MotokoEvent) => void;
 
   constructor(options: {
     info(source: Source, conversation: Conversation): SessionWatchOptions["info"];
     report: SessionWatchOptions["report"];
+    heard(sessionId: string, event: MotokoEvent): void;
   }) {
     this.#info = (source, conversation) => options.info(source, conversation);
     this.#report = options.report;
+    this.#heard = (sessionId, event) => options.heard(sessionId, event);
   }
 
   /** How much the watches hold in memory. */
@@ -509,6 +518,7 @@ export class SessionWatches<Source extends WatchSource> {
       conversation,
       info: this.#info(source, conversation),
       report: this.#report,
+      heard: (event) => this.#heard(String(conversation.id), event),
       onClose: (closed) => {
         if (this.#watches.get(conversation.id) === closed) this.#watches.delete(conversation.id);
       },

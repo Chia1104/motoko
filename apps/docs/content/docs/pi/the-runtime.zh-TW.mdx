@@ -71,6 +71,13 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
     },
     defaultModel: { type: "ModelRef", description: "新 session 沒有指定模型、它的 agent 也沒有指定時使用的模型。" },
     onReport: { type: "(report: InstanceReport) => void", description: "接收不會讓 app 任何呼叫失敗的失敗。" },
+    onEvent: {
+      type: "(event: InstanceEvent) => void | Promise<void>",
+      typeDescription: "({ scope, sessionId, event }) => void | Promise<void>",
+      description: "每個 session 的 event 一 commit 就聽到，不論 session 有沒有讀取者。",
+      default: "none",
+      typeDescriptionLink: "/docs/pi/events-from-committed-state#every-sessions-events",
+    },
     closeIdleAfterMs: {
       type: "number",
       description: "instance 閒置這麼久之後就關閉它，單位是 ms。",
@@ -218,7 +225,7 @@ type InstanceReport =
 
 `source: "pi"` 的回報原封不動帶著 pi-durable 給的回報，例如出錯的工具 task 或 storage 失敗。runtime 自己的 kind 意義如下：
 
-- `listener_error`：runtime 無法把 session 的 commit 轉成 event。
+- `listener_error`：runtime 無法把 session 的 commit 轉成 event，或 `onEvent` 丟出錯誤或 reject。
 - `close_failed` 和 `lease_release_failed`：關閉 Harness 或釋放 lease 失敗。
 - `arm_failed`：`alarm` host 的 `arm` 失敗。
 - `models_failed`：instance 的 `modelsFor` 失敗（[`modelsFor(scope)`](/docs/pi/models-and-ports-per-caller#modelsforscope)）。

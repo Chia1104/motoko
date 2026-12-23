@@ -12,15 +12,16 @@ import type {
   ReplyRetry,
   StorageScope,
 } from "@chia1104/motoko-core";
+import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import type { ReplyFailure } from "./engine/asks.ts";
 import type { ExtensionsResolver } from "./engine/extensions.ts";
 import type { MotokoHost } from "./host.ts";
 
 /**
- * Why the runtime itself reports: a session's commit it could not turn into events, a failed cleanup or host call,
- * `modelsFor` failing for an instance, a reopen for a due sleep that failed, or the host failing to erase deleted
- * sessions, which the runtime tries again at the instance's next close.
+ * Why the runtime itself reports: a session's commit it could not turn into events or a throw or rejection from
+ * `onEvent`, a failed cleanup or host call, `modelsFor` failing for an instance, a reopen for a due sleep that failed,
+ * or the host failing to erase deleted sessions, which the runtime tries again at the instance's next close.
  */
 export type PiReportKind =
   | "listener_error"
@@ -87,6 +88,14 @@ export type InstanceReport =
     }
   | ({ readonly source: "runtime"; readonly scope: StorageScope; readonly kind: "reply_failed" } & ReplyFailure);
 
+/** An event of one of an instance's sessions, as `onEvent` hears it. */
+export interface InstanceEvent {
+  readonly scope: StorageScope;
+  /** The session the event is of, which may be a child session. */
+  readonly sessionId: string;
+  readonly event: MotokoEvent;
+}
+
 interface PiRuntimeCommonOptions<Ports> {
   readonly agents: readonly AgentDefinition<Ports>[];
   readonly host: MotokoHost;
@@ -103,6 +112,14 @@ interface PiRuntimeCommonOptions<Ports> {
    * or a storage failure.
    */
   readonly onReport?: (report: InstanceReport) => void;
+  /**
+   * Hears every session's events as they are committed, child sessions' included, in each session's order, for as long
+   * as this runtime has the instance open: what a reader that joined each session's stream live would read, whether or
+   * not a session has one. It hears an event once and never again, so an event committed as the process died may go
+   * unheard. The runtime waits for nothing it starts, and reports a throw or
+   * rejection as `listener_error`.
+   */
+  readonly onEvent?: (event: InstanceEvent) => void | Promise<void>;
   /**
    * Closes an instance once it has been idle this long, in ms. Its Harness closes, its lease is released and the
    * runtime lets it go. Any handle the app still holds reopens it at its next call. Idle means no call of the runtime's

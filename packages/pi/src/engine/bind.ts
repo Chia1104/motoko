@@ -75,6 +75,8 @@ interface BindOptions {
   readonly imageHooks: readonly HookRegistration[];
   /** Applies the `configure` of the agent's inputs that wait for the next run, at the end of the run going on. */
   readonly inputChanges: HookRegistration;
+  /** Runs `work` with a child session's events followed, so the run it starts there is followed from its start. */
+  readonly whileFollowing: <T>(id: ConversationId, work: () => Promise<T>) => Promise<T>;
 }
 
 /** The app's ports for a call. A resolver that fails is reported, and rejects with a `PortsUnavailableError`. */
@@ -317,15 +319,17 @@ function toDelegate(
         for (const { id, answered, resolved } of inputs) {
           const child = await api.conversation(id, context);
           if (child === undefined) throw new Error(`The child session ${id} of call ${api.callId} is gone`);
-          await child.submit(
-            {
-              type: "input",
-              content: resolved.content,
-              requestId,
-              ...(resolved.entry !== undefined && { entry: resolved.entry }),
-              notify: { taskId: api.taskId, key: answered },
-            },
-            context,
+          await options.whileFollowing(id, () =>
+            child.submit(
+              {
+                type: "input",
+                content: resolved.content,
+                requestId,
+                ...(resolved.entry !== undefined && { entry: resolved.entry }),
+                notify: { taskId: api.taskId, key: answered },
+              },
+              context,
+            ),
           );
         }
         return { kind: "sleep", signals: waiting.map(({ answered }) => SubmissionSettled.key(answered)) };

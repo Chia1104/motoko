@@ -76,6 +76,13 @@ the app's database, such as `@chia1104/motoko-node`'s SQLite files or `@chia1104
     },
     defaultModel: { type: "ModelRef", description: "The model of a new session that names none and whose agent names none." },
     onReport: { type: "(report: InstanceReport) => void", description: "Failures that fail no call of the app's." },
+    onEvent: {
+      type: "(event: InstanceEvent) => void | Promise<void>",
+      typeDescription: "({ scope, sessionId, event }) => void | Promise<void>",
+      description: "Hears every session's events as they are committed, whether or not a session has a reader.",
+      default: "none",
+      typeDescriptionLink: "/docs/pi/events-from-committed-state#every-sessions-events",
+    },
     closeIdleAfterMs: {
       type: "number",
       description: "Closes an instance once it has been idle this long, in ms.",
@@ -268,7 +275,8 @@ type InstanceReport =
 A report with `source: "pi"` carries pi-durable's report exactly as pi-durable gave it, such as a tool task that
 faulted or a storage failure. The runtime's own kinds mean the following:
 
-- `listener_error`: the runtime could not turn a session's commit into events.
+- `listener_error`: the runtime could not turn a session's commit into events, or `onEvent` threw or
+  rejected.
 - `close_failed` and `lease_release_failed`: closing the Harness or releasing the lease failed.
 - `arm_failed`: an `alarm` host's `arm` failed.
 - `models_failed`: `modelsFor` failed for the instance

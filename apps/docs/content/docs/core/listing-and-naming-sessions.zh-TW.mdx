@@ -12,7 +12,7 @@ app 用 `listSessions()` 顯示 session 列表。它以 `createSession` 回傳�
 - 標題不是格式正確的 Unicode、是空白，或壓成一行後超過 100 個字元時，`rename` 會以 `InvalidRequestError` reject，而且什麼都不改。在 child session 上，`rename` 會以 `SessionOwnedError` reject。
 - `status` 是呼叫回應時 session 正在做的事，和它的 view 折疊出的 `status` 相同（[session view](/docs/wire/the-session-view)）。run 進行中時是 `running`，run 的某個呼叫在等決定時是 `awaiting_approval`，其他時候是 `idle`。新的 session 是 `idle`。
 - child session 的呼叫在等決定時，它的 parent 也是 `awaiting_approval`，雖然 parent 自己的 view 顯示的是 `running`。列表不列出 child，所以用這個方式顯示這個問題。parent 的 view 裡，delegate 的呼叫會提及 child（[Delegate](/docs/core/delegates)），由 child 的 `approve()` 決定這個呼叫。
-- `status` 不會隨著 session 的進展而改變。app 啟動時列出一次 session，再跟隨不是 `idle` 的那些 session 的 `events()`，看它們接下來的進展。
+- `status` 不會隨著 session 的進展而改變。app 啟動時列出一次 session，再跟隨不是 `idle` 的那些 session 的 `events()`，看它們接下來的進展。在 motoko-pi 上，`onEvent` 會告訴伺服器何時該重新列出（[每個 session 的 event](/docs/pi/events-from-committed-state#every-sessions-events)）。
 - `metadata` 屬於 app，是一個 JSON 物件。`createSession({ metadata })` 設定它，`configure({ metadata })` 整個取代它，`null` 拿掉它，`settings()` 讀取它。值不是 JSON 物件時，會以 `TypeError` reject，而且什麼都不改。
 - 每次列出 session 都會讀取每個 session 完整的 `metadata`，所以要讓它保持精簡。例如存 session 歸在哪個專案，而不是存專案的檔案。沒有任何 client 呼叫會設定 `metadata`。透過 transport 時，`sessionOptions` 會給每個新 session 各自的 `metadata`。
 
