@@ -101,6 +101,16 @@ export interface ImportResult {
 // Checked and kept as it is, not rebuilt key by key, which would drop an own key `__proto__` as it set it.
 const json = z.custom<JsonValue>(isJson, "Not JSON");
 const jsonObject = z.custom<JsonObject>(isJsonObject, "Not a JSON object");
+// Its type names every level, so a level pi-ai adds fails to typecheck until a snapshot takes it.
+const THINKING_LEVELS: { readonly [Level in ModelThinkingLevel]: Level } = {
+  off: "off",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+};
 const modelRef = z.strictObject({ provider: z.string(), modelId: z.string() });
 
 // A reply is pi-ai's, which the runtime hands back to pi-ai as it was, so what Motoko reads of it is checked: its
@@ -262,7 +272,7 @@ const sessionSnapshot = z.strictObject({
   requestId: z.string().optional(),
   settings: z.strictObject({
     model: modelRef,
-    thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high", "xhigh"]).optional(),
+    thinkingLevel: z.enum(THINKING_LEVELS).optional(),
     maxTurns: z.int().positive().optional(),
     tools: z.union([z.array(z.string()), z.strictObject({ remove: z.array(z.string()) })]).optional(),
     requiresApproval: z
