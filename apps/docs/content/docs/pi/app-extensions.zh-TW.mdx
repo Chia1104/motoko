@@ -41,7 +41,7 @@ app 的 `beforeTool` hook 可以觀察呼叫、給它其他 `arguments`，或 `b
 
 ## 關卡之前的檢查 [#checks-before-the-gate]
 
-extension 的 `check(call, api, context)` 會在核准關卡之前，檢查 extension 工具的每個呼叫。這樣就不會為了無法執行、或什麼都不會做的呼叫去問操作者：
+extension 的 `check(call, api, context)` 會在核准關卡之前，檢查 extension 工具的每個呼叫。這樣就不會為了無法執行、或什麼都不會做的呼叫去問操作者。agent 自己的工具則在定義裡帶有自己的 [`check`](/docs/core/definitions#checking-a-call)：
 
 <include meta='title="examples/checks.ts"'>../../../../../packages/pi/examples/checks.ts</include>
 

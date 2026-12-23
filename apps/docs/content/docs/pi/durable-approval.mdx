@@ -31,9 +31,10 @@ tool task that the call goes to the check, as `motoko.gate.check`, and then what
 instance's close cut off memoizes no answer, and the gate asks again when it runs again.
 
 On motoko-pi, `autoApprove` also gets `api` and `context`, as a pi-durable hook does. `api` reads the committed state of
-the call's session, such as a document the app's tools keep: `conversationId`, `snapshot`, `entry` and `entries`. An
-app extension's own [`check`](/docs/pi/app-extensions#checks-before-the-gate) comes first, and `autoApprove` is never
-asked about a call that `check` refused or answered.
+the call's session, such as a document the app's tools keep: `conversationId`, `snapshot`, `entry` and `entries`. A
+[tool's own `check`](/docs/core/definitions#checking-a-call), or an
+[app extension's](/docs/pi/app-extensions#checks-before-the-gate), comes first, and `autoApprove` is never asked about a
+call that `check` refused or answered.
 
 ```ts
 autoApprove?: (call: ApprovalCall, api: CallApi, context: Context) => boolean | Promise<boolean>

@@ -4,7 +4,9 @@ import * as z from "zod";
 import { foldEvents } from "@chia1104/motoko-wire";
 
 import { ApprovalNotPendingError, InvalidRequestError } from "../errors.ts";
+import type { JsonValue } from "../json.ts";
 import { defineTool } from "../tool.ts";
+import type { ToolSpec } from "../tool.ts";
 
 import {
   fail,
@@ -23,6 +25,8 @@ import {
   replayedEvents,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
+
+const noteKey = z.object({ key: z.string().refine((key) => key !== "", "Name a note") });
 
 /** Tool calls: their results, the approval gate, and a round's order. */
 export const toolsCases: Record<string, RuntimeCase> = {
@@ -129,6 +133,102 @@ export const toolsCases: Record<string, RuntimeCase> = {
       },
       "the result the model read",
     );
+  },
+
+  async "asks no operator about a call its tool's check ends: a throw refuses it, and a result answers it, and neither runs it"({
+    script,
+    ran,
+    deployed,
+    reopen,
+    lastMessages,
+  }) {
+    const { instance } = await reopen([
+      deployed({
+        add: [
+          checkedTool(ran, async ({ key }) => {
+            if (key === "gone") throw new Error("There is no note gone.");
+            return key === "old" ? { text: "Archived already.", details: { archived: true } } : undefined;
+          }),
+        ],
+      }),
+    ]);
+    script([
+      callTool("archive", { key: "gone" }, "ar-1"),
+      callTool("archive", { key: "old" }, "ar-2"),
+      fauxAssistantMessage("Done."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Archive gone and old", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    const ends = items.flatMap(({ event }) => (event.type === "tool:end" ? [event] : []));
+    assertEqual(typesOf(items).includes("approval:request"), false, "whether an operator was asked");
+    assertEqual(
+      ends.map(({ toolCallId, status, details }) => ({ toolCallId, status, details })),
+      [
+        { toolCallId: "ar-1", status: "error" },
+        { toolCallId: "ar-2", status: "ok", details: { archived: true } },
+      ],
+      "the calls' ends",
+    );
+    if (ends[0]?.error?.includes("There is no note gone.") !== true) fail(`the refusal reads ${show(ends[0]?.error)}`);
+    if (lastMessages.at(-1)?.includes("Archived already.") !== true) fail("the model never read the answer");
+    assertEqual(ran, ["check gone", "check old"], "what the tool ran");
+  },
+
+  async "checks a call once before its question, and runs it once approved, also after a restart in between"({
+    script,
+    ran,
+    deployed,
+    reopen,
+  }) {
+    const agents = [deployed({ add: [checkedTool(ran, async () => undefined)] })];
+    const { instance } = await reopen(agents);
+    script([callTool("archive", { key: "a" }, "ar-1"), fauxAssistantMessage("Archived.")]);
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Archive a", requestId: "m1" });
+    await readUntil(instance.session(id), (event) => event.type === "approval:request");
+    assertEqual(ran, ["check a"], "what ran before the decision");
+    const session = (await reopen(agents)).instance.session(id);
+    await session.approve([{ toolCallId: "ar-1", approved: true }]);
+    await readUntil(session, isRunEnd);
+    assertEqual(ran, ["check a", "archive a"], "what the tool ran");
+  },
+
+  async "checks a call that waits for no approval, then runs it"({ script, ran, deployed, reopen }) {
+    const { instance } = await reopen([deployed({ add: [checkedTool(ran, async () => undefined)] })]);
+    script([callTool("archive", { key: "a" }, "ar-1"), fauxAssistantMessage("Archived.")]);
+    const session = instance.session((await instance.createSession({ requiresApproval: [] })).id);
+    await session.submit({ text: "Archive a", requestId: "m1" });
+    await readUntil(session, isRunEnd);
+    assertEqual(ran, ["check a", "archive a"], "what the tool ran");
+  },
+
+  async "asks no operator about a call whose arguments its tool's parameters refuse, and never checks it"({
+    script,
+    ran,
+    deployed,
+    reopen,
+    lastMessages,
+  }) {
+    const { instance } = await reopen([deployed({ add: [checkedTool(ran, async () => undefined)] })]);
+    script([
+      // One the JSON Schema refuses, one that only the schema's own validation does, and one of a tool with no check.
+      callTool("archive", {}, "ar-1"),
+      callTool("archive", { key: "" }, "ar-2"),
+      callTool("remove", {}, "rm-1"),
+      fauxAssistantMessage("I give up."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Archive it", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(typesOf(items).includes("approval:request"), false, "whether an operator was asked");
+    assertEqual(
+      items.flatMap(({ event }) => (event.type === "tool:end" ? [event.status] : [])),
+      ["error", "error", "error"],
+      "the calls' ends",
+    );
+    if (!lastMessages.some((message) => message.includes("Name a note"))) fail("the model never read why");
+    assertEqual(ran, [], "what the tools ran");
   },
 
   async "gives each call a requestId of its own, also a later call the model gave an earlier call's id"({
@@ -713,6 +813,23 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(checked, [], "the calls autoApprove was asked about");
   },
 };
+
+/** A tool that archives a note, whose calls wait for approval, with a `check` that tells `ran` of its runs. */
+const checkedTool = (ran: string[], check: NonNullable<ToolSpec<unknown, typeof noteKey, JsonValue>["check"]>) =>
+  defineTool({
+    name: "archive",
+    description: "Archive a note",
+    tier: "write",
+    parameters: noteKey,
+    async check(args, context) {
+      ran.push(`check ${args.key}`);
+      return check(args, context);
+    },
+    async execute({ key }) {
+      ran.push(`archive ${key}`);
+      return { text: `archived ${key}` };
+    },
+  });
 
 /** Asserts that the model's last request ended with the declined call's error result, reading `text`. */
 function assertDeclined(lastMessages: readonly string[], text: string): void {

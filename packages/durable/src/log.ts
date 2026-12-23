@@ -108,8 +108,9 @@ export interface AssistantEntry {
 }
 
 /**
- * A call that may not run twice started to run. A claim with no result after it is a call a crash or another worker cut
- * off, which then ends as interrupted instead of running again.
+ * A call that may not run twice, or whose tool's `check` let it run unasked, started to run. A claim with no result
+ * after it is of a call that a crash or another worker cut off. An unsafe one then ends as interrupted instead of running
+ * again, and a safe one runs again without another check.
  */
 export interface ClaimEntry {
   readonly type: "claim";

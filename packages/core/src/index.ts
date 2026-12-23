@@ -134,6 +134,7 @@ export { defineDeferredTool, defineDelegate, defineTool, finishDelegate, startDe
 export type {
   AppToolDefinition,
   ApprovedBy,
+  CheckContext,
   DeferredContext,
   DeferredDefinition,
   DeferredSpec,

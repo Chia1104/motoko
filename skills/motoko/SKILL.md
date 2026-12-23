@@ -101,7 +101,9 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
   once, when the user acts, and send the same one on every retry. A fresh `crypto.randomUUID()` per attempt sends a
   retried message twice.
 - **Declare `replay: "safe"` only where a second run repeats no effect.** After a crash, a safe call runs again. With
-  the default, `"unsafe"`, the model is told the call was interrupted. A tool that sends, pays or deletes stays unsafe.
+  the default, `"unsafe"`, the model is told the call was interrupted. A tool that sends, pays or deletes stays unsafe,
+  unless what it calls is idempotent by the `requestId` of the tool's context. `toolCallId` is no such key, as a later
+  call may repeat it.
 - **Approval is durable.** `policy.requiresApproval` lists the tiers whose calls wait for an operator, and a session may
   set its own rule. A waiting call is committed state, so the decision can come days later or after a restart.
   `listSessions()` tells which sessions wait by their `status`, so an app that starts up follows those, rather than
@@ -111,6 +113,8 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
   whole or not at all. A message or a `continue` from somewhere the operator does not watch, such as another device,
   gates its own run with `requiresApproval: { add }` on `submit` or `continue`
   ([An input's rule](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md#an-inputs-approval-rule)).
+  To keep an operator from being asked about a call that cannot run, give the tool a `check`
+  ([Checking a call](https://motoko.chia1104.dev/docs/core/definitions.md#checking-a-call)).
   To let some gated calls run unasked, such as in an auto mode, give the runtime `autoApprove`, never a listener that
   calls `approve`: the decision then shows as `auto`
   ([Calls the app decides](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md#calls-the-app-decides)).

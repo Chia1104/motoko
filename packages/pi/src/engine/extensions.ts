@@ -87,8 +87,10 @@ export interface GatedTool {
   readonly name: string;
   readonly label: string;
   readonly tier?: string;
-  /** The `check` of the app extension that has the tool. */
+  /** The tool's own `check`, or the `check` of the app extension that has the tool. */
   readonly check?: CallCheck;
+  /** For a tool of the agent's, why its parameters refuse a call's arguments, or `undefined` when they take them. */
+  readonly refusal?: (args: JsonObject) => string | undefined;
 }
 
 export interface ToolCatalog {
@@ -121,7 +123,7 @@ async function parkedOnItsOwn(api: ToolExecutionApi, context: Context) {
 
 const CHECKED = "motoko.check";
 
-/** What an extension's `check` said of a call. */
+/** What a `check` said of a call. */
 // This is a type alias, not an interface, because a memo must be a pi `JsonValue`.
 // oxlint-disable-next-line typescript/consistent-type-definitions
 type Checked = {
@@ -131,7 +133,7 @@ type Checked = {
   answer: JsonValue;
 };
 
-/** Runs an extension's `check` of a call, unless it ran, and hands back what it said. A throw refuses the call. */
+/** Runs a `check` of a call, unless it ran, and hands back what it said. A throw refuses the call. */
 export async function checkedCall(
   check: CallCheck,
   call: ToolHookCall,
@@ -148,12 +150,12 @@ export async function checkedCall(
 }
 
 /**
- * The app's tool, which hands back what a `check` answered a call with in place of running it. Every app tool is made
- * so, also one whose extension has no `check`: a refresh may bring the check while a call of the tool is under way, and
- * the gate lets an answered call pass. So is what each app extension's wrap makes of a tool, since a wrap runs outside
+ * A tool that hands back what a `check` answered a call with in place of running it. Every tool of the app's extensions
+ * and of its agents is made so, also one without a `check`: a refresh may bring the check while a call of the tool is
+ * under way, a deploy may take it away from a call it answered, and the gate lets an answered call pass. So is what each app extension's wrap makes of a tool, since a wrap runs outside
  * the tool, and its code would run for an answered call that no operator was asked about.
  */
-const withChecksAnswered = (tool: ToolRegistration): ToolRegistration => ({
+export const withChecksAnswered = (tool: ToolRegistration): ToolRegistration => ({
   ...tool,
   async execute(args, api, context) {
     const checked = await api.memo<Checked>(CHECKED, context);

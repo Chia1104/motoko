@@ -312,6 +312,112 @@ describe("the durable runtime's tool calls", () => {
   });
 });
 
+describe("the durable runtime's step that checks a call", () => {
+  /** A runtime the test advances itself, with a safe tool whose `check` and `execute` tell `ran` of their runs. */
+  const keeper = (
+    ran: string[],
+    {
+      check,
+      store,
+      maxRunMs,
+    }: { check: (signal: AbortSignal) => Promise<void>; store: SessionStore; maxRunMs?: number },
+  ) => {
+    const save = defineTool({
+      name: "save",
+      description: "Save a note",
+      tier: "write",
+      replay: "safe",
+      parameters: z.object({}),
+      async check(_args, { signal }) {
+        ran.push("check");
+        await check(signal);
+        return undefined;
+      },
+      async execute() {
+        ran.push("save");
+        return { text: "saved" };
+      },
+    });
+    const agent = defineAgent({
+      kind: "keeper",
+      instructions: "You keep notes.",
+      tools: [save],
+      policy: { requiresApproval: ["write"] },
+    });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("save", {}, { id: "s-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Saved."),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: () => undefined,
+      ...(maxRunMs !== undefined && { maxRunMs: () => maxRunMs }),
+    });
+    const begin = async (requiresApproval?: string[]) => {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession(requiresApproval && { requiresApproval });
+      await instance.session(id).submit({ text: "Save it", requestId: "m1" });
+      return { scope: instance.scope, sessionId: id };
+    };
+    return { runtime, begin };
+  };
+
+  it("runs a safe call that was cut off again without another check", async () => {
+    const memory = memorySessionStore();
+    let cut = false;
+    const store: SessionStore = {
+      ...memory,
+      async commit(scope, id, change) {
+        if (!cut && change.entries.some(({ entry }) => entry.type === "result")) {
+          cut = true;
+          throw new Error("the process stopped");
+        }
+        return memory.commit(scope, id, change);
+      },
+    };
+    const ran: string[] = [];
+    const { runtime, begin } = keeper(ran, { check: async () => undefined, store });
+    const ref = await begin([]);
+    await expect(advanceAll(runtime, ref)).rejects.toThrow("the process stopped");
+    await advanceAll(runtime, ref);
+    expect(ran).toEqual(["check", "save", "save"]);
+    const log = await memory.entries(ref.scope, ref.sessionId, 0);
+    expect(log.at(-1)?.entry).toMatchObject({ type: "end", reason: "done" });
+    await runtime.close();
+  });
+
+  it("counts the check toward the run's time limit, which stops it", async () => {
+    const store = memorySessionStore();
+    const ran: string[] = [];
+    const { runtime, begin } = keeper(ran, {
+      check: () => new Promise((resolve) => setTimeout(resolve, 30)),
+      store,
+      maxRunMs: 500,
+    });
+    const parked = await begin();
+    expect(await advanceAll(runtime, parked)).toEqual({ kind: "park" });
+    // A timer may fire a millisecond early.
+    expect((await store.read(parked.scope, parked.sessionId))?.doc.worked).toBeGreaterThanOrEqual(29);
+    await runtime.close();
+
+    const next = keeper(ran, { check: abortOf, store, maxRunMs: 60 });
+    const stopped = await next.begin();
+    await advanceAll(next.runtime, stopped);
+    const log = await store.entries(stopped.scope, stopped.sessionId, 0);
+    expect(log.map(({ entry }) => entry.type)).toEqual(["user", "system", "assistant", "result", "end"]);
+    expect(log.at(-1)?.entry).toMatchObject({ reason: "error", code: "time_limit" });
+    expect(ran).toEqual(["check", "check"]);
+    await next.runtime.close();
+  });
+});
+
 /** Resolves once `signal` aborts. */
 const abortOf = (signal: AbortSignal) =>
   new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));

@@ -6,7 +6,7 @@ description: "defineTool、defineDelegate、defineDeferredTool 和 defineAgent �
 ## 工具 [#tools]
 
 ```ts
-defineTool({ name, description, label?, tier, replay?, executionMode?, parameters, execute })
+defineTool({ name, description, label?, tier, replay?, executionMode?, parameters, check?, execute })
 ```
 
 app 用 `defineTool` 宣告工具。`parameters` 是 object [schema](#schemas)。runtime 用這個 schema 驗證參數，再以驗證後的參數呼叫 `execute(args, context)`。`execute` 回傳 `{ text, images?, details?, isError? }`。模型讀取 `text` 和[圖片](/docs/core/images)。client 讀取 `details`，它是 JSON。`execute` 拋出錯誤時，模型會讀到一個錯誤結果，內容是拋出的訊息。工具失敗了但仍有東西可以顯示時，改為回傳 `isError: true`。模型會把它的 `text` 當作錯誤來讀，呼叫則保留它的圖片和 `details`。
@@ -35,6 +35,24 @@ app 用 `defineTool` 宣告工具。`parameters` 是 object [schema](#schemas)�
 `executionMode` 的預設值是 `parallel`。`parallel` 回合裡的呼叫可以並行執行，並行的程度取決於 runtime 一次能執行多少呼叫。motoko-pi 讓它們同時執行。motoko-durable 一次執行一個。一個回合裡只要有一個呼叫屬於 `executionMode: "sequential"` 的工具，整個回合就依呼叫順序執行，每個呼叫都等前一個結束才開始。這樣就不會有呼叫搶在一個等待操作者決定的較早呼叫之前執行。每個 runtime 都維持這個順序。runtime 在回合開始時，依提供給模型的工具決定順序，所以之後再改 session 的 `tools` 也不會改變它。
 
 runtime 只轉換一次，把 schema 轉成 JSON Schema，pi 用它驗證並轉換參數。模型看到的每個選填參數都是 nullable。模型對其中一個送出 `null` 時，runtime 會在驗證前把它丟掉。schema 本身就是 nullable 的參數會保留它的 `null`。這在 schema 的每一層都成立：object、array 或 tuple 裡，record 的值裡，union 或 intersection 的每個分支裡，以及 schema 內的 `$ref` 指向的定義裡。intersection 的每個分支都會套用，所以任一分支要求的屬性就不是選填。union 某個分支裡選填的屬性會失去它的 `null`，除非 object 可能走的另一個分支在那裡接受 `null`。只要 object 沒有任何屬性的字串、數字或布林值被分支對該屬性的 `const` 或 `enum` 拒絕，它就可能走那個分支，所以 discriminated union 的 discriminator 只會留下一個分支。沒有任何分支接受的 object，則由所有分支一起讀取。record 的值不是選填參數，所以它的 `null` 會保留。參數的其他部分都不會改變：其餘每個 key 和值都照模型送來的樣子進入驗證。
+
+## 檢查呼叫 [#checking-a-call]
+
+工具的 `check(args, context)` 會在核准關卡之前，檢查這個工具的每個呼叫。這樣就不會為了無法執行、或什麼都不會做的呼叫去問操作者：
+
+<include meta='title="examples/checked-tool.ts"'>../../../../../packages/core/examples/checked-tool.ts</include>
+
+- 拋出錯誤會拒絕呼叫。模型讀到錯誤的訊息，`execute` 不會執行。
+- 回傳結果會直接回答呼叫，結果的格式和 `execute` 回傳的一樣。`execute` 不會執行。
+- 回傳 `undefined` 會讓呼叫繼續走到關卡，再到 `execute`。
+
+`context` 有 `ports`、`signal`、`scope`、`sessionId` 和 `toolCallId`。ports 是為這次檢查解析的，所以 `portsFor` 在核准之前也會執行，在 `execute` 之前會再執行一次。失敗的 `portsFor` 會拒絕呼叫。
+
+不論呼叫是否等待核准，工具的每個呼叫都會經過檢查，而且檢查在 app 的 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 之前執行。每個呼叫只檢查一次，重啟後也不會再檢查。只有在 runtime 保存檢查結果之前當機，檢查才會再執行一次。
+
+參數被 `parameters` 拒絕的呼叫不會經過檢查，也不會拿去問操作者。任何 kind 的工具都是如此，不論有沒有 `check`。
+
+<Callout type="warn">決定可能在檢查之後很久才來。這段期間可能改變的東西，`execute` 要再檢查一次。</Callout>
 
 ## Delegate [#delegates]
 

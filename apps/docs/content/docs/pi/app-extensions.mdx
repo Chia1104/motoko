@@ -71,7 +71,8 @@ model's arguments, and it ends blocked when a hook rewrites them.
 ## Checks before the gate
 
 An extension's `check(call, api, context)` checks each call of the extension's tools before the approval gate. So no
-operator is asked about a call that cannot run or that would do nothing:
+operator is asked about a call that cannot run or that would do nothing. A tool of the agent's own has a
+[`check`](/docs/core/definitions#checking-a-call) in its definition instead:
 
 <include meta='title="examples/checks.ts"'>../../../../../packages/pi/examples/checks.ts</include>
 

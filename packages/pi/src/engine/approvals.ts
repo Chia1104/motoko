@@ -195,6 +195,9 @@ export function approvalGate(
       const inputs = own?.inputRules === true ? await runRules(api, context, own.continued) : [];
       const gate = gateOf(agent, tool, own?.requiresApproval, inputs);
       if (gate === undefined) return tool.check === undefined ? undefined : { arguments: args };
+      // No operator is asked about a call that its tool would refuse once approved.
+      const invalid = tool.refusal?.(args);
+      if (invalid !== undefined) return { block: invalid };
       const held = await api.memo(GATE_ARGS, args, context);
       const signals = [ApprovalSignal.key(call.id)];
       if (gate === "policy" && auto !== undefined && tool.tier !== undefined) {

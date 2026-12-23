@@ -52,7 +52,8 @@ import { answerOf } from "./answers.ts";
 import { approvalGate, approvedBy } from "./approvals.ts";
 import type { GateAuto } from "./approvals.ts";
 import { CallsDoc, delegateDetails, shownDetails, startedCall } from "./calls.ts";
-import type { AppExtensions } from "./extensions.ts";
+import { withChecksAnswered } from "./extensions.ts";
+import type { AppExtensions, CallCheck, GatedTool } from "./extensions.ts";
 import { resolveInput } from "./inputs.ts";
 import { REPLY_KEY, ReplySignal } from "./replies.ts";
 import { keySession, SessionKeyDoc, SessionsDoc } from "./sessions.ts";
@@ -142,17 +143,53 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistrati
         output: (text) => api.output(text),
         update: (details) => api.details(details, context),
       });
-      // SAFETY: only a pi tool with a `structuredOutput` schema returns it, and pi-durable checks it against that
-      // schema, which is a schema of JSON.
-      const structuredOutput =
-        pi === undefined ? undefined : (result as { readonly structuredOutput?: JsonValue }).structuredOutput;
-      return {
-        ...resultOf(tool.name, result),
-        ...(result.details !== undefined && { details: result.details }),
-        ...(structuredOutput !== undefined && { structuredOutput }),
-      };
+      return appResultOf(tool, result);
     },
   });
+}
+
+/** What an app tool's `execute` or `check` returned, as pi-durable takes it. */
+function appResultOf(tool: AppToolDefinition, result: ToolResult) {
+  // SAFETY: only a pi tool with a `structuredOutput` schema returns it, and pi-durable checks it against that schema,
+  // which is a schema of JSON.
+  const structuredOutput = isPiTool(tool)
+    ? (result as { readonly structuredOutput?: JsonValue }).structuredOutput
+    : undefined;
+  return {
+    ...resultOf(tool.name, result),
+    ...(result.details !== undefined && { details: result.details }),
+    ...(structuredOutput !== undefined && { structuredOutput }),
+  };
+}
+
+/** An app tool's `check`, as the gate runs it: on validated arguments, with ports of its own. */
+const checkOf =
+  (tool: AppToolDefinition, options: BindOptions): CallCheck =>
+  async (call, api, context) => {
+    const parsed = validated(tool.parameters, call.arguments);
+    if (!parsed.success) throw new Error(parsed.error);
+    const { scope } = options;
+    const signal = context.abortSignal ?? NEVER;
+    const sessionId = String(api.conversationId);
+    const ports = await portsFor(options, { scope, sessionId, toolCallId: call.id, toolName: tool.name, signal });
+    signal.throwIfAborted();
+    const result = await tool.check!(parsed.data, { ports, signal, scope, sessionId, toolCallId: call.id });
+    return result && appResultOf(tool, result);
+  };
+
+/** What the gate judges a call by: its tool as the catalog has it, with the checks of a tool of the agent's own. */
+function gatedTool(agent: AgentDefinition, name: string, options: BindOptions): GatedTool {
+  const gated = options.app().catalog.tool(agent.kind, name);
+  const tool = agent.tool(name);
+  if (tool === undefined) return gated;
+  return {
+    ...gated,
+    refusal(args) {
+      const parsed = validated(tool.parameters, args);
+      return parsed.success ? undefined : parsed.error;
+    },
+    ...(tool.kind === "app" && tool.check !== undefined && { check: checkOf(tool, options) }),
+  };
 }
 
 /**
@@ -494,7 +531,7 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
         ...agent.tools.map((tool) => {
           switch (tool.kind) {
             case "app":
-              return toPiTool(tool, options);
+              return withChecksAnswered(toPiTool(tool, options));
             case "delegate":
               return toDelegate(tool, extensionOf, options);
             case "deferred":
@@ -506,12 +543,7 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
       // Untagged, under a key no tagged section of an app's can take, as a tag holds no `:`.
       sections: [section("runtime:agent", () => instructionsOf(agent), { tag: false })],
       hooks: [
-        approvalGate(
-          agent,
-          (name) => options.app().catalog.tool(agent.kind, name),
-          options.nestedApprovalTimeoutMs,
-          options.auto,
-        ),
+        approvalGate(agent, (name) => gatedTool(agent, name, options), options.nestedApprovalTimeoutMs, options.auto),
         options.budgetGate,
         ...options.imageHooks,
         keepChildren(agent),
