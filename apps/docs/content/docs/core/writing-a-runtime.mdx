@@ -118,6 +118,7 @@ The suite registers the cases every runtime must pass, through the contract alon
 - an error result for a reply that says `isError`, and for a `start` that throws;
 - an error result once the deadline passes, after which no reply lands;
 - a waiting call stopped with its run, whose `cancel` runs with its address, after which no reply lands;
+- a request ID of its own for each call, also for a later round's call that the model gave an earlier call's id;
 - a waiting call kept past the gate after the session's rule comes to gate its tier;
 - a reply that comes while `start` still runs;
 - an ask's answer delivered to the call that asked once the run it starts ends, with no title in its `submit`'s result;
@@ -434,8 +435,9 @@ Every runtime makes a deferred call's reply address and an ask's answer the same
 - `newReplyToken()` makes a reply token of 24 random bytes in hex.
 - `sameReplyToken(expected, given)` compares two tokens in a time that does not depend on where they differ. So a guess
   learns nothing.
-- `deferredRequestId(scope, sessionId, toolCallId)` is the `requestId` a deferred call's `start` and `cancel` get. So
-  the work a call starts is the same on either runtime.
+- `deferredRequestId(scope, sessionId, toolCallId, call)` is the `requestId` a deferred call's `start` and `cancel`
+  get. A model may give a later round's call an earlier call's id, so `call` is a number that tells the session's calls
+  apart. The runtime keeps it for the call, so it is the same in every run of `start`.
 - `DROPPED_ASK_ANSWER` is the answer an ask gets when an abort, or a budget's stop, drops its input.
 - `unansweredAnswer(who, end)` is the answer that a delegate's parent and an asker read for a run that ended without
   one. It reads `<who> ended without an answer (<code>: <error>).`, from the `code`, else the `reason`, and the `error`

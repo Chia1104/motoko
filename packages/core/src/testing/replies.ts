@@ -160,6 +160,35 @@ export const repliesCases: Record<string, RuntimeCase> = {
     );
   },
 
+  async "gives a later round's deferred call that the model gave an earlier call's id its own request ID"({
+    instance,
+    script,
+    asked,
+    cancelled,
+  }) {
+    script([
+      callTool("ask", { question: "Why?" }, "same"),
+      fauxAssistantMessage("Because."),
+      callTool("ask", { question: "Since when?" }, "same"),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Ask Bob why", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "reply:wait");
+    await session.reply({ toolCallId: "same", token: asked[0]!.replyTo.token, text: "Because." });
+    const ended = await readUntil(session, isRunEnd);
+    await session.submit({ text: "Ask Bob since when", requestId: "m2" });
+    await readUntil(session, (event) => event.type === "reply:wait", ended.at(-1)!.cursor);
+    const [first, second] = asked;
+    if (first === undefined || second === undefined) return fail(`start got ${show(asked)}`);
+    if (first.requestId === second.requestId) fail(`both calls got the request ID ${first.requestId}`);
+    await session.abort();
+    await readUntil(session, runEnds(2));
+    if (cancelled.length === 0 || cancelled.some((each) => !sameAsJson(each, second))) {
+      fail(`cancel got ${show(cancelled)}, where the second start got ${show(second)}`);
+    }
+  },
+
   async "keeps a waiting deferred call past the gate once the session's rule gates its tier"({
     instance,
     script,

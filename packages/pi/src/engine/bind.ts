@@ -268,7 +268,7 @@ function toDeferred(tool: DeferredDefinition, { scope, ports: portsOf, portsFail
       scope,
       sessionId,
       toolCallId: api.callId,
-      requestId: deferredRequestId(scope, sessionId, api.callId),
+      requestId: deferredRequestId(scope, sessionId, api.callId, api.taskId),
       replyTo: { scope, sessionId, toolCallId: api.callId, token: waiting.token },
     };
   };

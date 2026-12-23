@@ -97,6 +97,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 標示 `isError` 的回覆，以及丟出錯誤的 `start`，會得到錯誤結果；
 - 期限一過就得到錯誤結果，之後不會再有回覆落地；
 - 等待中的呼叫隨它的 run 停止，它的 `cancel` 會帶著它的地址執行，之後不會有回覆落地；
+- 每個呼叫都有自己的 request ID，模型在之後某一輪的呼叫沿用先前呼叫的 id 時也一樣；
 - session 的規則開始把關它的 tier 之後，等待中的呼叫仍維持已通過關卡；
 - 在 `start` 還在執行時送到的回覆；
 - ask 開始的 run 一結束，ask 的回答就遞送給發問的呼叫，它的 `submit` 結果裡沒有標題；
@@ -321,7 +322,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 
 - `newReplyToken()` 產生由 24 個隨機位元組組成的十六進位回覆 token。
 - `sameReplyToken(expected, given)` 比較兩個 token，花費的時間和它們在哪裡不同無關。所以猜測得不到任何資訊。
-- `deferredRequestId(scope, sessionId, toolCallId)` 是 deferred 呼叫的 `start` 和 `cancel` 拿到的 `requestId`。所以呼叫開始的工作在兩個 runtime 上都相同。
+- `deferredRequestId(scope, sessionId, toolCallId, call)` 是 deferred 呼叫的 `start` 和 `cancel` 拿到的 `requestId`。模型可能在之後某一輪的呼叫沿用先前呼叫的 id，所以 `call` 是用來區分 session 中各個呼叫的數字。runtime 會為呼叫保存它，所以它在 `start` 的每次執行中都相同。
 - `DROPPED_ASK_ANSWER` 是中止或 budget 的停止丟掉 ask 的 input 時，ask 得到的回答。
 - `unansweredAnswer(who, end)` 是 run 沒有回答就結束時，delegate 的上層和發問者讀到的回答。它的內容是 `<who> ended without an answer (<code>: <error>).`，取自 run 的 `run:end` 的 `code`（沒有時用 `reason`）和 `error`。
 - `replyRetryOption(given)` 檢查 runtime 的 `replyRetry` 選項，並從 `REPLY_RETRY` 補上省略的欄位。`REPLY_DEADLINE_PASSED` 是嘗試晚於 `giveUpMs` 時，最後一次 `reply_failed` 回報的錯誤（[信差](/docs/core/deferred-tools#the-courier)）。

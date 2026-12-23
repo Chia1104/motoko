@@ -17,9 +17,12 @@ export function sameReplyToken(expected: string, given: string): boolean {
   return diff === 0;
 }
 
-/** The `requestId` a deferred call's `start` and `cancel` get. */
-export const deferredRequestId = (scope: StorageScope, sessionId: string, toolCallId: string): string =>
-  `deferred:${scopeKey(scope)}:${sessionId}:${toolCallId}`;
+/**
+ * The `requestId` a deferred call's `start` and `cancel` get. A model may give a later round's call an earlier call's id,
+ * so `call` tells the session's calls apart: a number the runtime keeps for the call, the same in every run of `start`.
+ */
+export const deferredRequestId = (scope: StorageScope, sessionId: string, toolCallId: string, call: number): string =>
+  `deferred:${scopeKey(scope)}:${sessionId}:${toolCallId}:${call}`;
 
 /**
  * How a runtime tries an ask's answer that `deliverReply` failed to deliver again: after `firstMs`, then twice as long
