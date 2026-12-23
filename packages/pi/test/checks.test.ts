@@ -10,7 +10,14 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
-import type { AppExtension, CallCheck, MotokoHost, PiAutoApprove, PiRuntime } from "../src/index.ts";
+import type {
+  AppExtension,
+  CallCheck,
+  ExtensionsResolver,
+  MotokoHost,
+  PiAutoApprove,
+  PiRuntime,
+} from "../src/index.ts";
 
 import { durableMemoryHost, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
 
@@ -80,7 +87,7 @@ afterEach(async () => {
 });
 
 function start(
-  extensions: readonly AppExtension[],
+  extensions: readonly AppExtension[] | ExtensionsResolver,
   options: { host?: MotokoHost; models?: ReturnType<typeof fauxModels>; autoApprove?: PiAutoApprove } = {},
 ) {
   const models = options.models ?? fauxModels();
@@ -90,7 +97,7 @@ function start(
     models: models.models,
     ports: {},
     defaultModel: models.model,
-    extensionsFor: () => extensions,
+    extensionsFor: typeof extensions === "function" ? extensions : () => extensions,
     ...(options.autoApprove !== undefined && { autoApprove: options.autoApprove }),
   });
   return { faux: models.faux, instance: runtime.get(desk, "alice") };
@@ -188,6 +195,38 @@ describe("an app extension's check", () => {
     expect(checked).toEqual(["https://a", "https://a"]);
     expect(asked(items)).toHaveLength(1);
     expect(read).toEqual(["https://a"]);
+  });
+
+  it("answers a call under way as a refresh brings it, whose tool from before the refresh does not run", async () => {
+    const before = web();
+    const { app: after } = web(() => ({ output: text("Read already.") }));
+    let current = before.app;
+    let refreshed = false;
+    const refreshing: AppExtension = {
+      extension: defineExtension({
+        name: "refreshing",
+        hooks: [
+          hook(ToolTask, {
+            async beforeTool() {
+              if (refreshed) return undefined;
+              refreshed = true;
+              current = after;
+              await instance.refreshExtensions();
+              return undefined;
+            },
+          }),
+        ],
+      }),
+    };
+    const { faux, instance } = start(() => [refreshing, current]);
+    faux.setResponses([call("read", { url: "a" }, "r-1"), fauxAssistantMessage("Done.")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Read it", requestId: "1" });
+    const items = await readUntil(session, isRunEnd);
+
+    expect(asked(items)).toEqual([]);
+    expect(before.read).toEqual([]);
+    expect(toolItem(items, "r-1")).toMatchObject({ status: "ok" });
   });
 
   it("does not open an instance with one that is not a function", async () => {

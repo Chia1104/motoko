@@ -134,7 +134,11 @@ export async function answeredByCheck(
   return (await api.memo(CHECKED, JSON.parse(JSON.stringify(answer)) as JsonValue, context)) !== null;
 }
 
-/** The app's tool, which hands back what its extension's `check` answered a call with in place of running it. */
+/**
+ * The app's tool, which hands back what a `check` answered a call with in place of running it. Every app tool is made
+ * so, also one whose extension has no `check`: a refresh may bring the check while a call of the tool is under way, and
+ * the gate lets an answered call pass.
+ */
 const withChecksAnswered = (tool: ToolRegistration): ToolRegistration => ({
   ...tool,
   async execute(args, api, context) {
@@ -190,10 +194,10 @@ function appGenerationHooks(registration: HookRegistration, wrapOnYield: OnYield
   return { ...registration, handlers: { ...handlers, onYield: wrapOnYield(onYield.bind(handlers)) } };
 }
 
-const installable = ({ extension, check }: AppExtension, wrapOnYield: OnYieldWrapper): Extension => ({
+const installable = (extension: Extension, wrapOnYield: OnYieldWrapper): Extension => ({
   ...extension,
   ...(extension.tools !== undefined && {
-    tools: extension.tools.map((tool) => withParksRecorded(check === undefined ? tool : withChecksAnswered(tool))),
+    tools: extension.tools.map((tool) => withParksRecorded(withChecksAnswered(tool))),
   }),
   ...(extension.hooks !== undefined && {
     hooks: extension.hooks.map((registration) => {
@@ -257,7 +261,7 @@ export function appExtensions(
   }
 
   const selects = (entry: AppExtension, kind: string) => (entry.agents ?? [scope.kind]).includes(kind);
-  const installed = app.map((entry) => ({ entry, extension: installable(entry, wrapOnYield) }));
+  const installed = app.map((entry) => ({ entry, extension: installable(entry.extension, wrapOnYield) }));
 
   const kinds = new Map<string, { tools: Map<string, GatedTool>; tiers: Set<string> }>();
   for (const agent of agents.values()) {
