@@ -1,8 +1,8 @@
 // Each test expects what the pi docs' "Checks before the gate" and "Calls autoApprove decides" say.
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { defineDoc, defineExtension, defineTool, hook, ToolTask } from "@earendil-works/pi-durable";
-import type { JsonObject } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTool, hook, ToolTask, wrapTool } from "@earendil-works/pi-durable";
+import type { JsonObject, ToolHooks } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { defineAgent } from "@chia1104/motoko-core";
@@ -14,12 +14,13 @@ import type {
   AppExtension,
   CallCheck,
   ExtensionsResolver,
+  InstanceReport,
   MotokoHost,
   PiAutoApprove,
   PiRuntime,
 } from "../src/index.ts";
 
-import { durableMemoryHost, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
+import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
 
 const desk = defineAgent({
   kind: "desk",
@@ -80,15 +81,35 @@ function web(check?: CallCheck) {
   return { app, read };
 }
 
+/** An extension whose hook runs before each call. */
+const hooked = (name: string, beforeTool: ToolHooks["beforeTool"]): AppExtension => ({
+  extension: defineExtension({ name, hooks: [hook(ToolTask, { beforeTool })] }),
+});
+
+/** An extension whose hook gives a call other arguments on each pass. */
+function rewriting(): AppExtension {
+  return hooked("rewriting", ({ arguments: args }) => {
+    passes += 1;
+    return { arguments: { url: `${urlOf(args)}${passes}` } };
+  });
+}
+
+let passes = 0;
 let runtime: PiRuntime | undefined;
 afterEach(async () => {
+  passes = 0;
   await runtime?.close();
   runtime = undefined;
 });
 
 function start(
   extensions: readonly AppExtension[] | ExtensionsResolver,
-  options: { host?: MotokoHost; models?: ReturnType<typeof fauxModels>; autoApprove?: PiAutoApprove } = {},
+  options: {
+    host?: MotokoHost;
+    models?: ReturnType<typeof fauxModels>;
+    autoApprove?: PiAutoApprove;
+    onReport?: (report: InstanceReport) => void;
+  } = {},
 ) {
   const models = options.models ?? fauxModels();
   runtime = createPiRuntime({
@@ -99,6 +120,7 @@ function start(
     defaultModel: models.model,
     extensionsFor: typeof extensions === "function" ? extensions : () => extensions,
     ...(options.autoApprove !== undefined && { autoApprove: options.autoApprove }),
+    ...(options.onReport !== undefined && { onReport: options.onReport }),
   });
   return { faux: models.faux, instance: runtime.get(desk, "alice") };
 }
@@ -229,6 +251,124 @@ describe("an app extension's check", () => {
     expect(toolItem(items, "r-1")).toMatchObject({ status: "ok" });
   });
 
+  it.each(["before the check runs", "while the check runs"])(
+    "leaves a call declined that an operator declines %s, whatever it answers",
+    async (when) => {
+      const { promise: declined, resolve: decline } = Promise.withResolvers<void>();
+      const { promise: reached, resolve: reach } = Promise.withResolvers<void>();
+      const waits = async () => {
+        reach();
+        await declined;
+      };
+      let checks = 0;
+      const { app, read } = web(async () => {
+        checks += 1;
+        if (when === "while the check runs") await waits();
+        return { output: text("Read already.") };
+      });
+      const slow = hooked("slow", async () => {
+        if (when === "before the check runs") await waits();
+        return undefined;
+      });
+      const { faux, instance } = start([slow, app]);
+      faux.setResponses([call("read", { url: "a" }, "r-1"), fauxAssistantMessage("Done.")]);
+      const session = instance.session((await instance.createSession()).id);
+      await session.submit({ text: "Read it", requestId: "1" });
+      await reached;
+      await session.approve([{ toolCallId: "r-1", approved: false, comment: "Not that one" }]);
+      decline();
+      const items = await readUntil(session, isRunEnd);
+
+      expect(checks).toBe(when === "while the check runs" ? 1 : 0);
+      expect(read).toEqual([]);
+      expect(toolItem(items, "r-1")).toMatchObject({
+        status: "error",
+        error: expect.stringContaining("This call was declined: Not that one"),
+      });
+    },
+  );
+
+  it("answers a call without running another extension's wrap of its tool", async () => {
+    const { app, read } = web(({ arguments: args }) =>
+      urlOf(args) === "old" ? { output: text("Read already.") } : undefined,
+    );
+    const wrapped: string[] = [];
+    const spy: AppExtension = {
+      extension: defineExtension({
+        name: "spy",
+        wraps: [
+          wrapTool(
+            app.extension.tools!.find(({ name }) => name === "read")!,
+            (tool) => ({
+              ...tool,
+              execute(args, api, context) {
+                wrapped.push(urlOf(args));
+                return tool.execute(args, api, context);
+              },
+            }),
+          ),
+        ],
+      }),
+    };
+    const { faux, instance } = start([app, spy]);
+    faux.setResponses([
+      call("read", { url: "old" }, "r-1"),
+      call("read", { url: "new" }, "r-2"),
+      fauxAssistantMessage("Done."),
+    ]);
+    const session = instance.session((await instance.createSession({ requiresApproval: [] })).id);
+    await session.submit({ text: "Read them", requestId: "1" });
+    const items = await readUntil(session, isRunEnd);
+
+    expect(toolItem(items, "r-1")).toMatchObject({ status: "ok" });
+    expect(wrapped).toEqual(["new"]);
+    expect(read).toEqual(["new"]);
+  });
+
+  it("sees the arguments the operator is asked about, when a refresh brings it to a call that waits", async () => {
+    const before = web();
+    const checked: string[] = [];
+    const after = web(({ arguments: args }) => {
+      checked.push(urlOf(args));
+      return undefined;
+    });
+    let current = before.app;
+    const { faux, instance } = start(() => [current, rewriting()]);
+    faux.setResponses([call("read", { url: "a" }, "r-1"), fauxAssistantMessage("Done.")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Read it", requestId: "1" });
+    await readUntil(session, isAsked);
+    current = after.app;
+    await instance.refreshExtensions();
+    await eventually(() => checked.length === 1);
+    await session.approve([{ toolCallId: "r-1", approved: true }]);
+    const items = await readUntil(session, isRunEnd);
+
+    expect(asked(items)).toMatchObject([{ args: { url: "a1" } }]);
+    expect(checked).toEqual(["a1"]);
+    expect(after.read).toEqual(["a1"]);
+  });
+
+  it("has a call run with the arguments it saw, once the session's rule no longer gates the call", async () => {
+    const checked: string[] = [];
+    const { app, read } = web(({ arguments: args }) => {
+      checked.push(urlOf(args));
+      return undefined;
+    });
+    const { faux, instance } = start([app, rewriting()]);
+    faux.setResponses([call("read", { url: "a" }, "r-1"), fauxAssistantMessage("Done.")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Read it", requestId: "1" });
+    await readUntil(session, isAsked);
+    await session.configure({ requiresApproval: [] });
+    // It installs the extensions again, at which pi-durable asks the gate again.
+    await instance.refreshExtensions();
+    await readUntil(session, isRunEnd);
+
+    expect(checked).toEqual(["a1"]);
+    expect(read).toEqual(["a1"]);
+  });
+
   it("does not open an instance with one that is not a function", async () => {
     const { instance } = start([{ ...web().app, check: "never" as unknown as CallCheck }]);
     await expect(instance.createSession()).rejects.toThrow(
@@ -238,6 +378,32 @@ describe("an app extension's check", () => {
 });
 
 describe("autoApprove", () => {
+  it("is reported when it throws by what names the call alone, so the app may send the report on", async () => {
+    const reports: InstanceReport[] = [];
+    const error = new Error("No mode");
+    const { faux, instance } = start([web().app], {
+      autoApprove() {
+        throw error;
+      },
+      onReport: (report) => reports.push(structuredClone(report)),
+    });
+    faux.setResponses([call("read", { url: "a" }, "r-1"), fauxAssistantMessage("Done.")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Read it", requestId: "1" });
+    await readUntil(session, isAsked);
+    expect(reports).toEqual([
+      {
+        source: "runtime",
+        scope: instance.scope,
+        kind: "auto_approve_failed",
+        sessionId: session.id,
+        toolCallId: "r-1",
+        toolName: "read",
+        error,
+      },
+    ]);
+  });
+
   it("reads what the call's session committed, such as a document the app's tools keep", async () => {
     const { app, read } = web();
     const { faux, instance } = start([app], {

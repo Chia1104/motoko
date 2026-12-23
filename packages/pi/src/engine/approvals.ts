@@ -7,8 +7,10 @@ import type {
   Harness,
   HookRegistration,
   JsonObject,
+  SignalState,
   TaskId,
   ToolExecutionApi,
+  ToolHookCall,
 } from "@earendil-works/pi-durable";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 
@@ -25,7 +27,7 @@ import { ApprovalNotPendingError, declinedText, gateOf } from "@chia1104/motoko-
 
 import { callsOf, startedCall } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
-import { answeredByCheck, MODEL_ARGS } from "./extensions.ts";
+import { checkedCall, MODEL_ARGS } from "./extensions.ts";
 import type { CallApi, GatedTool } from "./extensions.ts";
 import { isObject, runRules } from "./inputs.ts";
 import { SessionsDoc } from "./sessions.ts";
@@ -147,6 +149,17 @@ export interface GateAuto {
   ): void;
 }
 
+/** Blocks a call whose decision is that it may not run: one an operator declined, or one no decision reached in time. */
+function refusalOf(
+  state: SignalState<{ approved: boolean; comment?: string }> | undefined,
+  call: ToolHookCall,
+): { block: string } | undefined {
+  if (state?.kind === "expired") {
+    return { block: call.parent === undefined ? "No decision arrived for this call." : NO_DECISION_IN_TIME };
+  }
+  return state?.value.approved === false ? { block: declinedText(state.value.comment) } : undefined;
+}
+
 export function approvalGate(
   agent: AgentDefinition,
   toolOf: (name: string) => GatedTool,
@@ -156,27 +169,33 @@ export function approvalGate(
   return hook(ToolTask, {
     async beforeTool(call, api, context) {
       const tool = toolOf(call.name);
-      // An answered call passes the gate, since its tool only hands back the answer.
-      if (tool.check !== undefined && (await answeredByCheck(tool.check, call, api, context))) return undefined;
-      const state = await api.readSignal(ApprovalSignal, call.id, context);
+      let state = await api.readSignal(ApprovalSignal, call.id, context);
+      let refusal = refusalOf(state, call);
+      if (refusal !== undefined) return refusal;
+      const asked = await api.memo<JsonObject>(GATE_ARGS, context);
+      // SAFETY: pi-ai's JSON arguments differ from pi-durable's JSON only in typing their arrays readonly.
+      let args = asked ?? (call.arguments as JsonObject);
+      if (tool.check !== undefined) {
+        const checked = await checkedCall(tool.check, { ...call, arguments: args }, api, context);
+        // A decision may arrive while the check runs, and a declined call stays declined whatever the check answered.
+        state = await api.readSignal(ApprovalSignal, call.id, context);
+        refusal = refusalOf(state, call);
+        if (refusal !== undefined) return refusal;
+        // An answered call passes the gate, since its tool only hands back the answer.
+        if (checked.answer !== null) return undefined;
+        args = checked.args;
+      }
       if (state !== undefined) {
-        if (state.kind === "expired") {
-          return { block: call.parent === undefined ? "No decision arrived for this call." : NO_DECISION_IN_TIME };
-        }
-        if (!state.value.approved) return { block: declinedText(state.value.comment) };
-        const asked = await api.memo<JsonObject>(GATE_ARGS, context);
-        if (asked !== undefined) return { arguments: asked };
-        const model = await api.memo<JsonObject>(MODEL_ARGS, context);
-        return model === undefined || sameJson(model, call.arguments)
-          ? undefined
+        const model = asked === undefined ? await api.memo<JsonObject>(MODEL_ARGS, context) : undefined;
+        return model === undefined || sameJson(model, args)
+          ? { arguments: args }
           : { block: "The call's arguments changed after approval was asked for." };
       }
       const own = (await api.snapshot(SessionsDoc, context))?.sessions[String(api.conversationId)];
       const inputs = own?.inputRules === true ? await runRules(api, context, own.continued) : [];
       const gate = gateOf(agent, tool, own?.requiresApproval, inputs);
-      if (gate === undefined) return undefined;
-      // SAFETY: pi-ai's JSON arguments differ from pi-durable's JSON only in typing their arrays readonly.
-      const args = await api.memo(GATE_ARGS, call.arguments as JsonObject, context);
+      if (gate === undefined) return tool.check === undefined ? undefined : { arguments: args };
+      const held = await api.memo(GATE_ARGS, args, context);
       const signals = [ApprovalSignal.key(call.id)];
       if (gate === "policy" && auto !== undefined && tool.tier !== undefined) {
         await api.memo(GATE_CHECK, true, context);
@@ -192,7 +211,7 @@ export function approvalGate(
               toolCallId: call.id,
               toolName: call.name,
               tier: tool.tier,
-              args: JSON.parse(JSON.stringify(args)) as JsonObject,
+              args: JSON.parse(JSON.stringify(held)) as JsonObject,
               ...(call.parent !== undefined && { parentToolCallId: call.parent.callId }),
               signal: context.abortSignal ?? NEVER,
             },

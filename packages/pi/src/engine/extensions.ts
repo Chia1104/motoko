@@ -72,8 +72,10 @@ export interface AppExtension {
   /**
    * Checks each call of its tools before the approval gate, so no operator is asked about a call that cannot run or
    * would do nothing. It sees the arguments the app's hooks leave. A throw refuses the call with its message, and a
-   * result is the call's, whose tool then does not run. `undefined` leaves the call to the gate and its tool. It runs
-   * once a call, whether or not the call waits for approval, and again only after a crash cut it off.
+   * result is the call's, and neither its tool nor a wrap of the tool then runs. `undefined` leaves the call to the gate and its tool. It runs
+   * once a call, whether or not the call waits for approval, and again only after a crash cut it off. The call then runs
+   * with the arguments it saw. It does not run for a call an operator already declined, and one
+   * declined while it runs stays declined.
    */
   readonly check?: CallCheck;
 }
@@ -117,34 +119,46 @@ async function parkedOnItsOwn(api: ToolExecutionApi, context: Context) {
   }, context);
 }
 
-/** Holds the result an extension's `check` answered a call with, or `null` for a call it let go on. */
 const CHECKED = "motoko.check";
 
-/** Runs an extension's `check` of a call, unless it ran, and says whether it answered the call. A throw refuses it. */
-export async function answeredByCheck(
+/** What an extension's `check` said of a call. */
+// This is a type alias, not an interface, because a memo must be a pi `JsonValue`.
+// oxlint-disable-next-line typescript/consistent-type-definitions
+type Checked = {
+  /** The arguments it saw, which the call runs with, as an app hook may rewrite the call anew on each pass. */
+  args: JsonObject;
+  /** The result it answered the call with, or `null` for a call it let go on. */
+  answer: JsonValue;
+};
+
+/** Runs an extension's `check` of a call, unless it ran, and hands back what it said. A throw refuses the call. */
+export async function checkedCall(
   check: CallCheck,
   call: ToolHookCall,
   api: HookApi,
   context: Context,
-): Promise<boolean> {
-  const known = await api.memo<JsonValue>(CHECKED, context);
-  if (known !== undefined) return known !== null;
-  const answer = (await check(call, api, context)) ?? null;
-  // SAFETY: a tool result is JSON, as pi-durable stores it. A copy leaves out properties that are `undefined`.
-  return (await api.memo(CHECKED, JSON.parse(JSON.stringify(answer)) as JsonValue, context)) !== null;
+): Promise<Checked> {
+  const known = await api.memo<Checked>(CHECKED, context);
+  if (known !== undefined) return known;
+  // SAFETY: a tool call's arguments and a tool result are JSON, as pi-durable stores them. A copy leaves out properties
+  // that are `undefined`, and is taken before the check, which may change what it is handed.
+  const args = JSON.parse(JSON.stringify(call.arguments)) as JsonObject;
+  const answer = JSON.parse(JSON.stringify((await check(call, api, context)) ?? null)) as JsonValue;
+  return api.memo<Checked>(CHECKED, { args, answer }, context);
 }
 
 /**
  * The app's tool, which hands back what a `check` answered a call with in place of running it. Every app tool is made
  * so, also one whose extension has no `check`: a refresh may bring the check while a call of the tool is under way, and
- * the gate lets an answered call pass.
+ * the gate lets an answered call pass. So is what each app extension's wrap makes of a tool, since a wrap runs outside
+ * the tool, and its code would run for an answered call that no operator was asked about.
  */
 const withChecksAnswered = (tool: ToolRegistration): ToolRegistration => ({
   ...tool,
   async execute(args, api, context) {
-    const answer = await api.memo<JsonValue>(CHECKED, context);
+    const checked = await api.memo<Checked>(CHECKED, context);
     // SAFETY: the memo holds the result the check returned, or `null`.
-    return (answer as ToolExecutionResult | null | undefined) ?? tool.execute(args, api, context);
+    return (checked?.answer as ToolExecutionResult | null | undefined) ?? tool.execute(args, api, context);
   },
 });
 
@@ -198,6 +212,11 @@ const installable = (extension: Extension, wrapOnYield: OnYieldWrapper): Extensi
   ...extension,
   ...(extension.tools !== undefined && {
     tools: extension.tools.map((tool) => withParksRecorded(withChecksAnswered(tool))),
+  }),
+  ...(extension.wraps !== undefined && {
+    wraps: extension.wraps.map((wrap) =>
+      wrap.kind === "tool" ? { ...wrap, wrap: (tool: ToolRegistration) => withChecksAnswered(wrap.wrap(tool)) } : wrap,
+    ),
   }),
   ...(extension.hooks !== undefined && {
     hooks: extension.hooks.map((registration) => {
