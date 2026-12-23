@@ -340,7 +340,7 @@ describe("tool parameters", () => {
     });
   });
 
-  it("has its tools' tiers and those it declares, each a non-empty string", () => {
+  it("has its tools' tiers and those it declares, each a non-empty string other than `unknown`", () => {
     const lookup = defineTool({
       name: "lookup",
       description: "Look up",
@@ -353,6 +353,11 @@ describe("tool parameters", () => {
     expect([...defineAgent({ ...agent, tiers: ["network", "read"] }).tiers]).toEqual(["read", "network"]);
     expect(() => defineAgent({ ...agent, tiers: [""] })).toThrow(
       new TypeError("Agent `notes` declares a tier that is not a non-empty string"),
+    );
+    expect(() => defineAgent({ ...agent, tiers: ["unknown"] })).toThrow(
+      new TypeError(
+        "Agent `notes` declares tier `unknown`, which is that of a tool without one, and no rule may name it",
+      ),
     );
   });
 

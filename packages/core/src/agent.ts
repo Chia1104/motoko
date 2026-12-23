@@ -1,3 +1,5 @@
+import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
+
 import { ANSWER_TOOL, answerTool } from "./answer.ts";
 import type { Schema } from "./schema.ts";
 import { scopePartProblem } from "./scope.ts";
@@ -110,6 +112,11 @@ export function defineAgent<Ports>(
   for (const tier of input.tiers ?? []) {
     if (typeof tier !== "string" || tier.length === 0) {
       throw new TypeError(`Agent \`${input.kind}\` declares a tier that is not a non-empty string`);
+    }
+    if (tier === UNKNOWN_TIER) {
+      throw new TypeError(
+        `Agent \`${input.kind}\` declares tier \`${UNKNOWN_TIER}\`, which is that of a tool without one, and no rule may name it`,
+      );
     }
   }
   const rule = input.policy?.requiresApproval ?? [];
