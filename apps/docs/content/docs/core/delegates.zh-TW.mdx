@@ -37,7 +37,7 @@ description: "delegate 如何在呼叫者的 child session 裡把任務交給 su
 - **State。** `state` 是 app 自己的 JSON，`finish` 會原樣拿回它。`start` 只要會給 state，每次交出任務時就都要給。從不給 state 的 `start`，`finish` 拿到 `null`。`start` 自己寫出回傳型別時，有 state 的任務用 `DelegateTasksWithState<State>`，沒有的用 `DelegateTasks`。
 - **直接給出結果。** `start` 回傳工具結果時，例如 `{ text }`，呼叫就以它結束，不建立任何 child。
 - **回答。** 每個回答是 `{ key, agent, sessionId, text, isError, data? }`。agent 有 [`output`](/docs/core/structured-answers) 時，`data` 是 JSON 形式的回答。child 的 run 沒有回答就結束時，`isError` 是 `true`，`text` 說明原因。缺少的回答對這個呼叫代表什麼，由 `finish` 決定。
-- **錯誤。** `start` 或 `finish` 丟出錯誤時，呼叫會以模型讀得到的錯誤結果結束。`start` 沒有給出任何任務、兩個任務用了同一個 key、把任務交給 `agents` 沒有列出的 agent、`maxTurns` 不是 1 以上的整數，或給出不是 JSON 的 state 時，也是如此。
+- **錯誤。** `start` 或 `finish` 丟出錯誤時，呼叫會以模型讀得到的錯誤結果結束。`start` 沒有給出任何任務、兩個任務用了同一個 key、把任務交給 `agents` 沒有列出的 agent、`thinkingLevel` 不是 pi-ai 有的 level、`maxTurns` 不是 1 以上的整數，或給出不是 JSON 的 state 時，也是如此。
 
 `context` 是 `{ ports, signal, scope, sessionId, toolCallId, requestId }`。當機可能讓 `start` 在 runtime 存下它的回傳值之前再執行一次，也可能讓 `finish` 在呼叫的結果寫入之前再執行一次。`requestId` 在兩者的每次執行中都相同，而且只屬於這個呼叫，所以兩者產生的每個效果都要以它達成冪等。只要 child 已經存在，`start` 就不會再執行。被停止的呼叫則兩者都不會執行。
 

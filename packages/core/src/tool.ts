@@ -9,6 +9,7 @@ import type { JsonValue } from "./json.ts";
 import { toolJsonSchema } from "./schema.ts";
 import type { Schema, SchemaOutput, ToolJsonSchema } from "./schema.ts";
 import type { StorageScope } from "./scope.ts";
+import { THINKING_LEVELS } from "./settings.ts";
 
 /**
  * Whether a call that a crash or close cut off may run again. With `unsafe`, the model is told the call was
@@ -419,8 +420,8 @@ export interface StartedDelegate {
  * Starts a delegate's call for a runtime: the tasks it hands out and the state `finish` gets back, or the result that
  * ends the call without any. `args` are the arguments the delegate's parameters validated, and `context` makes what
  * `start` gets, called only for a delegate that has one. It rejects with what `start` threw, and with a `TypeError`
- * for tasks no runtime takes: none, two of one key, one for an agent that is not the delegate's, or one with a
- * `maxTurns` that is not an integer of 1 or more.
+ * for tasks no runtime takes: none, two of one key, one for an agent that is not the delegate's, one with a
+ * `thinkingLevel` pi-ai does not have, or one with a `maxTurns` that is not an integer of 1 or more.
  */
 export async function startDelegate(
   tool: DelegateDefinition,
@@ -442,12 +443,17 @@ export async function startDelegate(
   }));
   if (tasks.length === 0) throw new TypeError(`Delegate \`${tool.name}\` started no task`);
   const keys = new Set<string>();
-  for (const [index, { key, agent, maxTurns }] of tasks.entries()) {
+  for (const [index, { key, agent, thinkingLevel, maxTurns }] of tasks.entries()) {
     if (!tool.agents.includes(started.tasks[index]!.agent)) {
       throw new TypeError(`Delegate \`${tool.name}\` gave a task to \`${agent}\`, which is not one of its agents`);
     }
     if (keys.has(key)) throw new TypeError(`Delegate \`${tool.name}\` gave two tasks the key \`${key}\``);
     keys.add(key);
+    if (thinkingLevel !== undefined && !Object.hasOwn(THINKING_LEVELS, thinkingLevel)) {
+      throw new TypeError(
+        `Delegate \`${tool.name}\` gave the task \`${key}\` a \`thinkingLevel\` of ${String(thinkingLevel)}, not one of ${Object.keys(THINKING_LEVELS).join(", ")}`,
+      );
+    }
     if (maxTurns !== undefined && !(Number.isSafeInteger(maxTurns) && maxTurns >= 1)) {
       throw new TypeError(
         `Delegate \`${tool.name}\` gave the task \`${key}\` a \`maxTurns\` of ${String(maxTurns)}, not an integer of 1 or more`,

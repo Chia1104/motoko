@@ -367,11 +367,6 @@ export const delegatesCases: Record<string, RuntimeCase> = {
         "error",
         "two tasks the key",
       ],
-      [
-        async (question, { researcher }) => ({ tasks: [{ agent: researcher, task: question, maxTurns: 0 }] }),
-        "error",
-        "a `maxTurns` of 0",
-      ],
     ];
     const session = instance.session((await instance.createSession()).id);
     for (const [index, [start, status, text]] of starts.entries()) {

@@ -95,5 +95,7 @@ namespace, the tools that only scripts call. Code mode's `codemode` tool needs `
 - A [delegate](/docs/core/delegates) is only for the model. Code mode lists none to a script, and a script's call of one
   fails. A script would hold its process while the sub-agents work, and a nested call names no child sessions to follow
   or decide in.
+- A [deferred tool](/docs/core/deferred-tools) is only for the model too. A script would hold its process while the call
+  waits, and a reply reaches only a call the model made.
 - An app's MCP tools fit the same way. The app gives an extension per server, with the server's namespace, and the
   server's tools are lazy or only for scripts.

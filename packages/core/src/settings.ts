@@ -14,6 +14,17 @@ import type {
   ToolSelection,
 } from "./session.ts";
 
+/** Every thinking level. Its type names each, so a level pi-ai adds fails to typecheck until it is listed here. */
+export const THINKING_LEVELS: { readonly [Level in ModelThinkingLevel]: Level } = {
+  off: "off",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+};
+
 /** An `ApprovalRule` as a runtime stores it: checked, and copied into plain JSON. */
 export type StoredApprovalRule = string[] | { add?: string[]; remove?: string[] };
 

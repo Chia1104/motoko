@@ -381,6 +381,10 @@ type Waiting = { token: string; until: number };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/**
+ * A deferred tool for pi-durable. Only the model may call it. A tool that called it through `executeTool()`, as a code
+ * mode script does, would hold its process for as long as the call waits, and `applyReply` finds only the model's calls.
+ */
 function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistration {
   const { schema, offered } = tool.jsonSchema;
   const { scope } = options;
@@ -403,6 +407,7 @@ function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistr
     description: tool.description,
     parameters: offered,
     replay: "safe",
+    callers: ["model"],
     ...(tool.executionMode !== undefined && { executionMode: tool.executionMode }),
     prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args, api, context: Context) {

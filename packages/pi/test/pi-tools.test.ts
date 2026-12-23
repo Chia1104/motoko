@@ -9,7 +9,7 @@ import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-searc
 import { afterAll, afterEach, describe, expect, expectTypeOf, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineDelegate, defineTool } from "@chia1104/motoko-core";
+import { defineAgent, defineDeferredTool, defineDelegate, defineTool } from "@chia1104/motoko-core";
 import type { AgentDefinition, JsonValue } from "@chia1104/motoko-core";
 
 import { createPiRuntime } from "../src/index.ts";
@@ -221,6 +221,39 @@ describe("Tools for pi", () => {
     ]);
     expect(started).toEqual(["MODEL"]);
     expect(lastText(requests[3]!)).toContain("Proposed: Yes.");
+  });
+
+  it("keeps a deferred tool from scripts, which neither list it nor start it, while the model calls it", async () => {
+    const started: string[] = [];
+    const ask = defineDeferredTool({
+      name: "ask_teammate",
+      description: "Ask a teammate",
+      tier: "read",
+      parameters: z.object({ question: z.string() }),
+      async start({ question }, { scope, replyTo: { sessionId, toolCallId, token } }) {
+        started.push(question);
+        await runtime!.get(desk, scope.name).session(sessionId).reply({ toolCallId, token, text: "At noon." });
+      },
+    });
+    const desk: AgentDefinition = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [ask] });
+    const script = `
+      text((await describeTool("ask_teammate")) === undefined ? "missing" : "listed");
+      try { text("answered: " + await tools.ask_teammate({ question: "SCRIPT" })); } catch { text("refused"); }
+    `;
+    const { outcome, requests } = await answer(
+      desk,
+      [codemode],
+      [
+        call("codemode", { code: script }, "cm-1"),
+        call("ask_teammate", { question: "MODEL" }, "a-1"),
+        fauxAssistantMessage("Noon."),
+      ],
+    );
+    expect(outcome).toEqual({ status: "answered", text: "Noon." });
+    expect(offered(requests[0]!)).toEqual(["ask_teammate", "codemode"]);
+    expect(lastText(requests[1]!).match(/listed|missing|answered: \w+|refused/g)).toEqual(["missing", "refused"]);
+    expect(started).toEqual(["MODEL"]);
+    expect(lastText(requests[2]!)).toContain("At noon.");
   });
 
   it("counts a lazy tool and a tool for other tools among a session's tools, so writing them back keeps both", async () => {

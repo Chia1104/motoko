@@ -70,8 +70,8 @@ what their answers mean. The parts of it:
   [`output`](/docs/core/structured-answers), `data` is the answer as JSON. For a child whose run ended without an
   answer, `isError` is `true` and `text` says why. `finish` decides what a missing answer means for the call.
 - **Errors.** A `start` or `finish` that throws ends the call with an error result the model reads. So does a `start`
-  that gives no task, two tasks with one key, a task for an agent `agents` lacks, a `maxTurns` that is not an integer
-  of 1 or more, or a state that is not JSON.
+  that gives no task, two tasks with one key, a task for an agent `agents` lacks, a `thinkingLevel` pi-ai does not
+  have, a `maxTurns` that is not an integer of 1 or more, or a state that is not JSON.
 
 `context` is `{ ports, signal, scope, sessionId, toolCallId, requestId }`. A crash may run `start` again before the
 runtime stored what it returned, and `finish` again before the call's result landed. `requestId` is the same in every

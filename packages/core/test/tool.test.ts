@@ -415,6 +415,10 @@ describe("a delegate", () => {
         { tasks: [{ ...task, maxTurns }] },
         /task `helper` a `maxTurns` of .*, not an integer of 1 or more/,
       ]),
+      ...["ultra", "toString", null].map((thinkingLevel): [DelegateTasks<JsonValue>, RegExp] => [
+        { tasks: [{ ...task, thinkingLevel: thinkingLevel as "off" }] },
+        /task `helper` a `thinkingLevel` of .*, not one of off, minimal, low, medium, high, xhigh, max/,
+      ]),
       [{ tasks: [task], state: new Date() as unknown as JsonValue }, /a state that is not JSON/],
     ];
     for (const [started, message] of refused) {
