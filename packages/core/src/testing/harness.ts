@@ -25,6 +25,7 @@ import type {
   DeferredContext,
   DelegateAnswer,
   DelegateTasks,
+  ToolContext,
   ToolDefinition,
   ToolResult,
 } from "../tool.ts";
@@ -209,6 +210,8 @@ interface Case {
   readonly checked: ApprovalCall[];
   /** Each run of a call of `lookup`, `remove` or `erase`, in order, with who approved it. */
   readonly approvals: Approval[];
+  /** The `requestId` of each of those runs. */
+  readonly requestIds: string[];
   /** Decides, as the runtime's `autoApprove`, the calls it is asked about from now on. Until then, it says `false`. */
   autoApprove(check: AutoApprove): void;
   readonly delivered: OutgoingReply[];
@@ -343,19 +346,22 @@ export function caseAgent(
   released: Promise<void>,
   asking: Asking,
   approvals: Approval[],
+  requestIds: string[],
   council: Council,
   change: AgentChange = {},
 ): AgentDefinition {
-  const approved = (toolCallId: string, approvedBy: ApprovedBy | undefined) =>
+  const called = ({ toolCallId, approvedBy, requestId }: ToolContext) => {
     approvals.push({ toolCallId, ...(approvedBy !== undefined && { approvedBy }) });
+    requestIds.push(requestId);
+  };
   const lookup = defineTool({
     name: "lookup",
     description: "Look up a note",
     tier: "read",
     parameters: z.object({ key: z.string() }),
-    async execute({ key }, { toolCallId, approvedBy }) {
+    async execute({ key }, context) {
       ran.push(`lookup ${key}`);
-      approved(toolCallId, approvedBy);
+      called(context);
       return { text: key === "" ? "" : `note ${key}: apples` };
     },
   });
@@ -364,9 +370,9 @@ export function caseAgent(
     description: "Delete a note",
     tier: "write",
     parameters: z.object({ key: z.string() }),
-    async execute({ key }, { toolCallId, approvedBy }) {
+    async execute({ key }, context) {
       ran.push(`remove ${key}`);
-      approved(toolCallId, approvedBy);
+      called(context);
       return { text: `deleted ${key}` };
     },
   });
@@ -377,9 +383,9 @@ export function caseAgent(
     tier: "write",
     replay: "safe",
     parameters: z.object({ key: z.string() }),
-    async execute({ key }, { toolCallId, approvedBy }) {
+    async execute({ key }, context) {
       ran.push(`erase ${key}`);
-      approved(toolCallId, approvedBy);
+      called(context);
       await released;
       return { text: `erased ${key}` };
     },

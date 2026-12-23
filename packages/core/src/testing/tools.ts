@@ -1,8 +1,10 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import * as z from "zod";
 
 import { foldEvents } from "@chia1104/motoko-wire";
 
 import { ApprovalNotPendingError, InvalidRequestError } from "../errors.ts";
+import { defineTool } from "../tool.ts";
 
 import {
   fail,
@@ -82,6 +84,71 @@ export const toolsCases: Record<string, RuntimeCase> = {
       { status: "ok", details: { taken: true } },
       "the call's end",
     );
+  },
+
+  async "ends a call whose tool gives isError with an error the model reads, and keeps its images and details"({
+    script,
+    lastMessages,
+    deployed,
+    reopen,
+  }) {
+    const scan = defineTool({
+      name: "scan",
+      description: "Scan the notes",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async () => ({ text: "Half a scan.", isError: true, images: [PIXEL], details: { scanned: 2 } }),
+    });
+    const { instance } = await reopen([deployed({ add: [scan] })]);
+    script([callTool("scan", {}, "sc-1"), fauxAssistantMessage("It failed halfway.")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Scan the notes", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(
+      eventOf(items, "tool:end"),
+      {
+        type: "tool:end",
+        toolCallId: "sc-1",
+        toolName: "scan",
+        status: "error",
+        error: "Half a scan.",
+        details: { scanned: 2 },
+      },
+      "the call's end",
+    );
+    // SAFETY: the harness keeps each request's last message as its JSON.
+    const read = JSON.parse(lastMessages.at(-1) ?? "null") as { isError?: unknown; content?: unknown } | null;
+    assertEqual(
+      { isError: read?.isError, content: read?.content },
+      {
+        isError: true,
+        content: [
+          { type: "text", text: "Half a scan." },
+          { type: "image", ...PIXEL },
+        ],
+      },
+      "the result the model read",
+    );
+  },
+
+  async "gives each call a requestId of its own, also a later call the model gave an earlier call's id"({
+    instance,
+    script,
+    requestIds,
+  }) {
+    script([
+      callTool("lookup", { key: "a" }, "call-0"),
+      callTool("lookup", { key: "a" }, "call-0"),
+      fauxAssistantMessage("Apples."),
+      callTool("lookup", { key: "a" }, "call-0"),
+      fauxAssistantMessage("Apples."),
+    ]);
+    for (const requestId of ["m1", "m2"]) {
+      const session = instance.session((await instance.createSession()).id);
+      await session.wait((await session.submit({ text: "What is a?", requestId })).submissionId);
+    }
+    assertEqual(requestIds.length, 3, "the calls that ran");
+    assertEqual(new Set(requestIds).size, 3, `the request IDs that differ, of ${show(requestIds)}`);
   },
 
   async "parks a gated call until it is approved, then runs it once"({ instance, script, ran }) {

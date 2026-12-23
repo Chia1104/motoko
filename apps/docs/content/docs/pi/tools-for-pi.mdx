@@ -12,7 +12,7 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
 `definePiTool` declares an app's tool as [`defineTool`](/docs/core/definitions#tools) does, and adds pi-durable's own
 tool options. Like a `defineTool` tool, it holds no ports or credentials. `@chia1104/motoko-pi/tools` loads nothing
 of pi at runtime, so a client may import an agent that has a pi tool. The tool's `execute` gets the same
-`ToolContext` and returns `{ text, details?, structuredOutput? }`.
+`ToolContext` and returns `{ text, images?, details?, isError?, structuredOutput? }`.
 
 <TypeTable
   id="options"
@@ -69,7 +69,8 @@ of pi at runtime, so a client may import an agent that has a pi tool. The tool's
 A tool has one schema or none. It never has a schema that may be absent, such as `enabled ? schema : undefined`.
 
 - With a schema, `execute` is typed to return a `structuredOutput` of the schema from every call, and never
-  `undefined`. This holds also for a schema such as `z.unknown()`.
+  `undefined`. This holds also for a schema such as `z.unknown()`. Only a call that returns `isError: true` leaves it
+  out, and a script's call of the tool then fails with the call's `text`.
 - Without a schema, `execute` is typed to return no `structuredOutput`.
 
 The tool that `definePiTool` returns keeps that type. So does a `PiToolSpec`, which holds the schema it names.

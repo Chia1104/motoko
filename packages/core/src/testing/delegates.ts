@@ -429,16 +429,21 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     assertEqual(childrenOf(items, "c-2")[0]?.key, "conformance-researcher", "the child the call shows");
   },
 
-  async "shows the details finish gives, `null` too, and none for a finish that gives none"({
+  async "shows the details finish gives, `null` too and with isError, and none for a finish that gives none"({
     instance,
     script,
     council,
   }) {
     council.start = async (question, { researcher }) => ({ tasks: [{ agent: researcher, task: question }] });
     const session = instance.session((await instance.createSession()).id);
-    const given: Pick<ToolResult, "details">[] = [{ details: { votes: 1 } }, { details: null }, {}];
-    for (const [index, details] of given.entries()) {
-      council.finish = async () => ({ text: "Counted.", ...details });
+    const given: Pick<ToolResult, "details" | "isError">[] = [
+      { details: { votes: 1 } },
+      { details: null },
+      {},
+      { details: { votes: 0 }, isError: true },
+    ];
+    for (const [index, { isError, ...details }] of given.entries()) {
+      council.finish = async () => ({ text: "Counted.", ...details, ...(isError !== undefined && { isError }) });
       script([
         callTool("council", { question: "Which?" }, `c-${index}`),
         fauxAssistantMessage("Red ones."),
@@ -449,6 +454,7 @@ export const delegatesCases: Record<string, RuntimeCase> = {
       const end = items.findLast(({ event }) => event.type === "tool:end")?.event;
       if (end?.type !== "tool:end") return fail(`no call ended; read ${show(items)}`);
       assertEqual("details" in end ? { details: end.details } : {}, details, "the details of the call's end");
+      assertEqual(end.status, isError === true ? "error" : "ok", "the call's end");
     }
   },
 

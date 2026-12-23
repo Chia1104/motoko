@@ -155,8 +155,9 @@ export function registerSnapshotConformance(
         const ran: string[] = [];
         const asking: Asking = { asked: [], cancelled: [] };
         const approvals: Approval[] = [];
+        const requestIds: string[] = [];
         const council = newCouncil();
-        const agent = caseAgent(ran, Promise.withResolvers<void>().promise, asking, approvals, council);
+        const agent = caseAgent(ran, Promise.withResolvers<void>().promise, asking, approvals, requestIds, council);
         const images = testImageStore();
         const setup: RuntimeConformanceSetup = {
           agents: [agent, extractorAgent(ran)],
@@ -182,6 +183,7 @@ export function registerSnapshotConformance(
                   Promise.withResolvers<void>().promise,
                   asking,
                   approvals,
+                  requestIds,
                   council,
                   change,
                 );
@@ -254,8 +256,9 @@ async function runCase(
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
   const asking: Asking = { asked: [], cancelled: [] };
   const approvals: Approval[] = [];
+  const requestIds: string[] = [];
   const council = newCouncil();
-  const agent = caseAgent(ran, released, asking, approvals, council);
+  const agent = caseAgent(ran, released, asking, approvals, requestIds, council);
   const extractor = extractorAgent(ran);
   let current: Opened | undefined;
   const opened: Opened[] = [];
@@ -318,12 +321,13 @@ async function runCase(
         council,
         checked,
         approvals,
+        requestIds,
         autoApprove: (next) => {
           check = next;
         },
         delivered,
         images,
-        deployed: (change) => caseAgent(ran, released, asking, approvals, council, change),
+        deployed: (change) => caseAgent(ran, released, asking, approvals, requestIds, council, change),
         async reopen(agents = setup.agents) {
           await current?.runtime.close();
           return start(agents);

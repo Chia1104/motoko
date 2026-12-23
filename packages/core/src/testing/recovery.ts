@@ -108,11 +108,12 @@ export const recoveryCases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["remove a"], "what the tools ran");
   },
 
-  async "tells a safe call a crash cut off who approved it again when it runs once more"({
+  async "tells a safe call a crash cut off who approved it again, and its requestId, when it runs once more"({
     instance,
     script,
     ran,
     approvals,
+    requestIds,
     release,
     crash,
   }) {
@@ -136,6 +137,7 @@ export const recoveryCases: Record<string, RuntimeCase> = {
       ],
       "who approved the call, as each of its runs read it",
     );
+    assertEqual(requestIds, [requestIds[0], requestIds[0]], "the request ID each run of the call got");
   },
 
   async "keeps a deferred call's reply address across a crash, and takes the reply sent to it"({

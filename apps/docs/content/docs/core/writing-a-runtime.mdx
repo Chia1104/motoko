@@ -78,6 +78,8 @@ The suite registers the cases every runtime must pass, through the contract alon
 
 - a tool call and its result, which the model reads;
 - a tool result's images, which the model reads after its text, while clients see the result's details;
+- a call whose tool gives `isError`, which ends with an error the model reads and keeps its images and details;
+- a `requestId` of its own for each call, also for a later call that the model gave an earlier call's id;
 - a call of a tool the session removed, which ends with an error and runs nothing;
 - a gated call parked until it is approved, then run once;
 - a declined call, which never runs, and whose result the model reads as `This call was declined: <comment>`, or as
@@ -113,7 +115,7 @@ The suite registers the cases every runtime must pass, through the contract alon
 - an error among the answers for a sub-agent whose run ended without one;
 - a `start` that returns a result, throws or gives tasks no runtime takes, which ends the call without a child session;
 - the images `finish` gives, and an error result when it throws, with the call's children still shown;
-- the `details` that `finish` gives, `null` too, and none for a `finish` that gives none;
+- the `details` that `finish` gives, `null` too and with `isError`, and none for a `finish` that gives none;
 - a child session on its task's model, thinking level and turns, else its parent's;
 - a sub-agent whose answers its `output` refuses, which ends at its task's `maxTurns` as an error among the answers;
 - the child sessions of a call aborted with their parent's run, whose `finish` never runs;
@@ -259,7 +261,7 @@ middle of a run. Another runtime opens on the same storage and recovers, and the
   run goes on;
 - a call waiting for approval keeps waiting, and runs once it is approved;
 - a [safe](/docs/core/definitions#tools) call the crash cut off after it was approved runs again, and its tool reads
-  the same `approvedBy`;
+  the same `approvedBy` and `requestId`;
 - a [deferred call](/docs/core/deferred-tools) keeps its reply address, and takes the reply sent to it;
 - a [delegate's call](/docs/core/delegates) keeps its child sessions, its `start` runs no more, and it finishes with
   every answer;
@@ -443,6 +445,16 @@ Every runtime reads an agent's answer the same way:
 - `overBudget(budget, spent)` says why a session with that budget takes no more input, or gives `undefined` while it
   has budget left. Its reason goes into `BudgetExceededError`.
 
+### Request IDs
+
+`callRequestId(kind, scope, session, toolCallId, call)` is the `requestId` a call gets, of a tool of any `kind`:
+
+- `session` tells the session from every other. It must differ between two stores that serve one scope, and between a
+  session and the one an import copies from it. A runtime whose session ids are random passes the id. motoko-pi's ids
+  count from the start in each store, so it adds a random key that each session gets as it is made.
+- `call` is a number that tells the session's calls apart, as a model may give a later round's call an earlier call's
+  id. The runtime keeps it for the call, so it is the same in every run of it.
+
 ### Replies and asks
 
 Every runtime makes a deferred call's reply address and an ask's answer the same way, with what core exports:
@@ -450,9 +462,6 @@ Every runtime makes a deferred call's reply address and an ask's answer the same
 - `newReplyToken()` makes a reply token of 24 random bytes in hex.
 - `sameReplyToken(expected, given)` compares two tokens in a time that does not depend on where they differ. So a guess
   learns nothing.
-- `deferredRequestId(scope, sessionId, toolCallId, call)` is the `requestId` a deferred call's `start` and `cancel`
-  get. A model may give a later round's call an earlier call's id, so `call` is a number that tells the session's calls
-  apart. The runtime keeps it for the call, so it is the same in every run of `start`.
 - `DROPPED_ASK_ANSWER` is the answer an ask gets when an abort, or a budget's stop, drops its input.
 - `unansweredAnswer(who, end)` is the answer that a delegate's parent and an asker read for a run that ended without
   one. It reads `<who> ended without an answer (<code>: <error>).`, from the `code`, else the `reason`, and the `error`
@@ -473,8 +482,6 @@ A runtime runs both forms of a delegate the same way, with what core exports:
   rejects with what the model reads as the call's error.
 - `context` is a function that resolves the ports and makes the `DelegateContext`. Neither helper calls it for a
   delegate without a `start` and a `finish`.
-- `delegateRequestId(scope, sessionId, toolCallId, call)` is the context's `requestId`, with `call` as
-  `deferredRequestId` takes it.
 
 ### Compaction summaries
 

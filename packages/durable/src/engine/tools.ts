@@ -1,9 +1,8 @@
 import type { ToolCall } from "@earendil-works/pi-ai";
 
 import {
+  callRequestId,
   declinedText,
-  deferredRequestId,
-  delegateRequestId,
   finishDelegate,
   gateOf,
   isGated,
@@ -51,7 +50,7 @@ type Outcome = Pick<ResultEntry, "status" | "details"> & {
 type Returned = Omit<Outcome, "images"> & { readonly images: readonly Image[] };
 
 const returned = (name: string, result: ToolResult): Returned => ({
-  status: "ok",
+  status: result.isError === true ? "error" : "ok",
   text: result.text,
   images: resultImages(name, result.images),
   ...(result.details !== undefined && { details: result.details }),
@@ -269,6 +268,7 @@ export async function callTools(
           scope: ref.scope,
           sessionId: ref.sessionId,
           toolCallId: call.id,
+          requestId: callRequestId(tool.kind, ref.scope, ref.sessionId, call.id, next.round),
           ...(approver !== undefined && { approvedBy: approver }),
           output(text) {
             output += text;
@@ -405,7 +405,7 @@ async function delegate(
           scope: ref.scope,
           sessionId: ref.sessionId,
           toolCallId: call.id,
-          requestId: delegateRequestId(ref.scope, ref.sessionId, call.id, round),
+          requestId: callRequestId(tool.kind, ref.scope, ref.sessionId, call.id, round),
         };
       });
       settled = { value };
@@ -531,7 +531,7 @@ async function deferredContext(
     scope: ref.scope,
     sessionId: ref.sessionId,
     toolCallId: call.id,
-    requestId: deferredRequestId(ref.scope, ref.sessionId, call.id, round),
+    requestId: callRequestId("deferred", ref.scope, ref.sessionId, call.id, round),
     replyTo: { scope: ref.scope, sessionId: ref.sessionId, toolCallId: call.id, token: defer.token },
   };
 }

@@ -171,7 +171,7 @@ A [deferred tool's](/docs/core/deferred-tools) call keeps core's order. The gate
 address, then `start`, then a wait for the reply or the deadline. Each part is an entry in the session's log.
 
 The step after the gate commits the call's token and deadline. So every run of `start` hands out the same address, and
-the same `requestId` as motoko-pi's. A step that `start` returned from commits the wait, and the stream shows
+the same `requestId`. A step that `start` returned from commits the wait, and the stream shows
 `reply:wait`. A crash before that commit runs `start` again.
 
 While the call waits, its step returns `sleep` until the deadline. The app's `reply` commits the reply and starts the

@@ -2,6 +2,7 @@ import { backoffOption } from "./async.ts";
 import type { Backoff } from "./async.ts";
 import { scopeKey } from "./scope.ts";
 import type { StorageScope } from "./scope.ts";
+import type { ToolDefinition } from "./tool.ts";
 
 /** A deferred call's reply token: 24 random bytes in hex. */
 export function newReplyToken(): string {
@@ -18,15 +19,17 @@ export function sameReplyToken(expected: string, given: string): boolean {
 }
 
 /**
- * The `requestId` a deferred call's `start` and `cancel` get. A model may give a later round's call an earlier call's id,
- * so `call` tells the session's calls apart: a number the runtime keeps for the call, the same in every run of `start`.
+ * The `requestId` a call of a tool of `kind` gets, the same in every run of it. `session` tells the session from every
+ * other, also from one of another store and from the one an import copied it from. A model may give a later round's call
+ * an earlier call's id, so `call` tells the session's calls apart: a number the runtime keeps for the call.
  */
-export const deferredRequestId = (scope: StorageScope, sessionId: string, toolCallId: string, call: number): string =>
-  `deferred:${scopeKey(scope)}:${sessionId}:${toolCallId}:${call}`;
-
-/** The `requestId` a delegate's `start` and `finish` get, with `call` as `deferredRequestId` takes it. */
-export const delegateRequestId = (scope: StorageScope, sessionId: string, toolCallId: string, call: number): string =>
-  `delegate:${scopeKey(scope)}:${sessionId}:${toolCallId}:${call}`;
+export const callRequestId = (
+  kind: ToolDefinition["kind"],
+  scope: StorageScope,
+  session: string,
+  toolCallId: string,
+  call: number,
+): string => `${kind}:${scopeKey(scope)}:${session}:${toolCallId}:${call}`;
 
 /**
  * How a runtime tries an ask's answer that `deliverReply` failed to deliver again: after `firstMs`, then twice as long

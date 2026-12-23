@@ -99,7 +99,7 @@ app 傳入 `maxRunMs`，限制 run 工作的時間。run 在模型請求和 app 
 
 [deferred tool](/docs/core/deferred-tools) 的呼叫遵循 core 的順序。先是關卡，然後是呼叫的回覆位址，接著是 `start`，最後是等待回覆或期限。每個部分都是 session 日誌中的一個 entry。
 
-關卡之後的那一步會 commit 呼叫的 token 和期限。所以每次執行 `start` 都交出同一個位址，以及和 motoko-pi 相同的 `requestId`。`start` 回傳後的那一步會 commit 等待，stream 顯示 `reply:wait`。在這次 commit 之前當機，會再執行一次 `start`。
+關卡之後的那一步會 commit 呼叫的 token 和期限。所以每次執行 `start` 都交出同一個位址，以及同一個 `requestId`。`start` 回傳後的那一步會 commit 等待，stream 顯示 `reply:wait`。在這次 commit 之前當機，會再執行一次 `start`。
 
 呼叫等待期間，它的步驟會回傳 `sleep`，直到期限。app 的 `reply` 會 commit 回覆並啟動 driver，提早結束 sleep。下一步以回覆的文字結束呼叫。`start` 還在執行時就送達的回覆會保留下來，呼叫直接以它結束，不必等待。期限過了還沒有回覆的呼叫，以錯誤結束。
 

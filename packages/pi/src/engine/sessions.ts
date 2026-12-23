@@ -1,6 +1,6 @@
 import { isJsonValue } from "@earendil-works/chord/json";
 import { defineDoc } from "@earendil-works/pi-durable";
-import type { JsonObject } from "@earendil-works/pi-durable";
+import type { ConversationId, JsonObject, Tx } from "@earendil-works/pi-durable";
 
 import type {
   JsonObject as MetadataObject,
@@ -80,6 +80,26 @@ export const SessionsDoc = defineDoc<Sessions>({
   checkpointWhen: (_value, ops, { deltasSinceBase }) =>
     deltasSinceBase >= 64 || ops.some((op) => op[0] === "d" && op[1][0] === "sessions"),
 });
+
+/**
+ * What tells a session from every other, also from one of another store: a store counts its ids from the start, and an
+ * import gives a session an id that another session of the store it came from may have. The `requestId`s of its calls
+ * hold it. A session made before sessions had one has none, so its calls keep the `requestId`s they had.
+ */
+export const SessionKeyDoc = defineDoc<{ key?: string }>({
+  kind: "runtime.session-key",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({}),
+  checkpointWhen: () => false,
+});
+
+/** Gives a session the commit makes a key of its own. */
+export async function keySession(tx: Tx, id: ConversationId): Promise<void> {
+  (await tx.doc(SessionKeyDoc, id)).key = crypto.randomUUID();
+}
 
 /**
  * The title each `submit` of a session returned, by the id of the submission it admitted, which a retry of it returns

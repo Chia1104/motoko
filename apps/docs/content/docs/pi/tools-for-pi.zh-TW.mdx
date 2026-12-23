@@ -9,7 +9,7 @@ import { definePiTool } from "@chia1104/motoko-pi/tools";
 definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?, structuredOutput? })
 ```
 
-`definePiTool` 和 [`defineTool`](/docs/core/definitions#tools) 一樣宣告 app 的工具，再加上 pi-durable 自己的工具選項。和 `defineTool` 的工具一樣，它不帶 ports 或憑證。`@chia1104/motoko-pi/tools` 在執行期間不載入任何 pi 的東西，所以 client 可以 import 帶有 pi 工具的 agent。工具的 `execute` 收到同樣的 `ToolContext`，並回傳 `{ text, details?, structuredOutput? }`。
+`definePiTool` 和 [`defineTool`](/docs/core/definitions#tools) 一樣宣告 app 的工具，再加上 pi-durable 自己的工具選項。和 `defineTool` 的工具一樣，它不帶 ports 或憑證。`@chia1104/motoko-pi/tools` 在執行期間不載入任何 pi 的東西，所以 client 可以 import 帶有 pi 工具的 agent。工具的 `execute` 收到同樣的 `ToolContext`，並回傳 `{ text, images?, details?, isError?, structuredOutput? }`。
 
 <TypeTable
   id="options"
@@ -52,7 +52,7 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
 
 工具只會有一個 schema，或完全沒有。它絕不會有一個可能不存在的 schema，例如 `enabled ? schema : undefined`。
 
-- 有 schema 時，`execute` 的型別規定每次呼叫都要回傳符合 schema 的 `structuredOutput`，絕不會是 `undefined`。即使 schema 是 `z.unknown()` 也是如此。
+- 有 schema 時，`execute` 的型別規定每次呼叫都要回傳符合 schema 的 `structuredOutput`，絕不會是 `undefined`。即使 schema 是 `z.unknown()` 也是如此。只有回傳 `isError: true` 的呼叫不帶它，這時腳本對這個工具的呼叫會失敗，錯誤是呼叫的 `text`。
 - 沒有 schema 時，`execute` 的型別規定不回傳 `structuredOutput`。
 
 `definePiTool` 回傳的工具會保留這個型別。`PiToolSpec` 也一樣，它帶著它指定的 schema。
