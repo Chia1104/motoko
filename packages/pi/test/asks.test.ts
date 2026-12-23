@@ -24,7 +24,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime, PiRuntimeOptions, InstanceReport } from "../src/index.ts";
+import type { InstanceEvent, MotokoHost, PiRuntime, PiRuntimeOptions, InstanceReport } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -376,6 +376,7 @@ async function askSetup(options: AskOptions = {}) {
   const ports: Ports = { started: [], cancelled: [] };
   const deliveries: string[] = [];
   const reports: InstanceReport[] = [];
+  const heard: InstanceEvent[] = [];
   let failures = options.failures ?? 0;
   const deliverReply: DeliverReply = async ({ to, text, isError }) => {
     if (failures > 0) {
@@ -398,6 +399,7 @@ async function askSetup(options: AskOptions = {}) {
     defaultModel: models.model,
     deliverReply: options.wrapDeliver?.(deliverReply) ?? deliverReply,
     onReport: (report) => reports.push(report),
+    onEvent: (event) => void heard.push(event),
     ...(options.closeIdleAfterMs !== undefined && { closeIdleAfterMs: options.closeIdleAfterMs }),
     ...(options.settings !== undefined && { settings: options.settings }),
     replyRetry: options.replyRetry ?? { firstMs: 5, maxMs: 20 },
@@ -410,7 +412,7 @@ async function askSetup(options: AskOptions = {}) {
   };
   const alice = created.get(asker, "alice");
   const session = alice.session((await alice.createSession()).id);
-  return { faux: models.faux, place, ports, deliveries, reports, runtime: created, alice, session, bobs };
+  return { faux: models.faux, place, ports, deliveries, reports, heard, runtime: created, alice, session, bobs };
 }
 
 const replyFailures = (reports: readonly InstanceReport[]) =>
@@ -742,10 +744,10 @@ describe("an ask cut off by a crash", () => {
     expect((await bobStored(place)).submissions).toBe(1);
   });
 
-  it("between its courier and its submission is submitted by the courier, and the reply is delivered", async () => {
+  it("between its courier and its submission is submitted by the courier, heard and its reply delivered", async () => {
     const place = memoryPlace();
     const setup = await askSetup({ place, host: crashingHost(place, submitsAsk) });
-    const { faux, deliveries, session, runtime: both } = setup;
+    const { faux, deliveries, heard, session, runtime: both, bobs } = setup;
     const requests = scripts(faux, {
       alice: [askCall("Why?"), fauxAssistantMessage("Done.")],
       bob: [fauxAssistantMessage("Because.")],
@@ -758,6 +760,11 @@ describe("an ask cut off by a crash", () => {
 
     await both.get(responder, "bob").open();
     await readUntil(session, isRunEnd);
+    const ofBob = heard.filter(({ scope, sessionId }) => scope.name === "bob" && sessionId === bobs);
+    expect(ofBob.map(({ event }) => event.type).filter((type) => type.startsWith("run:"))).toEqual([
+      "run:start",
+      "run:end",
+    ]);
     expect(resultOf(requests.alice)).toMatchObject({ content: [{ type: "text", text: "Because." }] });
     expect(deliveries).toEqual(["applied"]);
     expect(await courierDone(place)).toEqual({ couriers: ["terminal"], submissions: 1 });

@@ -87,14 +87,16 @@ no session for it. It suits what the app keeps up to date beside a conversation,
   events.
 - Closing an instance or deleting a session ends its events at once, so the `run:end` of a run it stops may go unheard.
 - A run that a task of the app's own extension starts in an idle session goes unheard, unless the session has a reader.
-- The runtime waits for nothing `onEvent` starts. It reports a throw as `listener_error`, and the session goes on.
+- The runtime waits for nothing `onEvent` starts. It reports a throw or rejection as `listener_error`, and the session
+  goes on.
 
 ## What is held in memory
 
 - A session's stream is its observer, transcriber and log. It exists only while the session needs it:
   - while a reader is iterating;
   - while a call is under way, one of `submit`, `continue`, `approve`, `abort`, `withdraw` or `compact`, a listing
-    that reads the session's status, or a delegate's call that submits its task;
+    that reads the session's status, a delegate's call that submits its task, or an ask cut off by a crash that the
+    reopened instance submits;
   - while the session has work, which is a run, queued input or a compaction.
 
   A session with no reader and no work holds nothing. Its stream closes, and the next reader or call opens it again

@@ -11,7 +11,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
-import type { InstanceEvent, InstanceReport, MotokoHost, PiRuntime } from "../src/index.ts";
+import type { InstanceEvent, InstanceReport, MotokoHost, PiRuntime, PiRuntimeOptions } from "../src/index.ts";
 import { heldStreams } from "../src/runtime.ts";
 
 import {
@@ -60,7 +60,7 @@ afterEach(async () => {
 
 function start(
   responses: FauxResponseStep[],
-  { host = memoryHost(), onEvent }: { host?: MotokoHost; onEvent?: (event: InstanceEvent) => void } = {},
+  { host = memoryHost(), onEvent }: { host?: MotokoHost; onEvent?: PiRuntimeOptions<unknown>["onEvent"] } = {},
 ) {
   const { faux, models, model } = fauxModels();
   faux.setResponses(responses);
@@ -75,7 +75,7 @@ function start(
     settings: { compaction: { keepRecentTokens: 1 }, retry: { enabled: false } },
     onEvent: (event) => {
       heard.push(event);
-      onEvent?.(event);
+      return onEvent?.(event);
     },
     onReport: (report) => reports.push(report),
   });
@@ -185,12 +185,18 @@ describe("onEvent", () => {
     expect(second.of(id).some(({ type }) => type === "run:start")).toBe(false);
   });
 
-  it("goes on after a throw, which is reported", async () => {
+  it.each([
+    [
+      "throw",
+      (error: Error) => {
+        throw error;
+      },
+    ],
+    ["rejection", (error: Error) => Promise.reject(error)],
+  ])("goes on after a %s, which is reported", async (_how, fail) => {
     const error = new Error("the app's own");
     const { instance, ends, reports } = start([fauxAssistantMessage("Hello.")], {
-      onEvent({ event }) {
-        if (event.type === "run:start") throw error;
-      },
+      onEvent: ({ event }) => (event.type === "run:start" ? fail(error) : undefined),
     });
     const { id } = await instance.createSession();
     await instance.session(id).submit({ text: "Hi", requestId: "1" });

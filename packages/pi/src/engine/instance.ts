@@ -138,7 +138,7 @@ export class Instance implements PiInstance, SessionHome {
   readonly #watches = new SessionWatches<Opened>({
     info: (opened, conversation) => this.#toolInfo(opened, conversation.id),
     report: (error) => this.#runtimeReport("listener_error", error),
-    heard: (sessionId, event) => this.#heard(sessionId, event),
+    heard: (sessionId, event) => void this.#heard(sessionId, event),
   });
   /** Sessions a `deleteSession` is deleting: its abort settles their inputs, whose waits reject as deleted. */
   readonly #deleting = new Set<string>();
@@ -203,9 +203,10 @@ export class Instance implements PiInstance, SessionHome {
     this.#report({ source: "runtime", scope: this.scope, kind, error });
   }
 
-  #heard(sessionId: string, event: MotokoEvent) {
+  /** Calls the app's `onEvent` at once, and reports its throw or, whenever it comes, its rejection. */
+  async #heard(sessionId: string, event: MotokoEvent): Promise<void> {
     try {
-      this.#options.onEvent?.({ scope: this.scope, sessionId, event });
+      await this.#options.onEvent?.({ scope: this.scope, sessionId, event });
     } catch (error) {
       this.#runtimeReport("listener_error", error);
     }
@@ -341,6 +342,10 @@ export class Instance implements PiInstance, SessionHome {
   ): { registry: Registry; own: Extension; courier: Courier } {
     const harness = opening.then((opened) => opened.harness);
     harness.catch(() => undefined);
+    const whileFollowing = async <T>(id: ConversationId, work: () => Promise<T>): Promise<T> => {
+      const opened = await opening;
+      return this.#watches.during(opened, await opened.conversation(String(id)), work);
+    };
     const registry = createRegistry();
     const { own, subAgents } = agentExtensions(this.agent, {
       scope: this.scope,
@@ -359,10 +364,7 @@ export class Instance implements PiInstance, SessionHome {
           this.#report({ source: "runtime", scope: this.scope, kind: "image_read_failed", sessionId, ref, error }),
       }),
       inputChanges: this.#changes.hooks,
-      whileFollowing: async (id, work) => {
-        const opened = await opening;
-        return this.#watches.during(opened, await opened.conversation(String(id)), work);
-      },
+      whileFollowing,
     });
     this.#ownTools = new Map((own.tools ?? []).map((tool) => [tool.name, tool]));
     for (const extension of [own, ...subAgents, ...app.current.installed]) registry.install(extension);
@@ -379,6 +381,7 @@ export class Instance implements PiInstance, SessionHome {
           conversationId,
           applyChangeOf(this.agent, () => this.#ownTools),
         ),
+      whileFollowing,
     });
     registry.install(asks);
     return { registry, own, courier };
