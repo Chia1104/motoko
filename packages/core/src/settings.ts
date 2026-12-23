@@ -38,13 +38,14 @@ function stringsOf(value: unknown, what: string): string[] {
 }
 
 /**
- * Checks a session's approval rule against the tiers its agent's tools have, and copies it. Throws a `TypeError` for a
- * rule that is not one, or that names a tier no tool has.
+ * Checks a session's approval rule against `tiers`, those its agent has, and copies it. Throws a `TypeError` for a rule
+ * that is not one, or that names another tier.
  */
 export function storedRule(kind: string, tiers: ReadonlySet<string>, rule: ApprovalRule): StoredApprovalRule {
   const known = (list: readonly string[], what: string) => {
     for (const tier of list) {
-      if (!tiers.has(tier)) throw new TypeError(`${what} names tier \`${tier}\`, which no tool of \`${kind}\` has`);
+      if (!tiers.has(tier))
+        throw new TypeError(`${what} names tier \`${tier}\`, which agent \`${kind}\` does not have`);
     }
     return [...list];
   };
@@ -243,7 +244,7 @@ export function refusedAsk(input: SubmitInput, canReply: boolean): string | unde
 
 /**
  * Why `submit` or `continue` refuses its `requiresApproval`, or `undefined` for none or `{ add }` naming only tiers in
- * `tiers`, the tiers of the agent's tools.
+ * `tiers`, those the agent has.
  */
 export function refusedInputRule(
   kind: string,
@@ -262,7 +263,7 @@ export function refusedInputRule(
   const unknown = rule.add.find((tier) => !tiers.has(tier));
   return unknown === undefined
     ? undefined
-    : `\`requiresApproval\` names tier \`${unknown}\`, which no tool of \`${kind}\` has`;
+    : `\`requiresApproval\` names tier \`${unknown}\`, which agent \`${kind}\` does not have`;
 }
 
 /**

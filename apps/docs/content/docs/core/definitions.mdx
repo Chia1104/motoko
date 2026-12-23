@@ -110,7 +110,7 @@ agent that has such a tool with a `TypeError`.
 ## Agents
 
 ```ts
-defineAgent({ kind, instructions, tools, policy?, model?, output? })
+defineAgent({ kind, instructions, tools, policy?, tiers?, model?, output? })
 ```
 
 An app declares an agent with `defineAgent`. The definition holds no ports or credentials, so a client or a capability
@@ -123,6 +123,11 @@ listing can import it.
 - `tools` lists the agent's tools. `defineAgent` throws a `TypeError` when two of them share a name.
 - `policy.requiresApproval` is a list of tiers, or a function of `(tier, toolName)`. It decides which calls wait for an
   operator's approval. Without a `policy`, no tier needs approval.
+- `tiers` lists tiers the agent has besides those of its tools. A `requiresApproval` rule names only tiers the agent
+  has ([What is refused](/docs/core/what-a-session-runs-with#what-is-refused)). An agent declares a tier that its tools
+  carry only at times, such as one that motoko-pi's app extensions bring. A rule may then name it whichever tools are
+  there. `defineAgent` throws a `TypeError` for a tier that is not a non-empty string, and for
+  `unknown`, the tier of a tool without one.
 - `model` is a pi-durable `ModelRef` of the form `{ provider, modelId }`, never a key. A new session uses it unless
   the session names its own.
 - `output` is the [schema](#schemas) of the agent's answer, and it must be an object schema. The agent gives its answer with a

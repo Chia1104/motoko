@@ -340,6 +340,27 @@ describe("tool parameters", () => {
     });
   });
 
+  it("has its tools' tiers and those it declares, each a non-empty string other than `unknown`", () => {
+    const lookup = defineTool({
+      name: "lookup",
+      description: "Look up",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async () => ({ text: "" }),
+    });
+    const agent = { kind: "notes", instructions: "", tools: [lookup] };
+    expect([...defineAgent(agent).tiers]).toEqual(["read"]);
+    expect([...defineAgent({ ...agent, tiers: ["network", "read"] }).tiers]).toEqual(["read", "network"]);
+    expect(() => defineAgent({ ...agent, tiers: [""] })).toThrow(
+      new TypeError("Agent `notes` declares a tier that is not a non-empty string"),
+    );
+    expect(() => defineAgent({ ...agent, tiers: ["unknown"] })).toThrow(
+      new TypeError(
+        "Agent `notes` declares tier `unknown`, which is that of a tool without one, and no rule may name it",
+      ),
+    );
+  });
+
   it("replaces an agent's approval policy with a session's tiers, or adds and removes tiers of it", () => {
     const lookup = defineTool({
       name: "lookup",

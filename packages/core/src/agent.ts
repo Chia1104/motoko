@@ -1,3 +1,5 @@
+import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
+
 import { ANSWER_TOOL, answerTool } from "./answer.ts";
 import type { Schema } from "./schema.ts";
 import { scopePartProblem } from "./scope.ts";
@@ -23,6 +25,11 @@ export interface AgentInputBase<Ports> {
   readonly tools: readonly ToolDefinition<Ports>[];
   /** The tiers that need approval, or a function that decides it. By default no tier needs approval. */
   readonly policy?: { readonly requiresApproval: readonly string[] | AgentPolicy["requiresApproval"] };
+  /**
+   * Tiers a `requiresApproval` rule may name though no tool has one, such as a tier an app extension's tools take only
+   * at times. A rule may always name the tiers the agent's tools have.
+   */
+  readonly tiers?: readonly string[];
   /** The model a new session uses unless it names one. */
   readonly model?: ModelRef;
 }
@@ -53,6 +60,8 @@ export interface AgentDefinition<Ports = any> {
   readonly instructions: string;
   readonly tools: readonly ToolDefinition<Ports>[];
   readonly policy: AgentPolicy;
+  /** The tiers a session's or an input's `requiresApproval` may name: its tools', and those it declares besides. */
+  readonly tiers: ReadonlySet<string>;
   readonly model?: ModelRef;
   /** The schema of the agent's answer. */
   readonly output?: Schema;
@@ -100,6 +109,16 @@ export function defineAgent<Ports>(
     }
     answer = answerTool(input.kind, output);
   }
+  for (const tier of input.tiers ?? []) {
+    if (typeof tier !== "string" || tier.length === 0) {
+      throw new TypeError(`Agent \`${input.kind}\` declares a tier that is not a non-empty string`);
+    }
+    if (tier === UNKNOWN_TIER) {
+      throw new TypeError(
+        `Agent \`${input.kind}\` declares tier \`${UNKNOWN_TIER}\`, which is that of a tool without one, and no rule may name it`,
+      );
+    }
+  }
   const rule = input.policy?.requiresApproval ?? [];
   const requiresApproval: AgentPolicy["requiresApproval"] =
     typeof rule === "function" ? rule : (tier) => rule.includes(tier);
@@ -108,6 +127,7 @@ export function defineAgent<Ports>(
     instructions: input.instructions,
     tools: Object.freeze([...input.tools]),
     policy: Object.freeze({ requiresApproval }),
+    tiers: new Set([...input.tools.map((tool) => tool.tier), ...(input.tiers ?? [])]),
     ...(input.model !== undefined && { model: input.model }),
     ...(output !== undefined && answer !== undefined && { output, answer }),
     tool: (name: string) => byName.get(name),

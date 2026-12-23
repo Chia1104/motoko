@@ -205,7 +205,7 @@ describe("app extensions", () => {
   it("asks before every call of a tool the app gives no tier, whatever the session's rule says", async () => {
     const { faux, instance } = start();
     await expect(instance.createSession({ requiresApproval: { remove: ["unknown"] } })).rejects.toThrow(
-      "`requiresApproval.remove` names tier `unknown`, which no tool of `desk` has",
+      "`requiresApproval.remove` names tier `unknown`, which agent `desk` does not have",
     );
     faux.setResponses([call("shell", {}, "sh-1"), fauxAssistantMessage("Done.")]);
     const session = instance.session((await instance.createSession({ requiresApproval: [] })).id);

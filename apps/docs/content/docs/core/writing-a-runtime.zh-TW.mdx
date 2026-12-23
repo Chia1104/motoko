@@ -75,6 +75,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 帶有 `requiresApproval` 的排隊 input，把關它開始的 run，它在等的 run 則不把關；
 - 接續某個 run 的 `continue`，那個 run 的 input 帶有 `requiresApproval` 時，`continue` 的 run 也要把關；
 - 帶有 `requiresApproval` 的 `continue`，把關它的 run 和接續它的 `continue`，從失敗的 run 留下的 input 開始的 run 也一樣，之後的 run 則不把關；
+- 規則指定 agent 宣告了、但它的工具都沒有的 tier，session、`submit` 和 `continue` 都接受；
 - 不是由 agent 的 tier 組成的 `{ add }` 的 `requiresApproval`，被拒絕，什麼都不接受，`submit` 和 `continue` 都一樣；
 - `autoApprove` 放行的呼叫，以 `auto` 核准且沒有問題，live 和重播都一樣，以及檢查被問到的內容；
 - 工具讀到的每個呼叫的 `approvedBy`：`operator`、`auto`，或是沒有等待決定的呼叫就沒有，沿用已核准呼叫 ID 的呼叫也一樣；
@@ -286,7 +287,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 
 - `storedTools(agent, selection)` 依 agent 的工具檢查 `tools` 選擇。它以收到的形式複製這個選擇，由 runtime 儲存。
 - `enabledTools(agent, stored)` 依 agent 現在的工具解析儲存的選擇。它依 agent 的順序給出這些工具的名稱。
-- `storedRule(kind, tiers, rule)` 依 agent 的工具擁有的 tier 檢查 `requiresApproval` 規則，並複製它。
+- `storedRule(kind, tiers, rule)` 依 `tiers` 檢查 `requiresApproval` 規則，並複製它。`tiers` 是 agent 的 `tiers`，加上 runtime 自己的工具帶來的 tier。
 - `storedBudget(budget)` 檢查 `budget`，並把它複製成純 JSON。
 - `refusedTitle(title)` 說明 `rename` 為什麼拒絕某個標題。
 - `refusedDetails(input)` 說明 `submit` 為什麼拒絕它的 `details`。

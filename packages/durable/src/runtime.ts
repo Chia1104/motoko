@@ -49,7 +49,6 @@ import {
   renamed,
   replied,
   submitted,
-  tiersOf,
   withdrawn,
 } from "./engine/calls.ts";
 import { familySpent, infoOf, ownSubmission, statusOf } from "./engine/doc.ts";
@@ -102,7 +101,7 @@ async function submit(
     input.replyTo === undefined
       ? (refusedDetails(input) ??
         refusedImages(input) ??
-        refusedInputRule(agent.kind, tiersOf(agent), input) ??
+        refusedInputRule(agent.kind, agent.tiers, input) ??
         refusedConfigure(input))
       : refusedAsk(input, engine.options.deliverReply !== undefined);
   if (refused !== undefined) throw new InvalidRequestError(refused);
@@ -181,7 +180,7 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
     id: ref.sessionId,
     submit: (input) => submit(engine, ref, agent, input),
     continue: async (input) => {
-      const refused = refusedInputRule(agent.kind, tiersOf(agent), input);
+      const refused = refusedInputRule(agent.kind, agent.tiers, input);
       if (refused !== undefined) throw new InvalidRequestError(refused);
       const admitted = await admittedBefore(engine, ref, input.requestId);
       return engine.mutate(ref, continued(input, admitted ? undefined : changeOf(engine, agent, input)));

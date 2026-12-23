@@ -301,7 +301,7 @@ export function appExtensions(
         });
       }
     }
-    const tiers = new Set<string>();
+    const tiers = new Set(agent.tiers);
     for (const { tier } of tools.values()) if (tier !== undefined) tiers.add(tier);
     // The `answer` tool's tier is no tier a rule may name, as no approval gates it.
     const { answer } = agent;
