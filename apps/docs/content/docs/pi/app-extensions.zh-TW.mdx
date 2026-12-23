@@ -1,6 +1,6 @@
 ---
 title: "App extension"
-description: "extensionsFor 如何給每個 instance 提供 app 自己的 pi-durable 工具、prompt 區段、hook 和任務，session 如何選用並重新整理它們，以及它們讀取的 input context、metadata 和決定。"
+description: "extensionsFor 如何給每個 instance 提供 app 自己的 pi-durable 工具、prompt 區段、hook 和任務，session 如何選用並重新整理它們、extension 如何在關卡之前檢查呼叫，以及它們讀取的 input context、metadata 和決定。"
 ---
 
 app 把 `extensionsFor(scope)` 傳給 `createPiRuntime`，讓每個 instance 拿到 app 自己的 pi-durable extension。extension 裡放的是使用 app 資源的工具、prompt 區段、hook、wrap 和任務。agent 定義不能放這些，因為 client 可能會 import 它。`extensionsFor` 可以是 async。
@@ -36,6 +36,24 @@ app 的 `beforeTool` hook 可以觀察呼叫、給它其他 `arguments`，或 `b
 每次 wake、registry 變更和決定時，pi-durable 都會把整條 hook 鏈重新執行一次。所以排在所有 app hook 之後的關卡，會在第一次暫停呼叫時，把它看到的參數 memoize 下來。核准的呼叫經過決定和重啟，都用這些參數執行。不論 hook 之後怎麼改寫呼叫，例如加上當下時間，或 hook 根本不給參數，都是如此。從未暫停的呼叫，用 hook 鏈給它的參數執行。
 
 被關卡把關的呼叫，詢問時用 memoize 的參數，也就是 `approval:request.args`（[持久核准](/docs/pi/durable-approval)）。在走到關卡前就核准的呼叫，詢問時用的是模型的參數，hook 改寫這些參數時，它就會以被擋下結束。
+
+## 關卡之前的檢查 [#checks-before-the-gate]
+
+extension 的 `check(call, api, context)` 會在核准關卡之前，檢查 extension 工具的每個呼叫。這樣就不會為了無法執行、或什麼都不會做的呼叫去問操作者：
+
+<include meta='title="examples/checks.ts"'>../../../../../packages/pi/examples/checks.ts</include>
+
+- 丟出錯誤會拒絕呼叫。呼叫以被擋下結束，模型會讀到錯誤的訊息。
+- 回傳 `ToolExecutionResult` 會回答呼叫。工具不會執行，這個結果會和工具自己的結果一樣經過 app 的 `afterTool` hook。
+- `undefined` 讓呼叫繼續走到關卡，再到它的工具。
+
+檢查在所有 app hook 之後執行，所以它看到的是呼叫執行時使用的參數。不論呼叫是否等待核准，這些工具的每個呼叫都會經過檢查。每個呼叫只檢查一次。runtime 把結果以 `motoko.check` memoize 在呼叫的工具任務上，所以 wake、重新整理或重啟都不會再檢查。只有中途被 crash 打斷的檢查會再執行一次。
+
+`api` 讀取呼叫所在 session 已 commit 的狀態，包括 `conversationId`、`snapshot`、`entry` 和 `entries`，讀法和 pi-durable 的 hook 相同。`check` 不是函式時，開啟會以 `TypeError` 失敗。
+
+<Callout type="warn">
+  決定可能在檢查之後很久才送達。工具要在自己的 `execute` 裡，再檢查一次這段期間可能改變的東西。
+</Callout>
 
 ## 名稱 [#names]
 

@@ -6,6 +6,8 @@ export type { InstanceReport, PiModelsOption, PiPortsOption, PiReportKind, PiRun
 export type { PiInstance } from "./engine/instance.ts";
 export type {
   AppExtension,
+  CallApi,
+  CallCheck,
   ContextInput,
   ContextSession,
   ExtensionsResolver,
@@ -13,6 +15,7 @@ export type {
 } from "./engine/extensions.ts";
 export { defineContext } from "./context.ts";
 export { approvedBy } from "./engine/approvals.ts";
+export type { PiAutoApprove } from "./engine/approvals.ts";
 export type { ContextSpec, SystemContext } from "./context.ts";
 export { locateInputs, runInputs } from "./engine/inputs.ts";
 export type { LocatedInput, RunInput } from "./engine/inputs.ts";

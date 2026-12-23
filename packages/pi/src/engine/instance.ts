@@ -228,9 +228,10 @@ export class Instance implements PiInstance, SessionHome {
       this.#report({ source: "runtime", scope: this.scope, kind: "auto_approve_failed", ...call, error });
     return {
       scope: this.scope,
-      async check(call, signal) {
+      async check(call, api, callContext) {
+        const { signal } = call;
         try {
-          const approved = (await autoApprove({ ...call, signal })) === true;
+          const approved = (await autoApprove(call, api, callContext)) === true;
           return signal.aborted ? undefined : approved;
         } catch (error) {
           if (signal.aborted) return undefined;

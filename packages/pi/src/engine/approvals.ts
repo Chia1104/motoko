@@ -25,8 +25,8 @@ import { ApprovalNotPendingError, declinedText, gateOf } from "@chia1104/motoko-
 
 import { callsOf, startedCall } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
-import { MODEL_ARGS } from "./extensions.ts";
-import type { GatedTool } from "./extensions.ts";
+import { answeredByCheck, MODEL_ARGS } from "./extensions.ts";
+import type { CallApi, GatedTool } from "./extensions.ts";
 import { isObject, runRules } from "./inputs.ts";
 import { SessionsDoc } from "./sessions.ts";
 
@@ -127,15 +127,18 @@ export async function gateOfTask(harness: Harness, taskId: TaskId): Promise<Gate
   return { args, held: memos?.[GATE_CHECK] === true && memos[GATE_AUTO] !== false };
 }
 
+/** Core's `AutoApprove`, which also reads the committed state of the call's session, as pi-durable's hooks do. */
+export type PiAutoApprove = (call: ApprovalCall, api: CallApi, context: Context) => boolean | Promise<boolean>;
+
 /** What the gate hands the app's `autoApprove`, and how it approves a call that `autoApprove` let run. */
 export interface GateAuto {
   /** The instance the gate's calls run in. */
   readonly scope: StorageScope;
   /**
    * Asks the app's `autoApprove` about a call: `false` for a throw or rejection, which it reports, and `undefined` when
-   * `signal` aborted first, so the gate asks again when it runs again.
+   * the call's `signal` aborted first, so the gate asks again when it runs again.
    */
-  check(call: Omit<ApprovalCall, "signal">, signal: AbortSignal): Promise<boolean | undefined>;
+  check(...asked: Parameters<PiAutoApprove>): Promise<boolean | undefined>;
   /** Approves, as `auto`, a call `autoApprove` let run, in a commit of its own, which the gate does not wait for. */
   approve(
     conversationId: ConversationId,
@@ -152,6 +155,9 @@ export function approvalGate(
 ): HookRegistration {
   return hook(ToolTask, {
     async beforeTool(call, api, context) {
+      const tool = toolOf(call.name);
+      // An answered call passes the gate, since its tool only hands back the answer.
+      if (tool.check !== undefined && (await answeredByCheck(tool.check, call, api, context))) return undefined;
       const state = await api.readSignal(ApprovalSignal, call.id, context);
       if (state !== undefined) {
         if (state.kind === "expired") {
@@ -167,7 +173,6 @@ export function approvalGate(
       }
       const own = (await api.snapshot(SessionsDoc, context))?.sessions[String(api.conversationId)];
       const inputs = own?.inputRules === true ? await runRules(api, context, own.continued) : [];
-      const tool = toolOf(call.name);
       const gate = gateOf(agent, tool, own?.requiresApproval, inputs);
       if (gate === undefined) return undefined;
       // SAFETY: pi-ai's JSON arguments differ from pi-durable's JSON only in typing their arrays readonly.
@@ -189,8 +194,10 @@ export function approvalGate(
               tier: tool.tier,
               args: JSON.parse(JSON.stringify(args)) as JsonObject,
               ...(call.parent !== undefined && { parentToolCallId: call.parent.callId }),
+              signal: context.abortSignal ?? NEVER,
             },
-            context.abortSignal ?? NEVER,
+            api,
+            context,
           );
           // Cut off before it answered: the call waits, and the gate asks again when it runs again.
           if (verdict === undefined) return { sleep: { signals } };
