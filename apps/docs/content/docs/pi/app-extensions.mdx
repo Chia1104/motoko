@@ -1,6 +1,6 @@
 ---
 title: "App extensions"
-description: "How extensionsFor gives each instance the app's own pi-durable tools, prompt sections, hooks and tasks, how sessions select and refresh them, and the input context, metadata and decisions they read."
+description: "How extensionsFor gives each instance the app's own pi-durable tools, prompt sections, hooks and tasks, how sessions select and refresh them, how one checks a call before the gate, and the input context, metadata and decisions they read."
 ---
 
 The app passes `extensionsFor(scope)` to `createPiRuntime` to give each instance the app's own pi-durable extensions.
@@ -58,11 +58,38 @@ that says an app hook cannot make a call wait, and nothing asks about it. A hook
 pi-durable runs the whole hook chain again at every wake, registry change and decision. For that reason the gate, which
 runs after every app hook, memoizes the arguments it sees when it first parks a call. An approved call runs with those
 arguments through a decision and a restart. This holds however a hook rewrites the call later, for example with the
-time, and also when the hook gives no arguments. A call that never parks runs with what the chain gives it.
+time, and also when the hook gives no arguments. A call that never parks runs with what the chain gives it,
+or with the arguments its extension's [`check`](#checks-before-the-gate) saw.
 
 A gated call is asked about with the memoized arguments, as `approval:request.args`
 ([Durable approval](/docs/pi/durable-approval)). A call approved before it reached the gate was asked about with the
 model's arguments, and it ends blocked when a hook rewrites them.
+
+## Checks before the gate
+
+An extension's `check(call, api, context)` checks each call of the extension's tools before the approval gate. So no
+operator is asked about a call that cannot run or that would do nothing:
+
+<include meta='title="examples/checks.ts"'>../../../../../packages/pi/examples/checks.ts</include>
+
+- A throw refuses the call. The call ends blocked, and the model reads the error's message.
+- A returned `ToolExecutionResult` answers the call. Neither the tool nor another extension's wrap of it runs, and
+  the result goes through the app's `afterTool` hooks as a result of the tool's own.
+- `undefined` lets the call go on to the gate, and then to its tool.
+
+The check runs after every app hook, and the call runs with the arguments the check saw. It runs for every call of the
+tools, whether or not the call waits for approval. Only a call that an operator declined before the check ran goes
+unchecked. A call declined while the check runs ends declined, whatever the check answers. The check runs once a call. The runtime memoizes the outcome and the arguments on the
+call's tool task as `motoko.check`, so a wake, a refresh or a restart checks nothing again, and a hook that rewrites the
+call later changes nothing. Only a crash that cut the check off runs it again. When a refresh or a restart brings a
+check to a call that waits for approval, the check sees the arguments the operator is asked about.
+
+`api` reads the committed state of the call's session: `conversationId`, `snapshot`, `entry` and `entries`, as
+pi-durable's hooks read them. The open fails with a `TypeError` for a `check` that is not a function.
+
+<Callout type="warn">
+  A decision may come long after the check. A tool checks again, in its `execute`, whatever may have changed meanwhile.
+</Callout>
 
 ## Names
 

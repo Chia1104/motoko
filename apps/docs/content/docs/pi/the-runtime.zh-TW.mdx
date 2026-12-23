@@ -124,7 +124,7 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       typeDescriptionLink: "/docs/core/deferred-tools#asks",
     },
     autoApprove: {
-      type: "(call) => boolean | Promise<boolean>",
+      type: "(call, api, context) => boolean | Promise<boolean>",
       description: "在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。",
       default: "無：每個要把關的呼叫都由操作者決定",
       typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",

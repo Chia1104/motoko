@@ -1,11 +1,15 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import { GenerationTask, ToolTask } from "@earendil-works/pi-durable";
 import type {
   Extension,
   GenerationHooks,
+  HookApi,
   HookRegistration,
   JsonObject,
   ToolExecutionApi,
+  ToolExecutionResult,
+  ToolHookCall,
   ToolHooks,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
@@ -34,6 +38,16 @@ export interface ContextInput {
 /** Resolves the context of one input. `undefined` or `""` adds none. */
 export type InputContextResolver = (input: ContextInput) => string | undefined | Promise<string | undefined>;
 
+/** What a decision about a call reads of the committed state of the call's session, as pi-durable's `HookApi` reads it. */
+export type CallApi = Pick<HookApi, "conversationId" | "snapshot" | "entry" | "entries">;
+
+/** Checks a call before the approval gate: a throw refuses it, a result answers it, and `undefined` lets it go on. */
+export type CallCheck = (
+  call: ToolHookCall,
+  api: CallApi,
+  context: Context,
+) => ToolExecutionResult | undefined | Promise<ToolExecutionResult | undefined>;
+
 /** One of the app's pi-durable extensions, as `extensionsFor` hands it to an instance. */
 export interface AppExtension {
   /** Its tools, prompt sections, hooks, wraps and tasks, as pi-durable runs them. */
@@ -55,6 +69,15 @@ export interface AppExtension {
    * rejection admits nothing.
    */
   readonly context?: InputContextResolver;
+  /**
+   * Checks each call of its tools before the approval gate, so no operator is asked about a call that cannot run or
+   * would do nothing. It sees the arguments the app's hooks leave. A throw refuses the call with its message, and a
+   * result is the call's, and neither its tool nor a wrap of the tool then runs. `undefined` leaves the call to the gate and its tool. It runs
+   * once a call, whether or not the call waits for approval, and again only after a crash cut it off. The call then runs
+   * with the arguments it saw. It does not run for a call an operator already declined, and one
+   * declined while it runs stays declined.
+   */
+  readonly check?: CallCheck;
 }
 
 /** The app's extensions for one instance, from its scope. */
@@ -64,6 +87,8 @@ export interface GatedTool {
   readonly name: string;
   readonly label: string;
   readonly tier?: string;
+  /** The `check` of the app extension that has the tool. */
+  readonly check?: CallCheck;
 }
 
 export interface ToolCatalog {
@@ -93,6 +118,49 @@ async function parkedOnItsOwn(api: ToolExecutionApi, context: Context) {
     }
   }, context);
 }
+
+const CHECKED = "motoko.check";
+
+/** What an extension's `check` said of a call. */
+// This is a type alias, not an interface, because a memo must be a pi `JsonValue`.
+// oxlint-disable-next-line typescript/consistent-type-definitions
+type Checked = {
+  /** The arguments it saw, which the call runs with, as an app hook may rewrite the call anew on each pass. */
+  args: JsonObject;
+  /** The result it answered the call with, or `null` for a call it let go on. */
+  answer: JsonValue;
+};
+
+/** Runs an extension's `check` of a call, unless it ran, and hands back what it said. A throw refuses the call. */
+export async function checkedCall(
+  check: CallCheck,
+  call: ToolHookCall,
+  api: HookApi,
+  context: Context,
+): Promise<Checked> {
+  const known = await api.memo<Checked>(CHECKED, context);
+  if (known !== undefined) return known;
+  // SAFETY: a tool call's arguments and a tool result are JSON, as pi-durable stores them. A copy leaves out properties
+  // that are `undefined`, and is taken before the check, which may change what it is handed.
+  const args = JSON.parse(JSON.stringify(call.arguments)) as JsonObject;
+  const answer = JSON.parse(JSON.stringify((await check(call, api, context)) ?? null)) as JsonValue;
+  return api.memo<Checked>(CHECKED, { args, answer }, context);
+}
+
+/**
+ * The app's tool, which hands back what a `check` answered a call with in place of running it. Every app tool is made
+ * so, also one whose extension has no `check`: a refresh may bring the check while a call of the tool is under way, and
+ * the gate lets an answered call pass. So is what each app extension's wrap makes of a tool, since a wrap runs outside
+ * the tool, and its code would run for an answered call that no operator was asked about.
+ */
+const withChecksAnswered = (tool: ToolRegistration): ToolRegistration => ({
+  ...tool,
+  async execute(args, api, context) {
+    const checked = await api.memo<Checked>(CHECKED, context);
+    // SAFETY: the memo holds the result the check returned, or `null`.
+    return (checked?.answer as ToolExecutionResult | null | undefined) ?? tool.execute(args, api, context);
+  },
+});
 
 const withParksRecorded = (tool: ToolRegistration): ToolRegistration => ({
   ...tool,
@@ -142,7 +210,14 @@ function appGenerationHooks(registration: HookRegistration, wrapOnYield: OnYield
 
 const installable = (extension: Extension, wrapOnYield: OnYieldWrapper): Extension => ({
   ...extension,
-  ...(extension.tools !== undefined && { tools: extension.tools.map(withParksRecorded) }),
+  ...(extension.tools !== undefined && {
+    tools: extension.tools.map((tool) => withParksRecorded(withChecksAnswered(tool))),
+  }),
+  ...(extension.wraps !== undefined && {
+    wraps: extension.wraps.map((wrap) =>
+      wrap.kind === "tool" ? { ...wrap, wrap: (tool: ToolRegistration) => withChecksAnswered(wrap.wrap(tool)) } : wrap,
+    ),
+  }),
   ...(extension.hooks !== undefined && {
     hooks: extension.hooks.map((registration) => {
       if (registration.task === ToolTask.definition.name) return appToolHooks(extension.name, registration);
@@ -171,11 +246,14 @@ export function appExtensions(
   }
   const extensionNames = new Set<string>();
   const toolExtensions = new Map<string, string>();
-  for (const { extension, context } of app) {
+  for (const { extension, context, check } of app) {
     const name = extension?.name;
     if (typeof name !== "string") throw new TypeError("An app extension must be a pi-durable extension with a name");
     if (context !== undefined && typeof context !== "function") {
       throw new TypeError(`App extension \`${name}\`'s \`context\` must be a function`);
+    }
+    if (check !== undefined && typeof check !== "function") {
+      throw new TypeError(`App extension \`${name}\`'s \`check\` must be a function`);
     }
     if (name.startsWith("runtime:")) {
       throw new TypeError(`App extension \`${name}\` takes a name of the runtime's: \`runtime:\` names are Motoko's`);
@@ -214,7 +292,13 @@ export function appExtensions(
       for (const { name } of entry.extension.tools ?? []) {
         const given = entry.tier?.(name);
         const tier = given === undefined || given === UNKNOWN_TIER ? undefined : given;
-        tools.set(name, { name, label: name, ...(tier !== undefined && { tier }) });
+        const check = entry.check?.bind(entry);
+        tools.set(name, {
+          name,
+          label: name,
+          ...(tier !== undefined && { tier }),
+          ...(check !== undefined && { check }),
+        });
       }
     }
     const tiers = new Set<string>();

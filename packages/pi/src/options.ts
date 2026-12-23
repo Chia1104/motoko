@@ -2,7 +2,6 @@ import type { BlockedReason, HarnessOptions, Report } from "@earendil-works/pi-d
 
 import type {
   AgentDefinition,
-  AutoApprove,
   DeliverReply,
   ImageStoreOptions,
   ModelRef,
@@ -14,6 +13,7 @@ import type {
 } from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
+import type { PiAutoApprove } from "./engine/approvals.ts";
 import type { ReplyFailure } from "./engine/asks.ts";
 import type { ExtensionsResolver } from "./engine/extensions.ts";
 import type { MotokoHost } from "./host.ts";
@@ -170,10 +170,11 @@ interface PiRuntimeCommonOptions<Ports> {
   readonly deliverReply?: DeliverReply;
   /**
    * Decides a call that the session's rule or the agent's policy gates before an operator is asked, as core's
-   * `AutoApprove` says. The gate asks it once a call and memoizes the answer on the call's task, and a throw or
+   * `AutoApprove` says. It reads the committed state of the call's session with `api` and `context`, such as a document
+   * the app's tools keep. The gate asks it once a call and memoizes the answer on the call's task, and a throw or
    * rejection is reported as `auto_approve_failed` and asks the operator.
    */
-  readonly autoApprove?: AutoApprove;
+  readonly autoApprove?: PiAutoApprove;
   /**
    * How an ask's answer that `deliverReply` failed to deliver is tried again: after `firstMs`, then twice as long each
    * time, up to `maxMs`, until `giveUpMs` after its first try, each failure reported as `reply_failed`. `giveUpMs` may

@@ -122,7 +122,7 @@ const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
 - 檢查不放行的呼叫，和其他要把關的呼叫一樣等待操作者。檢查丟出錯誤或 reject 的呼叫也一樣，runtime 會把它回報為 `auto_approve_failed`。
 - runtime 對每個呼叫只問一次並保留答案，所以重啟後不會再問。只有中途被 crash 打斷的檢查會再問一次。先送達的操作者決定會決定這個呼叫。
 - input 的 `requiresApproval` 把關的呼叫，以及 tier 不明的工具呼叫，都不會問檢查，只有操作者能決定它們。沒有任何規則把關的呼叫也不會問檢查。
-- 檢查依它讀到的內容，決定要多信任每個 session，例如 session metadata 裡的核准模式，或 app 自己的狀態。完全不想問的 session，改用 `requiresApproval: []`。
+- 檢查依它讀到的內容，決定要多信任每個 session，例如 session metadata 裡的核准模式，或 app 自己的狀態。在 motoko-pi 上，它還能讀取 session 已 commit 的內容（[持久核准](/docs/pi/durable-approval#calls-autoapprove-decides)）。完全不想問的 session，改用 `requiresApproval: []`。
 - 檢查放行的巢狀呼叫，不會在 session view 留下問題，因為沒有 `approval:request` 放置它。
 
 ## 會被拒絕的情況 [#what-is-refused]

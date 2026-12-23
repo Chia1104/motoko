@@ -129,7 +129,7 @@ the app's database, such as `@chia1104/motoko-node`'s SQLite files or `@chia1104
       typeDescriptionLink: "/docs/core/deferred-tools#asks",
     },
     autoApprove: {
-      type: "(call) => boolean | Promise<boolean>",
+      type: "(call, api, context) => boolean | Promise<boolean>",
       description: "Decides a call the session's rule or the agent's policy gates, before an operator is asked.",
       default: "none: an operator decides every gated call",
       typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",

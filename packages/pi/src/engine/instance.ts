@@ -234,13 +234,26 @@ export class Instance implements PiInstance, SessionHome {
   #gateAuto(harness: Promise<Harness>): GateAuto | undefined {
     const { autoApprove } = this.#options;
     if (autoApprove === undefined) return undefined;
-    const failed = (call: { sessionId: string; toolCallId: string; toolName: string }, error: unknown) =>
-      this.#report({ source: "runtime", scope: this.scope, kind: "auto_approve_failed", ...call, error });
+    // Only these fields of the call go in the report: `autoApprove`'s call holds the app's data and a live signal.
+    const failed = (
+      { sessionId, toolCallId, toolName }: { sessionId: string; toolCallId: string; toolName: string },
+      error: unknown,
+    ) =>
+      this.#report({
+        source: "runtime",
+        scope: this.scope,
+        kind: "auto_approve_failed",
+        sessionId,
+        toolCallId,
+        toolName,
+        error,
+      });
     return {
       scope: this.scope,
-      async check(call, signal) {
+      async check(call, api, callContext) {
+        const { signal } = call;
         try {
-          const approved = (await autoApprove({ ...call, signal })) === true;
+          const approved = (await autoApprove(call, api, callContext)) === true;
           return signal.aborted ? undefined : approved;
         } catch (error) {
           if (signal.aborted) return undefined;

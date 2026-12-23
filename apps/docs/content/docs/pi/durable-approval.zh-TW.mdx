@@ -13,6 +13,12 @@ input 把它的規則存在自己的 entry 裡。關卡從 `pi.live` 的 `run.fi
 
 runtime 有 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 時，關卡會在呼叫暫停之前，先就 session 的規則或 agent 的 policy 把關的呼叫問它。關卡在呼叫的工具任務上 memo 兩件事：這個呼叫要交給檢查，記為 `motoko.gate.check`；接著是檢查的答案，記為 `motoko.gate.auto`。之後每次執行關卡都會讀到這個答案，所以重啟後不會再問。被 instance 關閉打斷的檢查不會 memo 答案，關卡下次執行時會再問一次。
 
+在 motoko-pi 上，`autoApprove` 也會收到 `api` 和 `context`，和 pi-durable 的 hook 一樣。`api` 讀取呼叫所在 session 已 commit 的狀態，例如 app 的工具保存的文件，包括 `conversationId`、`snapshot`、`entry` 和 `entries`。app extension 自己的 [`check`](/docs/pi/app-extensions#checks-before-the-gate) 會先執行，`check` 拒絕或回答的呼叫不會再問 `autoApprove`。
+
+```ts
+autoApprove?: (call: ApprovalCall, api: CallApi, context: Context) => boolean | Promise<boolean>
+```
+
 檢查不放行的呼叫會暫停並問操作者，和其他要把關的呼叫一樣。檢查放行的呼叫也會暫停，再由 instance 用一個獨立的 commit 核准它。這個 commit 把核准送到呼叫的任務，並以 `auto: true` 記在 `runtime.approvals` 裡，所以呼叫只有在核准存下之後才會執行。如果操作者的決定先送到，呼叫就照那個決定。核准存下之前，transcriber 會先壓住這個呼叫的問題，所以 stream 從不為檢查放行的呼叫顯示問題。
 
 ## 決定 [#deciding]

@@ -189,7 +189,8 @@ const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
 - The check is never asked about a call an input's `requiresApproval` gates, nor about a call of a tool whose tier is
   not known. Only an operator decides those. Nor is it asked about a call that no rule gates.
 - The check chooses how far to trust each session from what it reads, such as an approval mode in the session's
-  metadata or the app's own state. A session that should never ask takes `requiresApproval: []` instead.
+  metadata or the app's own state. On motoko-pi it also reads what the session committed
+  ([Durable approval](/docs/pi/durable-approval#calls-autoapprove-decides)). A session that should never ask takes `requiresApproval: []` instead.
 - A nested call the check lets run leaves no question in the session view, since no `approval:request` placed one.
 
 ## What is refused
