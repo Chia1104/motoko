@@ -107,7 +107,7 @@ app 傳入 `maxRunMs`，限制 run 工作的時間。run 在模型請求和 app 
 
 ## Delegate [#delegates]
 
-[delegate](/docs/core/delegates) 的呼叫會在呼叫端 session 的 child session 裡執行它的每個任務，scope 相同。child 的 `agent` 和 `parent` 欄位分別指名它的 sub-agent，以及擁有它的 session 和呼叫。child 使用任務的模型；沒有時使用 sub-agent 的模型；再沒有時使用父 session 的模型。`get` 只服務 runtime 收到的 agent，所以 sub-agent 沒有自己的 instance。
+[delegate](/docs/core/delegates) 的呼叫會在呼叫端 session 的 child session 裡執行它的每個任務，scope 相同。child 的 `agent` 和 `parent` 欄位分別指名它的 sub-agent，以及擁有它的 session 和呼叫。child 使用任務的模型；沒有時使用 sub-agent 的模型；再沒有時使用父 session 的模型。它使用任務的 `thinkingLevel` 和 `maxTurns`；沒有時使用父 session 的。`get` 只服務 runtime 收到的 agent，所以 sub-agent 沒有自己的 instance。
 
 通過關卡後，呼叫會經歷四種步驟：
 

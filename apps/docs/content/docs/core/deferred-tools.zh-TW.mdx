@@ -9,6 +9,8 @@ description: "deferred tool 的呼叫如何在別處開始工作並暫停到回�
 
 `timeoutMs` 是呼叫等待回覆的時間長度，預設 24 小時。`timeoutMs` 不是正的有限毫秒數時，`defineDeferredTool` 會丟出 `TypeError`。
 
+只有模型能呼叫 deferred tool。在 motoko-pi 上，code mode 腳本的工具裡看不到它，也無法啟動它（[pi 專用工具](/docs/pi/tools-for-pi#tool-search-and-code-mode)）。
+
 ## 呼叫 [#the-call]
 
 呼叫依這個順序執行：

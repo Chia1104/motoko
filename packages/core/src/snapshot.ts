@@ -22,7 +22,7 @@ import { isJson, isJsonObject } from "./json.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
 import type { SessionBudget, SubmissionOutcome } from "./session.ts";
-import { refusedTitle } from "./settings.ts";
+import { refusedTitle, THINKING_LEVELS } from "./settings.ts";
 import type { StoredApprovalRule, StoredToolSelection } from "./settings.ts";
 
 /**
@@ -262,7 +262,7 @@ const sessionSnapshot = z.strictObject({
   requestId: z.string().optional(),
   settings: z.strictObject({
     model: modelRef,
-    thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high", "xhigh"]).optional(),
+    thinkingLevel: z.enum(THINKING_LEVELS).optional(),
     maxTurns: z.int().positive().optional(),
     tools: z.union([z.array(z.string()), z.strictObject({ remove: z.array(z.string()) })]).optional(),
     requiresApproval: z

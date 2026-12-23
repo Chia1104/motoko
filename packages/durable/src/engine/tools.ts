@@ -445,23 +445,25 @@ async function delegate(
                     started,
                   },
                 ],
-                children: made.map(({ id, agent, model }) => ({
-                  id,
-                  doc: {
-                    createdAt: at,
-                    updatedAt: at,
-                    agent,
-                    parent: { sessionId: ref.sessionId, toolCallId: call.id },
-                    model: model ?? tool.agents.find(({ kind }) => kind === agent)?.model ?? fresh.model,
-                    ...(fresh.thinkingLevel !== undefined && { thinkingLevel: fresh.thinkingLevel }),
-                    ...(fresh.maxTurns !== undefined && { maxTurns: fresh.maxTurns }),
-                    providerSessionId: crypto.randomUUID(),
-                    head: 0,
-                    active: false,
-                    queue: [],
-                    submissions: {},
-                  },
-                })),
+                children: made.map(
+                  ({ id, agent, model, thinkingLevel = fresh.thinkingLevel, maxTurns = fresh.maxTurns }) => ({
+                    id,
+                    doc: {
+                      createdAt: at,
+                      updatedAt: at,
+                      agent,
+                      parent: { sessionId: ref.sessionId, toolCallId: call.id },
+                      model: model ?? tool.agents.find(({ kind }) => kind === agent)?.model ?? fresh.model,
+                      ...(thinkingLevel !== undefined && { thinkingLevel }),
+                      ...(maxTurns !== undefined && { maxTurns }),
+                      providerSessionId: crypto.randomUUID(),
+                      head: 0,
+                      active: false,
+                      queue: [],
+                      submissions: {},
+                    },
+                  }),
+                ),
               }
             : undefined,
         );

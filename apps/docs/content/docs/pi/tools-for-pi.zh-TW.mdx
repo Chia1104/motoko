@@ -70,4 +70,6 @@ pi-durable 的 `tool_search` 和 code mode 都是 app extension（[App extension
 
 - 第一次請求不提供 `search_issues`。`tool_search` 依描述找到它，之後的那次請求就會提供它。腳本可以立刻呼叫 `search_issues`，並以資料的形式拿到 issue。
 - 模型永遠不會拿到 `close_issue`。要關閉很多 issue 的腳本，會對每個 issue 各呼叫它一次。每次呼叫都在腳本的呼叫底下等待自己的決定，以帶有 `parentToolCallId` 的 `approval:request` 出現。
+- [delegate](/docs/core/delegates) 只給模型呼叫。code mode 不會向腳本列出它，腳本呼叫它也會失敗。否則 sub-agent 工作時，腳本會一直佔用行程，而巢狀呼叫不會列出 child session，也就無從跟隨它們或在其中做決定。
+- [deferred tool](/docs/core/deferred-tools) 也只給模型呼叫。否則呼叫等待時，腳本會一直佔用行程，而回覆只能送達模型發出的呼叫。
 - app 的 MCP 工具也用同樣的方式接入。app 為每個伺服器提供一個 extension，帶有該伺服器的命名空間，伺服器的工具則是 lazy 或只給腳本用。

@@ -187,6 +187,11 @@ async function ownDetails({ details }: ToolResult, api: ToolExecutionApi, contex
 /** The key of the signal a child session's answer comes by. A child without a key was asked before one could have it. */
 const answeredKey = (key: string | undefined) => (key === undefined ? "answered" : `answered:${key}`);
 
+/**
+ * A delegate for pi-durable. Only the model may call it. A tool that called it through `executeTool()`, as a code mode
+ * script does, would hold its process for as long as the children work, and a nested call has no tool item to name the
+ * children, so nobody could follow one or decide the call it waits in.
+ */
 function toDelegate(
   tool: DelegateDefinition,
   extensionOf: (agent: AgentDefinition) => Extension,
@@ -199,6 +204,7 @@ function toDelegate(
     description: tool.description,
     parameters: offered,
     replay: "safe",
+    callers: ["model"],
     ...(tool.executionMode !== undefined && { executionMode: tool.executionMode }),
     prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args, api, context: Context) {
@@ -263,11 +269,14 @@ function toDelegate(
           const model = task.model ?? agent.model;
           const { id } = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
           // The child starts as a copy of its parent's agent. It takes the sub-agent's extension after the app's
-          // extensions that select the sub-agent, all of the sub-agent's tools, and the task's or its own model.
+          // extensions that select the sub-agent, all of the sub-agent's tools, the task's or its own model, and what
+          // else the task sets.
           await configure(tx, id, {
             extensions: app().selectionOf(agent.kind, extensionOf(agent)),
             tools: null,
             ...(model !== undefined && { model }),
+            ...(task.thinkingLevel !== undefined && { thinkingLevel: task.thinkingLevel }),
+            ...(task.maxTurns !== undefined && { maxTurns: task.maxTurns }),
           });
           const createdAt = Date.now();
           sessions.sessions[String(id)] = {
@@ -372,6 +381,10 @@ type Waiting = { token: string; until: number };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/**
+ * A deferred tool for pi-durable. Only the model may call it. A tool that called it through `executeTool()`, as a code
+ * mode script does, would hold its process for as long as the call waits, and `applyReply` finds only the model's calls.
+ */
 function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistration {
   const { schema, offered } = tool.jsonSchema;
   const { scope } = options;
@@ -394,6 +407,7 @@ function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistr
     description: tool.description,
     parameters: offered,
     replay: "safe",
+    callers: ["model"],
     ...(tool.executionMode !== undefined && { executionMode: tool.executionMode }),
     prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args, api, context: Context) {

@@ -452,7 +452,7 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     }
   },
 
-  async "runs a child session on its task's model, else its parent's, with the parent's thinking level and turns"({
+  async "runs a child session on its task's model, thinking level and turns, else its parent's"({
     instance,
     script,
     council,
@@ -462,13 +462,25 @@ export const delegatesCases: Record<string, RuntimeCase> = {
   }) {
     council.start = async (question, { researcher }) => ({
       tasks: [
-        { agent: researcher, key: "own", task: `Own: ${question}`, model: reasoningModel },
+        {
+          agent: researcher,
+          key: "own",
+          task: `Own: ${question}`,
+          model: reasoningModel,
+          thinkingLevel: "off",
+          maxTurns: 2,
+        },
+        { agent: researcher, key: "own model", task: `Mixed: ${question}`, model: reasoningModel },
         { agent: researcher, key: "parent's", task: `Inherited: ${question}` },
       ],
     });
     script([
       callTool("council", { question: "Which?" }, "c-1"),
-      ...inAnyOrder({ "Own: ": fauxAssistantMessage("One."), "Inherited: ": fauxAssistantMessage("Two.") }),
+      ...inAnyOrder({
+        "Own: ": fauxAssistantMessage("One."),
+        "Mixed: ": fauxAssistantMessage("Two."),
+        "Inherited: ": fauxAssistantMessage("Three."),
+      }),
       fauxAssistantMessage("Done."),
     ]);
     const session = instance.session((await instance.createSession({ thinkingLevel: "low", maxTurns: 4 })).id);
@@ -482,13 +494,42 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     );
     assertEqual(
       settings,
-      [reasoningModel, defaultModel].map((model) => ({ model, thinkingLevel: "low", maxTurns: 4 })),
+      [
+        { model: reasoningModel, thinkingLevel: "off", maxTurns: 2 },
+        { model: reasoningModel, thinkingLevel: "low", maxTurns: 4 },
+        { model: defaultModel, thinkingLevel: "low", maxTurns: 4 },
+      ],
       "what the child sessions run with",
     );
     assertEqual(
-      requested.filter(({ modelId }) => modelId === reasoningModel.modelId),
-      [{ modelId: reasoningModel.modelId, reasoning: "low" }],
-      "the requests to the task's model",
+      requested
+        .filter(({ modelId }) => modelId === reasoningModel.modelId)
+        .map(({ reasoning = "off" }) => reasoning)
+        .sort(),
+      ["low", "off"],
+      "the thinking levels of the requests to the tasks' model",
+    );
+  },
+
+  async "ends a sub-agent whose answers its output refuses at its task's maxTurns, and finishes the call without its answer"({
+    instance,
+    script,
+    council,
+  }) {
+    council.start = async (question, { skeptic }) => ({ tasks: [{ agent: skeptic, task: question, maxTurns: 2 }] });
+    script([
+      callTool("council", { question: "Which?" }, "c-1"),
+      callTool("answer", { guess: "Red ones." }, "a-1"),
+      callTool("answer", { guess: "Ripe ones." }, "a-2"),
+      fauxAssistantMessage("No answer."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    const { submissionId } = await session.submit({ text: "Which fruit?", requestId: "m1" });
+    assertEqual(await session.wait(submissionId), { status: "answered", text: "No answer." }, "the parent's answer");
+    assertEqual(
+      council.finished.map(({ answers }) => answers.map(({ text, isError }) => ({ text, isError }))),
+      [[{ text: "The sub-agent ended without an answer (turn_limit: 2 turns).", isError: true }]],
+      "what finish ran on",
     );
   },
 

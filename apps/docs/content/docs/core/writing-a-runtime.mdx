@@ -112,7 +112,8 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a `start` that returns a result, throws or gives tasks no runtime takes, which ends the call without a child session;
 - the images `finish` gives, and an error result when it throws, with the call's children still shown;
 - the `details` that `finish` gives, `null` too, and none for a `finish` that gives none;
-- a child session on its task's model, else its parent's, with the parent's thinking level and turns;
+- a child session on its task's model, thinking level and turns, else its parent's;
+- a sub-agent whose answers its `output` refuses, which ends at its task's `maxTurns` as an error among the answers;
 - the child sessions of a call aborted with their parent's run, whose `finish` never runs;
 - the child sessions still at work aborted when their call ends because the session lost the delegate;
 - a call the sub-agent gates, which waits in the child session until the child's `approve` decides it, and a

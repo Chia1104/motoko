@@ -508,7 +508,13 @@ const council = defineDelegate({
   parameters: z.object({ question: z.string() }),
   agents: [researcher],
   start: async ({ question }) => ({
-    tasks: ["red", "green"].map((key) => ({ agent: researcher, key, task: `${key}: ${question}` })),
+    tasks: ["red", "green"].map((key) => ({
+      agent: researcher,
+      key,
+      task: `${key}: ${question}`,
+      thinkingLevel: "off" as const,
+      maxTurns: 3,
+    })),
   }),
   finish: async (_args, { answers }) => ({ text: answers.map(({ key, text }) => `${key}: ${text}`).join("; ") }),
 });
@@ -572,7 +578,7 @@ describe("a delegate's call cut off by a crash", () => {
       child: Array.from({ length: 4 }, () => fauxAssistantMessage("apples")),
     });
     const first = runtime.get(chair, "alice");
-    const { id } = await first.createSession();
+    const { id } = await first.createSession({ thinkingLevel: "high" });
     await first.session(id).submit({ text: "Which?", requestId: "1" });
     await eventually(() => first.state === "failed");
     await runtime.close();
@@ -581,6 +587,9 @@ describe("a delegate's call cut off by a crash", () => {
     const again = runtime.get(chair, "alice");
     const call = toolItem(fold(await readUntil(again.session(id), isRunEnd)), "d-1");
     expect(call).toMatchObject({ status: "ok", children: [{ key: "red" }, { key: "green" }] });
+    for (const { sessionId } of call!.children!) {
+      expect(await again.session(sessionId).settings()).toMatchObject({ thinkingLevel: "off", maxTurns: 3 });
+    }
     expect(lastOf(requests.parent, requests.parent.length - 1)).toMatchObject({
       content: [{ type: "text", text: "red: apples; green: apples" }],
     });

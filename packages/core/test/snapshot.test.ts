@@ -101,6 +101,17 @@ describe("a snapshot an import takes", () => {
     ]);
   });
 
+  it.each(["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const)(
+    "keeps a session's thinking level %s",
+    (thinkingLevel) => {
+      const value = snapshotOf(turn("Hi", 1));
+      const [session] = value.sessions;
+      const settings = { ...session!.settings, thinkingLevel };
+      const taken = parseSnapshot({ ...value, sessions: [{ ...session!, settings }] });
+      expect(taken.sessions[0]!.settings).toEqual(settings);
+    },
+  );
+
   it("leaves out a key whose value is undefined, and takes a -0 as 0, as JSON does", () => {
     const value = snapshotOf(turn("Hi", 1));
     const [session] = value.sessions;

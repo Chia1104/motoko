@@ -12,6 +12,9 @@ evicted Durable Object loses nothing.
 `timeoutMs` is how long a call waits for its reply. It defaults to 24 hours. `defineDeferredTool` throws a `TypeError`
 for a `timeoutMs` that is not a positive, finite number of milliseconds.
 
+Only the model calls a deferred tool. On motoko-pi, a code mode script neither sees one among its tools nor can start
+one ([Tools for pi](/docs/pi/tools-for-pi#tool-search-and-code-mode)).
+
 ## The call
 
 The call runs in this order:

@@ -1,3 +1,4 @@
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import * as z from "zod";
 
 import type { Image, ReplyAddress } from "@chia1104/motoko-wire";
@@ -8,6 +9,7 @@ import type { JsonValue } from "./json.ts";
 import { toolJsonSchema } from "./schema.ts";
 import type { Schema, SchemaOutput, ToolJsonSchema } from "./schema.ts";
 import type { StorageScope } from "./scope.ts";
+import { THINKING_LEVELS } from "./settings.ts";
 
 /**
  * Whether a call that a crash or close cut off may run again. With `unsafe`, the model is told the call was
@@ -161,6 +163,10 @@ export interface DelegateTask<Ports = any> {
   readonly key?: string;
   /** The model the child session runs on, in place of the agent's own, else the caller's session's. */
   readonly model?: ModelRef;
+  /** The child session's thinking level, in place of the caller's session's. */
+  readonly thinkingLevel?: ModelThinkingLevel;
+  /** How many tool rounds the child session's run may take, 1 or more, in place of the caller's session's `maxTurns`. */
+  readonly maxTurns?: number;
 }
 
 /** What a delegate's `start` hands its sub-agents. One that keeps a state gives `DelegateTasksWithState`. */
@@ -400,6 +406,8 @@ export interface StartedTask {
   readonly agent: string;
   readonly task: string;
   readonly model?: ModelRef;
+  readonly thinkingLevel?: ModelThinkingLevel;
+  readonly maxTurns?: number;
 }
 
 /** What a delegate's call started, as a runtime stores it. It is JSON. */
@@ -412,7 +420,8 @@ export interface StartedDelegate {
  * Starts a delegate's call for a runtime: the tasks it hands out and the state `finish` gets back, or the result that
  * ends the call without any. `args` are the arguments the delegate's parameters validated, and `context` makes what
  * `start` gets, called only for a delegate that has one. It rejects with what `start` threw, and with a `TypeError`
- * for tasks no runtime takes: none, two of one key, or one for an agent that is not the delegate's.
+ * for tasks no runtime takes: none, two of one key, one for an agent that is not the delegate's, one with a
+ * `thinkingLevel` pi-ai does not have, or one with a `maxTurns` that is not an integer of 1 or more.
  */
 export async function startDelegate(
   tool: DelegateDefinition,
@@ -424,20 +433,32 @@ export async function startDelegate(
       ? { tasks: [{ agent: tool.agents[0]!, task: delegateParameters.parse(args).task }] }
       : await tool.start(args, await context());
   if (!("tasks" in started)) return { result: started };
-  const tasks = started.tasks.map(({ agent, task, key = agent.kind, model }): StartedTask => ({
+  const tasks = started.tasks.map(({ agent, task, key = agent.kind, model, thinkingLevel, maxTurns }): StartedTask => ({
     key,
     agent: agent.kind,
     task,
     ...(model !== undefined && { model: { provider: model.provider, modelId: model.modelId } }),
+    ...(thinkingLevel !== undefined && { thinkingLevel }),
+    ...(maxTurns !== undefined && { maxTurns }),
   }));
   if (tasks.length === 0) throw new TypeError(`Delegate \`${tool.name}\` started no task`);
   const keys = new Set<string>();
-  for (const [index, { key, agent }] of tasks.entries()) {
+  for (const [index, { key, agent, thinkingLevel, maxTurns }] of tasks.entries()) {
     if (!tool.agents.includes(started.tasks[index]!.agent)) {
       throw new TypeError(`Delegate \`${tool.name}\` gave a task to \`${agent}\`, which is not one of its agents`);
     }
     if (keys.has(key)) throw new TypeError(`Delegate \`${tool.name}\` gave two tasks the key \`${key}\``);
     keys.add(key);
+    if (thinkingLevel !== undefined && !Object.hasOwn(THINKING_LEVELS, thinkingLevel)) {
+      throw new TypeError(
+        `Delegate \`${tool.name}\` gave the task \`${key}\` a \`thinkingLevel\` of ${String(thinkingLevel)}, not one of ${Object.keys(THINKING_LEVELS).join(", ")}`,
+      );
+    }
+    if (maxTurns !== undefined && !(Number.isSafeInteger(maxTurns) && maxTurns >= 1)) {
+      throw new TypeError(
+        `Delegate \`${tool.name}\` gave the task \`${key}\` a \`maxTurns\` of ${String(maxTurns)}, not an integer of 1 or more`,
+      );
+    }
   }
   const { state = null } = started as DelegateTasks<JsonValue>;
   if (!isJson(state)) throw new TypeError(`Delegate \`${tool.name}\` gave a state that is not JSON`);
