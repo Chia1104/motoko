@@ -268,6 +268,7 @@ type InstanceReport =
       kind: "reply_failed"; sessionId: string; requestId: string;
       to: { scope, sessionId, toolCallId };  // the reply address, without its token
       attempt: number; gaveUp: boolean }
+  | { source: "runtime"; scope: StorageScope; kind: "state_invalid"; sessionId: string; state: string; error: string }
   | { source: "runtime"; scope: StorageScope; kind: "image_missing"; sessionId: string; ref: string }
   | { source: "runtime"; scope: StorageScope; error: unknown; kind: "image_read_failed"; sessionId: string; ref: string };
 ```
@@ -288,6 +289,9 @@ faulted or a storage failure. The runtime's own kinds mean the following:
 - `auto_approve_failed`: `autoApprove` threw or rejected for the call it names, which waits for an operator, or the
   runtime could not commit the approval of a call `autoApprove` let run
   ([Durable approval](/docs/pi/durable-approval#calls-autoapprove-decides)).
+
+`state_invalid` names a state by `state`, whose stored value its schema refuses, with the schema's `error`. It read as
+its `initial` ([Session state](/docs/core/session-state#changing-its-shape)).
 
 `image_missing` names an image the image store no longer holds. The model read it as text instead.
 `image_read_failed` names an image the store failed to give after the tries that its `retry` allows. The model read

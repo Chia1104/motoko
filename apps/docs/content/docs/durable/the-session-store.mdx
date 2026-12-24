@@ -31,8 +31,8 @@ topicOf(scope, sessionId): string
 
 A session is one JSON document and one append-only log of entries, numbered from 1.
 
-- The document holds the session's settings, its title, what it spent, and its
-  [provider session](/docs/durable/what-it-runs#the-provider-session) id. It holds the waiting inputs, and the
+- The document holds the session's settings, its title, what it spent, its tools' [states](/docs/core/session-state),
+  and its [provider session](/docs/durable/what-it-runs#the-provider-session) id. It holds the waiting inputs, and the
   idempotency keys of `submit` and `continue` with where each one's input went. It holds the log's head, the open run,
   the time the run has worked, and the first entry the model reads after the newest compaction. It holds the asks
   whose answers wait, with the entry each one's input became. It holds an abort, a retry's wait, a compaction that

@@ -80,6 +80,7 @@ snapshot 不帶 runtime 為自己建立的東西，也不帶 app 交給它的東
 - provider session、lease 和 driver 的工作；
 - ports 和憑證；
 - motoko-pi [app extension](/docs/pi/app-extensions) 的文件和 task；
+- session 的工具保存的[狀態](/docs/core/session-state)；
 - 已刪除的 session。
 
 session 還沒完成的工作也不會搬移。它要在搬移前 settle，或以 `abort` 結束。

@@ -24,7 +24,17 @@ import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-w
 import { createPiRuntime } from "../src/index.ts";
 import type { MotokoHost, PiRuntime, PiRuntimeOptions } from "../src/index.ts";
 
-import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
+import {
+  after,
+  crashingHost,
+  durableMemoryHost,
+  eventually,
+  fauxModels,
+  isRunEnd,
+  memoryHost,
+  memoryPlace,
+  readUntil,
+} from "./helpers.ts";
 import type { MemoryPlace } from "./helpers.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -462,45 +472,10 @@ async function stored(place: MemoryPlace, agent: { kind: string }, name: string)
   return { children: children.length, submissions };
 }
 
-function crashingHost(place: MemoryPlace, crashes: (writes: readonly StorageWrite[]) => boolean): MotokoHost {
-  const base = durableMemoryHost(place);
-  let crashed = false;
-  return {
-    ...base,
-    async storage(scope, lease) {
-      const storage = await base.storage(scope, lease);
-      return new Proxy(storage, {
-        get(object, property) {
-          if (property === "commit") {
-            return async (...args: Parameters<typeof storage.commit>) => {
-              if (!crashed && crashes(args[0].flat())) {
-                crashed = true;
-                throw new Error("The process died");
-              }
-              return object.commit(...args);
-            };
-          }
-          const value: unknown = Reflect.get(object, property, object);
-          return typeof value === "function" ? value.bind(object) : value;
-        },
-      });
-    },
-  };
-}
-
 const makesChild = (writes: readonly StorageWrite[]) =>
   writes.some((write) => write.type === "conversation" && write.value.owner !== undefined);
 const submitsTask = (writes: readonly StorageWrite[]) =>
   writes.some((write) => write.type === "submission" && write.value.requestId?.startsWith("delegate:") === true);
-const after = (first: (writes: readonly StorageWrite[]) => boolean) => {
-  let seen = false;
-  return (writes: readonly StorageWrite[]) => {
-    if (seen) return true;
-    seen = first(writes);
-    return false;
-  };
-};
-
 const council = defineDelegate({
   name: "council",
   description: "Ask two researchers",

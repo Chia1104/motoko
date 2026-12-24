@@ -2,6 +2,7 @@ import type { ToolCall } from "@earendil-works/pi-ai";
 
 import {
   callRequestId,
+  changedState,
   declinedText,
   finishDelegate,
   gateOf,
@@ -12,7 +13,9 @@ import {
   resultImages,
   SessionNotFoundError,
   startDelegate,
+  stateReader,
   storeImages,
+  toolState,
   validated,
 } from "@chia1104/motoko-core";
 import type {
@@ -25,6 +28,7 @@ import type {
   DelegateDefinition,
   Image,
   JsonObject,
+  StateUpdate,
   ToolResult,
 } from "@chia1104/motoko-core";
 import type { MotokoEventOf, StoredImage } from "@chia1104/motoko-wire";
@@ -98,6 +102,7 @@ async function autoApproved(
         tier,
         // SAFETY: a call's arguments are the JSON object the model wrote.
         args: call.arguments as JsonObject,
+        state: stateReader(() => doc.state, engine.stateRefused(ref)),
       },
       ref,
       work.signal,
@@ -119,6 +124,7 @@ async function checked(
   engine: Engine,
   ref: SessionRef,
   run: number,
+  doc: SessionDoc,
   tool: AppToolDefinition,
   call: ToolCall,
   args: unknown,
@@ -135,7 +141,15 @@ async function checked(
     work.signal.throwIfAborted();
     if (ports instanceof PortsUnavailableError) throw ports;
     const { scope, sessionId } = ref;
-    const result = await tool.check!(args, { ports, signal: work.signal, scope, sessionId, toolCallId: call.id });
+    const state = stateReader(() => doc.state, engine.stateRefused(ref));
+    const result = await tool.check!(args, {
+      ports,
+      signal: work.signal,
+      scope,
+      sessionId,
+      toolCallId: call.id,
+      state,
+    });
     outcome = result && returned(tool.name, result);
   } catch (error) {
     outcome = { status: "error", text: messageOf(error), images: [] };
@@ -178,11 +192,21 @@ export async function callTools(
     text: string,
     { details, images }: Pick<Outcome, "details" | "images"> = {},
     spent = 0,
+    updates: readonly StateUpdate[] = [],
   ) => {
-    await engine.commitAt(ref, at, (fresh) => ({
-      doc: spend(fresh, spent),
-      entries: [resultEntry(call.id, call.name, status, text, details, images)],
-    }));
+    await engine.commitAt(ref, at, (fresh) => {
+      const doc = spend(fresh, spent);
+      const result = resultEntry(call.id, call.name, status, text, details, images);
+      // An abort adds no entry, and its notice may not have reached the call before it ended.
+      if (updates.length === 0 || fresh.abort !== undefined) return { doc, entries: [result] };
+      try {
+        const changed = changedState(fresh.state, updates, engine.stateRefused(ref));
+        return { doc: { ...doc, state: { ...fresh.state, ...changed } }, entries: [result] };
+      } catch (error) {
+        // The tool ran already, so its call ends with an error the model reads instead of running again.
+        return { doc, entries: [resultEntry(call.id, call.name, "error", messageOf(error))] };
+      }
+    });
     return CONTINUE;
   };
   const tool = offered.get(call.name);
@@ -199,7 +223,7 @@ export async function callTools(
   // A deploy may bring the check to a call that was asked about already, which is checked once it is approved.
   const goesOn = !asked || decision?.approved === true;
   if (tool.kind === "app" && tool.check !== undefined && !next.checked && !claimed && goesOn && parsed.success) {
-    const said = await checked(engine, ref, run, tool, call, parsed.data, time);
+    const said = await checked(engine, ref, run, doc, tool, call, parsed.data, time);
     if ("stopped" in said) {
       return time !== undefined && said.timedOut ? timeUp(engine, ref, agent, doc.head, calls, time.limit) : CONTINUE;
     }
@@ -283,6 +307,8 @@ export async function callTools(
   // the step before the claim, and the call runs when the step is called again.
   const work = engine.work(ref, run);
   let outcome: Returned | { readonly status: "error"; readonly text: string } | undefined;
+  // A session's calls run one at a time, so its states are as they were when the step read it.
+  const { state, end } = toolState(() => doc.state, engine.stateRefused(ref));
   try {
     if (unsafe) {
       // The claim reads the session as it commits, so an abort that came before it, which adds no entry and whose
@@ -329,6 +355,7 @@ export async function callTools(
           toolCallId: call.id,
           requestId: callRequestId(tool.kind, ref.scope, ref.sessionId, call.id, next.round),
           ...(approver !== undefined && { approvedBy: approver }),
+          state,
           output(text) {
             output += text;
             void update({ output });
@@ -344,12 +371,15 @@ export async function callTools(
     work.end();
     engine.checkOpen(ref.scope);
   }
+  const updates = end();
   if (outcome === undefined) {
     if (time !== undefined && work.timedOut()) return timeUp(engine, ref, agent, at, calls, time.limit);
     return CONTINUE;
   }
   const kept: Outcome = "images" in outcome ? await withStoredImages(engine, ref, outcome) : outcome;
-  return finish(at, kept.status, kept.text, kept, work.spent());
+  // A tool may return though it was stopped, and a call that was stopped changes no state.
+  const endedWell = kept.status === "ok" && !work.signal.aborted;
+  return finish(at, kept.status, kept.text, kept, work.spent(), endedWell ? updates : []);
 }
 
 /** Ends a run whose time is up, after cancelling what its open calls wait for. */

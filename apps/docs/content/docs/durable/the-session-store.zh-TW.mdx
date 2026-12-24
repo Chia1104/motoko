@@ -28,7 +28,7 @@ topicOf(scope, sessionId): string
 
 session 是一份 JSON 文件，加上一份只能附加的 entry 日誌，entry 從 1 開始編號。
 
-- 文件保存 session 的設定、標題、花費，以及它的 [provider session](/docs/durable/what-it-runs#the-provider-session) id。它保存等待中的 input，以及 `submit` 和 `continue` 的冪等鍵，連同每個鍵的 input 去了哪裡。它保存日誌的 head、進行中的 run、run 已經工作的時間，以及最新一次 compaction 之後模型讀取的第一個 entry。它保存回答還在等待的 ask，連同每個 ask 的 input 成為哪個 entry。它保存 abort、重試的等待、等待摘要的 compaction，以及 `active`，表示是否有 driver 在推進這個 session。child session 的文件還會指名它的 sub-agent，以及擁有它的 delegate 呼叫。由[匯入](/docs/core/moving-an-instance)建立的 session，會指名它在 snapshot 中的 id，以及 snapshot 的雜湊值。
+- 文件保存 session 的設定、標題、花費、工具的[狀態](/docs/core/session-state)，以及它的 [provider session](/docs/durable/what-it-runs#the-provider-session) id。它保存等待中的 input，以及 `submit` 和 `continue` 的冪等鍵，連同每個鍵的 input 去了哪裡。它保存日誌的 head、進行中的 run、run 已經工作的時間，以及最新一次 compaction 之後模型讀取的第一個 entry。它保存回答還在等待的 ask，連同每個 ask 的 input 成為哪個 entry。它保存 abort、重試的等待、等待摘要的 compaction，以及 `active`，表示是否有 driver 在推進這個 session。child session 的文件還會指名它的 sub-agent，以及擁有它的 delegate 呼叫。由[匯入](/docs/core/moving-an-instance)建立的 session，會指名它在 snapshot 中的 id，以及 snapshot 的雜湊值。
 - entry 記錄發生過的事。它們保存 input、`continue`、告訴模型的 agent 指示和工具（[告訴模型的內容](/docs/durable/what-it-runs#what-the-model-is-told)）、回覆、工具的 `check` 放行的呼叫、核准問題和決定、認領、delegate 的 child、結果，以及每次 run 的結束。
 
 模型讀到的內容和 stream 送出的內容，都從日誌推導而來。重播日誌的讀取端，和即時 follow 日誌的讀取端，會歸併出相同的 view。

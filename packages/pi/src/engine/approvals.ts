@@ -22,6 +22,7 @@ import type {
   ApprovalDecision,
   ApprovalOutcome,
   ApprovalRule,
+  StateRefused,
   StorageScope,
 } from "@chia1104/motoko-core";
 import { ApprovalNotPendingError, declinedText, gateOf } from "@chia1104/motoko-core";
@@ -32,6 +33,7 @@ import { checkedCall, MODEL_ARGS } from "./extensions.ts";
 import type { CallApi, Checked, GatedTool } from "./extensions.ts";
 import { isObject, runRules } from "./inputs.ts";
 import { SessionsDoc } from "./sessions.ts";
+import { sessionState } from "./state.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -143,6 +145,8 @@ export type PiAutoApprove = (call: ApprovalCall, api: CallApi, context: Context)
 export interface GateAuto {
   /** The instance the gate's calls run in. */
   readonly scope: StorageScope;
+  /** Reports a state of a session whose stored value its schema refuses. */
+  readonly stateRefused: (sessionId: string) => StateRefused;
   /**
    * Asks the app's `autoApprove` about a call: `false` for a throw or rejection, which it reports, and `undefined` when
    * the call's `signal` aborted first, so the gate asks again when it runs again.
@@ -243,6 +247,7 @@ export function approvalGate(
               tier: tool.tier,
               args: JSON.parse(JSON.stringify(held)) as JsonObject,
               ...(call.parent !== undefined && { parentToolCallId: call.parent.callId }),
+              state: sessionState(api, context, auto.stateRefused(String(api.conversationId))),
               signal: context.abortSignal ?? NEVER,
             },
             api,

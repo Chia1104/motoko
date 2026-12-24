@@ -22,7 +22,8 @@ import type { LiveChannel, SessionStore } from "./store.ts";
  * A failure that fails no call of the app's. `advance_failed` is a throw of `advance` that the in-process loop will
  * call again. `live_failed` is a live channel's `publish` or unsubscribe that threw or rejected. `image_missing` names
  * an image the image store no longer holds, which the model read as text instead, and `image_read_failed` one the store
- * failed to give after its retries, which the model read as text too.
+ * failed to give after its retries, which the model read as text too. `state_invalid` names a state whose stored value
+ * its schema refuses, which read as its `initial`, with the schema's `error`.
  * `ports_failed` and `models_failed` name a tool call or a model request that failed for it. `auto_approve_failed` is a
  * throw or rejection of `autoApprove`, whose call waits for an operator.
  * `usage_failed` is a throw of `onUsage`, which leaves that request unmetered. `cleanup_failed` is a throw of pi-ai's
@@ -45,6 +46,13 @@ export type DurableReport =
         | "cleanup_failed";
       readonly error: unknown;
       readonly toolCallId?: string;
+    }
+  | {
+      readonly scope: StorageScope;
+      readonly sessionId: string;
+      readonly kind: "state_invalid";
+      readonly state: string;
+      readonly error: string;
     }
   | {
       readonly scope: StorageScope;

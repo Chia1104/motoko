@@ -130,23 +130,25 @@ createDurableRuntime(options): DurableRuntime  // session 契約的 MotokoRuntim
 
 每個不會讓 app 呼叫失敗的失敗，都會讓 `onReport` 收到一份報告。報告的形式是 `{ scope, sessionId, kind, error, ... }`，它的 `kind` 說明失敗的是什麼：
 
-| `kind`                | 失敗的是什麼                                                                                                |
-| --------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `advance_failed`      | app 沒有給 `start` 時，`advance` 丟出錯誤，由 runtime 自己的 `memoryDriver` 重新呼叫                        |
-| `live_failed`         | 即時通道拒絕的通知，或丟出錯誤、reject 的取消訂閱                                                           |
-| `models_failed`       | 丟出錯誤的 `modelsFor`，這會讓 run 以 `model_error` 結束                                                    |
-| `ports_failed`        | 丟出錯誤的 `portsFor`，這會讓該次呼叫以錯誤結果結束                                                         |
-| `auto_approve_failed` | 丟出錯誤或 reject 的 `autoApprove`，它的呼叫改為等待操作者                                                  |
-| `cancel_failed`       | deferred tool 的 `cancel` 丟出錯誤，之後呼叫照樣結束                                                        |
-| `usage_failed`        | 丟出錯誤的 `onUsage`，該次請求因此沒有計量                                                                  |
-| `cleanup_failed`      | 丟出錯誤的 `cleanupSessionResources`（[Provider session](/docs/durable/what-it-runs#the-provider-session)） |
-| `reply_failed`        | 送出 ask 的回答失敗（[Ask](/docs/durable/what-it-runs#asks)）                                               |
-| `image_missing`       | 圖片 store 已經沒有的圖片，以 `ref` 指名，模型把它讀成文字                                                  |
-| `image_read_failed`   | 以 `ref` 指名的圖片，圖片 store 用完它的 `retry` 給的嘗試次數後仍無法提供，模型把它讀成文字                 |
+| `kind`                | 失敗的是什麼                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `advance_failed`      | app 沒有給 `start` 時，`advance` 丟出錯誤，由 runtime 自己的 `memoryDriver` 重新呼叫                          |
+| `live_failed`         | 即時通道拒絕的通知，或丟出錯誤、reject 的取消訂閱                                                             |
+| `models_failed`       | 丟出錯誤的 `modelsFor`，這會讓 run 以 `model_error` 結束                                                      |
+| `ports_failed`        | 丟出錯誤的 `portsFor`，這會讓該次呼叫以錯誤結果結束                                                           |
+| `auto_approve_failed` | 丟出錯誤或 reject 的 `autoApprove`，它的呼叫改為等待操作者                                                    |
+| `cancel_failed`       | deferred tool 的 `cancel` 丟出錯誤，之後呼叫照樣結束                                                          |
+| `usage_failed`        | 丟出錯誤的 `onUsage`，該次請求因此沒有計量                                                                    |
+| `cleanup_failed`      | 丟出錯誤的 `cleanupSessionResources`（[Provider session](/docs/durable/what-it-runs#the-provider-session)）   |
+| `reply_failed`        | 送出 ask 的回答失敗（[Ask](/docs/durable/what-it-runs#asks)）                                                 |
+| `state_invalid`       | 被 schema 拒絕的狀態保存值，因此讀成 `initial`（[Session 狀態](/docs/core/session-state#changing-its-shape)） |
+| `image_missing`       | 圖片 store 已經沒有的圖片，以 `ref` 指名，模型把它讀成文字                                                    |
+| `image_read_failed`   | 以 `ref` 指名的圖片，圖片 store 用完它的 `retry` 給的嘗試次數後仍無法提供，模型把它讀成文字                   |
 
 有些 kind 帶有更多欄位：
 
 - `ports_failed`、`auto_approve_failed` 和 `cancel_failed` 以 `toolCallId` 指名呼叫。
+- `state_invalid` 以 `state` 指名狀態，它的 `error` 是 schema 的錯誤字串。
 - `image_missing` 以 `ref` 指名圖片，沒有 `error`。沒有圖片 store 的 runtime，會用這種方式回報日誌以參照保存的每張圖片。
 - `reply_failed` 帶有 ask 的 `requestId`、不含 token 的位址 `to`、從 1 起算的 `attempt`，以及 `gaveUp`，表示這是不是最後一次送出。
 

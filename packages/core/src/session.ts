@@ -7,6 +7,7 @@ import type { AgentDefinition, ModelRef } from "./agent.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
 import type { ImportResult, InstanceSnapshot } from "./snapshot.ts";
+import type { StateReader } from "./state.ts";
 
 /**
  * What `modelsFor` resolves for a scope: the pi-ai model access of that one instance, or a function returning the
@@ -54,6 +55,8 @@ export interface ApprovalCall {
   readonly args: JsonObject;
   /** For a nested call, as a code mode script makes, the call that made it, which may be a nested call too. */
   readonly parentToolCallId?: string;
+  /** Reads the session's states, such as one its tools keep of the pages its searches found. */
+  readonly state: StateReader;
   /** Aborts when the check is no longer wanted, because the run stopped or the instance closes. */
   readonly signal: AbortSignal;
 }

@@ -19,6 +19,7 @@ import { recoveryCases } from "./testing/recovery.ts";
 import { repliesCases } from "./testing/replies.ts";
 import { sessionsCases } from "./testing/sessions.ts";
 import { givingBack, snapshotCases } from "./testing/snapshots.ts";
+import { stateCases } from "./testing/state.ts";
 import { toolsCases } from "./testing/tools.ts";
 import { usageCases } from "./testing/usage.ts";
 
@@ -69,6 +70,7 @@ const refusedForGood = (error: unknown) =>
 const cases: Record<string, RuntimeCase> = {
   ...sessionsCases,
   ...toolsCases,
+  ...stateCases,
   ...delegatesCases,
   ...repliesCases,
   ...inputsCases,

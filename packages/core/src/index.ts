@@ -157,8 +157,10 @@ export type {
   ToolResult,
   ToolSpec,
 } from "./tool.ts";
+export { changedState, defineState, readState, stateReader, toolState } from "./state.ts";
+export type { StateDefinition, StateReader, StateRefused, StateUpdate, StoredState, ToolState } from "./state.ts";
 export { JSON_SCHEMA_TARGET, omitOfferedNulls, validated } from "./schema.ts";
-export type { Schema, SchemaOutput, ToolJsonSchema } from "./schema.ts";
+export type { Schema, SchemaInput, SchemaOutput, ToolJsonSchema } from "./schema.ts";
 export {
   carriedRules,
   entryMessages,

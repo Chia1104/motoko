@@ -10,6 +10,7 @@ import { toolJsonSchema } from "./schema.ts";
 import type { Schema, SchemaOutput, ToolJsonSchema } from "./schema.ts";
 import type { StorageScope } from "./scope.ts";
 import { THINKING_LEVELS } from "./settings.ts";
+import type { StateReader, ToolState } from "./state.ts";
 
 /**
  * Whether a call that a crash or close cut off may run again. With `unsafe`, the model is told the call was
@@ -71,6 +72,8 @@ export interface ToolContext<Ports = unknown> {
    * for none. It comes from the stored decision, so a call that runs again after a restart reads the same.
    */
   readonly approvedBy?: ApprovedBy;
+  /** The session's states, which the call reads, and changes as it ends without an error. */
+  readonly state: ToolState;
   /**
    * Appends running output that clients see as `tool:update` while the call runs. Progress is committed at most every
    * 100 ms and may be lost in a crash. The result is what the model reads.
@@ -106,6 +109,8 @@ export interface CheckContext<Ports = unknown> {
   readonly scope: StorageScope;
   readonly sessionId: string;
   readonly toolCallId: string;
+  /** Reads the session's states. */
+  readonly state: StateReader;
 }
 
 export interface ToolSpec<Ports, Params extends Schema, Details extends JsonValue> {

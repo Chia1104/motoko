@@ -1,11 +1,14 @@
 import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
+import * as z from "zod";
 
 import { foldEvents, IMAGE_REF_PATTERN } from "@chia1104/motoko-wire";
 
 import { SessionNotFoundError } from "../errors.ts";
 import { IMAGE_UNAVAILABLE, IMAGE_UNREADABLE, imageKey, imageScopePrefix, ImageStoreError } from "../images.ts";
+import { defineState } from "../state.ts";
+import { defineTool } from "../tool.ts";
 
 import {
   assertEqual,
@@ -152,6 +155,37 @@ export const imagesCases: Record<string, RuntimeCase> = {
     if (said?.includes("image store") !== true) fail(`the error result says ${show(parts)}`);
     assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
     assertEqual(images.objects.size, 0, "the images the store holds");
+  },
+
+  async "keeps nothing of what a call changed of the session's state when the image store cannot keep its images"({
+    script,
+    images,
+    deployed,
+    reopen,
+  }) {
+    const Shots = defineState({ name: "shots", schema: z.number(), initial: 0 });
+    const seen: number[] = [];
+    const shoot = defineTool({
+      name: "shoot",
+      description: "Take a shot, which the session counts",
+      tier: "read",
+      parameters: z.object({}),
+      async execute(_args, { state }) {
+        seen.push(await state.get(Shots));
+        state.update(Shots, (shots) => shots + 1);
+        return { text: "taken", images: [PIXEL] };
+      },
+    });
+    const { instance } = await reopen([deployed({ add: [shoot] })]);
+    const session = instance.session((await instance.createSession()).id);
+    images.failPuts = 99;
+    script([callTool("shoot", {}, "s-1"), fauxAssistantMessage("Noted.")]);
+    await session.submit({ text: "Take one", requestId: "m1" });
+    assertEqual(eventOf(await readUntil(session, isRunEnd), "tool:end")?.status, "error", "the call's end");
+    images.failPuts = 0;
+    script([callTool("shoot", {}, "s-2"), callTool("shoot", {}, "s-3"), fauxAssistantMessage("Two.")]);
+    await session.wait((await session.submit({ text: "Take two", requestId: "m2" })).submissionId);
+    assertEqual(seen, [0, 0, 1], "the shots each call read");
   },
 
   async "still shows the children of a delegate's call whose finish gave images the image store cannot keep"({

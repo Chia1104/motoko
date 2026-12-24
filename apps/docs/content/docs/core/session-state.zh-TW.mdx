@@ -1,0 +1,54 @@
+---
+title: "Session 狀態"
+description: "app 的工具如何用 defineState 在 session 裡保存狀態、變更何時生效，以及誰能讀取它。"
+---
+
+狀態是 app 的工具記住的、關於某一個 session 的事，例如這個 session 搜尋到的頁面。app 用 `defineState` 宣告它一次。app 的工具變更它，工具和 `autoApprove` 讀取它：
+
+<include meta='title="examples/session-state.ts"'>../../../../../packages/core/examples/session-state.ts</include>
+
+## 宣告狀態 [#declaring-a-state]
+
+```ts
+defineState({ name, schema, initial })
+```
+
+- `name` 是 session 保存這個狀態用的名稱。同一個 app 的兩個狀態不能同名。它要符合 `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`。
+- `schema` 是值的 [schema](/docs/core/definitions#schemas)，值是 JSON。
+- `initial` 是 session 還沒有值時的值。定義保存它的一份凍結副本。
+
+名稱不符合規則，或 `initial` 不是 JSON、被 schema 拒絕時，`defineState` 會拋出 `TypeError`。定義裡不含任何 session 的值，所以 client 可以 import 它。
+
+## 讀取和變更 [#reading-and-changing-it]
+
+工具的 `execute` 和 [`check`](/docs/core/definitions#checking-a-call) 的 context 上有 `context.state`，[`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 收到的呼叫上也有。
+
+- `get(state)` 會 resolve 經過 schema 驗證的值。呼叫端可以修改拿到的物件，這不會改變狀態。
+- `update(state, change)` 只有 `execute` 能用。`change` 收到目前的值，回傳完整的新值。
+
+變更在呼叫結束時生效：
+
+- **只有順利結束的呼叫會變更狀態。** 拋出錯誤、回傳 `isError: true` 或被停止的呼叫，什麼都不會變更。`execute` 之後結果才變成錯誤的呼叫也一樣，例如 image store 存不下它的圖片時。
+- **同時執行的呼叫不會互相蓋掉。** `change` 收到的是呼叫結束時最新的值，包含其他呼叫在這段期間的變更。它可能執行不只一次，所以只能用來計算新值，也不能是 async。
+- **呼叫讀得到自己的變更。** `update` 之後的 `get` 會給出變更後的值。這個呼叫結束之前，其他呼叫讀不到它。
+- **被拒絕的值會讓呼叫以錯誤結束。** 這是指不是 JSON，或被 schema 拒絕的值。`change` 拋出錯誤時也一樣。這時呼叫的所有變更都不會生效。
+- **一個呼叫只變更狀態一次。** 當機後再執行一次的 safe 呼叫，不會重複變更。它讀到的狀態不含第一次執行所做的變更。
+
+<Callout type="warn" title="motoko-pi 上的當機和中止">
+  pi-durable 會在呼叫的變更之後，另外 commit 呼叫的結果。在兩者之間當機時，變更會留下來，但 unsafe 呼叫會以中斷結束。在兩者之間中止時，變更也會留下來，而呼叫以中止結束。motoko-durable 則一次 commit 兩者。
+</Callout>
+
+## 保存多久 [#how-long-it-lives]
+
+狀態屬於一個 session。重啟和 compaction 之後它仍然在，並且[隨著 session 刪除](/docs/core/deleting-a-session)。delegate 的 child session 有自己的狀態。client 看不到狀態，模型只讀得到工具回傳的部分。
+
+狀態要保持精簡。motoko-durable 把所有狀態存在 session 的文件裡，每次 commit 都會寫入整份文件。多個 session 共用的東西，或會無限增長的東西，應該放在 app 自己的 store，透過 `ports` 存取。
+
+## 改變格式 [#changing-its-shape]
+
+部署可以改變狀態的 schema。session 保存的值會用新的 schema 讀取：
+
+- schema 裡有預設值的欄位，在值缺少它時讀成預設值。
+- 被新 schema 拒絕的值會讀成 `initial`。runtime 把它回報為 `state_invalid`，附上狀態的名稱和 schema 的錯誤。下一次變更會取代它。
+
+要保留舊的值，就讓 schema 同時接受兩種格式，或用新的名稱宣告新的格式。

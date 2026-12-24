@@ -19,6 +19,7 @@ app 用 `defineTool` 宣告工具。`parameters` 是 object [schema](#schemas)�
 - `toolCallId`：模型給這次呼叫的 ID。重啟後的 replay 沿用同一個 ID。有些 provider 每一輪都給呼叫相同的 ID，所以不能用它識別呼叫產生的效果。
 - `requestId`：這次呼叫的冪等 key。這次呼叫每次執行時它都相同，而且只屬於這個呼叫，不會和其他 session、instance 或 store 的呼叫重複。會建立東西的工具，用它當作所建立東西的 key，或用它產生 ID。這樣當機後再執行一次的呼叫，就會找到第一次執行時建立的東西。
 - `approvedBy`：等待過決定的呼叫是誰核准的。操作者的 `approve` 是 `operator`，app 的 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 是 `auto`。沒有等待決定的呼叫沒有這個欄位。runtime 從保存的決定讀出它，所以當機後再執行一次的 safe 呼叫讀到的也一樣。它是這個呼叫自己的決定，不會是之前同一個 ID 的呼叫的決定，因為有些 provider 每一輪都給呼叫相同的 ID。只能憑人的決定執行的工具，例如讓程式碼碰到真實帳戶的工具，就在這裡檢查是不是 `operator`，而不是自己記錄決定。
+- `state`：讀取和變更 [session 狀態](/docs/core/session-state)。
 - `output(text)`：附加執行中的輸出。呼叫執行時，client 會以 `tool:update` 看到它。runtime 最多每 100 ms commit 一次，當機可能會遺失它。
 - `update(details)`：取代 client 以 `tool:update` 看到的執行中 details。結束時，結果的 `details` 會取代它們。
 
@@ -46,7 +47,7 @@ runtime 只轉換一次，把 schema 轉成 JSON Schema，pi 用它驗證並轉�
 - 回傳結果會直接回答呼叫，結果的格式和 `execute` 回傳的一樣。`execute` 不會執行。
 - 回傳 `undefined` 會讓呼叫繼續走到關卡，再到 `execute`。
 
-`context` 有 `ports`、`signal`、`scope`、`sessionId` 和 `toolCallId`。ports 是為這次檢查解析的，所以 `portsFor` 在核准之前也會執行，在 `execute` 之前會再執行一次。失敗的 `portsFor` 會拒絕呼叫。
+`context` 有 `ports`、`signal`、`scope`、`sessionId`、`toolCallId` 和 `state`，`state` 在這裡只能讀取 [session 狀態](/docs/core/session-state)。ports 是為這次檢查解析的，所以 `portsFor` 在核准之前也會執行，在 `execute` 之前會再執行一次。失敗的 `portsFor` 會拒絕呼叫。
 
 不論呼叫是否等待核准，工具的每個呼叫都會經過檢查，而且檢查在 app 的 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 之前執行。每個呼叫只檢查一次，重啟後也不會再檢查。只有在 runtime 保存檢查結果之前就被打斷的檢查，才會再執行一次。呼叫等待核准時，部署若為它的工具加上 `check`，檢查會在呼叫執行之前執行，最晚在呼叫核准之後。檢查拒絕這樣的呼叫時，呼叫即使已經核准也會結束。
 
