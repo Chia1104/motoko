@@ -27,6 +27,8 @@ autoApprove?: (call: ApprovalCall, api: CallApi, context: Context) => boolean | 
 
 instance 重啟、registry 重新安裝，以及決定送達時，關卡都會再執行一次。它先讀取訊號。它讓核准的呼叫通過，擋下被拒絕的呼叫，不管那時 session 的規則怎麼說。接著一個 `afterTool` hook 把 `This call was declined: <comment>` 當作被拒絕呼叫的結果交給模型。沒有 comment，或 comment 是空白時，結果是 `This call was declined.`。這段文字不提是誰拒絕的，所以不管 app 的 prompt 說由誰決定，它都說得通。
 
+工具的 `check` 拒絕的呼叫，以及參數被工具的 `parameters` 拒絕、又需要把關的呼叫，關卡也會擋下。關卡把原因 memoize 為 `motoko.gate.refused`，同一個 hook 把這段訊息當作呼叫的結果交給模型。巢狀呼叫收到的則是錯誤碼為 `refused` 的錯誤診斷。
+
 ## 詢問呼叫時用的參數 [#the-arguments-a-call-is-asked-about]
 
 詢問操作者時，用的是呼叫實際執行時的參數。關卡是最後一個 `beforeTool` hook，排在 app 的 hook 之後。呼叫第一次暫停時，關卡會把它看到的參數 memoize 在這個呼叫的工具任務上，名為 `motoko.gate.args`。`approval:request.args` 就是這些參數。任務結束時這份 memo 就會消失，所以 `approve()` 會把參數和決定一起記錄下來。

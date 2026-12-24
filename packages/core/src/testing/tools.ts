@@ -5,6 +5,7 @@ import { foldEvents } from "@chia1104/motoko-wire";
 
 import { ApprovalNotPendingError, InvalidRequestError } from "../errors.ts";
 import type { JsonValue } from "../json.ts";
+import { validated } from "../schema.ts";
 import { defineTool } from "../tool.ts";
 import type { ToolSpec } from "../tool.ts";
 
@@ -163,14 +164,13 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const ends = items.flatMap(({ event }) => (event.type === "tool:end" ? [event] : []));
     assertEqual(typesOf(items).includes("approval:request"), false, "whether an operator was asked");
     assertEqual(
-      ends.map(({ toolCallId, status, details }) => ({ toolCallId, status, details })),
+      ends.map(({ toolCallId, status, error, details }) => ({ toolCallId, status, error, details })),
       [
-        { toolCallId: "ar-1", status: "error" },
+        { toolCallId: "ar-1", status: "error", error: "There is no note gone." },
         { toolCallId: "ar-2", status: "ok", details: { archived: true } },
       ],
       "the calls' ends",
     );
-    if (ends[0]?.error?.includes("There is no note gone.") !== true) fail(`the refusal reads ${show(ends[0]?.error)}`);
     if (lastMessages.at(-1)?.includes("Archived already.") !== true) fail("the model never read the answer");
     assertEqual(ran, ["check gone", "check old"], "what the tool ran");
   },
@@ -189,6 +189,26 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await readUntil(instance.session(id), (event) => event.type === "approval:request");
     assertEqual(ran, ["check a"], "what ran before the decision");
     const session = (await reopen(agents)).instance.session(id);
+    await session.approve([{ toolCallId: "ar-1", approved: true }]);
+    await readUntil(session, isRunEnd);
+    assertEqual(ran, ["check a", "archive a"], "what the tool ran");
+  },
+
+  async "checks a call that waited for its decision before a deploy gave its tool a check, once, before it runs"({
+    script,
+    ran,
+    deployed,
+    reopen,
+  }) {
+    const { check: _check, ...unchecked } = checkedTool(ran, async () => undefined);
+    const { instance } = await reopen([deployed({ add: [unchecked] })]);
+    script([callTool("archive", { key: "a" }, "ar-1"), fauxAssistantMessage("Archived.")]);
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Archive a", requestId: "m1" });
+    await readUntil(instance.session(id), (event) => event.type === "approval:request");
+    assertEqual(ran, [], "what ran before the deploy");
+    const checking = deployed({ add: [checkedTool(ran, async () => undefined)] });
+    const session = (await reopen([checking])).instance.session(id);
     await session.approve([{ toolCallId: "ar-1", approved: true }]);
     await readUntil(session, isRunEnd);
     assertEqual(ran, ["check a", "archive a"], "what the tool ran");
@@ -228,6 +248,12 @@ export const toolsCases: Record<string, RuntimeCase> = {
       "the calls' ends",
     );
     if (!lastMessages.some((message) => message.includes("Name a note"))) fail("the model never read why");
+    const refusal = validated(noteKey, { key: "" });
+    assertEqual(
+      items.flatMap(({ event }) => (event.type === "tool:end" && event.toolCallId === "ar-2" ? [event.error] : [])),
+      [refusal.success ? undefined : refusal.error],
+      "why the parameters' own validation refused the call",
+    );
     assertEqual(ran, [], "what the tools ran");
   },
 

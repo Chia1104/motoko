@@ -28,6 +28,7 @@ export type {
 export type {
   AskEntry,
   AssistantEntry,
+  CheckEntry,
   ClaimEntry,
   CompactionEntry,
   ContinueEntry,

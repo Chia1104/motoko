@@ -40,8 +40,8 @@ A session is one JSON document and one append-only log of entries, numbered from
   names its sub-agent and the delegate's call that owns it. A session that an
   [import](/docs/core/moving-an-instance) made names its id in the snapshot and the snapshot's digest.
 - The entries record what happened. They hold inputs, a `continue`, what the model is told of the agent's instructions
-  and tools ([What the model is told](/docs/durable/what-it-runs#what-the-model-is-told)), replies, approval questions
-  and decisions, claims, a delegate's children, results, and the end of each run.
+  and tools ([What the model is told](/docs/durable/what-it-runs#what-the-model-is-told)), replies, the calls a tool's
+  `check` let go on, approval questions and decisions, claims, a delegate's children, results, and the end of each run.
 
 What the model reads and what the stream sends both derive from the log. A reader that replays the log and a reader
 that followed it live fold the same view.

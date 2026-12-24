@@ -48,7 +48,7 @@ runtime 只轉換一次，把 schema 轉成 JSON Schema，pi 用它驗證並轉�
 
 `context` 有 `ports`、`signal`、`scope`、`sessionId` 和 `toolCallId`。ports 是為這次檢查解析的，所以 `portsFor` 在核准之前也會執行，在 `execute` 之前會再執行一次。失敗的 `portsFor` 會拒絕呼叫。
 
-不論呼叫是否等待核准，工具的每個呼叫都會經過檢查，而且檢查在 app 的 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 之前執行。每個呼叫只檢查一次，重啟後也不會再檢查。只有在 runtime 保存檢查結果之前當機，檢查才會再執行一次。
+不論呼叫是否等待核准，工具的每個呼叫都會經過檢查，而且檢查在 app 的 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 之前執行。每個呼叫只檢查一次，重啟後也不會再檢查。只有在 runtime 保存檢查結果之前就被打斷的檢查，才會再執行一次。呼叫等待核准時，部署若為它的工具加上 `check`，檢查會在呼叫執行之前執行，最晚在呼叫核准之後。檢查拒絕這樣的呼叫時，呼叫即使已經核准也會結束。
 
 參數被 `parameters` 拒絕的呼叫不會經過檢查，也不會拿去問操作者。任何 kind 的工具都是如此，不論有沒有 `check`。
 

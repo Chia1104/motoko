@@ -29,6 +29,7 @@ import type {
   DelegateContext,
   DelegateDefinition,
   PortsTarget,
+  RuntimeImages,
   StartedDelegate,
   ToolDefinition,
   ToolResult,
@@ -52,7 +53,7 @@ import { answerOf } from "./answers.ts";
 import { approvalGate, approvedBy } from "./approvals.ts";
 import type { GateAuto } from "./approvals.ts";
 import { CallsDoc, delegateDetails, shownDetails, startedCall } from "./calls.ts";
-import { withChecksAnswered } from "./extensions.ts";
+import { withChecksAnswered, withImagesStored } from "./extensions.ts";
 import type { AppExtensions, CallCheck, GatedTool } from "./extensions.ts";
 import { resolveInput } from "./inputs.ts";
 import { REPLY_KEY, ReplySignal } from "./replies.ts";
@@ -72,6 +73,8 @@ interface BindOptions {
   readonly auto?: GateAuto | undefined;
   /** Stops a run of a session that spent its budget, before its first request. */
   readonly budgetGate: HookRegistration;
+  /** The runtime's image store, if it has one, for the images a tool's `check` answers with. */
+  readonly images?: RuntimeImages | undefined;
   /** Keep the images of tool results in the image store, and read them for each model request. */
   readonly imageHooks: readonly HookRegistration[];
   /** Applies the `configure` of the agent's inputs that wait for the next run, at the end of the run going on. */
@@ -188,7 +191,8 @@ function gatedTool(agent: AgentDefinition, name: string, options: BindOptions): 
       const parsed = validated(tool.parameters, args);
       return parsed.success ? undefined : parsed.error;
     },
-    ...(tool.kind === "app" && tool.check !== undefined && { check: checkOf(tool, options) }),
+    ...(tool.kind === "app" &&
+      tool.check !== undefined && { check: withImagesStored(checkOf(tool, options), options) }),
   };
 }
 
@@ -531,7 +535,7 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
         ...agent.tools.map((tool) => {
           switch (tool.kind) {
             case "app":
-              return withChecksAnswered(toPiTool(tool, options));
+              return withChecksAnswered(toPiTool(tool, options), options);
             case "delegate":
               return toDelegate(tool, extensionOf, options);
             case "deferred":

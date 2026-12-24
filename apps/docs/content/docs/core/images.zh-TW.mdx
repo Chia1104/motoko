@@ -71,7 +71,7 @@ runtime 啟動時如果沒有它的 session 當初用的圖片 store，就會把
 - 失敗的 put 會等這則訊息的其他 put 結束後才 reject，所以 reject 之後不會再有 put 落地。其他 put 存進去的東西會留在 store 裡。
 - 請求已被接受後才重試的 `submit` 不會 put 任何東西。即使 store 停擺，它也會回傳第一次的 submission。
 - 對已刪除 session 的 `submit`，會在任何 put 之前就以 `SessionNotFoundError` 被拒絕。
-- **工具的圖片。** runtime 在 commit 工具結果之前，先把結果的圖片 put 進 store。put 嘗試完所有次數仍然失敗時，呼叫會以錯誤結果結束，模型會讀到它，因為工具已經執行過了。在 motoko-pi 上，巢狀呼叫的結果會交給發出呼叫的程式，它保留自己的圖片。
+- **工具的圖片。** runtime 在 commit 工具結果之前，先把結果的圖片 put 進 store。put 嘗試完所有次數仍然失敗時，呼叫會以錯誤結果結束，模型會讀到它，因為工具已經執行過了。在 motoko-pi 上，巢狀呼叫的結果會交給發出呼叫的程式，它保留自己的圖片。工具的 [`check`](/docs/core/definitions#checking-a-call) 回答呼叫時附上的圖片，也以同樣的方式放進 store。
 - **讀取時。** 每次模型請求都從 store 讀取它要送出的圖片，模型讀到的位元組和沒有 store 時一樣。`get` 失敗時，runtime 會依 `retry` 的設定重試，和 put 一樣。
 - runtime 在記憶體裡保留它讀過的最新 `cacheBytes` 份 base64，預設是 64 MiB。同時進行中的對同一張圖片的讀取，共用一次 `get`。一個 key 永遠對應同樣的位元組，所以保留的圖片絕不會和 store 裡的不同。但保留的圖片確實會比 app 刪除的物件活得久。runtime 會一直讀取保留的圖片，直到它放掉這張圖片或重啟。
 - 設為 `cacheBytes: 0` 時，runtime 不保留任何圖片，每次請求都讀 store。必須停止提供某張圖片的 app 就這樣設定。app 刪除物件時正在進行的讀取，仍可能把圖片交給共用這次讀取的那些讀取。

@@ -41,7 +41,7 @@ registerDriverConformance(runner, name, (advance, use) => ...)  // 來自 @chia1
 
 一步若已由另一次呼叫先 commit，它的 compare-and-set 會失敗，這次呼叫回傳 `continue`。因此引擎只需要做到至少送達一次，不需要剛好一次。
 
-當機打斷模型請求時，runtime 會重送它。`replay` 為 `"safe"` 的工具，它的呼叫也會再執行一次。工具的 `replay` 預設為 `"unsafe"`。unsafe 呼叫執行之前，步驟會先 commit 一個認領，再讀一次 session。工具的 `check` 放行、又不需要核准的 safe 呼叫也會被認領，再次執行時不會再檢查。unsafe 呼叫的認領之後沒有結果時，呼叫以 `aborted` 結束，模型接著會讀到這個呼叫可能生效了，也可能沒有。兩個 worker 同時推進同一個 session 時，unsafe 呼叫可能在執行之後以這種方式結束。
+當機打斷模型請求時，runtime 會重送它。`replay` 為 `"safe"` 的工具，它的呼叫也會再執行一次。工具的 `replay` 預設為 `"unsafe"`。unsafe 呼叫執行之前，步驟會先 commit 一個認領，再讀一次 session。認領之後沒有結果時，呼叫以 `aborted` 結束，模型接著會讀到這個呼叫可能生效了，也可能沒有。兩個 worker 同時推進同一個 session 時，unsafe 呼叫可能在執行之後以這種方式結束。
 
 在認領之前丟出錯誤的步驟不會認領任何東西，所以再次呼叫這一步時，呼叫會執行。即時通道的 `subscribe` 丟出錯誤時，步驟就以這種方式失敗。認領之後的讀取如果發現呼叫的 run 已經中止、session 已經刪除，或另一個 worker 已經結束這個呼叫，呼叫就不會執行。即使沒有任何相關通知送達這一步，也是如此。
 

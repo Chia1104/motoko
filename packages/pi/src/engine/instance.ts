@@ -368,6 +368,7 @@ export class Instance implements PiInstance, SessionHome {
       nestedApprovalTimeoutMs: nestedApprovalTimeoutOf(this.#options),
       auto: this.#gateAuto(harness),
       budgetGate: budgetGate(harness),
+      images: this.images,
       imageHooks: imageHooks({
         scope: this.scope,
         images: this.images,
@@ -853,7 +854,7 @@ export class Instance implements PiInstance, SessionHome {
 
   async #appExtensions(): Promise<AppExtensions> {
     const app = (await this.#options.extensionsFor?.(this.scope)) ?? [];
-    return appExtensions(this.scope, this.#agents, app, this.#changes.wrapOnYield);
+    return appExtensions(this.scope, this.#agents, app, this.#changes.wrapOnYield, this.images);
   }
 
   async #refreshExtensions(opened: Opened): Promise<void> {

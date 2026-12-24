@@ -51,8 +51,7 @@ therefore has to deliver at least once, not exactly once.
 
 The runtime sends a model request again when a crash cut it off. It also runs again the call of a tool whose `replay`
 is `"safe"`. A tool's `replay` defaults to `"unsafe"`. Before an unsafe call runs, the step commits a claim, then reads
-its session once more. A safe call that its tool's `check` let run without an approval is claimed too, and runs again
-without another check. For an unsafe call, a claim with no result after it ends the call as `aborted`, and the model then reads that the
+its session once more. A claim with no result after it ends the call as `aborted`, and the model then reads that the
 call may or may not have taken effect. Two workers that step one session at once can end an unsafe call that way after
 it ran.
 

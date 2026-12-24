@@ -110,7 +110,8 @@ twice is one object, and no other session or scope shares it.
 - A `submit` to a deleted session is refused with `SessionNotFoundError` before any put.
 - **A tool's.** The runtime puts a tool result's images in the store before it commits the result. A put that still
   fails after its tries ends the call with an error result, which the model reads, because the tool ran already. On
-  motoko-pi, a nested call's result goes to the program that made the call, and it keeps its images.
+  motoko-pi, a nested call's result goes to the program that made the call, and it keeps its images. The images that a
+  tool's [`check`](/docs/core/definitions#checking-a-call) answers with go to the store in the same way.
 - **Read.** Each model request reads the images it sends from the store, and the model reads the same bytes as it
   would without a store. When a `get` fails, the runtime tries it again as `retry` says, as it does a put.
 - A runtime keeps the newest `cacheBytes` of base64 it read in memory, 64 MiB by default. Reads of one image that are

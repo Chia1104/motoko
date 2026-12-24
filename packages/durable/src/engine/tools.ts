@@ -112,9 +112,8 @@ async function autoApproved(
 }
 
 /**
- * What a tool's `check` says of a call that nothing has judged yet: the outcome that ends the call, or none for a call
- * that goes on, with the time it took of the run's limit. It is `stopped` when the run stopped, its time ran out or the
- * runtime closed meanwhile.
+ * What a tool's `check` says of a call: the outcome that ends the call, or none for a call that goes on, with the time
+ * it took of the run's limit. It is `stopped` when the run stopped, its time ran out or the runtime closed meanwhile.
  */
 async function checked(
   engine: Engine,
@@ -149,9 +148,9 @@ async function checked(
 }
 
 /**
- * The step of a run whose model called tools: it takes one open call one move on. It parks the run at a call that
- * waits for a decision, ends a call that cannot run, that its tool's `check` ended or that was declined, runs an app
- * tool's call to its result, or hands a deferred tool's or a delegate's call on to `deferred` or `delegate`.
+ * The step of a run whose model called tools: it takes one open call one move on. It has the call's tool `check` it,
+ * parks the run at a call that waits for a decision, ends a call that cannot run or was declined, runs an app tool's
+ * call to its result, or hands a deferred tool's or a delegate's call on to `deferred` or `delegate`.
  */
 export async function callTools(
   engine: Engine,
@@ -196,11 +195,10 @@ export async function callTools(
   const parsed = validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
   const { asked, decision, claimed, defer, delegate: started } = next;
   const unjudged = !asked && !claimed && decision === undefined && defer === undefined && started === undefined;
-  const checks = unjudged && tool.kind === "app" && tool.check !== undefined;
-  // What the check spent of the run's time, which the step's next commit counts.
-  let spent = 0;
   if (unjudged && !parsed.success) return finish(doc.head, "error", parsed.error);
-  if (checks && parsed.success) {
+  // A deploy may bring the check to a call that was asked about already, which is checked once it is approved.
+  const goesOn = !asked || decision?.approved === true;
+  if (tool.kind === "app" && tool.check !== undefined && !next.checked && !claimed && goesOn && parsed.success) {
     const said = await checked(engine, ref, run, tool, call, parsed.data, time);
     if ("stopped" in said) {
       return time !== undefined && said.timedOut ? timeUp(engine, ref, agent, doc.head, calls, time.limit) : CONTINUE;
@@ -209,8 +207,13 @@ export async function callTools(
       const kept = await withStoredImages(engine, ref, said.outcome);
       return finish(doc.head, kept.status, kept.text, kept, said.spent);
     }
-    spent = said.spent;
-    if (time !== undefined && time.left <= spent) return timeUp(engine, ref, agent, doc.head, calls, time.limit);
+    // An entry of its own, as the gate may leave the call for a later step, which checks it no more.
+    await engine.commitAt(ref, doc.head, (fresh) =>
+      fresh.abort === undefined
+        ? { doc: spend(fresh, said.spent), entries: [{ type: "check", toolCallId: call.id }] }
+        : undefined,
+    );
+    return CONTINUE;
   }
   if (gated(next)) {
     if (next.decision === undefined) {
@@ -223,10 +226,7 @@ export async function callTools(
         if (approved) {
           await engine.commitAt(ref, doc.head, (fresh) =>
             fresh.abort === undefined
-              ? {
-                  doc: spend(fresh, spent),
-                  entries: [{ type: "decision", toolCallId: call.id, approved: true, auto: true }],
-                }
+              ? { doc: fresh, entries: [{ type: "decision", toolCallId: call.id, approved: true, auto: true }] }
               : undefined,
           );
           return CONTINUE;
@@ -234,7 +234,7 @@ export async function callTools(
         const parked = await engine.commitAt(ref, doc.head, (fresh) =>
           fresh.abort === undefined && !compacting(fresh)
             ? {
-                doc: { ...spend(fresh, spent), active: false },
+                doc: { ...fresh, active: false },
                 entries: [
                   { type: "ask", toolCallId: call.id, toolName: call.name, tier: tool.tier, args: call.arguments },
                 ],
@@ -284,14 +284,13 @@ export async function callTools(
   const work = engine.work(ref, run);
   let outcome: Returned | { readonly status: "error"; readonly text: string } | undefined;
   try {
-    // A call that its tool's check let run is claimed too, so a step that runs a safe one again checks it no more.
-    if (unsafe || checks) {
+    if (unsafe) {
       // The claim reads the session as it commits, so an abort that came before it, which adds no entry and whose
       // notice may not have reached the watch, leaves the call unclaimed, and so does the runtime's close.
       const claimed = await engine.commitAt(ref, at, (fresh) =>
         work.signal.aborted || fresh.abort !== undefined
           ? undefined
-          : { doc: spend(fresh, spent), entries: [{ type: "claim", toolCallId: call.id }] },
+          : { doc: fresh, entries: [{ type: "claim", toolCallId: call.id }] },
       );
       if (!claimed) return CONTINUE;
       at += 1;
@@ -307,7 +306,7 @@ export async function callTools(
       if (work.signal.aborted) return CONTINUE;
     }
     // The run's time limit counts the call from here, so a claim slow to commit spends none of it, nor its read.
-    work.limit(time && { ...time, left: time.left - spent });
+    work.limit(time);
     try {
       const ports = await engine.portsOf(ref, call, work.signal);
       work.signal.throwIfAborted();

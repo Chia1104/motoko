@@ -60,6 +60,10 @@ then. An `afterTool` hook then hands the model `This call was declined: <comment
 With no comment, or a blank one, the result is `This call was declined.` The text names no one, so it holds whoever
 the app's prompt says decides.
 
+The gate also blocks a call that its tool's `check` refuses, and a gated call whose arguments the tool's `parameters`
+refuse. It memoizes why, as `motoko.gate.refused`, and the same hook hands the model that message as the call's result.
+A nested call gets it as an error diagnostic with the code `refused`.
+
 ## The arguments a call is asked about
 
 The operator is asked about the arguments the call runs with. The gate is the last `beforeTool` hook, after the

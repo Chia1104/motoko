@@ -14,10 +14,11 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 
-import type { AgentDefinition, JsonObject as MetadataObject, StorageScope } from "@chia1104/motoko-core";
+import type { AgentDefinition, JsonObject as MetadataObject, RuntimeImages, StorageScope } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 
 import { CallsDoc, startedCall } from "./calls.ts";
+import { withReadImages, withStoredImages } from "./images.ts";
 
 /** The session an input or a request belongs to, as the app's context reads it. */
 export interface ContextSession {
@@ -72,8 +73,8 @@ export interface AppExtension {
   /**
    * Checks each call of its tools before the approval gate, so no operator is asked about a call that cannot run or
    * would do nothing. It sees the arguments the app's hooks leave. A throw refuses the call with its message, and a
-   * result is the call's, and neither its tool nor a wrap of the tool then runs. `undefined` leaves the call to the gate and its tool. It runs
-   * once a call, whether or not the call waits for approval, and again only after a crash cut it off. The call then runs
+   * result is the call's, and neither its tool nor a wrap of the tool then runs. `undefined` leaves the call to the
+   * gate and its tool. It runs once a call, whether or not the call waits for approval, and again only when it was cut off. The call then runs
    * with the arguments it saw. It does not run for a call an operator already declined, and one
    * declined while it runs stays declined.
    */
@@ -126,14 +127,29 @@ const CHECKED = "motoko.check";
 /** What a `check` said of a call. */
 // This is a type alias, not an interface, because a memo must be a pi `JsonValue`.
 // oxlint-disable-next-line typescript/consistent-type-definitions
-type Checked = {
+export type Checked = {
   /** The arguments it saw, which the call runs with, as an app hook may rewrite the call anew on each pass. */
   args: JsonObject;
-  /** The result it answered the call with, or `null` for a call it let go on. */
+  /** The result it answered the call with, its images by reference with an image store, or `null` for a call it let go on. */
   answer: JsonValue;
 };
 
-/** Runs a `check` of a call, unless it ran, and hands back what it said. A throw refuses the call. */
+/** Where an instance keeps its images: its scope, and the runtime's image store, if it has one. */
+export interface ImagesIn {
+  readonly scope: StorageScope;
+  readonly images?: RuntimeImages | undefined;
+}
+
+/** A `check` whose answers hold their images by reference, so the call's memo holds none. */
+export const withImagesStored = (check: CallCheck, { scope, images }: ImagesIn): CallCheck =>
+  images === undefined
+    ? check
+    : async (call, api, context) => {
+        const answer = await check(call, api, context);
+        return answer && withStoredImages(images, scope, String(api.conversationId), answer);
+      };
+
+/** Runs a `check` of a call, unless it ran, and hands back what it said. It rejects with what the check threw. */
 export async function checkedCall(
   check: CallCheck,
   call: ToolHookCall,
@@ -153,14 +169,17 @@ export async function checkedCall(
  * A tool that hands back what a `check` answered a call with in place of running it. Every tool of the app's extensions
  * and of its agents is made so, also one without a `check`: a refresh may bring the check while a call of the tool is
  * under way, a deploy may take it away from a call it answered, and the gate lets an answered call pass. So is what each app extension's wrap makes of a tool, since a wrap runs outside
- * the tool, and its code would run for an answered call that no operator was asked about.
+ * the tool, and its code would run for an answered call that no operator was asked about. The answer has its images
+ * back, as the app's hooks and the program that made a nested call read them.
  */
-export const withChecksAnswered = (tool: ToolRegistration): ToolRegistration => ({
+export const withChecksAnswered = (tool: ToolRegistration, { scope, images }: ImagesIn): ToolRegistration => ({
   ...tool,
   async execute(args, api, context) {
     const checked = await api.memo<Checked>(CHECKED, context);
     // SAFETY: the memo holds the result the check returned, or `null`.
-    return (checked?.answer as ToolExecutionResult | null | undefined) ?? tool.execute(args, api, context);
+    const answer = checked?.answer as ToolExecutionResult | null | undefined;
+    if (answer === null || answer === undefined) return tool.execute(args, api, context);
+    return withReadImages(images, scope, answer, context.abortSignal);
   },
 });
 
@@ -210,14 +229,16 @@ function appGenerationHooks(registration: HookRegistration, wrapOnYield: OnYield
   return { ...registration, handlers: { ...handlers, onYield: wrapOnYield(onYield.bind(handlers)) } };
 }
 
-const installable = (extension: Extension, wrapOnYield: OnYieldWrapper): Extension => ({
+const installable = (extension: Extension, wrapOnYield: OnYieldWrapper, images: ImagesIn): Extension => ({
   ...extension,
   ...(extension.tools !== undefined && {
-    tools: extension.tools.map((tool) => withParksRecorded(withChecksAnswered(tool))),
+    tools: extension.tools.map((tool) => withParksRecorded(withChecksAnswered(tool, images))),
   }),
   ...(extension.wraps !== undefined && {
     wraps: extension.wraps.map((wrap) =>
-      wrap.kind === "tool" ? { ...wrap, wrap: (tool: ToolRegistration) => withChecksAnswered(wrap.wrap(tool)) } : wrap,
+      wrap.kind === "tool"
+        ? { ...wrap, wrap: (tool: ToolRegistration) => withChecksAnswered(wrap.wrap(tool), images) }
+        : wrap,
     ),
   }),
   ...(extension.hooks !== undefined && {
@@ -238,6 +259,7 @@ export function appExtensions(
   agents: ReadonlyMap<string, AgentDefinition>,
   app: readonly AppExtension[],
   wrapOnYield: OnYieldWrapper = (handler) => handler,
+  images?: RuntimeImages,
 ): AppExtensions {
   if (!Array.isArray(app)) throw new TypeError("`extensionsFor` must return a list of app extensions");
   const agentTools = new Map<string, string>();
@@ -282,7 +304,10 @@ export function appExtensions(
   }
 
   const selects = (entry: AppExtension, kind: string) => (entry.agents ?? [scope.kind]).includes(kind);
-  const installed = app.map((entry) => ({ entry, extension: installable(entry.extension, wrapOnYield) }));
+  const installed = app.map((entry) => ({
+    entry,
+    extension: installable(entry.extension, wrapOnYield, { scope, images }),
+  }));
 
   const kinds = new Map<string, { tools: Map<string, GatedTool>; tiers: Set<string> }>();
   for (const agent of agents.values()) {
@@ -294,7 +319,7 @@ export function appExtensions(
       for (const { name } of entry.extension.tools ?? []) {
         const given = entry.tier?.(name);
         const tier = given === undefined || given === UNKNOWN_TIER ? undefined : given;
-        const check = entry.check?.bind(entry);
+        const check = entry.check && withImagesStored(entry.check.bind(entry), { scope, images });
         tools.set(name, {
           name,
           label: name,

@@ -10,6 +10,7 @@ import {
   defineTool,
   InstanceClosedError,
 } from "@chia1104/motoko-core";
+import type { AutoApprove } from "@chia1104/motoko-core";
 
 import { createDurableRuntime, memoryLiveChannel, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, LiveChannel, SessionRef, SessionStore } from "../src/index.ts";
@@ -320,7 +321,13 @@ describe("the durable runtime's step that checks a call", () => {
       check,
       store,
       maxRunMs,
-    }: { check: (signal: AbortSignal) => Promise<void>; store: SessionStore; maxRunMs?: number },
+      autoApprove,
+    }: {
+      check: (signal: AbortSignal) => Promise<void>;
+      store: SessionStore;
+      maxRunMs?: number;
+      autoApprove?: AutoApprove;
+    },
   ) => {
     const save = defineTool({
       name: "save",
@@ -359,6 +366,7 @@ describe("the durable runtime's step that checks a call", () => {
       ports: {},
       start: () => undefined,
       ...(maxRunMs !== undefined && { maxRunMs: () => maxRunMs }),
+      ...(autoApprove !== undefined && { autoApprove }),
     });
     const begin = async (requiresApproval?: string[]) => {
       const instance = runtime.get(agent, "a");
@@ -366,7 +374,7 @@ describe("the durable runtime's step that checks a call", () => {
       await instance.session(id).submit({ text: "Save it", requestId: "m1" });
       return { scope: instance.scope, sessionId: id };
     };
-    return { runtime, begin };
+    return { agent, runtime, begin };
   };
 
   it("runs a safe call that was cut off again without another check", async () => {
@@ -390,6 +398,50 @@ describe("the durable runtime's step that checks a call", () => {
     expect(ran).toEqual(["check", "save", "save"]);
     const log = await memory.entries(ref.scope, ref.sessionId, 0);
     expect(log.at(-1)?.entry).toMatchObject({ type: "end", reason: "done" });
+    await runtime.close();
+  });
+
+  it("checks a call once that a compaction asked for meanwhile keeps from parking", async () => {
+    const store = memorySessionStore();
+    const ran: string[] = [];
+    let compact: (() => Promise<void>) | undefined;
+    const { agent, runtime, begin } = keeper(ran, {
+      async check() {
+        await compact?.();
+        compact = undefined;
+      },
+      store,
+    });
+    const ref = await begin();
+    compact = () => runtime.get(agent, "a").session(ref.sessionId).compact();
+    expect(await advanceAll(runtime, ref)).toEqual({ kind: "park" });
+    const log = (await store.entries(ref.scope, ref.sessionId, 0)).map(({ entry }) => entry.type);
+    expect(log.filter((type) => type === "check" || type === "ask")).toEqual(["check", "ask"]);
+    expect(ran).toEqual(["check"]);
+    await runtime.close();
+  });
+
+  it("checks a call once that the runtime's close cut off while autoApprove was asked", async () => {
+    const store = memorySessionStore();
+    const ran: string[] = [];
+    const check = async () => undefined;
+    const closing = keeper(ran, {
+      check,
+      store,
+      async autoApprove({ signal }) {
+        const closed = abortOf(signal);
+        void closing.runtime.close();
+        await closed;
+        return true;
+      },
+    });
+    const ref = await closing.begin();
+    await advanceAll(closing.runtime, ref).catch(() => undefined);
+    expect(ran).toEqual(["check"]);
+
+    const { runtime } = keeper(ran, { check, store });
+    expect(await advanceAll(runtime, ref)).toEqual({ kind: "park" });
+    expect(ran).toEqual(["check"]);
     await runtime.close();
   });
 

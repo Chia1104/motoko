@@ -124,9 +124,9 @@ export interface ToolSpec<Ports, Params extends Schema, Details extends JsonValu
    * gets the arguments that `parameters` validated. A throw refuses the call, and the model reads the message. A result
    * answers the call, whose `execute` then never runs. `undefined` lets the call go on to the gate and `execute`.
    *
-   * It runs once a call, whether or not the call waits for approval, and again only after a crash before the runtime
-   * stored what it said. A decision may come long after it, so `execute` checks again whatever may have changed
-   * meanwhile.
+   * It runs once a call, whether or not the call waits for approval, and again only when it was cut off before the
+   * runtime stored what it said. A call that waited for approval before its tool had a `check` is checked before it
+   * runs. A decision may come long after the check, so `execute` checks again whatever may have changed meanwhile.
    */
   check?(args: SchemaOutput<Params>, context: CheckContext<Ports>): Promise<ToolResult<Details> | undefined>;
   /**

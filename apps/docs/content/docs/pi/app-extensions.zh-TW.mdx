@@ -45,11 +45,11 @@ extension 的 `check(call, api, context)` 會在核准關卡之前，檢查 exte
 
 <include meta='title="examples/checks.ts"'>../../../../../packages/pi/examples/checks.ts</include>
 
-- 丟出錯誤會拒絕呼叫。呼叫以被擋下結束，模型會讀到錯誤的訊息。
+- 丟出錯誤會拒絕呼叫。模型會讀到錯誤的訊息原文。
 - 回傳 `ToolExecutionResult` 會回答呼叫。工具和其他 extension 對它的 wrap 都不會執行，這個結果會和工具自己的結果一樣經過 app 的 `afterTool` hook。
 - `undefined` 讓呼叫繼續走到關卡，再到它的工具。
 
-檢查在所有 app hook 之後執行，呼叫會用檢查看到的參數執行。不論呼叫是否等待核准，這些工具的每個呼叫都會經過檢查。只有在檢查執行前就被操作者拒絕的呼叫不會檢查。在檢查執行期間被拒絕的呼叫，不論檢查怎麼回答，都以被拒絕結束。每個呼叫只檢查一次。runtime 把結果和參數以 `motoko.check` memoize 在呼叫的工具任務上，所以 wake、重新整理或重啟都不會再檢查，hook 之後改寫呼叫也不會改變任何東西。只有中途被 crash 打斷的檢查會再執行一次。重新整理或重啟為等待核准的呼叫帶來檢查時，檢查看到的是詢問操作者時用的參數。
+檢查在所有 app hook 之後執行，呼叫會用檢查看到的參數執行。不論呼叫是否等待核准，這些工具的每個呼叫都會經過檢查。只有在檢查執行前就被操作者拒絕的呼叫不會檢查。在檢查執行期間被拒絕的呼叫，不論檢查怎麼回答，都以被拒絕結束。每個呼叫只檢查一次。runtime 把結果和參數以 `motoko.check` memoize 在呼叫的工具任務上，所以 wake、重新整理或重啟都不會再檢查，hook 之後改寫呼叫也不會改變任何東西。runtime 有[圖片 store](/docs/core/images#an-image-store) 時，memo 以參照保存回答的圖片。丟出錯誤的檢查會 memoize 為 `motoko.gate.refused`。只有中途被打斷的檢查會再執行一次。重新整理或重啟為等待核准的呼叫帶來檢查時，檢查看到的是詢問操作者時用的參數。
 
 `api` 讀取呼叫所在 session 已 commit 的狀態，包括 `conversationId`、`snapshot`、`entry` 和 `entries`，讀法和 pi-durable 的 hook 相同。`check` 不是函式時，開啟會以 `TypeError` 失敗。
 

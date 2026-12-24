@@ -8,7 +8,7 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineTool as defineAgentTool } from "@chia1104/motoko-core";
+import { defineAgent, defineTool as defineAgentTool, memoryImageStore } from "@chia1104/motoko-core";
 import type { CheckContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
@@ -175,7 +175,7 @@ describe("an app extension's check", () => {
     expect(read).toEqual([]);
     expect(toolItem(items, "r-1")).toMatchObject({
       status: "error",
-      error: expect.stringContaining("There is no such page"),
+      error: "There is no such page",
     });
     expect(toolItem(items, "r-2")).toMatchObject({ status: "ok", details: { cached: true } });
     // The app's own hooks see an answered call as one that ran.
@@ -443,6 +443,63 @@ describe("an agent's tool's check", () => {
     expect(seen).toEqual(["check 1", "save 2"]);
   });
 
+  it("keeps the images it answers with in the image store, out of the call's memo, and the app's hooks read them", async () => {
+    const image = { mimeType: "image/png", data: btoa("a dot") } as const;
+    const shoot = defineAgentTool({
+      name: "shoot",
+      description: "Take a screenshot",
+      tier: "network",
+      parameters: z.object({}),
+      check: async () => ({ text: "Taken already.", images: [image] }),
+      execute: async () => ({ text: "Taken." }),
+    });
+    const camera = defineAgent({ kind: "camera", instructions: "", tools: [shoot] });
+    const { faux, models, model } = fauxModels();
+    const store = memoryImageStore();
+    const memos: unknown[] = [];
+    const hooks: unknown[] = [];
+    const watching = defineExtension({
+      name: "watching",
+      hooks: [
+        hook(ToolTask, {
+          async afterTool(_call, result, api, context) {
+            memos.push(await api.memo("motoko.check", context));
+            hooks.push(result.output);
+            return undefined;
+          },
+        }),
+      ],
+    });
+    runtime = createPiRuntime({
+      agents: [camera],
+      host: memoryHost(),
+      models,
+      ports: {},
+      defaultModel: model,
+      images: { store },
+      extensionsFor: () => [{ extension: watching }],
+    });
+    let modelRead: unknown;
+    faux.setResponses([
+      call("shoot", {}, "s-1"),
+      ({ messages }) => {
+        modelRead = messages.at(-1)?.content;
+        return fauxAssistantMessage("A dot.");
+      },
+    ]);
+    const instance = runtime.get(camera, "alice");
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Take one", requestId: "1" });
+    await readUntil(session, isRunEnd);
+
+    const answer = [...text("Taken already."), { type: "image", ...image }];
+    expect(memos).toHaveLength(1);
+    expect(memos[0]).toMatchObject({ answer: { output: [{ type: "text" }, { type: "image" }] } });
+    expect(JSON.stringify(memos)).not.toContain(image.data);
+    expect(hooks).toEqual([answer]);
+    expect(modelRead).toEqual(answer);
+  });
+
   it("answers a script's call with its structured output, and refuses one it throws for", async () => {
     const ran: string[] = [];
     const read = definePiTool({
@@ -499,6 +556,7 @@ describe("an agent's tool's check", () => {
     expect(ran).toEqual([]);
     expect(modelRead).toContain("cached");
     expect(modelRead).toContain("There is no such page");
+    expect(modelRead).not.toContain("Tool call blocked");
   });
 });
 

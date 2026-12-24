@@ -53,10 +53,11 @@ round whose calls are all parallel runs the calls that need no decision first. A
 decision on an earlier one. The round's reply entry records the order, so a later change to the session's `tools` leaves
 it alone.
 
-A tool's [`check`](/docs/core/definitions#checking-a-call) runs in the step that takes its call up, before
-`autoApprove`. A call it refuses or answers ends in that step. The step's next commit keeps that the call passed: its
-`ask` or `decision` entry, or the `claim` entry of a call that waits for no approval. A step cut off before that commit
-leaves the call for the next step, which checks it again.
+A tool's [`check`](/docs/core/definitions#checking-a-call) runs in a step of its own, before `autoApprove`. A call it
+refuses or answers ends in that step. For a call it lets go on, the step commits a `check` entry with the time the check
+took, so no later step checks the call again. A step cut off before that commit leaves the call for the next step, which
+checks it again. A call that was asked about without a `check` entry, because a deploy brought the check later, is
+checked once it is approved.
 
 A message's [images](/docs/core/images) and a tool result's are stored in its log entry. With an
 [image store](/docs/core/images#an-image-store), the entry holds them by reference. Every later request reads them,

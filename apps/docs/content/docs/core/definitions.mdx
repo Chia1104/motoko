@@ -86,7 +86,9 @@ that cannot run or that would do nothing:
 
 The check runs for every call of the tool, whether or not the call waits for approval, and before the app's
 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides). It runs once a call, also across a restart.
-Only a crash before the runtime stored what the check said runs it again.
+Only a check that was cut off before the runtime stored what it said runs again. When a deploy gives a tool a `check`
+while a call of the tool waits for approval, the check runs before the call does, at the latest once the call is
+approved. A check that refuses such a call ends it, although it was approved.
 
 A call whose arguments `parameters` refuses is never checked, and no operator is asked about it. This holds for every
 kind of tool, with a `check` or without.
