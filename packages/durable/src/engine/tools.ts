@@ -18,6 +18,7 @@ import {
 import type {
   AgentDefinition,
   ApprovedBy,
+  AppToolDefinition,
   DeferredContext,
   DeferredDefinition,
   DelegateContext,
@@ -111,9 +112,45 @@ async function autoApproved(
 }
 
 /**
- * The step of a run whose model called tools: it takes one open call one move on. It parks the run at a call that
- * waits for a decision, ends a call that cannot run or was declined, runs an app tool's call to its result, or hands a
- * deferred tool's or a delegate's call on to `deferred` or `delegate`.
+ * What a tool's `check` says of a call: the outcome that ends the call, or none for a call that goes on, with the time
+ * it took of the run's limit. It is `stopped` when the run stopped, its time ran out or the runtime closed meanwhile.
+ */
+async function checked(
+  engine: Engine,
+  ref: SessionRef,
+  run: number,
+  tool: AppToolDefinition,
+  call: ToolCall,
+  args: unknown,
+  time: TimeLeft | undefined,
+): Promise<
+  | { readonly outcome: Returned | undefined; readonly spent: number }
+  | { readonly stopped: true; readonly timedOut: boolean }
+> {
+  const work = engine.work(ref, run);
+  work.limit(time);
+  let outcome: Returned | undefined;
+  try {
+    const ports = await engine.portsOf(ref, call, work.signal);
+    work.signal.throwIfAborted();
+    if (ports instanceof PortsUnavailableError) throw ports;
+    const { scope, sessionId } = ref;
+    const result = await tool.check!(args, { ports, signal: work.signal, scope, sessionId, toolCallId: call.id });
+    outcome = result && returned(tool.name, result);
+  } catch (error) {
+    outcome = { status: "error", text: messageOf(error), images: [] };
+  } finally {
+    work.end();
+    engine.checkOpen(ref.scope);
+  }
+  if (work.signal.aborted) return { stopped: true, timedOut: work.timedOut() };
+  return { outcome, spent: work.spent() };
+}
+
+/**
+ * The step of a run whose model called tools: it takes one open call one move on. It has the call's tool `check` it,
+ * parks the run at a call that waits for a decision, ends a call that cannot run or was declined, runs an app tool's
+ * call to its result, or hands a deferred tool's or a delegate's call on to `deferred` or `delegate`.
  */
 export async function callTools(
   engine: Engine,
@@ -155,6 +192,29 @@ export async function callTools(
     if (next.delegate !== undefined) await cancel(engine, ref, agent, [next]);
     return finish(doc.head, "error", `Tool \`${call.name}\` is not available in this session`);
   }
+  const parsed = validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
+  const { asked, decision, claimed, defer, delegate: started } = next;
+  const unjudged = !asked && !claimed && decision === undefined && defer === undefined && started === undefined;
+  if (unjudged && !parsed.success) return finish(doc.head, "error", parsed.error);
+  // A deploy may bring the check to a call that was asked about already, which is checked once it is approved.
+  const goesOn = !asked || decision?.approved === true;
+  if (tool.kind === "app" && tool.check !== undefined && !next.checked && !claimed && goesOn && parsed.success) {
+    const said = await checked(engine, ref, run, tool, call, parsed.data, time);
+    if ("stopped" in said) {
+      return time !== undefined && said.timedOut ? timeUp(engine, ref, agent, doc.head, calls, time.limit) : CONTINUE;
+    }
+    if (said.outcome !== undefined) {
+      const kept = await withStoredImages(engine, ref, said.outcome);
+      return finish(doc.head, kept.status, kept.text, kept, said.spent);
+    }
+    // An entry of its own, as the gate may leave the call for a later step, which checks it no more.
+    await engine.commitAt(ref, doc.head, (fresh) =>
+      fresh.abort === undefined
+        ? { doc: spend(fresh, said.spent), entries: [{ type: "check", toolCallId: call.id }] }
+        : undefined,
+    );
+    return CONTINUE;
+  }
   if (gated(next)) {
     if (next.decision === undefined) {
       if (!next.asked) {
@@ -191,7 +251,6 @@ export async function callTools(
     }
     if (!next.decision.approved) return finish(doc.head, "error", declinedText(next.decision.comment));
   }
-  const parsed = validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
   if (!parsed.success) {
     // A deploy may change the parameters of a delegate whose child sessions still work.
     await cancel(engine, ref, agent, [next]);

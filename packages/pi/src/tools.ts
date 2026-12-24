@@ -3,6 +3,7 @@ import type { ToolNamespace } from "@earendil-works/pi-durable";
 import { defineTool, JSON_SCHEMA_TARGET } from "@chia1104/motoko-core";
 import type {
   AppToolDefinition,
+  CheckContext,
   JsonObject,
   JsonValue,
   Schema,
@@ -43,10 +44,10 @@ type Defined<T> = T & ({} | null);
 /** Who may call a pi tool: the model, or other tools through pi-durable's `executeTool()`, such as a code mode script. */
 export type PiToolCaller = "model" | "tools";
 
-/** What every pi tool's spec holds: a `defineTool` tool's, but its `execute`, and pi-durable's own options. */
+/** What every pi tool's spec holds: a `defineTool` tool's, but its `check` and `execute`, and pi-durable's own options. */
 export interface PiToolBase<Ports, Params extends Schema, Details extends JsonValue> extends Omit<
   ToolSpec<Ports, Params, Details>,
-  "execute"
+  "check" | "execute"
 > {
   /**
    * Offered to the model only once a tool such as pi-durable's `tool_search` loads it, as pi-durable's `deferred`.
@@ -85,6 +86,11 @@ export type PiToolSpec<
      * the call failed with `isError`.
      */
     execute(args: SchemaOutput<Params>, context: ToolContext<Ports>): Promise<PiToolResult<Details, Output>>;
+    /** As a `defineTool` tool's `check`, whose result is one `execute` could return. */
+    check?(
+      args: SchemaOutput<Params>,
+      context: CheckContext<Ports>,
+    ): Promise<PiToolResult<Details, Output> | undefined>;
   };
 
 /** A pi tool's pi-durable options, by the names pi-durable's `ToolRegistration` gives them. */
@@ -131,6 +137,7 @@ export function definePiTool(
   spec: PiToolBase<unknown, Schema, JsonValue> & {
     readonly structuredOutput?: Schema | undefined;
     execute(args: unknown, context: ToolContext<unknown>): Promise<ToolResult>;
+    check?(args: unknown, context: CheckContext<unknown>): Promise<ToolResult | undefined>;
   },
 ): AppToolDefinition & Pick<PiToolDefinition, "runtime" | "pi"> {
   const { lazy, callers, namespace, outputLimits, structuredOutput, ...rest } = spec;

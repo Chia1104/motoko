@@ -188,7 +188,8 @@ const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
 - The runtime asks once a call and keeps the answer, so a restart asks nothing again. Only a crash that cut the check
   off asks it again. An operator's decision that comes first decides the call.
 - The check is never asked about a call an input's `requiresApproval` gates, nor about a call of a tool whose tier is
-  not known. Only an operator decides those. Nor is it asked about a call that no rule gates.
+  not known. Only an operator decides those. Nor is it asked about a call that no rule gates, or one that its tool's own
+  [`check`](/docs/core/definitions#checking-a-call) refused or answered.
 - The check chooses how far to trust each session from what it reads, such as an approval mode in the session's
   metadata or the app's own state. On motoko-pi it also reads what the session committed
   ([Durable approval](/docs/pi/durable-approval#calls-autoapprove-decides)). A session that should never ask takes `requiresApproval: []` instead.

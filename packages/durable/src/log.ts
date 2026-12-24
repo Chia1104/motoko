@@ -116,6 +116,12 @@ export interface ClaimEntry {
   readonly toolCallId: string;
 }
 
+/** A call's tool's `check` let it go on, so no later step checks it again. */
+export interface CheckEntry {
+  readonly type: "check";
+  readonly toolCallId: string;
+}
+
 /** A gated call waits for an operator's decision. */
 export interface AskEntry {
   readonly type: "ask";
@@ -214,6 +220,7 @@ export type Entry =
   | ContinueEntry
   | SystemEntry
   | AssistantEntry
+  | CheckEntry
   | AskEntry
   | DecisionEntry
   | ClaimEntry
@@ -261,6 +268,7 @@ export interface OpenCall {
   readonly call: ToolCall;
   /** The `seq` of the reply that made the call, which tells it from another round's call of the same id. */
   readonly round: number;
+  readonly checked: boolean;
   readonly asked: boolean;
   readonly decision?: DecisionEntry;
   readonly claimed: boolean;
@@ -349,6 +357,7 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
       return {
         call,
         round,
+        checked: of("check") !== undefined,
         asked: of("ask") !== undefined,
         ...(decision !== undefined && { decision }),
         claimed: of("claim") !== undefined,
@@ -534,6 +543,7 @@ export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): M
   };
   switch (entry.type) {
     case "system":
+    case "check":
     case "claim":
     case "defer":
     case "reply":

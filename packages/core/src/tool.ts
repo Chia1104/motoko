@@ -37,7 +37,8 @@ export interface PortsTarget {
 
 /**
  * Resolves the ports of one tool call right before it executes. That is after its approval, if it needed one, and
- * again for a call that a restart reruns. It may be async. A throw or rejection fails that call alone with a
+ * again for a call that a restart reruns. A tool's `check` gets ports of its own, resolved before the approval. It may
+ * be async. A throw or rejection fails that call alone with a
  * `PortsUnavailableError` the model reads, and is reported as `ports_failed`.
  */
 export type PortsResolver<Ports> = (target: PortsTarget) => Ports | Promise<Ports>;
@@ -95,6 +96,18 @@ export interface ToolResult<Details extends JsonValue = JsonValue> {
   readonly details?: Details;
 }
 
+/** What a tool's `check` gets besides the call's arguments. */
+export interface CheckContext<Ports = unknown> {
+  /** The app's ports, which are the runtime's `ports` or what its `portsFor` resolved for the check. */
+  readonly ports: Ports;
+  /** Aborts when the call is stopped, because the session is aborted or the instance closes. */
+  readonly signal: AbortSignal;
+  /** The agent instance the call runs in. */
+  readonly scope: StorageScope;
+  readonly sessionId: string;
+  readonly toolCallId: string;
+}
+
 export interface ToolSpec<Ports, Params extends Schema, Details extends JsonValue> {
   readonly name: string;
   readonly description: string;
@@ -106,6 +119,16 @@ export interface ToolSpec<Ports, Params extends Schema, Details extends JsonValu
   readonly replay?: ToolReplay;
   readonly executionMode?: ToolExecutionMode;
   readonly parameters: Params;
+  /**
+   * Checks a call before the approval gate, so no operator is asked about one that cannot run or would do nothing. It
+   * gets the arguments that `parameters` validated. A throw refuses the call, and the model reads the message. A result
+   * answers the call, whose `execute` then never runs. `undefined` lets the call go on to the gate and `execute`.
+   *
+   * It runs once a call, whether or not the call waits for approval, and again only when it was cut off before the
+   * runtime stored what it said. A call that waited for approval before its tool had a `check` is checked before it
+   * runs. A decision may come long after the check, so `execute` checks again whatever may have changed meanwhile.
+   */
+  check?(args: SchemaOutput<Params>, context: CheckContext<Ports>): Promise<ToolResult<Details> | undefined>;
   /**
    * Gets the arguments that `parameters` validated. Throwing hands the model an error result with the message. It is a
    * method, so a tool typed for its own ports still fits an agent's wider ones.

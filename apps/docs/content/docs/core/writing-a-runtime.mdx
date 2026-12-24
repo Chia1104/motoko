@@ -79,6 +79,10 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a tool call and its result, which the model reads;
 - a tool result's images, which the model reads after its text, while clients see the result's details;
 - a call whose tool gives `isError`, which ends with an error the model reads and keeps its images and details;
+- a call that its tool's `check` refuses or answers, about which no operator is asked and which never runs;
+- a check that runs once a call, before the question, also across a restart, and for a call that waits for no approval;
+- a check that a deploy brings to a call that waits for approval, which runs once, before the call does;
+- a call whose arguments the tool's parameters refuse, which is never checked, and about which no operator is asked;
 - a `requestId` of its own for each call, also for a later call that the model gave an earlier call's id;
 - a call of a tool the session removed, which ends with an error and runs nothing;
 - a gated call parked until it is approved, then run once;

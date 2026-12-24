@@ -39,7 +39,7 @@ app 可以把呼叫者的金鑰在一段有限的時間內放在 `CredentialStor
 
 ## `portsFor(call)` [#portsforcall]
 
-`portsFor({ scope, sessionId, toolCallId, toolName, signal })` 回傳一次工具呼叫的 ports，可以是非同步的。runtime **每次呼叫**都會呼叫它，時間是呼叫執行前一刻。如果這次呼叫需要核准，就是在核准之後。重啟重新執行 replay-safe 的呼叫時，runtime 會再呼叫它一次。呼叫因 session 遭到 abort 或 instance 關閉而停止時，`signal` 會 abort。
+`portsFor({ scope, sessionId, toolCallId, toolName, signal })` 回傳一次工具呼叫的 ports，可以是非同步的。runtime **每次呼叫**都會呼叫它，時間是呼叫執行前一刻。如果這次呼叫需要核准，就是在核准之後。重啟重新執行 replay-safe 的呼叫時，runtime 會再呼叫它一次。工具有 [`check`](/docs/core/definitions#checking-a-call) 時，runtime 在檢查之前也會呼叫它，那是在核准之前。呼叫因 session 遭到 abort 或 instance 關閉而停止時，`signal` 會 abort。
 
 runtime 依呼叫而不是依 run 解析 ports，原因有兩個。每次執行都會經過這一個點，不論是即時執行還是恢復後執行。而且一次呼叫可能為了核准等上好幾天。這段期間撤回的授權，或兩次 run 之間撤回的授權，下一次呼叫不必重新開啟任何東西就會看到。代價是每次呼叫都要查詢一次。需要更省的 app 可以自己依 scope 和 session 快取 ports。
 

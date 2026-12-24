@@ -53,6 +53,12 @@ round whose calls are all parallel runs the calls that need no decision first. A
 decision on an earlier one. The round's reply entry records the order, so a later change to the session's `tools` leaves
 it alone.
 
+A tool's [`check`](/docs/core/definitions#checking-a-call) runs in a step of its own, before `autoApprove`. A call it
+refuses or answers ends in that step. For a call it lets go on, the step commits a `check` entry with the time the check
+took, so no later step checks the call again. A step cut off before that commit leaves the call for the next step, which
+checks it again. A call that was asked about without a `check` entry, because a deploy brought the check later, is
+checked once it is approved.
+
 A message's [images](/docs/core/images) and a tool result's are stored in its log entry. With an
 [image store](/docs/core/images#an-image-store), the entry holds them by reference. Every later request reads them,
 and compaction counts their estimated tokens. A result keeps its text and images in order, as the model reads them.
@@ -150,6 +156,7 @@ app tool calls, summed over the run in its session's document. A child session's
 
 A model request's time includes reading its images from the [image store](/docs/core/images#an-image-store), with the
 waits between a read's tries. A tool call's time starts after its claim, so a claim slow to commit spends none of it.
+A tool's `check` counts too, whether or not its call then waits for approval.
 These do not count:
 
 - waits for an operator's decision, a deferred call's reply, child sessions or a retry of a model request;

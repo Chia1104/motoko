@@ -31,9 +31,10 @@ tool task that the call goes to the check, as `motoko.gate.check`, and then what
 instance's close cut off memoizes no answer, and the gate asks again when it runs again.
 
 On motoko-pi, `autoApprove` also gets `api` and `context`, as a pi-durable hook does. `api` reads the committed state of
-the call's session, such as a document the app's tools keep: `conversationId`, `snapshot`, `entry` and `entries`. An
-app extension's own [`check`](/docs/pi/app-extensions#checks-before-the-gate) comes first, and `autoApprove` is never
-asked about a call that `check` refused or answered.
+the call's session, such as a document the app's tools keep: `conversationId`, `snapshot`, `entry` and `entries`. A
+[tool's own `check`](/docs/core/definitions#checking-a-call), or an
+[app extension's](/docs/pi/app-extensions#checks-before-the-gate), comes first, and `autoApprove` is never asked about a
+call that `check` refused or answered.
 
 ```ts
 autoApprove?: (call: ApprovalCall, api: CallApi, context: Context) => boolean | Promise<boolean>
@@ -58,6 +59,10 @@ reads the signal first. It lets an approved call pass and blocks a declined one,
 then. An `afterTool` hook then hands the model `This call was declined: <comment>` as the declined call's result.
 With no comment, or a blank one, the result is `This call was declined.` The text names no one, so it holds whoever
 the app's prompt says decides.
+
+The gate also blocks a call that its tool's `check` refuses, and a gated call whose arguments the tool's `parameters`
+refuse. It memoizes why, as `motoko.gate.refused`, and the same hook hands the model that message as the call's result.
+A nested call gets it as an error diagnostic with the code `refused`.
 
 ## The arguments a call is asked about
 

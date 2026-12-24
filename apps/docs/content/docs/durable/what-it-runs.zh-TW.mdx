@@ -31,6 +31,8 @@ app 用 `submit` 交給 session 一個 input。它的 `whenBusy` 決定把 input
 
 runtime 一次執行一輪中的一個工具呼叫。要過關卡的呼叫，runtime 會把它擱著，直到操作者做出決定。呼叫要不要過關卡，依 session 的規則，沒有規則時依 agent 的 policy，再加上 run 的 input 加上的 tier。每個 input 把它的規則存在自己的 log entry 裡。`continue` entry 記著它自己的規則，以及它接續的那個 run 的 tier，後者是它從 log 讀一次得到的，所以每一步仍然只從 run 的開頭讀 log。有 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 時，原本要暫停 session 的規則或 agent 的 policy 把關的呼叫的那一步，會先問它。它放行的呼叫會得到一個帶 `auto: true` 的 `decision` entry，沒有 `ask` entry；它不放行的呼叫則暫停。問到一半被打斷的那一步兩者都不寫，下一步會再問。工具的 `approvedBy` 來自它的呼叫的 `decision` entry：帶 `auto: true` 是 `auto`，否則是 `operator`。一輪的呼叫全是平行呼叫時，runtime 先執行不需要決定的呼叫。一輪中有[循序](/docs/core/definitions#tools)呼叫時，runtime 依呼叫順序執行，和 pi-durable 一樣，所以一個呼叫會等前面呼叫的決定。這一輪的 reply entry 記錄了順序，所以之後變更 session 的 `tools` 不會影響它。
 
+工具的 [`check`](/docs/core/definitions#checking-a-call) 在自己的一步裡執行，在 `autoApprove` 之前。它拒絕或回答的呼叫在那一步結束。它放行的呼叫，那一步會 commit 一個 `check` entry，並計入檢查花掉的時間，所以之後的步驟不會再檢查這個呼叫。在這次 commit 之前被打斷的那一步，會把呼叫留給下一步，由下一步再檢查一次。部署之後才有檢查、所以詢問時沒有 `check` entry 的呼叫，會在核准之後檢查。
+
 訊息的[圖片](/docs/core/images)和工具結果的圖片都存在各自的日誌 entry 裡。有[圖片 store](/docs/core/images#an-image-store) 時，entry 以參照保存它們。之後每次請求都會讀取它們，compaction 也會計入它們的估計 token 數。結果依模型讀取的順序保留它的文字和圖片。
 
 一輪只有 agent 的 [`answer`](/docs/core/structured-answers)，而且每個呼叫都以 `ok` 結束時，run 以 `done` 結束。這一輪之後不再送出請求。
@@ -85,7 +87,7 @@ cleanup 釋放什麼，由 pi-ai 的 provider 決定。以 pi-ai 1.10.0 的 Code
 
 app 傳入 `maxRunMs`，限制 run 工作的時間。run 在模型請求和 app 的工具呼叫上可以花這麼多毫秒，以整次 run 加總，記在 session 的文件裡。child session 的 run 採用它的 sub-agent 的上限。
 
-模型請求的時間包括從[圖片 store](/docs/core/images#an-image-store) 讀取它的圖片，以及每次讀取重試之間的等待。工具呼叫的時間從它的認領之後開始計算，所以 commit 很慢的認領不會花掉任何時間。以下不計入：
+模型請求的時間包括從[圖片 store](/docs/core/images#an-image-store) 讀取它的圖片，以及每次讀取重試之間的等待。工具呼叫的時間從它的認領之後開始計算，所以 commit 很慢的認領不會花掉任何時間。工具的 `check` 也計入，不論呼叫之後是否等待核准。以下不計入：
 
 - 等待操作者的決定、deferred 呼叫的回覆、child session，或模型請求的重試；
 - compaction 的摘要請求；

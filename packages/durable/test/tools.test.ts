@@ -10,6 +10,7 @@ import {
   defineTool,
   InstanceClosedError,
 } from "@chia1104/motoko-core";
+import type { AutoApprove } from "@chia1104/motoko-core";
 
 import { createDurableRuntime, memoryLiveChannel, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, LiveChannel, SessionRef, SessionStore } from "../src/index.ts";
@@ -309,6 +310,163 @@ describe("the durable runtime's tool calls", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     const entries = await store.entries(instance.scope, id, 0);
     expect(entries.map(({ entry }) => entry.type)).toEqual(["user", "system", "assistant", "claim"]);
+  });
+});
+
+describe("the durable runtime's step that checks a call", () => {
+  /** A runtime the test advances itself, with a safe tool whose `check` and `execute` tell `ran` of their runs. */
+  const keeper = (
+    ran: string[],
+    {
+      check,
+      store,
+      maxRunMs,
+      autoApprove,
+    }: {
+      check: (signal: AbortSignal) => Promise<void>;
+      store: SessionStore;
+      maxRunMs?: number;
+      autoApprove?: AutoApprove;
+    },
+  ) => {
+    const save = defineTool({
+      name: "save",
+      description: "Save a note",
+      tier: "write",
+      replay: "safe",
+      parameters: z.object({}),
+      async check(_args, { signal }) {
+        ran.push("check");
+        await check(signal);
+        return undefined;
+      },
+      async execute() {
+        ran.push("save");
+        return { text: "saved" };
+      },
+    });
+    const agent = defineAgent({
+      kind: "keeper",
+      instructions: "You keep notes.",
+      tools: [save],
+      policy: { requiresApproval: ["write"] },
+    });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("save", {}, { id: "s-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Saved."),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: () => undefined,
+      ...(maxRunMs !== undefined && { maxRunMs: () => maxRunMs }),
+      ...(autoApprove !== undefined && { autoApprove }),
+    });
+    const begin = async (requiresApproval?: string[]) => {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession(requiresApproval && { requiresApproval });
+      await instance.session(id).submit({ text: "Save it", requestId: "m1" });
+      return { scope: instance.scope, sessionId: id };
+    };
+    return { agent, runtime, begin };
+  };
+
+  it("runs a safe call that was cut off again without another check", async () => {
+    const memory = memorySessionStore();
+    let cut = false;
+    const store: SessionStore = {
+      ...memory,
+      async commit(scope, id, change) {
+        if (!cut && change.entries.some(({ entry }) => entry.type === "result")) {
+          cut = true;
+          throw new Error("the process stopped");
+        }
+        return memory.commit(scope, id, change);
+      },
+    };
+    const ran: string[] = [];
+    const { runtime, begin } = keeper(ran, { check: async () => undefined, store });
+    const ref = await begin([]);
+    await expect(advanceAll(runtime, ref)).rejects.toThrow("the process stopped");
+    await advanceAll(runtime, ref);
+    expect(ran).toEqual(["check", "save", "save"]);
+    const log = await memory.entries(ref.scope, ref.sessionId, 0);
+    expect(log.at(-1)?.entry).toMatchObject({ type: "end", reason: "done" });
+    await runtime.close();
+  });
+
+  it("checks a call once that a compaction asked for meanwhile keeps from parking", async () => {
+    const store = memorySessionStore();
+    const ran: string[] = [];
+    let compact: (() => Promise<void>) | undefined;
+    const { agent, runtime, begin } = keeper(ran, {
+      async check() {
+        await compact?.();
+        compact = undefined;
+      },
+      store,
+    });
+    const ref = await begin();
+    compact = () => runtime.get(agent, "a").session(ref.sessionId).compact();
+    expect(await advanceAll(runtime, ref)).toEqual({ kind: "park" });
+    const log = (await store.entries(ref.scope, ref.sessionId, 0)).map(({ entry }) => entry.type);
+    expect(log.filter((type) => type === "check" || type === "ask")).toEqual(["check", "ask"]);
+    expect(ran).toEqual(["check"]);
+    await runtime.close();
+  });
+
+  it("checks a call once that the runtime's close cut off while autoApprove was asked", async () => {
+    const store = memorySessionStore();
+    const ran: string[] = [];
+    const check = async () => undefined;
+    const closing = keeper(ran, {
+      check,
+      store,
+      async autoApprove({ signal }) {
+        const closed = abortOf(signal);
+        void closing.runtime.close();
+        await closed;
+        return true;
+      },
+    });
+    const ref = await closing.begin();
+    await advanceAll(closing.runtime, ref).catch(() => undefined);
+    expect(ran).toEqual(["check"]);
+
+    const { runtime } = keeper(ran, { check, store });
+    expect(await advanceAll(runtime, ref)).toEqual({ kind: "park" });
+    expect(ran).toEqual(["check"]);
+    await runtime.close();
+  });
+
+  it("counts the check toward the run's time limit, which stops it", async () => {
+    const store = memorySessionStore();
+    const ran: string[] = [];
+    const { runtime, begin } = keeper(ran, {
+      check: () => new Promise((resolve) => setTimeout(resolve, 30)),
+      store,
+      maxRunMs: 500,
+    });
+    const parked = await begin();
+    expect(await advanceAll(runtime, parked)).toEqual({ kind: "park" });
+    // A timer may fire a millisecond early.
+    expect((await store.read(parked.scope, parked.sessionId))?.doc.worked).toBeGreaterThanOrEqual(29);
+    await runtime.close();
+
+    const next = keeper(ran, { check: abortOf, store, maxRunMs: 60 });
+    const stopped = await next.begin();
+    await advanceAll(next.runtime, stopped);
+    const log = await store.entries(stopped.scope, stopped.sessionId, 0);
+    expect(log.map(({ entry }) => entry.type)).toEqual(["user", "system", "assistant", "result", "end"]);
+    expect(log.at(-1)?.entry).toMatchObject({ reason: "error", code: "time_limit" });
+    expect(ran).toEqual(["check", "check"]);
+    await next.runtime.close();
   });
 });
 

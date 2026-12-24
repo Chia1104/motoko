@@ -6,7 +6,7 @@ description: "What defineTool, defineDelegate, defineDeferredTool and defineAgen
 ## Tools
 
 ```ts
-defineTool({ name, description, label?, tier, replay?, executionMode?, parameters, execute })
+defineTool({ name, description, label?, tier, replay?, executionMode?, parameters, check?, execute })
 ```
 
 An app declares a tool with `defineTool`. `parameters` is an object [schema](#schemas). The runtime calls
@@ -69,6 +69,33 @@ holds a string, a number or a boolean that the branch's `const` or `enum` for th
 discriminator of a discriminated union leaves one branch. An object that no branch takes is read by all of them. A
 record's value is no optional parameter, so its `null` stays. Nothing else of the arguments changes: every other key
 and value reaches validation as the model sent it.
+
+## Checking a call
+
+A tool's `check(args, context)` checks each of its calls before the approval gate. So no operator is asked about a call
+that cannot run or that would do nothing:
+
+<include meta='title="examples/checked-tool.ts"'>../../../../../packages/core/examples/checked-tool.ts</include>
+
+- A throw refuses the call. The model reads the error's message, and `execute` never runs.
+- A returned result, as `execute` returns one, answers the call. `execute` never runs.
+- `undefined` lets the call go on to the gate, and then to `execute`.
+
+`context` holds `ports`, `signal`, `scope`, `sessionId` and `toolCallId`. The ports are resolved for the check, so a
+`portsFor` runs before the approval too, and once more before `execute`. A `portsFor` that fails refuses the call.
+
+The check runs for every call of the tool, whether or not the call waits for approval, and before the app's
+[`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides). It runs once a call, also across a restart.
+Only a check that was cut off before the runtime stored what it said runs again. When a deploy gives a tool a `check`
+while a call of the tool waits for approval, the check runs before the call does, at the latest once the call is
+approved. A check that refuses such a call ends it, although it was approved.
+
+A call whose arguments `parameters` refuses is never checked, and no operator is asked about it. This holds for every
+kind of tool, with a `check` or without.
+
+<Callout type="warn">
+  A decision may come long after the check. `execute` checks again whatever may have changed meanwhile.
+</Callout>
 
 ## Delegates
 

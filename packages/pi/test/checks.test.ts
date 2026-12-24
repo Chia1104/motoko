@@ -1,11 +1,15 @@
-// Each test expects what the pi docs' "Checks before the gate" and "Calls autoApprove decides" say.
+// Each test expects what the pi docs' "Checks before the gate" and "Calls autoApprove decides", and the core docs' "Checking a call", say.
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { defineDoc, defineExtension, defineTool, hook, ToolTask, wrapTool } from "@earendil-works/pi-durable";
 import type { JsonObject, ToolHooks } from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import * as z from "zod";
 
-import { defineAgent } from "@chia1104/motoko-core";
+import { defineAgent, defineTool as defineAgentTool, memoryImageStore } from "@chia1104/motoko-core";
+import type { CheckContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
@@ -19,6 +23,7 @@ import type {
   PiAutoApprove,
   PiRuntime,
 } from "../src/index.ts";
+import { definePiTool } from "../src/tools.ts";
 
 import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
 
@@ -170,7 +175,7 @@ describe("an app extension's check", () => {
     expect(read).toEqual([]);
     expect(toolItem(items, "r-1")).toMatchObject({
       status: "error",
-      error: expect.stringContaining("There is no such page"),
+      error: "There is no such page",
     });
     expect(toolItem(items, "r-2")).toMatchObject({ status: "ok", details: { cached: true } });
     // The app's own hooks see an answered call as one that ran.
@@ -374,6 +379,184 @@ describe("an app extension's check", () => {
     await expect(instance.createSession()).rejects.toThrow(
       new TypeError("App extension `web`'s `check` must be a function"),
     );
+  });
+});
+
+describe("an agent's tool's check", () => {
+  it("gets ports resolved for it, and execute gets its own after the approval", async () => {
+    const place = { granted: false };
+    const reports: InstanceReport[] = [];
+    const seen: string[] = [];
+    let resolved = 0;
+    const save = defineAgentTool({
+      name: "save",
+      description: "Save a note",
+      tier: "network",
+      parameters: z.object({}),
+      async check(_args, { ports }: CheckContext<{ grant: number }>) {
+        seen.push(`check ${ports.grant}`);
+        return undefined;
+      },
+      async execute(_args, { ports }) {
+        seen.push(`save ${ports.grant}`);
+        return { text: "saved" };
+      },
+    });
+    const keeper = defineAgent({
+      kind: "keeper",
+      instructions: "",
+      tools: [save],
+      policy: { requiresApproval: ["network"] },
+    });
+    const { faux, models, model } = fauxModels();
+    runtime = createPiRuntime<{ grant: number }>({
+      agents: [keeper],
+      host: memoryHost(),
+      models,
+      defaultModel: model,
+      portsFor: () => {
+        if (!place.granted) throw new Error("No grant");
+        resolved += 1;
+        return { grant: resolved };
+      },
+      onReport: (report) => reports.push(report),
+    });
+    const instance = runtime.get(keeper, "alice");
+    const session = instance.session((await instance.createSession()).id);
+    faux.setResponses([call("save", {}, "s-1"), fauxAssistantMessage("It may not.")]);
+    await session.wait((await session.submit({ text: "Save it", requestId: "1" })).submissionId);
+    const refused = await readUntil(session, isRunEnd);
+    expect(asked(refused)).toEqual([]);
+    expect(toolItem(refused, "s-1")).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("Tool `save` could not run"),
+    });
+    expect(reports).toMatchObject([{ kind: "ports_failed", toolCallId: "s-1" }]);
+
+    place.granted = true;
+    faux.setResponses([call("save", {}, "s-2"), fauxAssistantMessage("Saved.")]);
+    const { submissionId } = await session.submit({ text: "Again", requestId: "2" });
+    await readUntil(session, isAsked);
+    expect(seen).toEqual(["check 1"]);
+    await session.approve([{ toolCallId: "s-2", approved: true }]);
+    expect(await session.wait(submissionId)).toMatchObject({ status: "answered" });
+    expect(seen).toEqual(["check 1", "save 2"]);
+  });
+
+  it("keeps the images it answers with in the image store, out of the call's memo, and the app's hooks read them", async () => {
+    const image = { mimeType: "image/png", data: btoa("a dot") } as const;
+    const shoot = defineAgentTool({
+      name: "shoot",
+      description: "Take a screenshot",
+      tier: "network",
+      parameters: z.object({}),
+      check: async () => ({ text: "Taken already.", images: [image] }),
+      execute: async () => ({ text: "Taken." }),
+    });
+    const camera = defineAgent({ kind: "camera", instructions: "", tools: [shoot] });
+    const { faux, models, model } = fauxModels();
+    const store = memoryImageStore();
+    const memos: unknown[] = [];
+    const hooks: unknown[] = [];
+    const watching = defineExtension({
+      name: "watching",
+      hooks: [
+        hook(ToolTask, {
+          async afterTool(_call, result, api, context) {
+            memos.push(await api.memo("motoko.check", context));
+            hooks.push(result.output);
+            return undefined;
+          },
+        }),
+      ],
+    });
+    runtime = createPiRuntime({
+      agents: [camera],
+      host: memoryHost(),
+      models,
+      ports: {},
+      defaultModel: model,
+      images: { store },
+      extensionsFor: () => [{ extension: watching }],
+    });
+    let modelRead: unknown;
+    faux.setResponses([
+      call("shoot", {}, "s-1"),
+      ({ messages }) => {
+        modelRead = messages.at(-1)?.content;
+        return fauxAssistantMessage("A dot.");
+      },
+    ]);
+    const instance = runtime.get(camera, "alice");
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Take one", requestId: "1" });
+    await readUntil(session, isRunEnd);
+
+    const answer = [...text("Taken already."), { type: "image", ...image }];
+    expect(memos).toHaveLength(1);
+    expect(memos[0]).toMatchObject({ answer: { output: [{ type: "text" }, { type: "image" }] } });
+    expect(JSON.stringify(memos)).not.toContain(image.data);
+    expect(hooks).toEqual([answer]);
+    expect(modelRead).toEqual(answer);
+  });
+
+  it("answers a script's call with its structured output, and refuses one it throws for", async () => {
+    const ran: string[] = [];
+    const read = definePiTool({
+      name: "read_page",
+      description: "Read a page",
+      tier: "network",
+      callers: ["tools"],
+      parameters: z.object({ url: z.string() }),
+      structuredOutput: z.object({ page: z.string() }),
+      async check({ url }) {
+        if (url === "bad") throw new Error("There is no such page");
+        return url === "old" ? { text: "Read already.", structuredOutput: { page: "cached" } } : undefined;
+      },
+      async execute({ url }) {
+        ran.push(url);
+        return { text: "Read.", structuredOutput: { page: "fresh" } };
+      },
+    });
+    const reader = defineAgent({
+      kind: "reader",
+      instructions: "",
+      tools: [read],
+      policy: { requiresApproval: ["network"] },
+    });
+    const sandbox = new CodemodeSandbox();
+    const { faux, models, model } = fauxModels();
+    runtime = createPiRuntime({
+      agents: [reader],
+      host: memoryHost(),
+      models,
+      ports: {},
+      defaultModel: model,
+      extensionsFor: () => [{ extension: createCodemodeExtension({ sandbox, models: false }), tier: () => "exec" }],
+    });
+    const code = `
+      text((await tools.read_page({ url: "old" })).page);
+      try { await tools.read_page({ url: "bad" }); } catch (error) { text(String(error)); }
+    `;
+    let modelRead: string | undefined;
+    faux.setResponses([
+      call("codemode", { code }, "cm-1"),
+      ({ messages }) => {
+        modelRead = JSON.stringify(messages.at(-1));
+        return fauxAssistantMessage("Done.");
+      },
+    ]);
+    const instance = runtime.get(reader, "alice");
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Read them", requestId: "1" });
+    const items = await readUntil(session, isRunEnd);
+    await sandbox.close();
+
+    expect(asked(items)).toEqual([]);
+    expect(ran).toEqual([]);
+    expect(modelRead).toContain("cached");
+    expect(modelRead).toContain("There is no such page");
+    expect(modelRead).not.toContain("Tool call blocked");
   });
 });
 

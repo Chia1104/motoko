@@ -70,7 +70,9 @@ key again, [`session.continue()`](/docs/core/continuing-a-run) carries the run o
 
 `portsFor({ scope, sessionId, toolCallId, toolName, signal })` returns one tool call's ports, and may be async. The
 runtime calls it **per call**, right before the call executes. That is after the call's approval, if it needed one. The
-runtime calls it again for a replay-safe call that a restart reruns. `signal` aborts when the call is stopped, because
+runtime calls it again for a replay-safe call that a restart reruns. For a tool with a
+[`check`](/docs/core/definitions#checking-a-call), the runtime also calls it before the check, which comes before the
+approval. `signal` aborts when the call is stopped, because
 the session is aborted or the instance closes.
 
 The runtime resolves ports per call rather than per run for two reasons. Every execution passes through that one point,

@@ -10,6 +10,7 @@ import type {
   SignalState,
   TaskId,
   ToolExecutionApi,
+  ToolExecutionResult,
   ToolHookCall,
 } from "@earendil-works/pi-durable";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
@@ -28,7 +29,7 @@ import { ApprovalNotPendingError, declinedText, gateOf } from "@chia1104/motoko-
 import { callsOf, startedCall } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
 import { checkedCall, MODEL_ARGS } from "./extensions.ts";
-import type { CallApi, GatedTool } from "./extensions.ts";
+import type { CallApi, Checked, GatedTool } from "./extensions.ts";
 import { isObject, runRules } from "./inputs.ts";
 import { SessionsDoc } from "./sessions.ts";
 
@@ -96,6 +97,12 @@ const GATE_CHECK = "motoko.gate.check";
 /** What the app's `autoApprove` said of the call: `true` lets it run, `false` asks the operator. */
 const GATE_AUTO = "motoko.gate.auto";
 
+/**
+ * Why the call's own tool refused it: its `check` threw, or its parameters refuse the arguments. The model reads it as
+ * it is, and a check that threw runs no more.
+ */
+const GATE_REFUSED = "motoko.gate.refused";
+
 export const NO_DECISION_IN_TIME = "No decision arrived in time.";
 
 const isList = (value: ModelJsonValue): value is readonly ModelJsonValue[] => Array.isArray(value);
@@ -160,6 +167,17 @@ function refusalOf(
   return state?.value.approved === false ? { block: declinedText(state.value.comment) } : undefined;
 }
 
+/**
+ * The result of a call the gate blocked, whose words are its own and not the harness's report of a blocked call. The
+ * tool that made a nested call reads no output of an error, only its error diagnostics, so for a nested call the words
+ * are a diagnostic.
+ */
+const blockedResult = (call: ToolHookCall, code: string, message: string): ToolExecutionResult => ({
+  output: [{ type: "text", text: message }],
+  isError: true,
+  diagnostics: call.parent === undefined ? [] : [{ severity: "error", code, message }],
+});
+
 export function approvalGate(
   agent: AgentDefinition,
   toolOf: (name: string) => GatedTool,
@@ -172,11 +190,20 @@ export function approvalGate(
       let state = await api.readSignal(ApprovalSignal, call.id, context);
       let refusal = refusalOf(state, call);
       if (refusal !== undefined) return refusal;
+      const refused = await api.memo<string>(GATE_REFUSED, context);
+      if (refused !== undefined) return { block: refused };
       const asked = await api.memo<JsonObject>(GATE_ARGS, context);
       // SAFETY: pi-ai's JSON arguments differ from pi-durable's JSON only in typing their arrays readonly.
       let args = asked ?? (call.arguments as JsonObject);
       if (tool.check !== undefined) {
-        const checked = await checkedCall(tool.check, { ...call, arguments: args }, api, context);
+        let checked: Checked;
+        try {
+          checked = await checkedCall(tool.check, { ...call, arguments: args }, api, context);
+        } catch (error) {
+          if (context.abortSignal?.aborted === true) throw error;
+          const reason = error instanceof Error ? error.message : String(error);
+          return { block: await api.memo(GATE_REFUSED, reason, context) };
+        }
         // A decision may arrive while the check runs, and a declined call stays declined whatever the check answered.
         state = await api.readSignal(ApprovalSignal, call.id, context);
         refusal = refusalOf(state, call);
@@ -195,6 +222,9 @@ export function approvalGate(
       const inputs = own?.inputRules === true ? await runRules(api, context, own.continued) : [];
       const gate = gateOf(agent, tool, own?.requiresApproval, inputs);
       if (gate === undefined) return tool.check === undefined ? undefined : { arguments: args };
+      // No operator is asked about a call that its tool would refuse once approved.
+      const invalid = tool.refusal?.(args);
+      if (invalid !== undefined) return { block: await api.memo(GATE_REFUSED, invalid, context) };
       const held = await api.memo(GATE_ARGS, args, context);
       const signals = [ApprovalSignal.key(call.id)];
       if (gate === "policy" && auto !== undefined && tool.tier !== undefined) {
@@ -231,24 +261,15 @@ export function approvalGate(
     async afterTool(call, result, api, context) {
       if (!result.diagnostics?.some((diagnostic) => diagnostic.code === "blocked")) return undefined;
       const state = await api.readSignal(ApprovalSignal, call.id, context);
-      if (state?.kind !== "value") {
-        const until = call.parent === undefined ? undefined : await api.memo<number>(GATE_UNTIL, context);
-        if (until === undefined || api.now() < until) return undefined;
-        return {
-          output: [{ type: "text", text: NO_DECISION_IN_TIME }],
-          isError: true,
-          diagnostics: [{ severity: "error", code: "no_decision", message: NO_DECISION_IN_TIME }],
-        };
+      if (state?.kind === "value" && !state.value.approved) {
+        return blockedResult(call, "declined", declinedText(state.value.comment));
       }
-      if (state.value.approved) return undefined;
-      const text = declinedText(state.value.comment);
-      // The model reads the decline, not the harness's report of a blocked call. The tool that made a nested
-      // call reads no output of an error, only its error diagnostics, so for a nested call the words are a diagnostic.
-      return {
-        output: [{ type: "text", text }],
-        isError: true,
-        diagnostics: call.parent === undefined ? [] : [{ severity: "error", code: "declined", message: text }],
-      };
+      const refused = await api.memo<string>(GATE_REFUSED, context);
+      if (refused !== undefined) return blockedResult(call, "refused", refused);
+      if (state?.kind === "value" || call.parent === undefined) return undefined;
+      const until = await api.memo<number>(GATE_UNTIL, context);
+      if (until === undefined || api.now() < until) return undefined;
+      return blockedResult(call, "no_decision", NO_DECISION_IN_TIME);
     },
   });
 }
