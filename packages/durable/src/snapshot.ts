@@ -151,6 +151,7 @@ async function sessionOf(engine: Engine, scope: StorageScope, stored: StoredSess
     ...(doc.title !== undefined && { title: doc.title }),
     ...(doc.firstMessage !== undefined && { firstMessage: doc.firstMessage }),
     ...(doc.metadata !== undefined && { metadata: doc.metadata }),
+    ...(doc.state !== undefined && { state: doc.state }),
     // A child session the runtime once made with a `create` has a requestId of the runtime's own, which stays behind.
     ...(stored.requestId !== undefined && doc.parent === undefined && { requestId: stored.requestId }),
     settings: {
@@ -198,6 +199,7 @@ function importedDoc(
     ...(session.title !== undefined && { title: session.title }),
     ...(session.firstMessage !== undefined && { firstMessage: session.firstMessage }),
     ...(session.metadata !== undefined && { metadata: session.metadata }),
+    ...(session.state !== undefined && { state: session.state }),
     ...(session.agent !== undefined && { agent: session.agent }),
     ...(session.parent !== undefined && {
       parent: { sessionId: ids.get(session.parent.sessionId)!, toolCallId: session.parent.toolCallId },

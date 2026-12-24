@@ -53,9 +53,10 @@ A change lands when the call ends:
 
 ## How long it lives
 
-A state belongs to one session. It stays through a restart and a compaction, and [goes with the
-session](/docs/core/deleting-a-session). A delegate's child session has states of its own. No client sees a state, and
-the model reads only what a tool returns of it.
+A state belongs to one session. It stays through a restart and a compaction. It is
+[deleted](/docs/core/deleting-a-session) with the session, and it [moves](/docs/core/moving-an-instance) with the
+session to another runtime. A delegate's child session has states of its own. No client sees a state, and the model
+reads only what a tool returns of it.
 
 Keep a state small. motoko-durable keeps every state in the session's document, which it writes whole at each commit.
 What several sessions share, or what grows without end, belongs in the app's own store, reached through `ports`.

@@ -122,6 +122,16 @@ describe("a snapshot an import takes", () => {
     expect(Object.is(taken.sessions[0]!.metadata?.zero, 0)).toBe(true);
   });
 
+  it("refuses states by a name that no state has", () => {
+    const value = snapshotOf(turn("Hi", 1));
+    const holding = (state: string) => ({
+      ...value,
+      sessions: [{ ...value.sessions[0], state: JSON.parse(state) as JsonObject }],
+    });
+    expect(parseSnapshot(holding('{"pages":["a"]}')).sessions[0]!.state).toEqual({ pages: ["a"] });
+    expect(() => parseSnapshot(holding('{"__proto__":["a"]}'))).toThrow("Not the states of a session");
+  });
+
   it("refuses a value that JSON does not hold", () => {
     const value = snapshotOf(turn("Hi", 1));
     const holdingItself: Record<string, unknown> = {};

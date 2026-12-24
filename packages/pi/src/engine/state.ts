@@ -1,6 +1,13 @@
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc } from "@earendil-works/pi-durable";
-import type { DocumentReader, JsonObject, ToolExecutionApi } from "@earendil-works/pi-durable";
+import type {
+  ConversationId,
+  DocumentReader,
+  Harness,
+  JsonObject,
+  ToolExecutionApi,
+  Tx,
+} from "@earendil-works/pi-durable";
 
 import { changedState, stateReader } from "@chia1104/motoko-core";
 import type { StateReader, StateRefused, StateUpdate, StoredState } from "@chia1104/motoko-core";
@@ -40,6 +47,20 @@ export const callState = async (api: ToolExecutionApi, context: Context): Promis
   // SAFETY: as above.
   return (before as StoredState | null | undefined) ?? storedState(api, context);
 };
+
+/** A session's states for its snapshot, or `undefined` for a session with none. */
+export async function exportedState(harness: Harness, id: ConversationId, context: Context) {
+  const states = (await harness.snapshot(StateDoc, id, context))?.states;
+  // SAFETY: as above. A JSON copy, as a document is pi-durable's own.
+  return states === undefined || Object.keys(states).length === 0
+    ? undefined
+    : (JSON.parse(JSON.stringify(states)) as StoredState);
+}
+
+/** Gives a session an import makes the states its snapshot holds. */
+export async function importState(tx: Tx, id: ConversationId, states: StoredState): Promise<void> {
+  (await tx.doc(StateDoc, id)).states = { ...states };
+}
 
 /** The states of the session `api` reads. */
 export const sessionState = (api: Reading, context: Context, refused: StateRefused): StateReader =>

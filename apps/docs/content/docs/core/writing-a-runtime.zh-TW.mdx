@@ -263,6 +263,7 @@ suite 會檢查每個 resolve 的 import。匯出 import 建立的 instance，�
 - ask 的 submission，它的重試回傳當時的結果，它的 `withdraw` 在搬移後和搬移前一樣被拒絕；
 - submission 依 `requestId` 排序帶過去，不論 `requestId` 是什麼；
 - 不帶 child session 的 submission，它的 input 是由 delegate 的呼叫給的；
+- session 的工具保存的狀態，搬移之後它的工具仍能讀取和變更；
 - metadata，包括巢狀的 `__proto__` 鍵，以及訊息的 details；
 - input 的 `requiresApproval` 把關的 tier，和 input 一起留在它的歷史紀錄裡；
 - `continue` 的 `requiresApproval` 加上的 tier，和它一起留在歷史紀錄裡，搬移之後的 `continue` 會延續它；
