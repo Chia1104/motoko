@@ -8,7 +8,7 @@ export interface StateDefinition<S extends Schema = Schema> {
   /** What the session keeps it under. Two states of one app never share a name. */
   readonly name: string;
   readonly schema: S;
-  /** Its value in a session that has none yet. */
+  /** Its value in a session that has none yet, which `defineState` copies and freezes. */
   readonly initial: SchemaInput<S>;
 }
 
@@ -42,8 +42,10 @@ const STATE_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 export function defineState<S extends Schema>(spec: StateDefinition<S>): StateDefinition<S> {
   const { name, schema, initial } = spec;
   if (!STATE_NAME.test(name)) throw new TypeError(`State name \`${name}\` must match ${STATE_NAME}`);
-  storable({ name, schema }, initial, "`initial`");
-  return Object.freeze({ name, schema, initial });
+  const kept = storable({ name, schema }, initial, "`initial`");
+  freeze(kept);
+  // SAFETY: a JSON copy of `initial`, which the schema takes.
+  return Object.freeze({ name, schema, initial: kept as SchemaInput<S> });
 }
 
 /** A session's states as a runtime stores them, by name: JSON, as `initial` and each `change` gave them. */
@@ -70,6 +72,13 @@ function storable({ name, schema }: Pick<StateDefinition, "name" | "schema">, va
 // Not `structuredClone`, since a runtime may hand in a value of a document it is changing, which is a proxy.
 const copied = (value: JsonValue) => JSON.parse(JSON.stringify(value)) as JsonValue;
 
+/** Freezes `value` and all it holds. */
+function freeze(value: JsonValue): void {
+  if (typeof value !== "object" || value === null) return;
+  Object.values(value).forEach(freeze);
+  Object.freeze(value);
+}
+
 /** A state's value for a runtime: the stored one as the schema validated it, or `initial`. The caller may change it. */
 export function readState(stored: StoredState | undefined, state: StateDefinition, refused?: StateRefused): unknown {
   if (stored !== undefined && Object.hasOwn(stored, state.name)) {
@@ -95,7 +104,13 @@ export function changedState(
   const changed: Record<string, JsonValue> = {};
   for (const { state, change } of updates) {
     const from = Object.hasOwn(changed, state.name) ? changed : stored;
-    changed[state.name] = storable(state, change(readState(from, state, refused)), "a change");
+    const value = change(readState(from, state, refused));
+    if (value instanceof Promise) {
+      // Nobody waits for it, and a rejection nobody handles ends a Node process.
+      value.catch(() => undefined);
+      throw new TypeError(`State \`${state.name}\`: a change returned a promise, and it must give its value at once`);
+    }
+    changed[state.name] = storable(state, value, "a change");
   }
   return changed;
 }

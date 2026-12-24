@@ -544,6 +544,43 @@ describe("the durable runtime's step that ends a call", () => {
   });
 });
 
+describe("a call whose run was aborted before its result committed", () => {
+  it("changes no state, though no notice of the abort reached it", async () => {
+    const Count = defineState({ name: "count", schema: z.number(), initial: 0 });
+    const signals: boolean[] = [];
+    let abort: () => Promise<unknown> = async () => undefined;
+    const count = defineTool({
+      name: "count",
+      description: "Count one more",
+      tier: "read",
+      parameters: z.object({}),
+      async execute(_args, { state, signal }) {
+        state.update(Count, (now) => now + 1);
+        await abort();
+        signals.push(signal.aborted);
+        return { text: "counted" };
+      },
+    });
+    const agent = defineAgent({ kind: "counter", instructions: "You count.", tools: [count] });
+    const { runtime, store } = drivenRuntime(agent, [
+      fauxAssistantMessage(fauxToolCall("count", {}, { id: "c-1" }), { stopReason: "toolUse" }),
+    ]);
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      abort = () => session.abort();
+      const { submissionId } = await session.submit({ text: "Count", requestId: "m" });
+      const ref = { scope: instance.scope, sessionId: session.id };
+      await advanceAll(runtime, ref);
+      expect(signals).toEqual([false]);
+      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
+      expect((await store.read(ref.scope, ref.sessionId))?.doc.state).toBeUndefined();
+    } finally {
+      await runtime.close();
+    }
+  });
+});
+
 /** Resolves once `signal` aborts. */
 const abortOf = (signal: AbortSignal) =>
   new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));

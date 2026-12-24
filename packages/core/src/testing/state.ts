@@ -4,7 +4,18 @@ import * as z from "zod";
 import { defineState } from "../state.ts";
 import { defineTool } from "../tool.ts";
 
-import { assertEqual, callTool, eventOf, fail, isRunEnd, readUntil, runEnds, show, typesOf } from "./harness.ts";
+import {
+  assertEqual,
+  callTool,
+  eventOf,
+  eventually,
+  fail,
+  isRunEnd,
+  readUntil,
+  runEnds,
+  show,
+  typesOf,
+} from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
 const Pages = defineState({ name: "pages", schema: z.array(z.string()), initial: [] });
@@ -104,6 +115,38 @@ export const stateCases: Record<string, RuntimeCase> = {
       "the calls' ends",
     );
     if (ends[2]?.error?.includes("State `pages`") !== true) fail(`the refused change reads ${show(ends[2]?.error)}`);
+    assertEqual(seen, [[]], "the pages kept");
+  },
+
+  async "keeps nothing a call changed once its run was aborted, though its tool returned"({
+    script,
+    deployed,
+    reopen,
+  }) {
+    const seen: string[][] = [];
+    let started = false;
+    const linger = defineTool({
+      name: "linger",
+      description: "Find a page once stopped",
+      tier: "read",
+      parameters: z.object({}),
+      async execute(_args, { state, signal }) {
+        state.update(Pages, (pages) => [...pages, "late"]);
+        started = true;
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        return { text: "found late" };
+      },
+    });
+    const { instance } = await reopen([deployed({ add: [linger, list(seen)] })]);
+    const session = instance.session((await instance.createSession()).id);
+    script([callTool("linger", {}, "g-1")]);
+    await session.submit({ text: "Find it", requestId: "m1" });
+    await eventually(() => started, "the call");
+    await session.abort();
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "run:end")?.reason, "aborted", "the run's end");
+    script([callTool("list", {}, "l-1"), fauxAssistantMessage("None.")]);
+    await session.wait((await session.submit({ text: "List them", requestId: "m2" })).submissionId);
     assertEqual(seen, [[]], "the pages kept");
   },
 

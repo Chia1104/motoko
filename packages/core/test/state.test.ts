@@ -1,6 +1,6 @@
 // Each test expects what the core docs' "Session state" says.
 
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
 import { changedState, defineState, readState, toolState } from "../src/index.ts";
@@ -16,6 +16,14 @@ describe("defineState", () => {
   it("refuses an `initial` that is not JSON or that the schema refuses", () => {
     expect(() => defineState({ name: "at", schema: z.date(), initial: new Date(0) })).toThrow("is not JSON");
     expect(() => defineState({ ...pages, initial: { urls: [1] } as never })).toThrow("its schema refuses: urls.0");
+  });
+
+  it("keeps an `initial` of its own that nobody changes", () => {
+    const initial = { urls: ["a"] };
+    const state = defineState({ ...pages, initial });
+    initial.urls.push("b");
+    expect(() => state.initial.urls.push("c")).toThrow(TypeError);
+    expect(readState(undefined, state)).toEqual({ urls: ["a"] });
   });
 });
 
@@ -65,9 +73,23 @@ describe("a call's changes", () => {
 
   it.each([
     ["is not JSON", () => ({ urls: undefined })],
-    ["is not JSON", async () => ({ urls: [] })],
     ["its schema refuses", () => ({ urls: [1] })],
   ])("are refused for a value that %s", (reason, change) => {
     expect(() => changedState({}, [{ state: pages, change }])).toThrow(reason);
+  });
+
+  it("are refused for a `change` that is async, whose rejection nobody has to handle", async () => {
+    const unhandled = vi.fn<(reason: unknown) => void>();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const change = async () => {
+        throw new Error("late");
+      };
+      expect(() => changedState({}, [{ state: pages, change }])).toThrow("a change returned a promise");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
   });
 });

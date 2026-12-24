@@ -94,6 +94,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 
 - 呼叫變更過的狀態，之後的呼叫、檢查和 `autoApprove` 都讀得到，重啟後也一樣，其他 session 則沒有；
 - 拋出錯誤、給出 `isError`，或把狀態改成被 schema 拒絕的值的呼叫，什麼都不會變更；
+- run 被中止的呼叫，即使工具有回傳，也什麼都不會變更；
 - 同一輪裡變更同一個狀態的呼叫，不會遺失彼此的變更。
 
 **Delegate：**
@@ -175,6 +176,7 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 
 - 訊息的圖片存在 store 裡，模型讀它們的位元組，event 則保存參照；
 - 工具結果的圖片存在 store 裡，模型讀它們的位元組；
+- 變更了狀態、但 store 無法保存其圖片的工具呼叫，什麼都不會變更；
 - store 無法保存圖片的 `submit` 會 reject，什麼都不接受，再試一次時則被接受；
 - store 無法保存圖片時，重試的 `submit` 會回傳第一個 submission；
 - store 無法保存圖片的工具呼叫，會以模型讀得到的錯誤結果結束；圖片由 `finish` 給出的 delegate 呼叫也一樣，並仍顯示它的 child；
@@ -351,7 +353,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 runtime 把 session 的狀態存成一個依名稱索引的 JSON 物件，也就是 `StoredState`，並使用 core 匯出的東西：
 
 - `toolState(read, refused)` 給出呼叫的 `execute` 用的 `state`，以及 `end`，它取走呼叫做過的變更。`execute` 結束後就呼叫 `end`，拋出錯誤時也一樣。
-- `changedState(stored, updates, refused)` 依最新保存的值，給出變更指名的每個狀態的新值。只為順利結束的呼叫 commit 它們，而且每個呼叫只 commit 一次。變更有問題時它會拋出錯誤，呼叫就以這個錯誤結束。
+- `changedState(stored, updates, refused)` 依最新保存的值，給出變更指名的每個狀態的新值。只為順利結束的呼叫 commit 它們：要等它的圖片存好，而且 run 沒有被中止。每個呼叫只 commit 一次。變更有問題時它會拋出錯誤，呼叫就以這個錯誤結束。
 - `stateReader(read, refused)` 是 `check` 和 `autoApprove` 收到的呼叫用的 `state`。
 - `refused` 會收到被 schema 拒絕的保存值，runtime 把它回報為 `state_invalid`。
 

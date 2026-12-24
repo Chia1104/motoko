@@ -115,6 +115,7 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a state that a call changed, which later calls, checks and `autoApprove` read, also after a restart, and which no
   other session has;
 - a call that throws, gives `isError` or changes a state to a value its schema refuses, which changes nothing;
+- a call whose run was aborted, which changes nothing though its tool returned;
 - the calls of one round that change one state, none of which loses another's change.
 
 **Delegates:**
@@ -207,6 +208,7 @@ The suite registers the cases every runtime must pass, through the contract alon
 
 - a message's images kept in the store, whose bytes the model reads while the events hold references;
 - a tool result's images kept in the store, whose bytes the model reads;
+- a tool call that changed a state and whose images the store cannot keep, which changes nothing;
 - a `submit` whose images the store cannot keep, rejected with nothing admitted, and taken when tried again;
 - a retried `submit` that returns the first submission while the store cannot keep its images;
 - a tool call whose images the store cannot keep, which ends with an error result the model reads, and a delegate's
@@ -473,8 +475,8 @@ A runtime stores a session's states as one JSON object by name, a `StoredState`,
 - `toolState(read, refused)` gives the `state` of a call's `execute`, and `end`, which takes the changes the call made.
   Call `end` once `execute` settles, also when it throws.
 - `changedState(stored, updates, refused)` gives the new value of each state the changes name, from the newest stored
-  ones. Commit them only for a call that ended well, and once for the call. It throws for a change that the call then
-  ends with as its error.
+  ones. Commit them only for a call that ended well, once its images are stored and unless its run was aborted, and
+  once for the call. It throws for a change that the call then ends with as its error.
 - `stateReader(read, refused)` is the `state` of a `check` and of the call `autoApprove` gets.
 - `refused` hears of a stored value its schema refuses, which the runtime reports as `state_invalid`.
 

@@ -197,7 +197,8 @@ export async function callTools(
     await engine.commitAt(ref, at, (fresh) => {
       const doc = spend(fresh, spent);
       const result = resultEntry(call.id, call.name, status, text, details, images);
-      if (updates.length === 0) return { doc, entries: [result] };
+      // An abort adds no entry, and its notice may not have reached the call before it ended.
+      if (updates.length === 0 || fresh.abort !== undefined) return { doc, entries: [result] };
       try {
         const changed = changedState(fresh.state, updates, engine.stateRefused(ref));
         return { doc: { ...doc, state: { ...fresh.state, ...changed } }, entries: [result] };
@@ -376,7 +377,9 @@ export async function callTools(
     return CONTINUE;
   }
   const kept: Outcome = "images" in outcome ? await withStoredImages(engine, ref, outcome) : outcome;
-  return finish(at, kept.status, kept.text, kept, work.spent(), kept.status === "ok" ? updates : []);
+  // A tool may return though it was stopped, and a call that was stopped changes no state.
+  const endedWell = kept.status === "ok" && !work.signal.aborted;
+  return finish(at, kept.status, kept.text, kept, work.spent(), endedWell ? updates : []);
 }
 
 /** Ends a run whose time is up, after cancelling what its open calls wait for. */

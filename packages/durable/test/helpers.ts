@@ -333,7 +333,7 @@ export function drivenRuntime(
   agent: AgentDefinition,
   replies: readonly FauxResponseStep[],
   { contextWindow = 128_000, images }: { contextWindow?: number; images?: ImageStoreOptions } = {},
-): { runtime: DurableRuntime; deliver: () => void } {
+): { runtime: DurableRuntime; store: SessionStore; deliver: () => void } {
   const faux = fauxProvider({ models: [{ id: "driven", contextWindow }] });
   faux.setResponses([...replies]);
   const models = createModels();
@@ -349,9 +349,10 @@ export function drivenRuntime(
       return () => void subscribed.delete(listener);
     },
   };
+  const store = memorySessionStore();
   const runtime = createDurableRuntime({
     agents: [agent],
-    store: memorySessionStore(),
+    store,
     live,
     models,
     defaultModel: { provider: faux.provider.id, modelId: "driven" },
@@ -363,7 +364,7 @@ export function drivenRuntime(
   const deliver = () => {
     for (const [topic, notice] of held.splice(0)) for (const listener of listeners.get(topic) ?? []) listener(notice);
   };
-  return { runtime, deliver };
+  return { runtime, store, deliver };
 }
 
 /** Advances the session until it parks, is done or sleeps. */

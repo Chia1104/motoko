@@ -15,9 +15,13 @@ import type {
   EntryId,
   Extension,
   HookRegistration,
+  TaskId,
   ToolExecutionApi,
+  ToolExecutionResult,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
+import { compile } from "@earendil-works/pi-schema";
+import { formats } from "@earendil-works/pi-schema/formats";
 
 import type {
   AgentDefinition,
@@ -61,7 +65,7 @@ import type { AppExtensions, CallCheck, GatedTool } from "./extensions.ts";
 import { resolveInput } from "./inputs.ts";
 import { REPLY_KEY, ReplySignal } from "./replies.ts";
 import { keySession, SessionKeyDoc, SessionsDoc } from "./sessions.ts";
-import { changeState, sessionState, storedState } from "./state.ts";
+import { callState, changeState, sessionState } from "./state.ts";
 
 const NEVER = new AbortController().signal;
 
@@ -111,7 +115,16 @@ async function requestIdOf(
   return callRequestId(tool.kind, scope, session, api.callId, api.taskId);
 }
 
-function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistration {
+/** The changes of a call whose `execute` ended well, until its result is final. */
+interface PendingChange {
+  /** The signal of the run of the call that made them. */
+  readonly signal: AbortSignal;
+  commit(context: Context): Promise<void>;
+}
+
+type PendingChanges = Map<TaskId, PendingChange>;
+
+function toPiTool(tool: AppToolDefinition, options: BindOptions, changes: PendingChanges): ToolRegistration {
   const { scope } = options;
   const { schema, offered } = tool.jsonSchema;
   const pi = isPiTool(tool) ? tool.pi : undefined;
@@ -142,7 +155,7 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistrati
       // listens only from its start.
       signal.throwIfAborted();
       const refused = options.stateRefused(target.sessionId);
-      const { state, end } = toolState(() => storedState(api, context), refused);
+      const { state, end } = toolState(() => callState(api, context), refused);
       let result: ToolResult;
       let updates: readonly StateUpdate[];
       try {
@@ -162,11 +175,47 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistrati
         updates = end();
       }
       const returned = appResultOf(tool, result);
-      if (result.isError !== true && !signal.aborted) await changeState(api, updates, refused, context);
+      if (updates.length > 0 && result.isError !== true) {
+        changes.set(api.taskId, { signal, commit: (context) => changeState(api, updates, refused, context) });
+      }
       return returned;
     },
   });
 }
+
+/**
+ * Whether pi-durable ends a nested call with an error for its `structuredOutput`, which it checks after every hook. It
+ * only drops such output of the model's own call.
+ */
+function breaksOutput(tool: ToolDefinition | undefined, { structuredOutput, isError }: ToolExecutionResult): boolean {
+  const schema = tool !== undefined && isPiTool(tool) ? tool.pi.structuredOutputSchema : undefined;
+  if (schema === undefined) return structuredOutput !== undefined;
+  if (structuredOutput === undefined) return isError !== true;
+  return !compile(schema, { formats, unresolvedRefs: "reject" }).check(structuredOutput);
+}
+
+/**
+ * Commits what a call changed of its session's states once its result is final. It is the last hook, as the image store
+ * and the app's hooks may still make the result an error, which changes nothing.
+ */
+const landChanges = (agent: AgentDefinition, changes: PendingChanges): HookRegistration =>
+  hook(ToolTask, {
+    async afterTool(call, result, api, context) {
+      const change = changes.get(api.taskId);
+      changes.delete(api.taskId);
+      if (change === undefined || change.signal.aborted || result.isError === true) return undefined;
+      if (call.parent !== undefined && breaksOutput(agent.tool(call.name), result)) return undefined;
+      try {
+        await change.commit(context);
+        return undefined;
+      } catch (error) {
+        if (change.signal.aborted) throw error;
+        // The tool ran already, so its call ends with an error the model reads.
+        const { details: _details, structuredOutput: _structuredOutput, ...rest } = result;
+        return { ...rest, output: text(messageOf(error)), isError: true };
+      }
+    },
+  });
 
 /** What an app tool's `execute` or `check` returned, as pi-durable takes it. */
 function appResultOf(tool: AppToolDefinition, result: ToolResult) {
@@ -544,6 +593,7 @@ export interface AgentExtensions {
 
 export function agentExtensions(root: AgentDefinition, options: BindOptions): AgentExtensions {
   const extensions = new Map<string, Extension>();
+  const changes: PendingChanges = new Map();
   const extensionOf = (agent: AgentDefinition): Extension => {
     const known = extensions.get(agent.kind);
     if (known !== undefined) return known;
@@ -553,7 +603,7 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
         ...agent.tools.map((tool) => {
           switch (tool.kind) {
             case "app":
-              return withChecksAnswered(toPiTool(tool, options), options);
+              return withChecksAnswered(toPiTool(tool, options, changes), options);
             case "delegate":
               return toDelegate(tool, extensionOf, options);
             case "deferred":
@@ -569,6 +619,7 @@ export function agentExtensions(root: AgentDefinition, options: BindOptions): Ag
         options.budgetGate,
         ...options.imageHooks,
         keepChildren(agent),
+        landChanges(agent, changes),
         // Only the agent's own sessions take inputs with a `configure`: a child session takes only its delegate's task.
         ...(agent === root ? [options.inputChanges] : []),
       ],

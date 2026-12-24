@@ -15,7 +15,7 @@ defineState({ name, schema, initial })
 
 - `name` 是 session 保存這個狀態用的名稱。同一個 app 的兩個狀態不能同名。它要符合 `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`。
 - `schema` 是值的 [schema](/docs/core/definitions#schemas)，值是 JSON。
-- `initial` 是 session 還沒有值時的值。
+- `initial` 是 session 還沒有值時的值。定義保存它的一份凍結副本。
 
 名稱不符合規則，或 `initial` 不是 JSON、被 schema 拒絕時，`defineState` 會拋出 `TypeError`。定義裡不含任何 session 的值，所以 client 可以 import 它。
 
@@ -28,14 +28,14 @@ defineState({ name, schema, initial })
 
 變更在呼叫結束時生效：
 
-- **只有順利結束的呼叫會變更狀態。** 拋出錯誤、回傳 `isError: true` 或被停止的呼叫，什麼都不會變更。
+- **只有順利結束的呼叫會變更狀態。** 拋出錯誤、回傳 `isError: true` 或被停止的呼叫，什麼都不會變更。`execute` 之後結果才變成錯誤的呼叫也一樣，例如 image store 存不下它的圖片時。
 - **同時執行的呼叫不會互相蓋掉。** `change` 收到的是呼叫結束時最新的值，包含其他呼叫在這段期間的變更。它可能執行不只一次，所以只能用來計算新值，也不能是 async。
 - **呼叫讀得到自己的變更。** `update` 之後的 `get` 會給出變更後的值。這個呼叫結束之前，其他呼叫讀不到它。
 - **被拒絕的值會讓呼叫以錯誤結束。** 這是指不是 JSON，或被 schema 拒絕的值。`change` 拋出錯誤時也一樣。這時呼叫的所有變更都不會生效。
-- **一個呼叫只變更狀態一次。** 當機後再執行一次的 safe 呼叫，不會重複變更。
+- **一個呼叫只變更狀態一次。** 當機後再執行一次的 safe 呼叫，不會重複變更。它讀到的狀態不含第一次執行所做的變更。
 
-<Callout type="warn" title="motoko-pi 上的當機">
-  pi-durable 會在呼叫的變更之後，另外 commit 呼叫的結果。在兩者之間當機時，變更會留下來，但 unsafe 呼叫會以中斷結束。motoko-durable 則一次 commit 兩者。
+<Callout type="warn" title="motoko-pi 上的當機和中止">
+  pi-durable 會在呼叫的變更之後，另外 commit 呼叫的結果。在兩者之間當機時，變更會留下來，但 unsafe 呼叫會以中斷結束。在兩者之間中止時，變更也會留下來，而呼叫以中止結束。motoko-durable 則一次 commit 兩者。
 </Callout>
 
 ## 保存多久 [#how-long-it-lives]
