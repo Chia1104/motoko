@@ -23,13 +23,14 @@ interface Ports {
 
 // ─── Definitions: pi tools hold no ports either, so a client may import them. ──
 
-// Offered once `tool_search` loads it, and it hands scripts the issues as data.
+// Offered to the model once `tool_search` loads it. Scripts may call it too, and get the issues as data.
 const searchIssues = definePiTool({
   name: "search_issues",
   description: "Search the team's open issues by a word in their title.",
   tier: "read",
   replay: "safe",
   lazy: true,
+  callers: ["model", "tools"],
   parameters: z.object({ word: z.string() }),
   structuredOutput: z.object({ issues: z.array(z.object({ id: z.string(), title: z.string() })) }),
   async execute({ word }, { ports }: ToolContext<Ports>) {

@@ -67,7 +67,7 @@ deferred tool 的呼叫用 `start` 在別處開始工作。接著呼叫會停下
 | `delegate` | `defineDelegate`     | runtime            |
 | `deferred` | `defineDeferredTool` | runtime            |
 
-三種都帶有 `name`、`description`、`label` 和 `tier`。核准關卡、session 的工具選擇和它的核准規則，對三者一視同仁。
+三種都帶有 `name`、`description`、`label` 和 `tier`。核准關卡、session 的工具選擇和它的核准規則，對三者一視同仁。只有模型會呼叫它們。在 motoko-pi 上，要讓腳本也能呼叫某個工具的 app，用 [`definePiTool`](/docs/pi/tools-for-pi) 宣告它，並在 `callers` 裡加上 `"tools"`。
 
 runtime 套件可以用自己的選項宣告 app 工具，例如 motoko-pi 的 [`definePiTool`](/docs/pi/tools-for-pi)。這種工具在 `runtime` 裡寫明它的 runtime。其他 runtime 遇到帶有這種工具的 agent，會以 `TypeError` 拒絕。
 

@@ -19,13 +19,13 @@ of pi at runtime, so a client may import an agent that has a pi tool. The tool's
   type={{
     lazy: {
       type: "boolean",
-      description: "Offered to the model only once a tool such as tool_search loads it. Other tools may call it at any time.",
+      description: "Offered to the model only once a tool such as tool_search loads it. Other tools its callers let in may call it at any time.",
       default: "false",
     },
     callers: {
       type: '("model" | "tools")[]',
       description: "Who may call it: the model, other tools such as a code mode script, or both.",
-      default: "both",
+      default: '["model"]',
     },
     namespace: {
       type: "{ name, description, instructions? }",
@@ -46,11 +46,15 @@ of pi at runtime, so a client may import an agent that has a pi tool. The tool's
 - `lazy` is pi-durable's `deferred`. The model is offered a lazy tool from the request after a tool such as
   pi-durable's `tool_search` loads it, also in a run already under way. A lazy tool has nothing to do with a
   [deferred tool](/docs/core/deferred-tools), whose call waits for a reply.
-- `callers: ["tools"]` keeps a tool from the model. Only a tool that calls it through pi-durable's `executeTool()`,
-  such as a code mode script, can call it. `callers: ["model"]` keeps a tool from scripts. `definePiTool` throws a
-  `TypeError` for a `callers` that is empty or names anything other than `"model"` and `"tools"`.
+- `callers` names who may call the tool. By default only the model may, as for every tool that `defineTool` declares, so
+  a script neither sees the tool nor can call it. `"tools"` lets in a tool that calls it through pi-durable's
+  `executeTool()`, such as a code mode script. `callers: ["model", "tools"]` lets both call it, and `callers: ["tools"]`
+  keeps it from the model. `definePiTool` throws a `TypeError` for a `callers` that is empty or names anything other
+  than `"model"` and `"tools"`.
 - `structuredOutput` is a [schema](/docs/core/definitions#schemas). `definePiTool` converts its output side once to the
   JSON Schema that pi-durable checks each call's `structuredOutput` against.
+- Only programs read `structuredOutput`, so a tool that has it names `"tools"` in its `callers`. `definePiTool` throws a
+  `TypeError` for one that does not.
 - A script that calls a tool with a schema gets the tool's `structuredOutput`, and the model reads `text`. A script
   that calls a tool without a schema gets the tool's text.
 - A pi tool is one of its agent's tools like any other. A session's [`tools`](/docs/core/what-a-session-runs-with)
@@ -89,7 +93,8 @@ namespace, the tools that only scripts call. Code mode's `codemode` tool needs `
 <include meta='title="examples/tool-search-and-code-mode.ts"'>../../../../../packages/pi/examples/tool-search-and-code-mode.ts</include>
 
 - The first request does not offer `search_issues`. `tool_search` finds it by its description, and the request after
-  that offers it. A script may call `search_issues` at once, and gets its issues as data.
+  that offers it. Its `callers` let scripts in too, so a script may call `search_issues` at once, and gets its issues as
+  data.
 - The model is never offered `close_issue`. A script that closes many issues calls it once per issue. Each call waits
   for its own decision under the script's call, as an `approval:request` with `parentToolCallId`.
 - A [delegate](/docs/core/delegates) is only for the model. Code mode lists none to a script, and a script's call of one
@@ -98,4 +103,5 @@ namespace, the tools that only scripts call. Code mode's `codemode` tool needs `
 - A [deferred tool](/docs/core/deferred-tools) is only for the model too. A script would hold its process while the call
   waits, and a reply reaches only a call the model made.
 - An app's MCP tools fit the same way. The app gives an extension per server, with the server's namespace, and the
-  server's tools are lazy or only for scripts.
+  server's tools are lazy or only for scripts. An extension's tools are pi-durable's own, so without `callers` both the
+  model and scripts may call them.

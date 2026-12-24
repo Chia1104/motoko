@@ -6,13 +6,14 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { afterAll, afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { ApprovalNotPendingError, defineAgent, defineTool } from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, defineAgent } from "@chia1104/motoko-core";
 import type { ApprovedBy, ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, MotokoEventOf, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
 import type { MotokoHost, PiRuntime } from "../src/index.ts";
+import { definePiTool } from "../src/tools.ts";
 
 import {
   durableMemoryHost,
@@ -33,10 +34,11 @@ interface Ports {
   readonly pause?: () => Promise<void>;
 }
 
-const remove = defineTool({
+const remove = definePiTool({
   name: "remove",
   description: "Delete a note",
   tier: "write",
+  callers: ["model", "tools"],
   parameters: z.object({ key: z.string() }),
   async execute({ key }, { ports, approvedBy }: ToolContext<Ports>) {
     ports.deleted.push(key);
@@ -45,10 +47,11 @@ const remove = defineTool({
   },
 });
 
-const pause = defineTool({
+const pause = definePiTool({
   name: "pause",
   description: "Wait for a moment",
   tier: "read",
+  callers: ["model", "tools"],
   parameters: z.object({}),
   async execute(_args, { ports }: ToolContext<Ports>) {
     await ports.pause?.();

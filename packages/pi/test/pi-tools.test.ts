@@ -170,6 +170,51 @@ describe("Tools for pi", () => {
     expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Closed both." });
   });
 
+  it("keeps a tool from scripts, which neither list it nor call it, unless its callers name them", async () => {
+    const ran: string[] = [];
+    const spec = {
+      description: "Read the clock",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async () => {
+        ran.push("ran");
+        return { text: "Noon." };
+      },
+    };
+    const desk = defineAgent({
+      kind: "desk",
+      instructions: "You run the desk.",
+      tools: [
+        defineTool({ ...spec, name: "plain" }),
+        definePiTool({ ...spec, name: "pi_plain" }),
+        definePiTool({ ...spec, name: "shared", callers: ["model", "tools"] }),
+      ],
+      output: z.object({}),
+    });
+    const script = `
+      for (const name of ["plain", "pi_plain", "answer", "shared"]) {
+        text((await describeTool(name)) === undefined ? "missing " + name : "listed " + name);
+        try { await tools[name]({}); text("called " + name); } catch { text("refused " + name); }
+      }
+    `;
+    const { requests } = await answer(
+      desk,
+      [codemode],
+      [call("codemode", { code: script }, "cm-1"), fauxAssistantMessage("Done."), fauxAssistantMessage("Done.")],
+    );
+    expect(lastText(requests[1]!).match(/(listed|missing|called|refused) \w+/g)).toEqual([
+      "missing plain",
+      "refused plain",
+      "missing pi_plain",
+      "refused pi_plain",
+      "missing answer",
+      "refused answer",
+      "listed shared",
+      "called shared",
+    ]);
+    expect(ran).toEqual(["ran"]);
+  });
+
   it("keeps a delegate from scripts, which neither list it nor start it, while the model calls it", async () => {
     const started: string[] = [];
     const voter = defineAgent({ kind: "voter", instructions: "You vote.", tools: [] });
@@ -195,7 +240,7 @@ describe("Tools for pi", () => {
     });
     const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [propose, ask, clock] });
     const script = `
-      for (const name of ["clock", "propose_order", "ask_voter"])
+      for (const name of ["propose_order", "ask_voter"])
         text((await describeTool(name)) === undefined ? "missing " + name : "listed " + name);
       for (const call of [() => tools.propose_order({ symbol: "SCRIPT" }), () => tools.ask_voter({ task: "SCRIPT" })])
         try { text("answered: " + await call()); } catch { text("refused"); }
@@ -213,7 +258,6 @@ describe("Tools for pi", () => {
     expect(outcome).toEqual({ status: "answered", text: "Done." });
     expect(offered(requests[0]!)).toEqual(["ask_voter", "clock", "codemode", "propose_order"]);
     expect(lastText(requests[1]!).match(/listed \w+|missing \w+|answered: \w+|refused/g)).toEqual([
-      "listed clock",
       "missing propose_order",
       "missing ask_voter",
       "refused",
@@ -410,6 +454,7 @@ describe("definePiTool", () => {
   };
 
   const notes = z.object({ notes: z.number() });
+  const forScripts = { ...spec, callers: ["tools"] } as const;
 
   it("names pi-durable's options as pi-durable does, and marks the tool as pi's", () => {
     const tool = definePiTool({
@@ -433,20 +478,32 @@ describe("definePiTool", () => {
     expect(definePiTool(spec).pi).toEqual({});
   });
 
+  it("refuses a structuredOutput whose callers let no program in", () => {
+    const output = {
+      ...spec,
+      structuredOutput: notes,
+      execute: async () => ({ text: "3", structuredOutput: { notes: 3 } }),
+    };
+    const refusal = new TypeError('Tool `count_notes` has a `structuredOutput`, so its `callers` must name "tools"');
+    expect(() => definePiTool(output)).toThrow(refusal);
+    expect(() => definePiTool({ ...output, callers: ["model"] })).toThrow(refusal);
+    expect(definePiTool({ ...output, callers: ["model", "tools"] }).pi.callers).toEqual(["model", "tools"]);
+  });
+
   it("types a tool's calls to return output of its structuredOutput schema, and a tool's without one to return none", () => {
     const wrong = {
-      ...spec,
+      ...forScripts,
       structuredOutput: notes,
       execute: async () => ({ text: "3", structuredOutput: { notes: "3" } }),
     };
-    const unasked = { ...spec, execute: async () => ({ text: "3", structuredOutput: { notes: 3 } }) };
+    const unasked = { ...forScripts, execute: async () => ({ text: "3", structuredOutput: { notes: 3 } }) };
     const missing = {
-      ...spec,
+      ...forScripts,
       structuredOutput: notes.optional(),
       execute: async () => ({ text: "3", structuredOutput: undefined }),
     };
     // @ts-expect-error Without its structured output.
-    definePiTool({ ...spec, structuredOutput: notes });
+    definePiTool({ ...forScripts, structuredOutput: notes });
     // @ts-expect-error With output the schema refuses.
     definePiTool(wrong);
     // @ts-expect-error With output, but no schema.
@@ -454,26 +511,26 @@ describe("definePiTool", () => {
     // @ts-expect-error With no output, which a program reads as a failed call, though the schema takes none.
     definePiTool(missing);
     const anything = {
-      ...spec,
+      ...forScripts,
       structuredOutput: z.unknown(),
       execute: async () => ({ text: "3", structuredOutput: undefined }),
     };
     // @ts-expect-error Nor for a schema of anything, which takes null.
     definePiTool(anything);
     definePiTool({
-      ...spec,
+      ...forScripts,
       structuredOutput: z.unknown(),
       execute: async () => ({ text: "none", structuredOutput: null }),
     });
     const maybe = (enabled: boolean) => ({
-      ...spec,
+      ...forScripts,
       structuredOutput: enabled ? notes : undefined,
       execute: async () => ({ text: "3", structuredOutput: { notes: 3 } }),
     });
     // @ts-expect-error With a schema that may be absent, whose tool would return output without one.
     definePiTool(maybe(false));
     const count = definePiTool({
-      ...spec,
+      ...forScripts,
       structuredOutput: notes,
       execute: async () => ({ text: "3", structuredOutput: { notes: 3 } }),
     });
@@ -486,16 +543,16 @@ describe("definePiTool", () => {
     }
     type Counted = PiToolSpec<Ports, typeof spec.parameters, JsonValue, typeof notes>;
     type Plain = PiToolSpec<Ports, typeof spec.parameters, JsonValue, undefined>;
-    definePiTool<Ports>({ ...spec, execute: async (_args, { ports }) => ({ text: String(ports.notes.length) }) });
+    definePiTool<Ports>({ ...forScripts, execute: async (_args, { ports }) => ({ text: String(ports.notes.length) }) });
     const named = {
-      ...spec,
+      ...forScripts,
       structuredOutput: notes,
       execute: async () => ({ text: "3", structuredOutput: { notes: "3" } }),
     };
     // @ts-expect-error A call that names its ports alone names no schema either, so its schema is refused.
     definePiTool<Ports>(named);
     const counted: Counted = {
-      ...spec,
+      ...forScripts,
       structuredOutput: notes,
       execute: async (_args, { ports }) => ({ text: "3", structuredOutput: { notes: ports.notes.length } }),
     };
@@ -513,7 +570,7 @@ describe("definePiTool", () => {
   });
 
   it.each([[[]], [["agents"]]])("refuses callers %j", (callers) => {
-    expect(() => definePiTool({ ...spec, callers: callers as never })).toThrow(
+    expect(() => definePiTool({ ...forScripts, callers: callers as never })).toThrow(
       new TypeError('Tool `count_notes`\'s `callers` must name "model", "tools" or both'),
     );
   });

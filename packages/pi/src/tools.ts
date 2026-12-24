@@ -48,11 +48,11 @@ export interface PiToolBase<Ports, Params extends Schema, Details extends JsonVa
 > {
   /**
    * Offered to the model only once a tool such as pi-durable's `tool_search` loads it, as pi-durable's `deferred`.
-   * Other tools, such as a code mode script, may call it any time. It has nothing to do with a deferred tool
+   * Other tools its `callers` let in may call it any time. It has nothing to do with a deferred tool
    * (`defineDeferredTool`), whose call waits for a reply.
    */
   readonly lazy?: boolean;
-  /** Who may call it. By default both the model and other tools may. */
+  /** Who may call it. By default only the model may, as for a `defineTool` tool. */
   readonly callers?: readonly PiToolCaller[];
   /** Its code mode namespace, in place of its agent's. */
   readonly namespace?: ToolNamespace;
@@ -71,7 +71,10 @@ export type PiToolSpec<
 > = PiToolBase<Ports, Params, Details> &
   ([Output] extends [Schema]
     ? {
-        /** The schema of the `structuredOutput` that every call that succeeds returns, for programs that call it. */
+        /**
+         * The schema of the `structuredOutput` that every call that succeeds returns, for programs that call it, so the
+         * tool's `callers` name `"tools"`.
+         */
         readonly structuredOutput: Output;
       }
     : { readonly structuredOutput?: undefined }) & {
@@ -128,6 +131,9 @@ export function definePiTool(
   const { lazy, callers, namespace, outputLimits, structuredOutput, ...rest } = spec;
   if (callers !== undefined && (callers.length === 0 || callers.some((caller) => !CALLERS.includes(caller)))) {
     throw new TypeError(`Tool \`${spec.name}\`'s \`callers\` must name "model", "tools" or both`);
+  }
+  if (structuredOutput !== undefined && callers?.includes("tools") !== true) {
+    throw new TypeError(`Tool \`${spec.name}\` has a \`structuredOutput\`, so its \`callers\` must name "tools"`);
   }
   const tool = defineTool(rest);
   const pi: PiToolOptions = {
