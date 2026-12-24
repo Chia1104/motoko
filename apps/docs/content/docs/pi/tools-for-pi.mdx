@@ -53,7 +53,8 @@ of pi at runtime, so a client may import an agent that has a pi tool. The tool's
   than `"model"` and `"tools"`.
 - `structuredOutput` is a [schema](/docs/core/definitions#schemas). `definePiTool` converts its output side once to the
   JSON Schema that pi-durable checks each call's `structuredOutput` against.
-- Only programs read `structuredOutput`, so a tool that has it names `"tools"` in its `callers`.
+- Only programs read `structuredOutput`, so a tool that has it names `"tools"` in its `callers`. `definePiTool` throws a
+  `TypeError` for one that does not.
 - A script that calls a tool with a schema gets the tool's `structuredOutput`, and the model reads `text`. A script
   that calls a tool without a schema gets the tool's text.
 - A pi tool is one of its agent's tools like any other. A session's [`tools`](/docs/core/what-a-session-runs-with)

@@ -71,7 +71,10 @@ export type PiToolSpec<
 > = PiToolBase<Ports, Params, Details> &
   ([Output] extends [Schema]
     ? {
-        /** The schema of the `structuredOutput` that every call that succeeds returns, for programs that call it. */
+        /**
+         * The schema of the `structuredOutput` that every call that succeeds returns, for programs that call it, so the
+         * tool's `callers` name `"tools"`.
+         */
         readonly structuredOutput: Output;
       }
     : { readonly structuredOutput?: undefined }) & {
@@ -128,6 +131,9 @@ export function definePiTool(
   const { lazy, callers, namespace, outputLimits, structuredOutput, ...rest } = spec;
   if (callers !== undefined && (callers.length === 0 || callers.some((caller) => !CALLERS.includes(caller)))) {
     throw new TypeError(`Tool \`${spec.name}\`'s \`callers\` must name "model", "tools" or both`);
+  }
+  if (structuredOutput !== undefined && callers?.includes("tools") !== true) {
+    throw new TypeError(`Tool \`${spec.name}\` has a \`structuredOutput\`, so its \`callers\` must name "tools"`);
   }
   const tool = defineTool(rest);
   const pi: PiToolOptions = {
