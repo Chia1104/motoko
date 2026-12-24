@@ -504,6 +504,11 @@ describe("definePiTool", () => {
     };
     // @ts-expect-error Without its structured output.
     definePiTool({ ...forScripts, structuredOutput: notes });
+    definePiTool({
+      ...forScripts,
+      structuredOutput: notes,
+      execute: async () => ({ text: "The notes are locked.", isError: true as const }),
+    });
     // @ts-expect-error With output the schema refuses.
     definePiTool(wrong);
     // @ts-expect-error With output, but no schema.
@@ -534,7 +539,9 @@ describe("definePiTool", () => {
       structuredOutput: notes,
       execute: async () => ({ text: "3", structuredOutput: { notes: 3 } }),
     });
-    expectTypeOf<Awaited<ReturnType<typeof count.execute>>["structuredOutput"]>().toEqualTypeOf<{ notes: number }>();
+    expectTypeOf<Awaited<ReturnType<typeof count.execute>>["structuredOutput"]>().toEqualTypeOf<
+      { notes: number } | undefined
+    >();
   });
 
   it("types a tool whose call names its ports, and takes a PiToolSpec as it is", () => {

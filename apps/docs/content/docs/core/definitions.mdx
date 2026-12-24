@@ -10,16 +10,22 @@ defineTool({ name, description, label?, tier, replay?, executionMode?, parameter
 ```
 
 An app declares a tool with `defineTool`. `parameters` is an object [schema](#schemas). The runtime calls
-`execute(args, context)` with the arguments that schema validated. `execute` returns `{ text, images?, details? }`.
-The model reads `text` and the [images](/docs/core/images). Clients read `details`, which is JSON. When `execute`
-throws, the model reads an error result with the thrown message.
+`execute(args, context)` with the arguments that schema validated. `execute` returns
+`{ text, images?, details?, isError? }`. The model reads `text` and the [images](/docs/core/images). Clients read
+`details`, which is JSON. When `execute` throws, the model reads an error result with the thrown message. A tool that
+failed but has something to show returns `isError: true` instead. The model reads its `text` as an error, and the call
+keeps its images and `details`.
 
 `context` is a `ToolContext`, which holds these fields:
 
 - `ports`, the app's ports for the call.
 - `signal`, which aborts when the call is stopped because the session is aborted or the instance closes.
 - `scope`, the instance the call runs in, and `sessionId`.
-- `toolCallId`, the model's ID for the call. A replay after a restart keeps the same ID.
+- `toolCallId`, the model's ID for the call. A replay after a restart keeps the same ID. Some providers give the calls
+  of every turn the same IDs, so it names no effect of a call's.
+- `requestId`, the call's idempotency key. It is the same in every run of the call and belongs to this call alone,
+  across sessions, instances and stores. A tool that creates something uses it as the key of what it creates, or makes
+  an ID from it. A call that runs again after a crash then finds what its first run made.
 - `approvedBy`, who approved a call that waited for a decision: `operator` for an operator's `approve`, or `auto` for
   the app's [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides). It is absent for a call that
   waited for no decision. The runtime reads it from the stored decision, so a safe call that runs again after a crash
@@ -42,7 +48,8 @@ throws, the model reads an error result with the thrown message.
 `replay` and `executionMode` are pi-durable's options. motoko-pi passes them through to pi-durable, and motoko-durable
 follows them the same way. `replay` says whether a call that a crash cut off runs again when the instance reopens.
 With `replay: "safe"`, the call runs again. With the default, `unsafe`, the runtime tells the model that the call was
-interrupted. Declare `safe` only for a tool whose second run cannot repeat an effect.
+interrupted. Declare `safe` only for a tool whose second run cannot repeat an effect, such as one whose effects are
+idempotent by `requestId`.
 
 `executionMode` defaults to `parallel`. The calls of a `parallel` round may run beside each other, as far as the
 runtime runs calls at once. motoko-pi runs them together. motoko-durable runs them one at a time. When one call of a

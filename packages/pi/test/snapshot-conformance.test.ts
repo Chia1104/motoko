@@ -3,8 +3,9 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTool as definePiDurableTool } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
+import * as z from "zod";
 
-import { defineAgent, ImageStoreError, nothingSpent } from "@chia1104/motoko-core";
+import { defineAgent, defineTool, ImageStoreError, nothingSpent } from "@chia1104/motoko-core";
 import type { ImageStore, InstanceSnapshot, StorageScope } from "@chia1104/motoko-core";
 import { registerSnapshotConformance } from "@chia1104/motoko-core/testing";
 import type { RuntimeConformanceProvider } from "@chia1104/motoko-core/testing";
@@ -37,6 +38,53 @@ describe("an import into the pi runtime", () => {
     mimeType: "image/png",
     data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
   } as const;
+
+  it("gives the calls of the session it makes requestIds of their own, though its id is the first session's", async () => {
+    const requestIds: string[] = [];
+    const save = defineTool({
+      name: "save",
+      description: "Save a note",
+      tier: "write",
+      parameters: z.object({}),
+      async execute(_args, { requestId }) {
+        requestIds.push(requestId);
+        return { text: "Saved." };
+      },
+    });
+    const keeper = defineAgent({ kind: "keeper", instructions: "You keep notes.", tools: [save] });
+    const { faux, models, model } = fauxModels();
+    const runs: { id: string; snapshot: InstanceSnapshot }[] = [];
+    for (const requestId of ["m1", "m2"]) {
+      const runtime = createPiRuntime({
+        agents: [keeper],
+        host: durableMemoryHost(),
+        models,
+        ports: {},
+        defaultModel: model,
+      });
+      const instance = runtime.get(keeper, "alice");
+      const moved = runs[0]?.snapshot;
+      const id =
+        moved === undefined
+          ? (await instance.createSession()).id
+          : Object.values((await instance.import(moved)).sessionIds)[0]!;
+      const session = instance.session(id);
+      // Some providers give the calls of every turn the same ids.
+      faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("save", {}, { id: "call-0" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("Saved."),
+      ]);
+      await session.wait((await session.submit({ text: "Save it", requestId })).submissionId);
+      runs.push({ id, snapshot: await instance.export() });
+      await runtime.close();
+    }
+    expect(runs[1]!.id).toBe(runs[0]!.id);
+    // The number a call ends with is its task's, which either store counts for itself, so the rest tells them apart.
+    const [before, after] = requestIds.map((each) => each.slice(0, each.lastIndexOf(":")));
+    expect(before).toContain("call-0");
+    expect(after).toContain("call-0");
+    expect(after).not.toBe(before);
+  });
 
   it("leaves the conversations of an import that failed for the host to erase, and none of one that landed", async () => {
     const { models, model } = fauxModels();

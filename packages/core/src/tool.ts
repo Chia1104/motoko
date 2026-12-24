@@ -54,8 +54,17 @@ export interface ToolContext<Ports = unknown> {
   /** The agent instance the call runs in. */
   readonly scope: StorageScope;
   readonly sessionId: string;
-  /** The model's id for the call. It stays the same across a replay after a restart. */
+  /**
+   * The model's id for the call. It stays the same across a replay after a restart, and a later call may come with it
+   * again, as some providers give the calls of every turn the same ids.
+   */
   readonly toolCallId: string;
+  /**
+   * The call's idempotency key. It is the same in every run of the call and unique across instances and calls, also for
+   * a later round's call that the model gave an earlier call's id. A tool with `replay: "safe"` may run again after a
+   * crash, so an effect of its must be idempotent by this key, unless running it twice changes nothing.
+   */
+  readonly requestId: string;
   /**
    * Who approved the call, for a call that waited for a decision: `operator` or `auto`. Absent for a call that waited
    * for none. It comes from the stored decision, so a call that runs again after a restart reads the same.
@@ -73,6 +82,11 @@ export interface ToolContext<Ports = unknown> {
 /** What a call produced. `text` and `images` are what the model reads, and `details` is what clients render. */
 export interface ToolResult<Details extends JsonValue = JsonValue> {
   readonly text: string;
+  /**
+   * Set for a call that failed: the model reads the result as an error, as it reads a throw's message, and the result
+   * keeps its images and details.
+   */
+  readonly isError?: boolean;
   /**
    * Images the model reads after `text`, in order, such as a screenshot. A model that takes no images reads a
    * placeholder in their place. Clients see them only as `details` holds them.

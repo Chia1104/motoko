@@ -24,7 +24,8 @@ export interface PiOutputLimits {
 /**
  * What a pi tool's call produced: a `defineTool` tool's result, and with a `structuredOutput` schema the output of it
  * that a program that called the tool gets, such as a code mode script, and pi-durable checks against the schema.
- * Every call of a tool with a schema returns such output, and no call of a tool without one does. `Output` is the
+ * Every call of a tool with a schema returns such output, but one that failed with `isError`, which may leave it out,
+ * and no call of a tool without one does. `Output` is the
  * schema, `undefined` for none, or both for a tool of either kind.
  */
 export type PiToolResult<Details extends JsonValue, Output extends Schema | undefined> = ToolResult<Details> &
@@ -32,7 +33,8 @@ export type PiToolResult<Details extends JsonValue, Output extends Schema | unde
     ? [Output] extends [undefined]
       ? { readonly structuredOutput?: never }
       : { readonly structuredOutput?: unknown }
-    : { readonly structuredOutput: Defined<SchemaOutput<NonNullable<Output>>> });
+    : | { readonly structuredOutput: Defined<SchemaOutput<NonNullable<Output>>> }
+      | { readonly isError: true; readonly structuredOutput?: never });
 
 /** Any value of `T` but `undefined`, which pi-durable reads as no output, also of a schema of any value. */
 // oxlint-disable-next-line typescript/no-empty-object-type -- `{}` is every value but `null` and `undefined`
@@ -78,7 +80,10 @@ export type PiToolSpec<
         readonly structuredOutput: Output;
       }
     : { readonly structuredOutput?: undefined }) & {
-    /** As a `defineTool` tool's `execute`, and with a `structuredOutput` schema it returns `structuredOutput` too. */
+    /**
+     * As a `defineTool` tool's `execute`, and with a `structuredOutput` schema it returns `structuredOutput` too, unless
+     * the call failed with `isError`.
+     */
     execute(args: SchemaOutput<Params>, context: ToolContext<Ports>): Promise<PiToolResult<Details, Output>>;
   };
 

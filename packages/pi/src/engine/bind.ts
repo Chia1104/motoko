@@ -30,11 +30,11 @@ import type {
   DelegateDefinition,
   PortsTarget,
   StartedDelegate,
+  ToolDefinition,
   ToolResult,
 } from "@chia1104/motoko-core";
 import {
-  deferredRequestId,
-  delegateRequestId,
+  callRequestId,
   finishDelegate,
   instructionsOf,
   newReplyToken,
@@ -55,7 +55,7 @@ import { CallsDoc, delegateDetails, shownDetails, startedCall } from "./calls.ts
 import type { AppExtensions } from "./extensions.ts";
 import { resolveInput } from "./inputs.ts";
 import { REPLY_KEY, ReplySignal } from "./replies.ts";
-import { SessionsDoc } from "./sessions.ts";
+import { keySession, SessionKeyDoc, SessionsDoc } from "./sessions.ts";
 
 const NEVER = new AbortController().signal;
 
@@ -89,6 +89,18 @@ async function portsFor({ ports, portsFailed }: BindOptions, target: PortsTarget
   }
 }
 
+/** The `requestId` of a call, which its task's id tells from the session's other calls. */
+async function requestIdOf(
+  tool: ToolDefinition,
+  scope: StorageScope,
+  api: Pick<ToolExecutionApi, "conversationId" | "taskId" | "callId" | "snapshot">,
+  context: Context,
+): Promise<string> {
+  const key = (await api.snapshot(SessionKeyDoc, api.conversationId, context))?.key;
+  const session = key === undefined ? String(api.conversationId) : `${api.conversationId}:${key}`;
+  return callRequestId(tool.kind, scope, session, api.callId, api.taskId);
+}
+
 function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistration {
   const { scope } = options;
   const { schema, offered } = tool.jsonSchema;
@@ -115,6 +127,7 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistrati
       };
       const ports = await portsFor(options, target);
       const approver = await approvedBy(api, context);
+      const requestId = await requestIdOf(tool, scope, api, context);
       // A call stopped while its ports and decision were read starts no work, since a tool that waits for the abort
       // listens only from its start.
       signal.throwIfAborted();
@@ -124,6 +137,7 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistrati
         scope,
         sessionId: target.sessionId,
         toolCallId: api.callId,
+        requestId,
         ...(approver !== undefined && { approvedBy: approver }),
         output: (text) => api.output(text),
         update: (details) => api.details(details, context),
@@ -133,7 +147,7 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistrati
       const structuredOutput =
         pi === undefined ? undefined : (result as { readonly structuredOutput?: JsonValue }).structuredOutput;
       return {
-        output: outputOf(tool.name, result),
+        ...resultOf(tool.name, result),
         ...(result.details !== undefined && { details: result.details }),
         ...(structuredOutput !== undefined && { structuredOutput }),
       };
@@ -174,10 +188,14 @@ const agentIn = (tool: DelegateDefinition, kind: string): AgentDefinition => {
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 
-const outputOf = (name: string, result: ToolResult) => [
-  ...text(result.text),
-  ...resultImages(name, result.images).map(({ mimeType, data }) => ({ type: "image" as const, mimeType, data })),
-];
+/** A tool's result as pi-durable takes it, but for its details. */
+const resultOf = (name: string, result: ToolResult) => ({
+  output: [
+    ...text(result.text),
+    ...resultImages(name, result.images).map(({ mimeType, data }) => ({ type: "image" as const, mimeType, data })),
+  ],
+  ...(result.isError === true && { isError: true }),
+});
 
 /**
  * A delegate's own details, or `null` for none, since pi-durable takes the call's live details in place of none. A memo
@@ -224,6 +242,7 @@ function toDelegate(
           toolName: tool.name,
           signal,
         });
+        const requestId = await requestIdOf(tool, scope, api, context);
         signal.throwIfAborted();
         return {
           ports,
@@ -231,7 +250,7 @@ function toDelegate(
           scope,
           sessionId,
           toolCallId: api.callId,
-          requestId: delegateRequestId(scope, sessionId, api.callId, api.taskId),
+          requestId,
         };
       };
       // SAFETY: what a delegate started is JSON, which a memo keeps as it is.
@@ -241,7 +260,7 @@ function toDelegate(
         signal.throwIfAborted();
         if ("result" in given) {
           await api.memo(CHILDREN, [], context);
-          return { output: outputOf(tool.name, given.result), details: await ownDetails(given.result, api, context) };
+          return { ...resultOf(tool.name, given.result), details: await ownDetails(given.result, api, context) };
         }
         started = (await api.memo(STARTED, given as unknown as JsonValue, context)) as unknown as StartedDelegate;
       }
@@ -282,6 +301,7 @@ function toDelegate(
             ...(task.thinkingLevel !== undefined && { thinkingLevel: task.thinkingLevel }),
             ...(task.maxTurns !== undefined && { maxTurns: task.maxTurns }),
           });
+          await keySession(tx, id);
           const createdAt = Date.now();
           sessions.sessions[String(id)] = {
             createdAt,
@@ -350,7 +370,7 @@ function toDelegate(
       }
       try {
         const result = await finishDelegate(tool, parsed.data, { answers, state }, contextOf);
-        return { output: outputOf(tool.name, result), details: await ownDetails(result, api, context) };
+        return { ...resultOf(tool.name, result), details: await ownDetails(result, api, context) };
       } catch (error) {
         if (signal.aborted) throw error;
         return { output: text(messageOf(error)), isError: true, details: null };
@@ -394,7 +414,8 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistration {
   const { schema, offered } = tool.jsonSchema;
   const { scope } = options;
-  const contextOf = async (api: ToolExecutionApi, waiting: Waiting, signal: AbortSignal): Promise<DeferredContext> => {
+  const contextOf = async (api: ToolExecutionApi, waiting: Waiting, context: Context): Promise<DeferredContext> => {
+    const signal = context.abortSignal ?? NEVER;
     const sessionId = String(api.conversationId);
     const target = { scope, sessionId, toolCallId: api.callId, toolName: tool.name, signal };
     const ports = await portsFor(options, target);
@@ -404,7 +425,7 @@ function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistr
       scope,
       sessionId,
       toolCallId: api.callId,
-      requestId: deferredRequestId(scope, sessionId, api.callId, api.taskId),
+      requestId: await requestIdOf(tool, scope, api, context),
       replyTo: { scope, sessionId, toolCallId: api.callId, token: waiting.token },
     };
   };
@@ -437,7 +458,7 @@ function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistr
           calls.calls[api.callId] = { kind: "reply", token: waiting.token, until: waiting.until, taskId: api.taskId };
         }
       }, context);
-      const deferred = await contextOf(api, waiting, context.abortSignal ?? NEVER);
+      const deferred = await contextOf(api, waiting, context);
       try {
         await tool.start(parsed.data, deferred);
       } catch (error) {
@@ -450,7 +471,7 @@ function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistr
       const parsed = validated(tool.parameters, args);
       if (tool.cancel === undefined || waiting === undefined || !parsed.success) return;
       // Ports that fail to resolve are reported, and leave nothing to cancel with.
-      const deferred = await contextOf(api, waiting, context.abortSignal ?? NEVER).catch(() => undefined);
+      const deferred = await contextOf(api, waiting, context).catch(() => undefined);
       if (deferred === undefined) return;
       await tool.cancel(parsed.data, deferred);
     },

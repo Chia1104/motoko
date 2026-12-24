@@ -39,7 +39,7 @@ import { historyOfRecord, HistoryRecord, ImportedDoc, recordOf } from "./history
 import { detailsOf, inputContent, inputRuleOf } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
-import { SessionsDoc, TitlesDoc } from "./sessions.ts";
+import { keySession, SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
 import type { Transcribed } from "./transcriber.ts";
@@ -523,6 +523,7 @@ export async function importSessions(
         }),
         ...(settings.tools !== undefined && opened.toolsChange(agent, settings.tools)),
       });
+      await keySession(tx, id);
       doc.erasing.push(id);
       ids.set(session.id, String(id));
     }

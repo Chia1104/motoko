@@ -98,8 +98,7 @@ export type {
 } from "./session.ts";
 export { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";
 export {
-  deferredRequestId,
-  delegateRequestId,
+  callRequestId,
   DROPPED_ASK_ANSWER,
   newReplyToken,
   REPLY_DEADLINE_PASSED,

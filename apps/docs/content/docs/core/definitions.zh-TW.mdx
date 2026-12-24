@@ -9,14 +9,15 @@ description: "defineTool、defineDelegate、defineDeferredTool 和 defineAgent �
 defineTool({ name, description, label?, tier, replay?, executionMode?, parameters, execute })
 ```
 
-app 用 `defineTool` 宣告工具。`parameters` 是 object [schema](#schemas)。runtime 用這個 schema 驗證參數，再以驗證後的參數呼叫 `execute(args, context)`。`execute` 回傳 `{ text, images?, details? }`。模型讀取 `text` 和[圖片](/docs/core/images)。client 讀取 `details`，它是 JSON。`execute` 拋出錯誤時，模型會讀到一個錯誤結果，內容是拋出的訊息。
+app 用 `defineTool` 宣告工具。`parameters` 是 object [schema](#schemas)。runtime 用這個 schema 驗證參數，再以驗證後的參數呼叫 `execute(args, context)`。`execute` 回傳 `{ text, images?, details?, isError? }`。模型讀取 `text` 和[圖片](/docs/core/images)。client 讀取 `details`，它是 JSON。`execute` 拋出錯誤時，模型會讀到一個錯誤結果，內容是拋出的訊息。工具失敗了但仍有東西可以顯示時，改為回傳 `isError: true`。模型會把它的 `text` 當作錯誤來讀，呼叫則保留它的圖片和 `details`。
 
 `context` 是 `ToolContext`，有這些欄位：
 
 - `ports`：app 給這次呼叫的 ports。
 - `signal`：session 被 abort 或 instance 關閉而使呼叫停止時，它會 abort。
 - `scope`：呼叫所在的 instance，以及 `sessionId`。
-- `toolCallId`：模型給這次呼叫的 ID。重啟後的 replay 沿用同一個 ID。
+- `toolCallId`：模型給這次呼叫的 ID。重啟後的 replay 沿用同一個 ID。有些 provider 每一輪都給呼叫相同的 ID，所以不能用它識別呼叫產生的效果。
+- `requestId`：這次呼叫的冪等 key。這次呼叫每次執行時它都相同，而且只屬於這個呼叫，不會和其他 session、instance 或 store 的呼叫重複。會建立東西的工具，用它當作所建立東西的 key，或用它產生 ID。這樣當機後再執行一次的呼叫，就會找到第一次執行時建立的東西。
 - `approvedBy`：等待過決定的呼叫是誰核准的。操作者的 `approve` 是 `operator`，app 的 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 是 `auto`。沒有等待決定的呼叫沒有這個欄位。runtime 從保存的決定讀出它，所以當機後再執行一次的 safe 呼叫讀到的也一樣。它是這個呼叫自己的決定，不會是之前同一個 ID 的呼叫的決定，因為有些 provider 每一輪都給呼叫相同的 ID。只能憑人的決定執行的工具，例如讓程式碼碰到真實帳戶的工具，就在這裡檢查是不是 `operator`，而不是自己記錄決定。
 - `output(text)`：附加執行中的輸出。呼叫執行時，client 會以 `tool:update` 看到它。runtime 最多每 100 ms commit 一次，當機可能會遺失它。
 - `update(details)`：取代 client 以 `tool:update` 看到的執行中 details。結束時，結果的 `details` 會取代它們。
@@ -29,7 +30,7 @@ app 用 `defineTool` 宣告工具。`parameters` 是 object [schema](#schemas)�
 
 `label` 是 client 顯示的名稱，預設值是 `name`。
 
-`replay` 和 `executionMode` 是 pi-durable 的選項。motoko-pi 把它們原樣傳給 pi-durable，motoko-durable 也以相同方式遵循它們。`replay` 決定被當機中斷的呼叫在 instance 重新開啟時是否再執行一次。設為 `replay: "safe"` 時，呼叫會再執行一次。用預設值 `unsafe` 時，runtime 會告訴模型這次呼叫被中斷了。只有第二次執行不會重複產生效果的工具，才宣告 `safe`。
+`replay` 和 `executionMode` 是 pi-durable 的選項。motoko-pi 把它們原樣傳給 pi-durable，motoko-durable 也以相同方式遵循它們。`replay` 決定被當機中斷的呼叫在 instance 重新開啟時是否再執行一次。設為 `replay: "safe"` 時，呼叫會再執行一次。用預設值 `unsafe` 時，runtime 會告訴模型這次呼叫被中斷了。只有第二次執行不會重複產生效果的工具，才宣告 `safe`，例如以 `requestId` 讓效果保持冪等的工具。
 
 `executionMode` 的預設值是 `parallel`。`parallel` 回合裡的呼叫可以並行執行，並行的程度取決於 runtime 一次能執行多少呼叫。motoko-pi 讓它們同時執行。motoko-durable 一次執行一個。一個回合裡只要有一個呼叫屬於 `executionMode: "sequential"` 的工具，整個回合就依呼叫順序執行，每個呼叫都等前一個結束才開始。這樣就不會有呼叫搶在一個等待操作者決定的較早呼叫之前執行。每個 runtime 都維持這個順序。runtime 在回合開始時，依提供給模型的工具決定順序，所以之後再改 session 的 `tools` 也不會改變它。
 
