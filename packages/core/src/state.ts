@@ -33,7 +33,7 @@ export interface ToolState extends StateReader {
   update<S extends Schema>(state: StateDefinition<S>, change: (value: SchemaOutput<S>) => SchemaInput<S>): void;
 }
 
-const STATE_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
+export const STATE_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 
 /**
  * Declares a state that a session keeps, such as the pages its searches found. It lives as long as the session. The

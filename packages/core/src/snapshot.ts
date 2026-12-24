@@ -24,6 +24,8 @@ import type { StorageScope } from "./scope.ts";
 import type { SessionBudget, SubmissionOutcome } from "./session.ts";
 import { refusedTitle, THINKING_LEVELS } from "./settings.ts";
 import type { StoredApprovalRule, StoredToolSelection } from "./settings.ts";
+import { STATE_NAME } from "./state.ts";
+import type { StoredState } from "./state.ts";
 
 /**
  * What a session runs with, as it stores it: a field it never set is absent, so it keeps following its runtime's
@@ -64,6 +66,8 @@ export interface SessionSnapshot {
   /** The start of its first message, its title until it is renamed. */
   readonly firstMessage?: string;
   readonly metadata?: JsonObject;
+  /** The states its tools keep (`defineState`), by name. Absent for a session with none. */
+  readonly state?: StoredState;
   /** The `requestId` that created it. A child session has none: its delegate's call made it. */
   readonly requestId?: string;
   readonly settings: SnapshotSettings;
@@ -259,6 +263,9 @@ const sessionSnapshot = z.strictObject({
   title: title.optional(),
   firstMessage: title.optional(),
   metadata: jsonObject.optional(),
+  state: jsonObject
+    .refine((states) => Object.keys(states).every((name) => STATE_NAME.test(name)), "Not the states of a session")
+    .optional(),
   requestId: z.string().optional(),
   settings: z.strictObject({
     model: modelRef,

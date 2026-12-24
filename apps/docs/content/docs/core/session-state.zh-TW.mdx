@@ -40,7 +40,7 @@ defineState({ name, schema, initial })
 
 ## 保存多久 [#how-long-it-lives]
 
-狀態屬於一個 session。重啟和 compaction 之後它仍然在，並且[隨著 session 刪除](/docs/core/deleting-a-session)。delegate 的 child session 有自己的狀態。client 看不到狀態，模型只讀得到工具回傳的部分。
+狀態屬於一個 session。重啟和 compaction 之後它仍然在，並且[隨著 session 刪除](/docs/core/deleting-a-session)。session [搬移](/docs/core/moving-an-instance)到另一個 runtime 時，它也一起搬過去。delegate 的 child session 有自己的狀態。client 看不到狀態，模型只讀得到工具回傳的部分。
 
 狀態要保持精簡。motoko-durable 把所有狀態存在 session 的文件裡，每次 commit 都會寫入整份文件。多個 session 共用的東西，或會無限增長的東西，應該放在 app 自己的 store，透過 `ports` 存取。
 

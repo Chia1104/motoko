@@ -327,6 +327,7 @@ The cases check:
 - an ask's submission, whose retry returns what it did and whose `withdraw` is refused after the move as before;
 - the submissions carried in `requestId` order, whatever the `requestId`s;
 - no submission of a child session, whose delegate's call gave it its input;
+- the states a session's tools keep, which its tools read and change after the move;
 - the metadata, a nested key of `__proto__` included, and a message's details;
 - the tiers an input's `requiresApproval` gated, kept with the input in its history;
 - the tiers a `continue`'s `requiresApproval` added, kept with it in its history, which a `continue` after the move

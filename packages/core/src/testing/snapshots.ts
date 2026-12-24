@@ -29,6 +29,7 @@ import {
   PIXEL,
   readUntil,
   runEnds,
+  show,
   showsChild,
 } from "./harness.ts";
 import type { AgentChange, TestImageStore } from "./harness.ts";
@@ -443,6 +444,34 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const details = { sessionId: named.id, agent: "support", order: 42 };
     assertEqual(await detailsOf(session), details, "the details of the call before the move");
     assertEqual(await detailsOf(imported.session(sessionIds[id]!)), details, "the details of the call after it");
+  },
+
+  async "carries the states a session's tools keep, which its tools in the other runtime read and change, and none for a session without"({
+    instance,
+    imported,
+    script,
+    requests,
+  }) {
+    const { id } = await instance.createSession();
+    await instance.createSession();
+    const open = (key: string) => script([callTool("ticket", { key }, `t-${key}`), fauxAssistantMessage("Opened.")]);
+    open("a");
+    await turn(instance.session(id), "Open a", "m1");
+    const snapshot = await instance.export();
+    assertEqual(
+      snapshot.sessions.map(({ state }) => state),
+      [{ tickets: ["a"] }, undefined],
+      "the states the snapshot holds",
+    );
+    const { sessionIds } = await imported.import(snapshot);
+    const moved = imported.session(sessionIds[id]!);
+    open("b");
+    await turn(moved, "Open b", "m2");
+    open("c");
+    await turn(moved, "Open c", "m3");
+    if (!show(requests.at(-1)).includes("ticket for c, after a and b")) {
+      fail(`the call after the move read ${show(requests.at(-1))}`);
+    }
   },
 
   async "keeps the submissions it carries settled, and their requestIds taken, so a retry starts nothing"({

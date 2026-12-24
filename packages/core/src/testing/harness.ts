@@ -19,6 +19,7 @@ import type {
   MotokoSession,
   OutgoingReply,
 } from "../session.ts";
+import { defineState } from "../state.ts";
 import { defineDeferredTool, defineDelegate, defineTool } from "../tool.ts";
 import type {
   ApprovedBy,
@@ -341,6 +342,9 @@ export interface Approval {
   readonly approvedBy?: ApprovedBy;
 }
 
+/** The tickets the session's calls of `ticket` opened. */
+const Tickets = defineState({ name: "tickets", schema: z.array(z.string()), initial: [] });
+
 export function caseAgent(
   ran: string[],
   released: Promise<void>,
@@ -443,10 +447,15 @@ export function caseAgent(
     description: "Open a ticket about a session",
     tier: "read",
     parameters: z.object({ key: z.string() }),
-    async execute({ key }) {
+    async execute({ key }, { state }) {
       ran.push(`ticket ${key}`);
+      const open = await state.get(Tickets);
+      state.update(Tickets, (keys) => [...keys, key]);
       // Details of the app's own, which name a session and an agent as a delegate's do.
-      return { text: `ticket for ${key}`, details: { sessionId: key, agent: "support", order: 42 } };
+      return {
+        text: `ticket for ${key}, after ${open.join(" and ") || "none"}`,
+        details: { sessionId: key, agent: "support", order: 42 },
+      };
     },
   });
   const askedOf = (question: string, { requestId, replyTo }: DeferredContext): Asked => ({

@@ -41,6 +41,7 @@ import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { keySession, SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
+import { exportedState, importState } from "./state.ts";
 import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
 import type { Transcribed } from "./transcriber.ts";
 import { sessionsSpent } from "./usage.ts";
@@ -390,6 +391,7 @@ async function sessionOf(
           : [{ key: child.parent?.key ?? child.agent, sessionId, agent: child.agent }];
       });
   const transcribed = await home.transcript(opened, conversation);
+  const states = await exportedState(harness, conversation.id, context);
   return {
     id,
     ...(record.parent !== undefined && {
@@ -402,6 +404,7 @@ async function sessionOf(
     ...(record.firstMessage !== undefined && { firstMessage: record.firstMessage }),
     // SAFETY: the runtime checked the metadata was a JSON object. A JSON copy, as a document is pi-durable's proxy.
     ...(record.metadata !== undefined && { metadata: JSON.parse(JSON.stringify(record.metadata)) as JsonObject }),
+    ...(states !== undefined && { state: states }),
     ...(record.requestId !== undefined && record.parent === undefined && { requestId: record.requestId }),
     settings: JSON.parse(
       JSON.stringify({
@@ -557,6 +560,7 @@ export async function importSessions(
           outcome,
         });
       }
+      if (session.state !== undefined) await importState(tx, conversationId, session.state);
       const { tools, requiresApproval: rule, budget } = session.settings;
       const parent = session.parent === undefined ? undefined : ids.get(session.parent.sessionId);
       const carried = carriedRules(session.history).at(-1);

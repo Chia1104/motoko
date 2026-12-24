@@ -26,6 +26,8 @@ each session it holds:
 - What the session runs with, as the session stores it. A setting the session never set stays unset, so it keeps
   following the runtime's default. A `tools` selection keeps its form
   ([What a session runs with](/docs/core/what-a-session-runs-with)).
+- The [states](/docs/core/session-state) its tools keep, each as it was stored. The agent it moves to reads them with its
+  own schemas.
 - Its history, as one list of entries of what the model read and what the stream showed. The entries are inputs and
   `continue`s, the model's replies as pi-ai returned them, decisions on gated calls, delegates' child sessions, the
   results of calls, compactions and the ends of runs.
@@ -137,7 +139,6 @@ A snapshot does not carry what a runtime makes for itself or what the app gives 
 - provider sessions, leases and a driver's work;
 - ports and credentials;
 - the documents and tasks of motoko-pi's [app extensions](/docs/pi/app-extensions);
-- the [states](/docs/core/session-state) its sessions' tools keep;
 - deleted sessions.
 
 Work a session has not finished does not move either. It settles before the move, or ends with `abort`.

@@ -17,6 +17,7 @@ snapshot 是 JSON。它從最舊的 session 開始列出，每個 child session 
 
 - `listSessions` 顯示的 session 內容。它的標題和第一則訊息分開保存，所以 `rename(null)` 仍會換回第一則訊息的標題。
 - session 執行時的設定，以 session 儲存的形式保存。session 從未設定的設定項維持未設定，所以它會繼續跟隨 runtime 的預設值。`tools` 選擇保留它的形式（[session 的執行設定](/docs/core/what-a-session-runs-with)）。
+- 它的工具保存的[狀態](/docs/core/session-state)，每個都照儲存的樣子。它搬到的 agent 用自己的 schema 讀取它們。
 - 它的歷史紀錄，是一串 entry，記錄模型讀過的內容和 stream 顯示過的內容。entry 包括 input 和 `continue`、模型以 pi-ai 回傳形式保存的回覆、對需要核准的呼叫所做的決定、delegate 的 child session、呼叫的結果、compaction，以及 run 的結束。
   - input 保留它的 runtime 跟它一起保存的 context，例如 motoko-pi 的 [`defineContext`](/docs/pi/context)。模型在 input 之後讀這段 context，stream 不顯示它。
   - 結果依工具給出的順序保留它的文字和圖片。
@@ -80,7 +81,6 @@ snapshot 不帶 runtime 為自己建立的東西，也不帶 app 交給它的東
 - provider session、lease 和 driver 的工作；
 - ports 和憑證；
 - motoko-pi [app extension](/docs/pi/app-extensions) 的文件和 task；
-- session 的工具保存的[狀態](/docs/core/session-state)；
 - 已刪除的 session。
 
 session 還沒完成的工作也不會搬移。它要在搬移前 settle，或以 `abort` 結束。
