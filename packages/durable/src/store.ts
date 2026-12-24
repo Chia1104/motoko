@@ -7,6 +7,7 @@ import type {
   StorageScope,
   StoredApprovalRule,
   StoredInputChange,
+  StoredState,
   StoredToolSelection,
   SubmissionOutcome,
 } from "@chia1104/motoko-core";
@@ -116,6 +117,8 @@ export interface SessionDoc {
    */
   readonly tools?: StoredToolSelection;
   readonly requiresApproval?: StoredApprovalRule;
+  /** The states its tools keep (`defineState`), by name. Absent before the first change. */
+  readonly state?: StoredState;
   /** How much it may spend, its child sessions' spending included. */
   readonly budget?: { readonly maxCost?: number; readonly maxTokens?: number };
   /** What its own model requests spent, added in the commit that records each response. Absent before the first. */

@@ -31,6 +31,8 @@ import type {
   PortsTarget,
   RuntimeImages,
   StartedDelegate,
+  StateRefused,
+  StateUpdate,
   ToolDefinition,
   ToolResult,
 } from "@chia1104/motoko-core";
@@ -43,6 +45,7 @@ import {
   omitOfferedNulls,
   resultImages,
   startDelegate,
+  toolState,
   validated,
 } from "@chia1104/motoko-core";
 import type { ChildSession } from "@chia1104/motoko-wire";
@@ -58,6 +61,7 @@ import type { AppExtensions, CallCheck, GatedTool } from "./extensions.ts";
 import { resolveInput } from "./inputs.ts";
 import { REPLY_KEY, ReplySignal } from "./replies.ts";
 import { keySession, SessionKeyDoc, SessionsDoc } from "./sessions.ts";
+import { changeState, sessionState, storedState } from "./state.ts";
 
 const NEVER = new AbortController().signal;
 
@@ -67,6 +71,8 @@ interface BindOptions {
   readonly scope: StorageScope;
   readonly ports: (target: PortsTarget) => unknown;
   readonly portsFailed: (target: PortsTarget, error: unknown) => void;
+  /** Reports a state of a session whose stored value its schema refuses. */
+  readonly stateRefused: (sessionId: string) => StateRefused;
   readonly app: () => AppExtensions;
   readonly nestedApprovalTimeoutMs: number;
   /** Asks the app's `autoApprove` about the calls the gate holds, when the runtime has one. */
@@ -135,18 +141,29 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions): ToolRegistrati
       // A call stopped while its ports and decision were read starts no work, since a tool that waits for the abort
       // listens only from its start.
       signal.throwIfAborted();
-      const result = await tool.execute(parsed.data, {
-        ports,
-        signal,
-        scope,
-        sessionId: target.sessionId,
-        toolCallId: api.callId,
-        requestId,
-        ...(approver !== undefined && { approvedBy: approver }),
-        output: (text) => api.output(text),
-        update: (details) => api.details(details, context),
-      });
-      return appResultOf(tool, result);
+      const refused = options.stateRefused(target.sessionId);
+      const { state, end } = toolState(() => storedState(api, context), refused);
+      let result: ToolResult;
+      let updates: readonly StateUpdate[];
+      try {
+        result = await tool.execute(parsed.data, {
+          ports,
+          signal,
+          scope,
+          sessionId: target.sessionId,
+          toolCallId: api.callId,
+          requestId,
+          ...(approver !== undefined && { approvedBy: approver }),
+          state,
+          output: (text) => api.output(text),
+          update: (details) => api.details(details, context),
+        });
+      } finally {
+        updates = end();
+      }
+      const returned = appResultOf(tool, result);
+      if (result.isError !== true && !signal.aborted) await changeState(api, updates, refused, context);
+      return returned;
     },
   });
 }
@@ -176,7 +193,8 @@ const checkOf =
     const sessionId = String(api.conversationId);
     const ports = await portsFor(options, { scope, sessionId, toolCallId: call.id, toolName: tool.name, signal });
     signal.throwIfAborted();
-    const result = await tool.check!(parsed.data, { ports, signal, scope, sessionId, toolCallId: call.id });
+    const state = sessionState(api, context, options.stateRefused(sessionId));
+    const result = await tool.check!(parsed.data, { ports, signal, scope, sessionId, toolCallId: call.id, state });
     return result && appResultOf(tool, result);
   };
 

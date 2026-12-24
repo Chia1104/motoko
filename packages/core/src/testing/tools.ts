@@ -759,7 +759,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(call?.kind === "tool" ? call.approval : undefined, { approved: true, auto: true }, "the view's call");
     assertEqual(ran, ["remove a"], "what the tools ran");
     assertEqual(
-      checked.map(({ signal: _signal, ...call }) => call),
+      checked.map(({ signal: _signal, state: _state, ...call }) => call),
       [
         {
           scope: instance.scope,

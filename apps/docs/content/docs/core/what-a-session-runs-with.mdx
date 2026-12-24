@@ -170,7 +170,8 @@ the app's server chooses what a session runs with.
 A runtime's `autoApprove` option decides a call that the session's rule or the agent's policy gates, before an
 operator is asked. It gets the call as an `ApprovalCall`. That holds the instance's `scope`, the `sessionId` and the
 session's `metadata`, the call's `toolCallId`, `toolName` and `tier`, the `args` it runs with, `parentToolCallId` for a
-nested call, and a `signal` that aborts when the run stops or the instance closes. It returns `true` to let the call
+nested call, `state`, which reads the [session's state](/docs/core/session-state), and a `signal` that aborts when the
+run stops or the instance closes. It returns `true` to let the call
 run, or `false` to ask the operator, and it may be async.
 
 ```ts
@@ -191,7 +192,7 @@ const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
   not known. Only an operator decides those. Nor is it asked about a call that no rule gates, or one that its tool's own
   [`check`](/docs/core/definitions#checking-a-call) refused or answered.
 - The check chooses how far to trust each session from what it reads, such as an approval mode in the session's
-  metadata or the app's own state. On motoko-pi it also reads what the session committed
+  metadata, a [state](/docs/core/session-state) its tools keep or the app's own store. On motoko-pi it also reads what the session committed
   ([Durable approval](/docs/pi/durable-approval#calls-autoapprove-decides)). A session that should never ask takes `requiresApproval: []` instead.
 - A nested call the check lets run leaves no question in the session view, since no `approval:request` placed one.
 

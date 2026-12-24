@@ -44,7 +44,8 @@ export type PiReportKind =
  * definition again or the session is aborted. Each open reports a task once, whether it is blocked when the instance
  * opens or becomes blocked later. `image_missing` names an image the image store no longer holds, which the model read as
  * text instead, and `image_read_failed` one the store failed to give after its retries, which the model read as text
- * too.
+ * too. `state_invalid` names a state whose stored value its schema refuses, which read as its `initial`, with the
+ * schema's `error`.
  */
 export type InstanceReport =
   | { readonly source: "pi"; readonly scope: StorageScope; readonly report: Report }
@@ -70,6 +71,14 @@ export type InstanceReport =
       readonly sessionId: string;
       readonly taskKind: string;
       readonly reason: BlockedReason;
+    }
+  | {
+      readonly source: "runtime";
+      readonly scope: StorageScope;
+      readonly kind: "state_invalid";
+      readonly sessionId: string;
+      readonly state: string;
+      readonly error: string;
     }
   | {
       readonly source: "runtime";

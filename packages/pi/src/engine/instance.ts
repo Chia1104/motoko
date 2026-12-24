@@ -35,6 +35,7 @@ import type {
   MotokoInstance,
   MotokoSession,
   PortsTarget,
+  StateRefused,
   ReplyRetry,
   RuntimeImages,
   SessionInfo,
@@ -230,6 +231,11 @@ export class Instance implements PiInstance, SessionHome {
     });
   };
 
+  #stateRefused =
+    (sessionId: string): StateRefused =>
+    (state, error) =>
+      this.#report({ source: "runtime", scope: this.scope, kind: "state_invalid", sessionId, state, error });
+
   /** What the gate asks the app's `autoApprove` with, and how it approves a call that `autoApprove` let run. */
   #gateAuto(harness: Promise<Harness>): GateAuto | undefined {
     const { autoApprove } = this.#options;
@@ -250,6 +256,7 @@ export class Instance implements PiInstance, SessionHome {
       });
     return {
       scope: this.scope,
+      stateRefused: this.#stateRefused,
       async check(call, api, callContext) {
         const { signal } = call;
         try {
@@ -364,6 +371,7 @@ export class Instance implements PiInstance, SessionHome {
       scope: this.scope,
       ports: this.#portsOf,
       portsFailed: this.#portsFailed,
+      stateRefused: this.#stateRefused,
       app: () => app.current,
       nestedApprovalTimeoutMs: nestedApprovalTimeoutOf(this.#options),
       auto: this.#gateAuto(harness),

@@ -111,6 +111,7 @@ async function conversationOf(
     scope: { kind: agent.kind, name: "a" },
     ports: () => ({ deleted }),
     portsFailed: () => undefined,
+    stateRefused: () => () => undefined,
     app: () => installed,
     nestedApprovalTimeoutMs,
     budgetGate: budgetGate(opening.promise),

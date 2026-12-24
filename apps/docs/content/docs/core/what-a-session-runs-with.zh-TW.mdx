@@ -110,7 +110,7 @@ await session.submit({
 
 ## 由 app 決定的呼叫 [#calls-the-app-decides]
 
-runtime 的 `autoApprove` 選項，在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。它收到的呼叫是一個 `ApprovalCall`，包含 instance 的 `scope`、`sessionId` 和 session 的 `metadata`、呼叫的 `toolCallId`、`toolName` 和 `tier`、呼叫執行時使用的 `args`、巢狀呼叫的 `parentToolCallId`，以及 run 停止或 instance 關閉時會中止的 `signal`。它回傳 `true` 讓呼叫執行，回傳 `false` 則去問操作者，也可以是 async。
+runtime 的 `autoApprove` 選項，在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。它收到的呼叫是一個 `ApprovalCall`，包含 instance 的 `scope`、`sessionId` 和 session 的 `metadata`、呼叫的 `toolCallId`、`toolName` 和 `tier`、呼叫執行時使用的 `args`、巢狀呼叫的 `parentToolCallId`、讀取 [session 狀態](/docs/core/session-state)的 `state`，以及 run 停止或 instance 關閉時會中止的 `signal`。它回傳 `true` 讓呼叫執行，回傳 `false` 則去問操作者，也可以是 async。
 
 ```ts
 // An auto mode that the session's metadata turns on, with a check of each tool's own.
@@ -122,7 +122,7 @@ const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
 - 檢查不放行的呼叫，和其他要把關的呼叫一樣等待操作者。檢查丟出錯誤或 reject 的呼叫也一樣，runtime 會把它回報為 `auto_approve_failed`。
 - runtime 對每個呼叫只問一次並保留答案，所以重啟後不會再問。只有中途被 crash 打斷的檢查會再問一次。先送達的操作者決定會決定這個呼叫。
 - input 的 `requiresApproval` 把關的呼叫，以及 tier 不明的工具呼叫，都不會問檢查，只有操作者能決定它們。沒有任何規則把關的呼叫，以及被工具自己的 [`check`](/docs/core/definitions#checking-a-call) 拒絕或回答的呼叫，也不會問檢查。
-- 檢查依它讀到的內容，決定要多信任每個 session，例如 session metadata 裡的核准模式，或 app 自己的狀態。在 motoko-pi 上，它還能讀取 session 已 commit 的內容（[持久核准](/docs/pi/durable-approval#calls-autoapprove-decides)）。完全不想問的 session，改用 `requiresApproval: []`。
+- 檢查依它讀到的內容，決定要多信任每個 session，例如 session metadata 裡的核准模式、工具保存的[狀態](/docs/core/session-state)，或 app 自己的 store。在 motoko-pi 上，它還能讀取 session 已 commit 的內容（[持久核准](/docs/pi/durable-approval#calls-autoapprove-decides)）。完全不想問的 session，改用 `requiresApproval: []`。
 - 檢查放行的巢狀呼叫，不會在 session view 留下問題，因為沒有 `approval:request` 放置它。
 
 ## 會被拒絕的情況 [#what-is-refused]

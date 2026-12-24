@@ -148,6 +148,7 @@ Every page is at `https://motoko.chia1104.dev<path>.md`.
 | define tools, delegates, deferred tools or agents            | `/docs/core/definitions`                           |
 | know every runtime, instance and session call                | `/docs/core/the-session-contract`                  |
 | pick a session's model, tools, approval rule or turn limit   | `/docs/core/what-a-session-runs-with`              |
+| let tools and `autoApprove` remember what a session did      | `/docs/core/session-state`                         |
 | get a message's answer, or the reason it has none            | `/docs/core/waiting-for-an-answer`                 |
 | carry on a run that ended without an answer                  | `/docs/core/continuing-a-run`                      |
 | list sessions with their status, title them, keep metadata   | `/docs/core/listing-and-naming-sessions`           |

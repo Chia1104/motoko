@@ -90,6 +90,12 @@ suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操�
 - 含有循序呼叫的一輪會依呼叫順序執行，所以沒有呼叫會越過等待決定的呼叫；
 - `configure` 移除設定這個順序的循序工具之後，那一輪仍保留呼叫順序。
 
+**Session 狀態：**
+
+- 呼叫變更過的狀態，之後的呼叫、檢查和 `autoApprove` 都讀得到，重啟後也一樣，其他 session 則沒有；
+- 拋出錯誤、給出 `isError`，或把狀態改成被 schema 拒絕的值的呼叫，什麼都不會變更；
+- 同一輪裡變更同一個狀態的呼叫，不會遺失彼此的變更。
+
 **Delegate：**
 
 - delegate 的 sub-agent 在只由它的呼叫驅動的 child session 裡執行，呼叫回傳它的回答；
@@ -339,6 +345,15 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 
 - `session` 把這個 session 和其他所有 session 區分開來。服務同一個 scope 的兩個 store 之間，以及 session 和 import 從它複製出來的 session 之間，它都必須不同。session id 是隨機值的 runtime 直接傳入 id。motoko-pi 的 id 在每個 store 裡都從頭開始數，所以它會加上一個隨機 key，每個 session 在建立時各得到一個。
 - `call` 是用來區分 session 中各個呼叫的數字，因為模型可能在之後某一輪的呼叫沿用先前呼叫的 id。runtime 會為呼叫保存它，所以它在呼叫的每次執行中都相同。
+
+### Session 狀態 [#session-state]
+
+runtime 把 session 的狀態存成一個依名稱索引的 JSON 物件，也就是 `StoredState`，並使用 core 匯出的東西：
+
+- `toolState(read, refused)` 給出呼叫的 `execute` 用的 `state`，以及 `end`，它取走呼叫做過的變更。`execute` 結束後就呼叫 `end`，拋出錯誤時也一樣。
+- `changedState(stored, updates, refused)` 依最新保存的值，給出變更指名的每個狀態的新值。只為順利結束的呼叫 commit 它們，而且每個呼叫只 commit 一次。變更有問題時它會拋出錯誤，呼叫就以這個錯誤結束。
+- `stateReader(read, refused)` 是 `check` 和 `autoApprove` 收到的呼叫用的 `state`。
+- `refused` 會收到被 schema 拒絕的保存值，runtime 把它回報為 `state_invalid`。
 
 ### 回覆和 ask [#replies-and-asks]
 

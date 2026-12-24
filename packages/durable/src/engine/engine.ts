@@ -21,6 +21,7 @@ import {
 import type {
   AgentDefinition,
   ApprovalCall,
+  StateRefused,
   RuntimeImages,
   ModelRef,
   PortsTarget,
@@ -249,6 +250,11 @@ export class Engine {
       this.report({ ...ref, kind: "ports_failed", toolCallId: call.id, error });
       return new PortsUnavailableError(call.name, error);
     }
+  }
+
+  /** Reports a state of the session whose stored value its schema refuses. */
+  stateRefused(ref: SessionRef): StateRefused {
+    return (state, error) => this.report({ ...ref, kind: "state_invalid", state, error });
   }
 
   /**

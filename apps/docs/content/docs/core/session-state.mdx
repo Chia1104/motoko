@@ -1,0 +1,69 @@
+---
+title: "Session state"
+description: "How an app's tools keep a state in their session with defineState, when a change lands, and who reads it."
+---
+
+A state is what an app's tools remember of one session, such as the pages its searches found. An app declares it once
+with `defineState`. Its tools change it, and its tools and its `autoApprove` read it:
+
+<include meta='title="examples/session-state.ts"'>../../../../../packages/core/examples/session-state.ts</include>
+
+## Declaring a state
+
+```ts
+defineState({ name, schema, initial })
+```
+
+- `name` is what the session keeps the state under. Two states of one app never share a name. It matches
+  `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`.
+- `schema` is a [schema](/docs/core/definitions#schemas) of the value, which is JSON.
+- `initial` is the value in a session that has none yet.
+
+`defineState` throws a `TypeError` for a name that breaks the rule, and for an `initial` that is not JSON or that the
+schema refuses. The definition holds no session's value, so a client may import it.
+
+## Reading and changing it
+
+`context.state` is on the context of a tool's `execute` and of its
+[`check`](/docs/core/definitions#checking-a-call), and on the call that
+[`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) gets.
+
+- `get(state)` resolves the value as the schema validated it. The caller may change the object it gets, which changes
+  nothing of the state.
+- `update(state, change)` is for `execute` alone. `change` gets the value and returns the new one, whole.
+
+A change lands when the call ends:
+
+- **Only a call that ends well changes a state.** A call that throws, returns `isError: true` or is stopped changes
+  nothing.
+- **Calls that run at once lose nothing.** `change` gets the newest value as the call ends, with what other calls
+  changed meanwhile. It may run more than once, so it does nothing but compute the value, and it is not async.
+- **A call reads its own changes.** `get` after `update` gives the changed value. No other call reads it until this
+  one ends.
+- **A refused value ends the call with an error.** This is a value that is not JSON or that the schema refuses. A
+  `change` that throws does the same. None of the call's changes then land.
+- **A call changes a state once.** A safe call that runs again after a crash does not change it twice.
+
+<Callout type="warn" title="After a crash on motoko-pi">
+  pi-durable commits a call's result by itself, right after the call's changes. A crash between the two keeps the
+  changes, though an unsafe call then ends as interrupted. motoko-durable commits both at once.
+</Callout>
+
+## How long it lives
+
+A state belongs to one session. It stays through a restart and a compaction, and [goes with the
+session](/docs/core/deleting-a-session). A delegate's child session has states of its own. No client sees a state, and
+the model reads only what a tool returns of it.
+
+Keep a state small. motoko-durable keeps every state in the session's document, which it writes whole at each commit.
+What several sessions share, or what grows without end, belongs in the app's own store, reached through `ports`.
+
+## Changing its shape
+
+A deployment may change a state's schema. A session's stored value is read with the new one:
+
+- A field with a default in the schema reads as the default where the value lacks it.
+- A value that the new schema refuses reads as `initial`. The runtime reports it as `state_invalid`, with the state's
+  name and the schema's error. The next change then replaces it.
+
+To keep old values, let the schema take both shapes, or declare the new shape under a new name.

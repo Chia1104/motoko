@@ -10,6 +10,9 @@ export interface Schema<Input = unknown, Output = Input> {
   readonly "~standard": StandardSchemaV1.Props<Input, Output> & StandardJSONSchemaV1.Props<Input, Output>;
 }
 
+/** The type of a value `S` takes. */
+export type SchemaInput<S extends Schema> = StandardSchemaV1.InferInput<S>;
+
 /** The type of a value that `S` validated, with its transforms applied. */
 export type SchemaOutput<S extends Schema> = StandardSchemaV1.InferOutput<S>;
 

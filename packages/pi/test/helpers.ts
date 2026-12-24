@@ -3,7 +3,7 @@ import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createFauxCore, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import type { RegisterFauxProviderOptions } from "@earendil-works/pi-ai/providers/faux";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import type { Storage } from "@earendil-works/pi-durable";
+import type { Storage, StorageWrite } from "@earendil-works/pi-durable";
 import { expect } from "vite-plus/test";
 
 import { scopeKey } from "@chia1104/motoko-core";
@@ -83,6 +83,43 @@ export function durableMemoryHost(
     },
   };
 }
+
+/** A host whose storage fails the first commit that `crashes` picks by its writes, as a process that dies in it does. */
+export function crashingHost(place: MemoryPlace, crashes: (writes: readonly StorageWrite[]) => boolean): MotokoHost {
+  const base = durableMemoryHost(place);
+  let crashed = false;
+  return {
+    ...base,
+    async storage(scope, lease) {
+      const storage = await base.storage(scope, lease);
+      return new Proxy(storage, {
+        get(object, property) {
+          if (property === "commit") {
+            return async (...args: Parameters<typeof storage.commit>) => {
+              if (!crashed && crashes(args[0].flat())) {
+                crashed = true;
+                throw new Error("The process died");
+              }
+              return object.commit(...args);
+            };
+          }
+          const value: unknown = Reflect.get(object, property, object);
+          return typeof value === "function" ? value.bind(object) : value;
+        },
+      });
+    },
+  };
+}
+
+/** Picks the first commit after the one `first` picks. */
+export const after = (first: (writes: readonly StorageWrite[]) => boolean) => {
+  let seen = false;
+  return (writes: readonly StorageWrite[]) => {
+    if (seen) return true;
+    seen = first(writes);
+    return false;
+  };
+};
 
 function credentialStore(key: () => string | undefined): CredentialStore {
   return {

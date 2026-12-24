@@ -7,6 +7,7 @@ import {
   defineAgent,
   defineDeferredTool,
   defineDelegate,
+  defineState,
   defineTool,
   InstanceClosedError,
 } from "@chia1104/motoko-core";
@@ -467,6 +468,79 @@ describe("the durable runtime's step that checks a call", () => {
     expect(log.at(-1)?.entry).toMatchObject({ reason: "error", code: "time_limit" });
     expect(ran).toEqual(["check", "check"]);
     await next.runtime.close();
+  });
+});
+
+describe("the durable runtime's step that ends a call", () => {
+  it("commits what the call changed of the session's state with its result, and reports a stored state its schema refuses", async () => {
+    const memory = memorySessionStore();
+    let cut = false;
+    const store: SessionStore = {
+      ...memory,
+      async commit(scope, id, change) {
+        if (!cut && change.entries.some(({ entry }) => entry.type === "result")) {
+          cut = true;
+          throw new Error("the process stopped");
+        }
+        return memory.commit(scope, id, change);
+      },
+    };
+    const Count = defineState({ name: "count", schema: z.number().max(1), initial: 0 });
+    const Flag = defineState({ name: "count", schema: z.boolean(), initial: false });
+    const seen: unknown[] = [];
+    const parameters = z.object({});
+    const count = defineTool({
+      name: "count",
+      description: "Count one more",
+      tier: "read",
+      replay: "safe",
+      parameters,
+      async execute(_args, { state }) {
+        seen.push(await state.get(Count));
+        state.update(Count, (now) => now + 1);
+        return { text: "counted" };
+      },
+    });
+    const flag = defineTool({
+      name: "flag",
+      description: "Read the flag",
+      tier: "read",
+      parameters,
+      async execute(_args, { state }) {
+        seen.push(await state.get(Flag));
+        return { text: "read" };
+      },
+    });
+    const agent = defineAgent({ kind: "counter", instructions: "You count.", tools: [count, flag] });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("count", {}, { id: "c-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxToolCall("flag", {}, { id: "f-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Done."),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const reports: DurableReport[] = [];
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store,
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: () => undefined,
+      onReport: (report) => reports.push(report),
+    });
+    const instance = runtime.get(agent, "a");
+    const { id } = await instance.createSession();
+    await instance.session(id).submit({ text: "Count", requestId: "m1" });
+    const ref = { scope: instance.scope, sessionId: id };
+    await expect(advanceAll(runtime, ref)).rejects.toThrow("the process stopped");
+    expect((await store.read(ref.scope, id))?.doc.state).toBeUndefined();
+    await advanceAll(runtime, ref);
+    expect(seen).toEqual([0, 0, false]);
+    expect((await store.read(ref.scope, id))?.doc.state).toEqual({ count: 1 });
+    expect(reports).toEqual([{ ...ref, kind: "state_invalid", state: "count", error: expect.any(String) }]);
+    await runtime.close();
   });
 });
 

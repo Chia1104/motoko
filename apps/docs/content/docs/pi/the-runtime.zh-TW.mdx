@@ -219,6 +219,7 @@ type InstanceReport =
       kind: "reply_failed"; sessionId: string; requestId: string;
       to: { scope, sessionId, toolCallId };  // 回覆地址，不含它的 token
       attempt: number; gaveUp: boolean }
+  | { source: "runtime"; scope: StorageScope; kind: "state_invalid"; sessionId: string; state: string; error: string }
   | { source: "runtime"; scope: StorageScope; kind: "image_missing"; sessionId: string; ref: string }
   | { source: "runtime"; scope: StorageScope; error: unknown; kind: "image_read_failed"; sessionId: string; ref: string };
 ```
@@ -233,6 +234,8 @@ type InstanceReport =
 - `erase_failed`：host 抹除已刪除的 session 失敗。runtime 會在 instance 下一次關閉時重試。
 - `ports_failed`：`portsFor` 對它指名的工具呼叫失敗，那次呼叫以錯誤結果結束（[`portsFor(call)`](/docs/pi/models-and-ports-per-caller#portsforcall)）。
 - `auto_approve_failed`：`autoApprove` 對它指名的呼叫丟出錯誤或 reject，這個呼叫改為等待操作者；或是 runtime 無法 commit `autoApprove` 放行的呼叫的核准（[持久核准](/docs/pi/durable-approval#calls-autoapprove-decides)）。
+
+`state_invalid` 以 `state` 指名一個狀態，它保存的值被 schema 拒絕，`error` 是 schema 的錯誤。這個狀態讀成了它的 `initial`（[Session 狀態](/docs/core/session-state#changing-its-shape)）。
 
 `image_missing` 指出 image store 已經不再保有的圖片。模型改以文字讀取它。`image_read_failed` 指出 store 在 `retry` 允許的嘗試次數之後，仍無法提供的圖片。模型同樣改以文字讀取這張圖片（[image store](/docs/core/images#an-image-store)）。
 
