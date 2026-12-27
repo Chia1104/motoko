@@ -468,6 +468,7 @@ export const delegatesCases: Record<string, RuntimeCase> = {
           model: reasoningModel,
           thinkingLevel: "off",
           maxTurns: 2,
+          maxToolCalls: 3,
         },
         { agent: researcher, key: "own model", task: `Mixed: ${question}`, model: reasoningModel },
         { agent: researcher, key: "parent's", task: `Inherited: ${question}` },
@@ -482,21 +483,22 @@ export const delegatesCases: Record<string, RuntimeCase> = {
       }),
       fauxAssistantMessage("Done."),
     ]);
-    const session = instance.session((await instance.createSession({ thinkingLevel: "low", maxTurns: 4 })).id);
+    const { id } = await instance.createSession({ thinkingLevel: "low", maxTurns: 4, maxToolCalls: 5 });
+    const session = instance.session(id);
     await session.submit({ text: "Which fruit?", requestId: "m1" });
     const items = await readUntil(session, isRunEnd);
     const settings = await Promise.all(
       childrenOf(items, "c-1").map(async ({ sessionId }) => {
-        const { model, thinkingLevel, maxTurns } = await instance.session(sessionId).settings();
-        return { model, thinkingLevel, maxTurns };
+        const { tools: _tools, ...settings } = await instance.session(sessionId).settings();
+        return settings;
       }),
     );
     assertEqual(
       settings,
       [
-        { model: reasoningModel, thinkingLevel: "off", maxTurns: 2 },
-        { model: reasoningModel, thinkingLevel: "low", maxTurns: 4 },
-        { model: defaultModel, thinkingLevel: "low", maxTurns: 4 },
+        { model: reasoningModel, thinkingLevel: "off", maxTurns: 2, maxToolCalls: 3 },
+        { model: reasoningModel, thinkingLevel: "low", maxTurns: 4, maxToolCalls: 5 },
+        { model: defaultModel, thinkingLevel: "low", maxTurns: 4, maxToolCalls: 5 },
       ],
       "what the child sessions run with",
     );

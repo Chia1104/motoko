@@ -363,6 +363,49 @@ describe("the durable runtime", () => {
     });
   });
 
+  it("keeps the result of a call that runs as a configure lowers maxToolCalls and another step comes", async () => {
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const { promise: running, resolve: run } = Promise.withResolvers<void>();
+    const look = defineTool({
+      name: "look",
+      description: "Look a note up",
+      tier: "read",
+      replay: "safe",
+      parameters: z.object({ key: z.string() }),
+      execute: async ({ key }) => {
+        if (key === "b") {
+          run();
+          await released;
+        }
+        return { text: `note ${key}` };
+      },
+    });
+    const agent = defineAgent({ kind: "looks", instructions: "You look notes up.", tools: [look] });
+    const calls = ["a", "b"].map((key) => fauxToolCall("look", { key }, { id: `look-${key}` }));
+    const replies = [fauxAssistantMessage(calls, { stopReason: "toolUse" }), fauxAssistantMessage("Done.")];
+    const { runtime } = fauxRuntime(agent, replies);
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      const session = instance.session(id);
+      const { events, done } = read(session, runEnds(1));
+      await session.submit({ text: "Look them up", requestId: "m1" });
+      await running;
+      await session.configure({ maxToolCalls: 1 });
+      const beside = runtime.advance({ scope: instance.scope, sessionId: id });
+      // A step that refuses the call ends before the call does.
+      await Promise.race([beside, new Promise((resolve) => setTimeout(resolve, 50))]);
+      release();
+      await Promise.all([beside, done]);
+      expect(endsOf(events)).toEqual([
+        ["look-a", "ok"],
+        ["look-b", "ok"],
+      ]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("sends a failed request again maxRetries times, and refuses a retry whose numbers are not ones", async () => {
     const unavailable = fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" });
     for (const { maxRetries, requests } of [

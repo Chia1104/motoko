@@ -406,9 +406,11 @@ function toDelegate(
             ...(task.maxTurns !== undefined && { maxTurns: task.maxTurns }),
           });
           const createdAt = Date.now();
+          const maxToolCalls = task.maxToolCalls ?? sessions.sessions[sessionId]?.maxToolCalls;
           sessions.sessions[String(id)] = {
             createdAt,
             updatedAt: createdAt,
+            ...(maxToolCalls !== undefined && { maxToolCalls }),
             agent: agent.kind,
             parent: { sessionId, key: task.key },
           };

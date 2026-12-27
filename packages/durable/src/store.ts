@@ -111,6 +111,7 @@ export interface SessionDoc {
   readonly providerSessionId: string;
   readonly thinkingLevel?: ModelThinkingLevel;
   readonly maxTurns?: number;
+  readonly maxToolCalls?: number;
   /**
    * Which of its agent's tools it may use, as `createSession` or `configure` selected them, when not all of them. The
    * runtime resolves it against the agent's tools at each use, so a list leaves out a tool the agent gains later, and

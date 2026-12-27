@@ -123,13 +123,15 @@ export interface StoredInputChange {
   model?: ModelRef;
   thinkingLevel?: ModelThinkingLevel | null;
   maxTurns?: number | null;
+  maxToolCalls?: number | null;
   tools?: StoredToolSelection | null;
 }
 
 /**
- * Checks a change of a session's model, thinking level, turn limit and tools, as an input's `configure`, `configure`
- * and `createSession` name it, and copies it, or `undefined` for one that changes nothing. Throws a `TypeError` for a
- * model or tools it refuses, and a `RangeError` for a `maxTurns` that is not an integer of 1 or more.
+ * Checks a change of a session's model, thinking level, limits of a run and tools, as an input's `configure`,
+ * `configure` and `createSession` name it, and copies it, or `undefined` for one that changes nothing. Throws a
+ * `TypeError` for a model or tools it refuses, and a `RangeError` for a `maxTurns` or `maxToolCalls` that is not an
+ * integer of 1 or more.
  */
 export function storedInputChange(
   agent: AgentDefinition,
@@ -139,14 +141,17 @@ export function storedInputChange(
   if (typeof change !== "object" || change === null || isList(change)) {
     throw new TypeError("`configure` is not an object of what the session runs with");
   }
-  const { model, thinkingLevel, maxTurns, tools } = change;
-  if (maxTurns !== undefined && maxTurns !== null && !(Number.isInteger(maxTurns) && maxTurns >= 1)) {
-    throw new RangeError(`\`maxTurns\` must be an integer of 1 or more, got ${String(maxTurns)}`);
+  const { model, thinkingLevel, maxTurns, maxToolCalls, tools } = change;
+  for (const [name, limit] of Object.entries({ maxTurns, maxToolCalls })) {
+    if (limit !== undefined && limit !== null && !(Number.isInteger(limit) && limit >= 1)) {
+      throw new RangeError(`\`${name}\` must be an integer of 1 or more, got ${String(limit)}`);
+    }
   }
   const stored: StoredInputChange = {
     ...(model !== undefined && { model: sessionModel(agent, model, fallback) }),
     ...(thinkingLevel !== undefined && { thinkingLevel }),
     ...(maxTurns !== undefined && { maxTurns }),
+    ...(maxToolCalls !== undefined && { maxToolCalls }),
     ...(tools !== undefined && { tools: tools === null ? null : storedTools(agent, tools) }),
   };
   return Object.keys(stored).length === 0 ? undefined : stored;
@@ -185,6 +190,11 @@ export function declinedText(comment: string | undefined): string {
     ? "This call was declined."
     : `This call was declined: ${comment}`;
 }
+
+/** What the model reads as the result of a call past its run's `maxToolCalls`, which did not run. */
+export const toolCallLimitText = (limit: number): string =>
+  `This run has used its limit of ${limit} tool call${limit === 1 ? "" : "s"}, so this call did not run. ` +
+  "Answer now with what you have, and say what you could not finish.";
 
 /**
  * What makes a call of `tool` wait for a decision. `operator` is a tier its run's inputs `add`, or a tier that is not

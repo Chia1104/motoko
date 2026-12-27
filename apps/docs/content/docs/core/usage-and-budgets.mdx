@@ -95,8 +95,8 @@ sessions spend counts against it.
 - **Only the session's own runs.** A delegate's child session has no budget of its own, so only the session's own
   runs stop.
 - **No hard cap.** Nothing checks a budget once a run's first request has an answer. A run under way when the session
-  reaches its budget goes on to its end, and may spend past the budget. `maxTurns` bounds the tool rounds of one run
-  ([What a session runs with](/docs/core/what-a-session-runs-with)).
+  reaches its budget goes on to its end, and may spend past the budget. `maxTurns` bounds the tool rounds of one run,
+  and `maxToolCalls` its tool calls ([What a session runs with](/docs/core/what-a-session-runs-with)).
 - **Changed.** `createSession({ budget })` sets the budget. `configure({ budget })` replaces it whole, and `null` takes
   it away. `settings()` shows it. A higher budget lets a session that spent its old one take input again.
 - **Checked.** A budget must be an object of `maxCost` and `maxTokens`, each a finite number of 0 or more when present.

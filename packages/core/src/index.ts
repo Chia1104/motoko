@@ -111,6 +111,7 @@ export {
 export type { ReplyRetry } from "./replies.ts";
 export {
   declinedText,
+  toolCallLimitText,
   enabledTools,
   gateOf,
   isGated,

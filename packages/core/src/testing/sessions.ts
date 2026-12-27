@@ -262,17 +262,25 @@ export const sessionsCases: Record<string, RuntimeCase> = {
       model: reasoningModel,
       thinkingLevel: "low",
       maxTurns: 3,
+      maxToolCalls: 5,
       tools: ["lookup"],
       metadata: { project: "p" },
     } as const;
     const session = instance.session((await instance.createSession(options)).id);
     assertEqual(await session.settings(), options, "the settings it was created with");
-    const change = { thinkingLevel: "high", maxTurns: 2, metadata: { pinned: true } } as const;
+    const change = { thinkingLevel: "high", maxTurns: 2, maxToolCalls: 4, metadata: { pinned: true } } as const;
     await session.configure(change);
     assertEqual(await session.settings(), { ...options, ...change }, "the settings after the change");
     assertEqual((await instance.listSessions())[0]?.metadata, change.metadata, "the listed metadata");
     await session.wait((await session.submit({ text: "Think", requestId: "m1" })).submissionId);
-    await session.configure({ model: null, thinkingLevel: null, maxTurns: null, tools: null, metadata: null });
+    await session.configure({
+      model: null,
+      thinkingLevel: null,
+      maxTurns: null,
+      maxToolCalls: null,
+      tools: null,
+      metadata: null,
+    });
     assertEqual(
       await session.settings(),
       { model: defaultModel, thinkingLevel: "off", tools: agent.tools.map((tool) => tool.name) },
@@ -286,7 +294,7 @@ export const sessionsCases: Record<string, RuntimeCase> = {
     );
   },
 
-  async "refuses a turn limit, a tool and a tier that createSession and configure do not take, rejecting rather than throwing, and changes nothing"({
+  async "refuses a turn limit, a tool call limit, a tool and a tier that createSession and configure do not take, rejecting rather than throwing, and changes nothing"({
     instance,
   }) {
     const session = instance.session((await instance.createSession()).id);
@@ -294,6 +302,7 @@ export const sessionsCases: Record<string, RuntimeCase> = {
     const refused: [SessionOptions, typeof TypeError | typeof RangeError][] = [
       [{ maxTurns: 0 }, RangeError],
       [{ maxTurns: 1.5 }, RangeError],
+      [{ maxToolCalls: 0 }, RangeError],
       [{ tools: ["clock"] }, TypeError],
       [{ tools: { remove: ["clock"] } }, TypeError],
       [{ requiresApproval: ["admin"] }, TypeError],

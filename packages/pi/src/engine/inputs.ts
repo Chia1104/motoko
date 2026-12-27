@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Message, UserMessage } from "@earendil-works/pi-ai";
-import { AssistantEntry, LiveDoc, UserEntry } from "@earendil-works/pi-durable";
+import { AssistantEntry, defineEntry, LiveDoc, UserEntry } from "@earendil-works/pi-durable";
 import type { Cursor, EntryRecord, HookApi, InputEntry, JsonObject, Page } from "@earendil-works/pi-durable";
 
 import { userContent } from "@chia1104/motoko-core";
@@ -16,6 +16,15 @@ export const STEER_ENTRY = "motoko.steer";
 
 /** pi-durable's `pi.user` holds no data. */
 const INPUT_ENTRY = "motoko.input";
+
+/**
+ * pi-durable's continue places no entry, so without this marker history could not tell where the failed run it carries
+ * on ended and its own run began. It keeps the rule `continue` took, for the history, while the session's record keeps
+ * it for the run with the tiers the continue carried on.
+ */
+export const ContinueEntry = defineEntry<{ submissionId: number; requiresApproval?: { add: string[] } }>(
+  "motoko.continue",
+);
 
 /**
  * An input's own content: what was submitted, without the context its app extensions put after it, whose names its
@@ -261,6 +270,32 @@ export async function runRules(
   });
   const started = continued?.submissionId !== undefined && run.inputs.includes(continued.submissionId);
   return started ? [...rules, { add: continued.add }] : rules;
+}
+
+/**
+ * How many calls the model made in the run going on up to the call `callId` of its newest reply, that call included,
+ * without calls of `answer`, the agent's own tool. A run a `continue` started counts its own calls only. It begins at
+ * the continue's entry or, for one that took queued messages and so has none, at those: the inputs placed by no task,
+ * since a run's own tasks place the ones that join it.
+ */
+export async function callsUpTo(
+  api: HookApi,
+  context: Context,
+  callId: string,
+  answer: string | undefined,
+): Promise<number> {
+  const { entries = [] } = (await runEntries(api, context)) ?? {};
+  const start = entries.findLastIndex(
+    (entry) => ContinueEntry.is(entry) || (isInput(entry) && entry.byTaskId === undefined),
+  );
+  const rounds = entries.slice(start + 1).flatMap(({ model }) => {
+    const [message] = model ?? [];
+    if (message?.role !== "assistant" || message.stopReason !== "toolUse") return [];
+    return [message.content.filter((part) => part.type === "toolCall" && part.name !== answer)];
+  });
+  const newest = rounds.pop() ?? [];
+  const index = newest.findIndex((part) => part.type === "toolCall" && part.id === callId);
+  return rounds.reduce((total, calls) => total + calls.length, index + 1);
 }
 
 /**

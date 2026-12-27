@@ -221,6 +221,7 @@ async function fill(instance: MotokoInstance, script: SnapshotCase["script"]): P
   const notes = await instance.createSession({
     requestId: "s-notes",
     maxTurns: 5,
+    maxToolCalls: 7,
     tools: { remove: ["wait"] },
     requiresApproval: ["write"],
     budget: { maxTokens: 1_000_000 },

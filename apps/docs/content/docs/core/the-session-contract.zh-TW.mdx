@@ -9,7 +9,7 @@ app 透過三個物件驅動它的 agent。runtime 提供 instance，instance �
 runtime.get(agent | kind, name): MotokoInstance  // 這個 agent 名為 `name` 的 instance
 runtime.close()                                 // 放開它持有的一切；之後對它的 instance 的呼叫都會 reject
 instance.scope · instance.agent                 // { kind, name }，以及 agent 的定義
-instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata?, requestId? })
+instance.createSession({ model?, thinkingLevel?, maxTurns?, maxToolCalls?, tools?, requiresApproval?, budget?, metadata?, requestId? })
 instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata?, status }]，最舊的在前
 instance.usage()                                // { total, models }：它的 session 花了多少
 instance.export()                               // 等每個 session 都 settle 後，把它的 session 匯出成 snapshot
@@ -23,8 +23,8 @@ session.approve([{ toolCallId, approved, comment? }])  // [{ toolCallId, outcome
 session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
 session.abort()                                 // { withdrawn }，原本在等待的 input
 session.compact({ instructions? })              // 被接受後就 resolve；stream 會顯示它的進行
-session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata? })  // 一次 commit；null 換回 agent 的設定
-session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, budget?, metadata? }
+session.configure({ model?, thinkingLevel?, maxTurns?, maxToolCalls?, tools?, requiresApproval?, budget?, metadata? })  // 一次 commit；null 換回 agent 的設定
+session.settings()                              // { model, thinkingLevel, maxTurns?, maxToolCalls?, tools, requiresApproval?, budget?, metadata? }
 session.usage()                                 // { total, models }：它和它的 child session 花了多少
 session.contextTokens()                         // 它的下一次模型請求有多少 token
 session.image(ref)                              // 它以參照保存的圖片的 base64，或 undefined

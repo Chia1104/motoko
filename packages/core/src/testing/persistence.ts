@@ -31,6 +31,7 @@ export const persistenceCases: Record<string, RuntimeCase> = {
     script([fauxAssistantMessage("Hello there.")]);
     const first = await instance.createSession({
       maxTurns: 3,
+      maxToolCalls: 5,
       tools: { remove: ["remove"] },
       requiresApproval: ["read"],
       budget: { maxTokens: 1_000_000 },

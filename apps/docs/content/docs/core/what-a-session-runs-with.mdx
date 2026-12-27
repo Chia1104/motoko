@@ -39,6 +39,11 @@ await instance.session(id).configure({
       description: "The most tool rounds one run takes, an integer of 1 or more.",
       default: "no limit",
     },
+    maxToolCalls: {
+      type: "number",
+      description: "The most tool calls one run makes, an integer of 1 or more. The model answers with what it has after that.",
+      default: "no limit",
+    },
     tools: {
       type: "string[] | { remove: string[] }",
       description: "The agent's tools the session may use, as exactly these or as every one but those.",
@@ -75,6 +80,16 @@ await instance.session(id).configure({
   without an answer, as a `run:end` with `reason: "error"`, `code: "turn_limit"` and `error: "1 turn"` or `"N turns"`.
   [`continue`](/docs/core/continuing-a-run) carries the run on. `maxTurns` is an integer of 1 or more. Any other value
   rejects with a `RangeError` and changes nothing, the call's other fields included. `null` takes the limit away.
+- `maxToolCalls` bounds the tool calls of one run, and lets the run answer. A call past the limit does not run, and no
+  operator is asked about it. It ends with an error result, such as `This run has used its limit of 6 tool calls, so
+this call did not run. Answer now with what you have, and say what you could not finish.` The run goes on, so a model
+  that calls on all the same runs until `maxTurns`. Set both, with `maxTurns` leaving a round or more for the answer.
+- `maxToolCalls` counts the calls the model made in the run, in the order it made them, whatever came of them. A
+  restart or a wait for approval does not start the count over. A new run does, and so does a `continue`. The
+  [`answer`](/docs/core/structured-answers) of an agent with an `output` does not count, nor do the nested calls that a
+  tool such as motoko-pi's code mode makes. A delegate's call counts as one. A change holds
+  from the run's next tool round at the latest. A call that already runs, or waits for a decision or a reply, goes on.
+  The limit takes the values `maxTurns` takes.
 - `tools` is either a list of the agent's tool names, which selects exactly those, or `{ remove }`, which selects every
   tool but those. The model is offered only the session's tools. A call of any other tool ends with an error result
   and does not run. This holds for a call the model made before the change, too.
@@ -130,8 +145,8 @@ carries on did.
 ## A message's change
 
 An app passes `configure` to `submit` to change what the session runs with from the run that takes the message, such
-as a model the user picked before sending it. It takes the `model`, `thinkingLevel`, `maxTurns` and `tools` of
-`configure`, as `configure` takes them. A field left out keeps its value, and `null` puts back the default.
+as a model the user picked before sending it. It takes the `model`, `thinkingLevel`, `maxTurns`, `maxToolCalls`
+and `tools` of `configure`, as `configure` takes them. A field left out keeps its value, and `null` puts back the default.
 
 ```ts
 // The user picked a stronger model while a run goes on: that run keeps its model, and the message's run takes it.

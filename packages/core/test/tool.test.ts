@@ -456,6 +456,7 @@ describe("a delegate", () => {
         { tasks: [{ ...task, maxTurns }] },
         /task `helper` a `maxTurns` of .*, not an integer of 1 or more/,
       ]),
+      [{ tasks: [{ ...task, maxToolCalls: 0 }] }, /task `helper` a `maxToolCalls` of 0, not an integer of 1 or more/],
       ...["ultra", "toString", null].map((thinkingLevel): [DelegateTasks<JsonValue>, RegExp] => [
         { tasks: [{ ...task, thinkingLevel: thinkingLevel as "off" }] },
         /task `helper` a `thinkingLevel` of .*, not one of off, minimal, low, medium, high, xhigh, max/,

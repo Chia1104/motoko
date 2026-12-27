@@ -33,6 +33,8 @@ export type SessionRecord = {
    * to remove, which are worked out again from it once the agent's tools change (`Opened.matchTools`).
    */
   tools?: StoredToolSelection;
+  /** pi-durable has no such limit, so the runtime's gate counts a run's calls. */
+  maxToolCalls?: number;
   budget?: { maxCost?: number; maxTokens?: number };
   requestId?: string;
   agent?: string;

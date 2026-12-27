@@ -7,6 +7,7 @@ import { defineDoc, defineSignal, hook, LiveDoc, ToolTask } from "@earendil-work
 import type {
   ConversationId,
   Harness,
+  HookApi,
   HookRegistration,
   JsonObject,
   SignalState,
@@ -27,13 +28,13 @@ import type {
   StateRefused,
   StorageScope,
 } from "@chia1104/motoko-core";
-import { ApprovalNotPendingError, declinedText, gateOf, modelCallId } from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, declinedText, gateOf, modelCallId, toolCallLimitText } from "@chia1104/motoko-core";
 
 import { callIdIn, callsOf, withUniqueCalls } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
 import { checkedCall, MODEL_ARGS } from "./extensions.ts";
 import type { CallApi, Checked, GatedTool } from "./extensions.ts";
-import { isObject, runRules } from "./inputs.ts";
+import { callsUpTo, isObject, runRules } from "./inputs.ts";
 import { SessionsDoc } from "./sessions.ts";
 import { sessionState } from "./state.ts";
 
@@ -89,8 +90,8 @@ const GATE_CHECK = "motoko.gate.check";
 const GATE_AUTO = "motoko.gate.auto";
 
 /**
- * Why the call's own tool refused it: its `check` threw, or its parameters refuse the arguments. The model reads it as
- * it is, and a check that threw runs no more.
+ * Why the call was refused before an operator was asked: its tool's `check` threw, its parameters refuse the arguments,
+ * or it is past its run's `maxToolCalls`. The model reads it as it is, and a check that threw runs no more.
  */
 const GATE_REFUSED = "motoko.gate.refused";
 
@@ -168,6 +169,25 @@ const blockedResult = (call: ToolHookCall, code: string, message: string): ToolE
   diagnostics: call.parent === undefined ? [] : [{ severity: "error", code, message }],
 });
 
+/**
+ * What the model reads for a call it made that is past its run's `maxToolCalls`, or `undefined` for a call within it. A
+ * call that an operator was asked about or decided goes on.
+ */
+async function pastLimit(
+  agent: AgentDefinition,
+  call: ToolHookCall,
+  api: HookApi,
+  context: Context,
+): Promise<string | undefined> {
+  if (call.parent !== undefined || call.name === agent.answer?.name) return undefined;
+  const limit = (await api.snapshot(SessionsDoc, context))?.sessions[String(api.conversationId)]?.maxToolCalls;
+  if (limit === undefined) return undefined;
+  if ((await api.memo<JsonObject>(GATE_ARGS, context)) !== undefined) return undefined;
+  if ((await api.readSignal(ApprovalSignal, call.id, context)) !== undefined) return undefined;
+  const made = await callsUpTo(api, context, call.id, agent.answer?.name);
+  return made > limit ? toolCallLimitText(limit) : undefined;
+}
+
 export function approvalGate(
   agent: AgentDefinition,
   toolOf: (name: string) => GatedTool,
@@ -182,6 +202,8 @@ export function approvalGate(
       if (refusal !== undefined) return refusal;
       const refused = await api.memo<string>(GATE_REFUSED, context);
       if (refused !== undefined) return { block: refused };
+      const past = await pastLimit(agent, call, api, context);
+      if (past !== undefined) return { block: await api.memo(GATE_REFUSED, past, context) };
       const asked = await api.memo<JsonObject>(GATE_ARGS, context);
       // SAFETY: pi-ai's JSON arguments differ from pi-durable's JSON only in typing their arrays readonly.
       let args = asked ?? (call.arguments as JsonObject);
@@ -253,7 +275,13 @@ export function approvalGate(
       return api.now() < until ? { sleep: { signals, until } } : { block: NO_DECISION_IN_TIME };
     },
     async afterTool(call, result, api, context) {
-      if (!result.diagnostics?.some((diagnostic) => diagnostic.code === "blocked")) return undefined;
+      const codes = result.diagnostics?.map(({ code }) => code) ?? [];
+      // pi-durable refuses arguments the tool's parameters refuse before any hook, so such a call never met the gate.
+      if (codes.includes("invalid_arguments")) {
+        const past = await pastLimit(agent, call, api, context);
+        return past === undefined ? undefined : blockedResult(call, "refused", past);
+      }
+      if (!codes.includes("blocked")) return undefined;
       const state = await api.readSignal(ApprovalSignal, call.id, context);
       if (state?.kind === "value" && !state.value.approved) {
         return blockedResult(call, "declined", declinedText(state.value.comment));
