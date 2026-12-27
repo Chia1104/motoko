@@ -53,206 +53,27 @@ The `setup` holds what the runtime under test serves:
 
 Each case works on an instance whose name no other case uses. So cases never share data, even on a shared database.
 
-The suite registers the cases every runtime must pass, through the contract alone.
+The suite registers the cases every runtime must pass, through the contract alone. Each case's name says what it checks,
+and the test runner prints it. The cases are in [`packages/core/src/testing`](https://github.com/Chia1104/motoko/tree/main/packages/core/src/testing).
+They check what these pages say of every runtime:
 
-**Sessions and their streams:**
+- sessions, their streams and what they run with: [The session contract](/docs/core/the-session-contract),
+  [Creating a session again](/docs/core/creating-a-session-again),
+  [Listing and naming sessions](/docs/core/listing-and-naming-sessions) and
+  [What a session runs with](/docs/core/what-a-session-runs-with);
+- tools, checks and approvals: [Definitions](/docs/core/definitions);
+- a session's state: [Session state](/docs/core/session-state);
+- sub-agents: [Delegates](/docs/core/delegates);
+- deferred calls and asks: [Deferred tools](/docs/core/deferred-tools);
+- inputs, their images and details, and the queue: [Images](/docs/core/images) and [Events](/docs/wire/events);
+- what an input came to: [Waiting for an answer](/docs/core/waiting-for-an-answer),
+  [Continuing a run](/docs/core/continuing-a-run) and [Structured answers](/docs/core/structured-answers);
+- compactions: [Compacting a session](/docs/core/compacting-a-session);
+- spending: [Usage and budgets](/docs/core/usage-and-budgets).
 
-- a message answered with `run:start`, `user`, `assistant:end` and `run:end` `done`;
-- a reply that stops for tool use but calls no tool, which answers the message and ends its run as `done`;
-- one session per `requestId`, whatever a retry's other options say, listed oldest first and titled by its first
-  message;
-- one submission per `requestId`, so a retry starts no second run;
-- any string as a `requestId`, also one an object inherits, such as `__proto__`;
-- a resume from any cursor of the stream without a replay, into the view a reader there all along folds;
-- a cursor that is not one of the session's, refused with `InvalidCursorError`, and one past its newest entry,
-  answered with `stream:reset` and a full replay;
-- a stream read with `live: false`, which ends at the newest commit into the view a live reader folds, from the start,
-  from a cursor, and while a call waits for approval;
-- each session's `status` as its view folds it, `awaiting_approval` while a call waits for a decision and `running`
-  while the run goes on, in `listSessions`, `rename` and a retried `createSession`;
-- `configure`, and `null` that puts back the defaults;
-- a turn limit, a tool and a tier that `createSession` and `configure` do not take, refused by a promise that rejects
-  rather than by a throw, with nothing changed;
-- `metadata` that is not a JSON object, which `createSession` and `configure` refuse, changing nothing;
-- `rename`, and `null` that puts back the first message as the title;
-- a title on one line of up to 100 characters, and a blank or longer one that `rename` refuses;
-- `delete`, after which the session leaves the list, its `requestId` makes a new session, and its calls reject with
-  `SessionNotFoundError`;
-- `SessionNotFoundError` for a session the instance does not hold.
+Some of the cases check that all of this holds after a restart, and after a deploy that changes the agent.
 
-**Compaction:**
-
-- a compaction that summarizes older messages, which the model then reads in their place, with the summary request
-  pi-durable sends;
-- no summary request when nothing is old enough to summarize;
-- a failed compaction that ends with its error, after which the model reads the messages as they were.
-
-**Tools and approvals:**
-
-- a tool call and its result, which the model reads;
-- a tool result's images, which the model reads after its text, while clients see the result's details;
-- a call whose tool gives `isError`, which ends with an error the model reads and keeps its images and details;
-- a call that its tool's `check` refuses or answers, about which no operator is asked and which never runs;
-- a check that runs once a call, before the question, also across a restart, and for a call that waits for no approval;
-- a check that a deploy brings to a call that waits for approval, which runs once, before the call does;
-- a call whose arguments the tool's parameters refuse, which is never checked, and about which no operator is asked;
-- a `requestId` of its own for each call, also for a later call that the model gave an earlier call's id;
-- a call of a tool the session removed, which ends with an error and runs nothing;
-- a gated call parked until it is approved, then run once, also after a `configure` takes its tier out of the rule;
-- a gated call that an abort ends, after which no decision is taken;
-- a declined call, which never runs, and whose result the model reads as `This call was declined: <comment>`, or as
-  `This call was declined.` for a blank comment;
-- a batch of decisions with a call that is not waiting, which `ApprovalNotPendingError` refuses whole;
-- the tiers an input's `requiresApproval` adds, gated in the run that takes it whatever the session's rule, and not in a
-  later run;
-- a steer with `requiresApproval`, which gates the rounds after it joins and none before;
-- a queued input with `requiresApproval`, which gates the run it starts and not the run it waits behind;
-- a `continue` of a run whose input came with `requiresApproval`, which gates the continue's run too;
-- a `continue` with `requiresApproval`, which gates its run and a `continue` of it, also a run that starts at the
-  inputs a failed run left waiting, and not a later run;
-- a rule that names a tier the agent declares and none of its tools has, taken for a session, a `submit` and a
-  `continue`;
-- a `requiresApproval` that is not `{ add }` of the agent's tiers, refused with nothing admitted, for `submit` and for
-  `continue`;
-- a call `autoApprove` lets run, approved as `auto` with no question, live and replayed alike, and what the check was
-  asked about;
-- each call's `approvedBy` as its tool reads it: `operator`, `auto`, or none for a call that waited for no decision,
-  also for a call that reuses an approved call's ID;
-- calls `autoApprove` declines or throws for, which an operator decides, and a call no rule gates, which it is not
-  asked about;
-- a call an input's `requiresApproval` gates, which `autoApprove` is not asked about and an operator decides;
-- a round with a sequential call, which runs in call order, so no call passes one that waits for a decision;
-- that round's call order kept after a `configure` takes away the sequential tool that set it.
-
-**Session state:**
-
-- a state that a call changed, which later calls, checks and `autoApprove` read, also after a restart, and which no
-  other session has;
-- a call that throws, gives `isError` or changes a state to a value its schema refuses, which changes nothing;
-- a call whose run was aborted, which changes nothing though its tool returned;
-- the calls of one round that change one state, none of which loses another's change.
-
-**Delegates:**
-
-- a delegate's sub-agent run in a child session that only its call drives, whose answer the call returns;
-- a child session for each delegate's call, also for a later round's call that the model gave an earlier call's id;
-- a delegate's tasks run at once, each in a child session of its own, and `finish` run once with their answers in the
-  order of the tasks, their `data`, the state `start` gave, and the `requestId` that `start` had;
-- an error among the answers for a sub-agent whose run ended without one;
-- a `start` that returns a result, throws or gives tasks no runtime takes, which ends the call without a child session;
-- the images `finish` gives, and an error result when it throws, with the call's children still shown;
-- the `details` that `finish` gives, `null` too and with `isError`, and none for a `finish` that gives none;
-- a child session on its task's model, thinking level and turns, else its parent's;
-- a sub-agent whose answers its `output` refuses, which ends at its task's `maxTurns` as an error among the answers;
-- the child sessions of a call aborted with their parent's run, whose `finish` never runs;
-- the child sessions still at work aborted when their call ends because the session lost the delegate;
-- a call the sub-agent gates, which waits in the child session until the child's `approve` decides it, and a
-  delegate's call that is never gated again once it started;
-- a parent listed as `awaiting_approval` while a call of its child session waits for a decision, though its own view
-  shows `running`.
-
-**Deferred calls and asks:**
-
-- a deferred call's reply returned as its result, and a wrong token or a decision for the call refused;
-- an error result for a reply that says `isError`, and for a `start` that throws;
-- an error result once the deadline passes, after which no reply lands;
-- a waiting call stopped with its run, whose `cancel` runs with its address, after which no reply lands;
-- a request ID of its own for each call, also for a later round's call that the model gave an earlier call's id;
-- a waiting call kept past the gate after the session's rule comes to gate its tier;
-- a replied call whose tool the session lost, which ends with an error result and whose `cancel` never runs;
-- a reply that comes while `start` still runs;
-- an ask's answer delivered to the call that asked once the run it starts ends, with no title in its `submit`'s result;
-- an ask submitted again, which returns the first submission and delivers its answer once;
-- an error delivered to an ask whose input an abort drops before its run;
-- the asks `submit` refuses, which steer, reject or carry `metadata`, `details` or `requiresApproval`, and the
-  `withdraw` of an ask, which is refused.
-
-**Inputs and waits:**
-
-- a message's images, which the model reads before its text, and which its `user` event carries;
-- images of a type no model takes, images that are not base64, and an ask with images, all refused with nothing
-  admitted;
-- a message's details, which its `user` event and the queue carry as submitted, and which the model never reads;
-- details or `metadata` that are not a JSON object, refused with nothing admitted;
-- `whenBusy: "reject"` and a `continue` during a run, both refused, `withdraw` of a queued input, and `abort`, which
-  ends the run;
-- `wait` for an answered input, which gives the answer again once settled;
-- the input of a failed run, settled `unanswered` with the `reason`, `code` and `error` of its `run:end`;
-- an aborted run's input, settled as `aborted`, and inputs withdrawn or dropped before a run took them, settled as
-  `withdrawn`;
-- a `continue`, settled with the answer of the run it starts;
-- a `wait` that its signal ends with the signal's reason, while the input goes on;
-- a `wait` rejected with `SessionNotFoundError` once its session is deleted;
-- a `wait` rejected with `InstanceClosedError` once the runtime closes, and one that starts after the close;
-- a `wait` for a submission of another session, or for none, and a `withdraw` of one, refused with
-  `InvalidRequestError`;
-- `maxTurns`, which ends a run as `turn_limit`, a `continue` that carries the run on from its results, and a
-  `continue` after an answer, which ends as `nothing_to_answer`;
-- a steer that joins the run after its tool round, and a queued input that starts the next run once the run answers;
-- a steer that starts a run when none goes on, and one that an answer left waiting, which joins the next run;
-- waiting steers that join one per tool round, each read by a model request of its own;
-- the inputs a failed run leaves waiting, until a `continue` whose run starts at them;
-- a `submit` whose `configure` the run it starts takes, which the session keeps after, and a retry of it that returns
-  the first submission while `configure` refuses its change;
-- a queued input's `configure`, which the run going on does not take and the run that takes the input does;
-- queued inputs that runs take one at a time, each input's `configure` applied in the run that takes it and in none
-  that an input before it starts;
-- no change from the `configure` of an input withdrawn before a run took it;
-- a `continue`'s `configure`, which the run it starts takes, after that of an input a failed run left waiting;
-- a steer's and an ask's `configure`, and one that `configure` refuses, refused with nothing admitted.
-
-**Structured answers:**
-
-- an `answer` call whose arguments are the answer, which ends the run at that round with no approval and gives `wait`
-  its `data`;
-- a queued input's `configure`, which the run after a run its `answer` call ends takes;
-- an `answer` call the output refuses, which the model reads as an error, and the model's next call, which answers;
-- a reply of JSON text the output takes, which answers, and other text, which gives no `data`;
-- a `continue` after an answer round, which finds nothing to answer however many calls the round made;
-- `answer` offered in a session whose `tools` leave none of the agent's, and listed among none.
-
-**Usage and budgets:**
-
-- what each reply spent, a child session's in its parent's, and an instance's sessions together;
-- a budget that refuses input once spent, but not the retry of an input admitted, until `configure` raises it;
-- a run that starts once the budget is spent, stopped before its request, with the queue behind it withdrawn;
-- the ask of a run a budget stopped, answered with why, and an ask queued behind it, answered as never answered;
-- a budget that is not one, refused with a `TypeError`;
-- the tokens of a session's next request: none for an empty session, the newest reply's usage after it, that usage and
-  its result's estimate after a round, and a deleted session's refused.
-
-**An image store:**
-
-- a message's images kept in the store, whose bytes the model reads while the events hold references;
-- a tool result's images kept in the store, whose bytes the model reads;
-- a tool call that changed a state and whose images the store cannot keep, which changes nothing;
-- a `submit` whose images the store cannot keep, rejected with nothing admitted, and taken when tried again;
-- a retried `submit` that returns the first submission while the store cannot keep its images;
-- a tool call whose images the store cannot keep, which ends with an error result the model reads, and a delegate's
-  call whose `finish` gave them, which still shows its children;
-- an image's bytes by reference for the session that stored it, and none for another session;
-- a deleted session's images left in the store for the app to delete, and given to no one;
-- text in place of an image the store no longer holds;
-- text in place of an image the store fails to give after its retries, while the run goes on;
-- a read of the store that failed and is tried again, after which the model reads the image.
-
-**Across a restart and a deploy:**
-
-- the sessions, their settings, titles, usage and streams, and settled waits;
-- metadata read with `settings`, changed and written back with `configure`, and unchanged until it is written back;
-- a session whose call waits for a decision, listed as `awaiting_approval`;
-- a `createSession` and a `submit` retried with a `requestId` they took before the restart, which return the first
-  session and submission and run neither again;
-- an agent deployed with other tools. A list of `tools` leaves out a tool the agent gains, while `{ remove }` and a
-  session that selected none offer it, by `createSession` and by `configure`;
-- an agent that no longer has a tool a session's list names. The list selects the rest, and a retry of the
-  `createSession` that listed it returns the session;
-- an agent deployed with another approval policy, which gates the calls of a session with no rule or with
-  `{ add, remove }`, while a session that listed its own tiers keeps them;
-- an agent deployed with other instructions, which an existing session's next model request tells the model. The
-  session keeps its settings, budget and metadata, and a `createSession` or `submit` retried with a `requestId` it
-  took before the deploy returns what it did;
-- a call `autoApprove` declined before a restart, which it is not asked about again after it.
+Any string is a `requestId`, also one an object inherits, such as `__proto__`.
 
 A runtime's own lifecycle stays in its own tests, such as how it closes or opens.
 
@@ -329,52 +150,8 @@ The suite checks every import that resolves. An export of the instance the impor
 held, under the sessions' new ids. Both must name each child session by the one delegate's call that made it, in its
 parent's history.
 
-The cases check:
-
-- the sessions, their settings, titles, usage and streams, which fold into the same view, with a delegate's child
-  session under its new id;
-- the submissions, settled, so a `createSession` or `submit` retried with a `requestId` the first runtime took returns
-  what it returned there and starts nothing. This holds for a `requestId` of `__proto__` too. A retried `submit`
-  returns the title the session had then, though it was renamed since;
-- an ask's submission, whose retry returns what it did and whose `withdraw` is refused after the move as before;
-- the submissions carried in `requestId` order, whatever the `requestId`s;
-- no submission of a child session, whose delegate's call gave it its input;
-- the states a session's tools keep, which its tools read and change after the move;
-- the metadata, a nested key of `__proto__` included, and a message's details;
-- the tiers a `continue`'s `requiresApproval` added, kept with it in its history, which a `continue` after the move
-  carries on;
-- a `continue` after the move of a run whose input came with `requiresApproval`, which gates as that run did, and the
-  run of a message queued behind it, which does not;
-- a decision `autoApprove` made, kept with no question before it;
-- the model's next request, which reads as the first runtime would have sent it. That holds after a compaction, when
-  two replies call with one id and each call keeps its own result, after a run that a `continue` started with the
-  input a failed run left waiting, and after a `continue` that found the session answered by a structured answer's
-  round;
-- the images, read back by their bytes, and an image the store no longer holds, which goes as missing so the model
-  reads that an image was there;
-- a call's details, kept as its tool gave them, also details that name a session, and a later call given a delegate's
-  call's id, whose details name the delegate's child;
-- each delegate's call with every child it made, also when a later delegate's or deferred call was given its id, and
-  when an abort cut the delegate's call off;
-- a `{ remove }` selection that keeps a tool out of a session once the agent it moved to, which lacked the tool, has
-  it again. The model is not offered the tool, and a call of it runs nothing;
-- an import that runs nothing, and that makes nothing more when it runs again or when imports of one snapshot race;
-- a snapshot of many sessions with long histories, which one import makes;
-- a snapshot without sessions, which makes nothing, and which an instance with a session still refuses;
-- imports of two snapshots that race, of which one lands and the other leaves nothing;
-- an import that failed, which leaves nothing, so another snapshot imports in its place, with a history that names its
-  child by the id the child has;
-- an import after its sessions were deleted, which gives them ids no deleted session had;
-- an export while a run that started during it goes on, which gives the sessions as they were or refuses with
-  `SessionUnsettledError`, and never waits for that run;
-- `SessionUnsettledError` for an export while a session has work left;
-- `InvalidRequestError`, with nothing made, for a value of another format or a later version, a session after its
-  child, two sessions with one `requestId`, a session that admitted one twice, a child session created with one, a
-  child session that selects tools, a title `rename` would refuse, a reply without what it used, a history with a run
-  that has not ended, a snapshot of another agent's instance, a root session of the instance's sub-agent, a child
-  session of an agent that is not the instance's, an instance that holds a session of its own, an instance where a
-  session lands while the import puts its images, an instance that holds only some of the snapshot's sessions, and a
-  later snapshot of an instance an earlier one made.
+The other cases check what [Moving an instance](/docs/core/moving-an-instance) says of what a snapshot holds, what an
+import does and what each call refuses. Their names say what each checks.
 
 A snapshot goes from any runtime to any other, so the pairs that matter are every runtime into itself and into every
 other.
