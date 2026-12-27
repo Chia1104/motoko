@@ -6,7 +6,7 @@ work goes one step at a time through `runtime.advance(ref)`, which the app's own
 pi-ai, not pi-durable, and uses no Node built-ins.
 
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-durable
+pnpm add @chia1104/motoko-core@beta @chia1104/motoko-durable@beta
 pnpm add -E @earendil-works/pi-ai@1.11.0
 ```
 

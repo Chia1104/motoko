@@ -6,7 +6,7 @@ connects to; each instance gets its own pi-durable `Storage`, and opening a new 
 Its `/durable` entry is the `SessionStore` of `@chia1104/motoko-durable`'s runtime, in the same database.
 
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-mysql mysql2
+pnpm add @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-store-mysql@beta mysql2
 pnpm add -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 \
   @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
 ```

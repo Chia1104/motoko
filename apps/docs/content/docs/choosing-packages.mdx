@@ -24,7 +24,7 @@ their durability from an engine, such as Vercel Workflow, Temporal, Inngest or a
 `processHost` of [`@chia1104/motoko-pi`](/docs/pi) wakes sleeping work with pi-durable's own timers.
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node
+npm i @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-node@beta
 npm i -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
 ```
 
@@ -39,7 +39,7 @@ it a host. The `motokoHandler` of [`@chia1104/motoko-node/http`](/docs/node/call
 answers the browser in any framework that speaks `Request` and `Response`.
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node @chia1104/motoko-store-postgres pg
+npm i @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-node@beta @chia1104/motoko-store-postgres@beta pg
 npm i -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
 ```
 
@@ -54,7 +54,7 @@ When several servers share one database, each server forwards a call to the inst
 object's SQLite and alarm. It serves the browser on the object's WebSockets.
 
 ```npm
-npm i @chia1104/motoko-cloudflare @chia1104/motoko-core agents@~0.38.0
+npm i @chia1104/motoko-cloudflare@beta @chia1104/motoko-core@beta agents@~0.38.0
 npm i -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
 ```
 
@@ -67,7 +67,7 @@ driver. The runtime needs pi-ai, not pi-durable. The `/durable` entry of
 [`@chia1104/motoko-store-mysql`](/docs/store-mysql/durable-sessions) is the `SessionStore`.
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-durable @chia1104/motoko-store-postgres pg
+npm i @chia1104/motoko-core@beta @chia1104/motoko-durable@beta @chia1104/motoko-store-postgres@beta pg
 npm i -E @earendil-works/pi-ai@1.11.0
 ```
 
@@ -78,7 +78,7 @@ session contract. `@chia1104/motoko-node` takes pi-durable, chord and pi-schema 
 beside it:
 
 ```npm
-npm i @chia1104/motoko-node
+npm i @chia1104/motoko-node@beta
 npm i -E @earendil-works/pi-durable@1.11.0 @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
 ```
 
@@ -88,11 +88,20 @@ npm i -E @earendil-works/pi-durable@1.11.0 @earendil-works/chord@1.11.0 @earendi
 ## The browser
 
 ```npm
-npm i @chia1104/motoko-client
+npm i @chia1104/motoko-client@beta
 ```
 
 The same client talks HTTP and server-sent events to `motokoHandler`, and a WebSocket to a Durable Object. The
 browser's code stays the same whichever host serves it. React `^19` is an optional peer, needed only for `/react`.
+
+## The beta
+
+Every Motoko package is published under npm's `beta` tag, so each install command takes it as `@beta`. All packages
+share one version and depend on each other at exactly that version, so install and upgrade them together.
+
+Any beta can break the one before it, in its API, the wire protocol or what a store keeps. A plain install saves a range
+such as `^0.1.0-beta.0`, which admits every later beta of `0.1.0`. Commit the app's lockfile, or save Motoko with `-E`
+too, and read the [release notes](https://github.com/Chia1104/motoko/releases) before you upgrade.
 
 ## The pi version
 

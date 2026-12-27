@@ -11,7 +11,7 @@ The same agent definition runs in Electron, on Node.js, or in a Cloudflare Durab
 [Documentation](https://motoko.chia1104.dev)
 
 > [!WARNING]
-> Motoko is experimental and has no release yet. Until its first release, APIs, wire formats and storage
+> Motoko is experimental and in beta. Until its first stable release, APIs, wire formats and storage
 > schemas change without a deprecation period, so do not rely on it in production yet.
 
 ## How it works
@@ -95,10 +95,11 @@ defined by `@chia1104/motoko-core`. Choose based on where your app keeps state a
 ## Install
 
 For Node.js 22.19 or later with SQLite, install Motoko alongside its pi peer dependencies.
-Your app imports models, providers, and storage directly from pi.
+Your app imports models, providers, and storage directly from pi. Every Motoko package is published under npm's
+`beta` tag, all at one version.
 
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-node
+pnpm add @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-node@beta
 pnpm add -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 \
   @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
 ```

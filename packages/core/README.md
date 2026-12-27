@@ -7,7 +7,7 @@ code that only defines agents or drives sessions depends on this package alone. 
 `@chia1104/motoko-pi` is the runtime on pi-durable. pi-ai is a peer dependency, for its model types.
 
 ```bash
-pnpm add @chia1104/motoko-core
+pnpm add @chia1104/motoko-core@beta
 pnpm add -E @earendil-works/pi-ai@1.11.0
 ```
 

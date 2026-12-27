@@ -21,7 +21,8 @@ drizzle-kit writes `migrations/`. To change the schema:
 3. Add that folder's name to `SHIPPED_MIGRATIONS` in `src/shipped.ts`. `test/schema.test.ts` fails until the two
    agree, and until drizzle-kit reports no pending diff.
 
-Never edit a released migration.
+From the first stable release on, never edit a released migration. Until then the root AGENTS.md's Design section says
+how the schema changes.
 
 ## Tests
 

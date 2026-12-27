@@ -30,14 +30,28 @@ docker run -d --rm --name motoko-mysql -e MYSQL_ROOT_PASSWORD=pw -p 3306:3306 my
 TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:5432/postgres TEST_MYSQL_URL=mysql://root:pw@127.0.0.1:3306 vp run -r test
 ```
 
+## Releases
+
+Changesets versions and publishes the packages, all at one version (`fixed` in `.changeset/config.json`). A change that
+an app would notice adds a changeset in the same change, written for that app:
+`pnpm changeset add --patch <package> --message "<what changed>"`. A change that breaks an app takes `--minor`, never
+`--major`, and says what the app must do, such as making its databases again.
+
+On main, `.github/workflows/release.yml` gathers the pending changesets into a version pull request, and merging it
+publishes to npm through trusted publishing. While `.changeset/pre.json` holds prerelease mode, every version is a beta
+on npm's `beta` dist-tag, which the docs' install commands name. `pnpm changeset pre exit` leads to the first stable
+release. npm sets up a trusted publisher only for a package it already has, so a new package's first version is
+published by hand.
+
 ## Design
 
-- Motoko is unreleased, so for now an API changes outright: remove the obsolete path, option or export in the same
-  change, with no compatibility layer, fallback or alias. Stored data changes outright too: a store's one migration is
-  generated anew, and a pi-durable document, task or signal keeps `version` 1 with no `migrate`. A pull request that
+- Motoko has only beta releases, so for now an API changes outright: remove the obsolete path, option or export in the
+  same change, with no compatibility layer, fallback or alias. Stored data changes outright too: a store's one migration
+  is generated anew, and a pi-durable document, task or signal keeps `version` 1 with no `migrate`. A pull request that
   changes what is stored says that development databases and exported snapshots must be made again. This rule ends at
-  the first release. From then on a change keeps existing apps working wherever it can: a store's tables change through
-  a new migration, and a document, task or signal whose stored shape changes takes the next `version` with a `migrate`.
+  the first stable release. From then on a change keeps existing apps working wherever it can: a store's tables change
+  through a new migration, and a document, task or signal whose stored shape changes takes the next `version` with a
+  `migrate`.
 - Build the simplest implementation that fully meets today's requirements, with no speculative abstraction,
   configuration or indirection. Simple is not a stopgap: make architectural decisions for the long term, and land no
   design meant to be replaced later.
