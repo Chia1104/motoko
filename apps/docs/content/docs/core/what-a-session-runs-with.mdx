@@ -179,6 +179,31 @@ with a `requestId` they took returns what they returned the first time, and refu
 the run going on, so it takes no `configure`, and neither does an ask. The wire's `submit` takes none either, because
 the app's server chooses what a session runs with.
 
+## A message's context
+
+An app passes `context` to `submit` to tell the model something with a message that no client is shown. Examples are
+the time, the page the user is on, and what a command the user typed stands for. `text` stays what the user wrote.
+
+```ts
+await session.submit({
+  text: "/summarize",
+  context: "The user is reading /posts/42.\nThe command asks for a summary of that page in three points.",
+  requestId,
+});
+```
+
+- The model reads the context as a text block of its own, after the message's text, in its run and in every later one.
+  It never changes, so the provider's prefix cache holds. Compaction summarizes it with its message.
+- The `user` event, the queue and the session's title leave the context out, and so do the inputs that `abort` hands
+  back. An app that submits such an input again gives it a context again.
+- A steer takes one too. An ask takes none. A blank context adds nothing. `submit` refuses one that is not a string with
+  `InvalidRequestError`, and admits nothing.
+- The wire's `submit` takes no `context`, because what the model is told beside the user's words is the app server's
+  to decide. What a client should show of the message goes in its
+  [`details`](/docs/wire/events#a-messages-details), which the model never reads.
+- An instance [moved](/docs/core/moving-an-instance) to another runtime carries each message's context.
+- On motoko-pi, the contexts of [`defineContext`](/docs/pi/context) come after it.
+
 ## Calls the app decides
 
 A runtime's `autoApprove` option decides a call that the session's rule or the agent's policy gates, before an

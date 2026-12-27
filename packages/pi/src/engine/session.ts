@@ -11,10 +11,12 @@ import {
   ownsImage,
   refusedAsk,
   refusedConfigure,
+  refusedContext,
   refusedDetails,
   refusedImages,
   refusedInputRule,
   refusedMetadata,
+  inputContext,
   inputRule,
   refusedTitle,
   replyAnswer,
@@ -292,7 +294,11 @@ export class Session implements MotokoSession {
     const { replyTo } = input;
     const refused =
       replyTo === undefined
-        ? (refusedMetadata(input) ?? refusedDetails(input) ?? refusedImages(input) ?? refusedConfigure(input))
+        ? (refusedMetadata(input) ??
+          refusedDetails(input) ??
+          refusedContext(input) ??
+          refusedImages(input) ??
+          refusedConfigure(input))
         : refusedAsk(input, this.#home.takesAsks);
     if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
     const sessionId = this.id;
@@ -314,6 +320,7 @@ export class Session implements MotokoSession {
           session: contextSession(sessionId, opened.sessions?.sessions[sessionId]?.metadata),
           text,
           images: await keptImages(home, conversation.id, input, wasAdmitted),
+          submitted: inputContext(input),
           ...(input.metadata !== undefined && { metadata: input.metadata }),
           ...(input.details !== undefined && { details: input.details }),
           ...(rule !== undefined && { requiresApproval: rule }),

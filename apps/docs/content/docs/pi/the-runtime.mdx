@@ -230,7 +230,9 @@ them.
 
 The runtime stores a steer as a `motoko.steer` entry rather than `pi.user`, whichever run the steer lands in. The
 stream can then tell an input that joined a run from one that a failed run handed to the next. The runtime stores any
-other input with `metadata` as `motoko.input` ([Input metadata](/docs/pi/app-extensions#input-metadata)).
+other input that carries more than its text and images, such as `metadata`
+([Input metadata](/docs/pi/app-extensions#input-metadata)) or a `context`
+([A message's context](/docs/core/what-a-session-runs-with#a-messages-context)), as `motoko.input`.
 pi-durable's `steeringMode` and `followUpMode` in `settings` say whether a boundary takes the first waiting steer or
 follow-up, or all of them.
 

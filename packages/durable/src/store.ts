@@ -69,6 +69,8 @@ export interface QueuedInput {
   readonly submissionId: string;
   readonly text: string;
   readonly images?: readonly StoredImage[];
+  /** What the model reads after the text, which clients are not shown. */
+  readonly context?: readonly string[];
   readonly whenBusy: "queue" | "steer";
   readonly at: number;
   readonly metadata?: JsonObject;

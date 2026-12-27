@@ -237,10 +237,11 @@ export function isGated(
 
 /**
  * Why `submit` refuses an ask (`replyTo`), or `undefined` for one it takes. `canReply` says the runtime has a
- * `deliverReply`. An ask always queues, since its answer is the answer of a run of its own, and takes no `metadata`,
- * `details`, `requiresApproval`, `configure` or `images`.
+ * `deliverReply`. An ask always queues, since its answer is the answer of a run of its own, and takes no `context`,
+ * `metadata`, `details`, `requiresApproval`, `configure` or `images`.
  */
 export function refusedAsk(input: SubmitInput, canReply: boolean): string | undefined {
+  if (input.context !== undefined) return "An ask takes no `context`";
   if (input.metadata !== undefined) return "An ask takes no `metadata`";
   if (input.details !== undefined) return "An ask takes no `details`";
   if (input.requiresApproval !== undefined) return "An ask takes no `requiresApproval`";
@@ -285,6 +286,15 @@ export function inputRule({ requiresApproval: rule }: SubmitInput | ContinueInpu
   if (rule === undefined || rule.add.length === 0) return undefined;
   return { add: [...new Set(rule.add)] };
 }
+
+/** Why `submit` refuses its `context`, or `undefined` for none or a string. */
+export function refusedContext({ context }: SubmitInput): string | undefined {
+  return context === undefined || typeof context === "string" ? undefined : "`context` is not a string";
+}
+
+/** An input's `context` as its history entry keeps it, a text for each, once `refusedContext` took it. */
+export const inputContext = ({ context }: SubmitInput): string[] =>
+  context === undefined || context.trim() === "" ? [] : [context];
 
 /** Why `submit` refuses its `details`, or `undefined` for none or a JSON object. */
 export function refusedDetails({ details }: SubmitInput): string | undefined {

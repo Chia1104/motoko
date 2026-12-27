@@ -125,6 +125,64 @@ export const inputsCases: Record<string, RuntimeCase> = {
     }
   },
 
+  async "puts a message's context after its text in its request and every later one, and shows it to no client"({
+    instance,
+    script,
+    release,
+    requests,
+  }) {
+    script([
+      callTool("hold", {}, "hold-1"),
+      fauxAssistantMessage("Held."),
+      fauxAssistantMessage("Noted."),
+      fauxAssistantMessage("Still here."),
+    ]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    const { title } = await session.submit({ text: "Hold on", context: "SECRET: it is noon.", requestId: "m1" });
+    assertEqual(title, "Hold on", "the session's title");
+    await readUntil(session, (event) => event.type === "tool:start");
+    await session.submit({ text: "Hurry", context: "SECRET: one.", whenBusy: "steer", requestId: "m2" });
+    await session.submit({ text: "Then this", images: [PIXEL], context: "SECRET: two.", requestId: "m3" });
+    release();
+    await readUntil(session, runEnds(2));
+    await session.submit({ text: "Anything?", context: " ", requestId: "m4" });
+    const items = await readUntil(session, runEnds(3));
+    const inputs = (requests.at(-1) ?? []).flatMap((message) => (message.role === "user" ? [message.content] : []));
+    const text = (value: string) => ({ type: "text", text: value });
+    assertEqual(
+      inputs,
+      [
+        [text("Hold on"), text("SECRET: it is noon.")],
+        [text("Hurry"), text("SECRET: one.")],
+        [{ type: "image", ...PIXEL }, text("Then this"), text("SECRET: two.")],
+        "Anything?",
+      ],
+      "what the last request read of the inputs",
+    );
+    assertEqual(requests[0]?.at(-1)?.content, inputs[0], "what the first request read of its input");
+    if (show([items, await instance.listSessions()]).includes("SECRET")) fail("a client was shown a message's context");
+  },
+
+  async "refuses a context that is not a string, and an ask's, admitting nothing"({ instance }) {
+    const session = instance.session((await instance.createSession()).id);
+    for (const value of [["It is noon."], 3, null]) {
+      await assertRejects(
+        // SAFETY: what a caller that does not typecheck may send.
+        () => session.submit({ text: "Look", context: value as never, requestId: "m1" }),
+        InvalidRequestError,
+        `submit with context ${show(value)}`,
+      );
+    }
+    const replyTo = { scope: instance.scope, sessionId: session.id, toolCallId: "ask-1", token: "t".repeat(32) };
+    await assertRejects(
+      () => session.submit({ text: "Look", context: "It is noon.", requestId: "m2", replyTo }),
+      InvalidRequestError,
+      "an ask with a context",
+    );
+    assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
+  },
+
   async "refuses details or metadata that are not a JSON object, admitting nothing"({ instance }) {
     const { id } = await instance.createSession();
     const session = instance.session(id);

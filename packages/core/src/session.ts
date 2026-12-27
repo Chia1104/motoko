@@ -233,6 +233,12 @@ export interface SessionSettings {
 export interface SubmitInput {
   readonly text: string;
   /**
+   * What the model reads with the input besides its text, as a text block after it, such as the time, the page the user
+   * is on, or what a command the user typed stands for. It is kept with the input, so every later request reads it
+   * there. The stream, the queue and the session's title leave it out. A blank one adds nothing. An ask takes none.
+   */
+  readonly context?: string;
+  /**
    * Images the model reads with the text, before it, in order: base64 `data` of a `mimeType` of image/png, image/jpeg,
    * image/gif or image/webp. A model that takes no images reads a placeholder in their place. An ask takes none.
    */

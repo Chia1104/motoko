@@ -80,4 +80,6 @@ app 自己的 app extension 也可以不用 `defineContext`，自行加入 input
 | session 的   | `system`，來自 session 的 `metadata` | `configure` 之後的那次請求        |
 | 訊息的       | `input`                              | 永不改變，因為它和訊息存在一起    |
 
+訊息也可以自帶 context。`submit` 接受一個 [`context`](/docs/core/what-a-session-runs-with#a-messages-context)，由 app 的伺服器為那則訊息算出，兩個 runtime 都支援。模型先讀到它，才讀到 `input` 的 context。
+
 [Input metadata](/docs/pi/app-extensions#input-metadata) 是另一種給訊息 context 的方式。app 在 submit 時算出 metadata，再由 app 自己的 hook 把它放進 run 的請求。只有在那個 run 進行期間，請求才會保留它。

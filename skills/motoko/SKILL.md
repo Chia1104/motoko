@@ -146,34 +146,35 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
 
 Every page is at `https://motoko.chia1104.dev<path>.md`.
 
-| The app wants to                                             | Page                                               |
-| ------------------------------------------------------------ | -------------------------------------------------- |
-| define tools, delegates, deferred tools or agents            | `/docs/core/definitions`                           |
-| know every runtime, instance and session call                | `/docs/core/the-session-contract`                  |
-| pick a session's model, tools, approval rule or turn limit   | `/docs/core/what-a-session-runs-with`              |
-| let tools and `autoApprove` remember what a session did      | `/docs/core/session-state`                         |
-| get a message's answer, or the reason it has none            | `/docs/core/waiting-for-an-answer`                 |
-| carry on a run that ended without an answer                  | `/docs/core/continuing-a-run`                      |
-| list sessions with their status, title them, keep metadata   | `/docs/core/listing-and-naming-sessions`           |
-| hear every session's events on the server                    | `/docs/pi/events-from-committed-state`             |
-| hand tasks to one sub-agent, or to several at once           | `/docs/core/delegates`                             |
-| wait for work elsewhere, or ask another instance             | `/docs/core/deferred-tools`                        |
-| get an answer as JSON of a schema                            | `/docs/core/structured-answers`                    |
-| send or return images                                        | `/docs/core/images`                                |
-| track spend, cap it, or show how full a session's context is | `/docs/core/usage-and-budgets`                     |
-| summarize long sessions                                      | `/docs/core/compacting-a-session`                  |
-| delete a session                                             | `/docs/core/deleting-a-session`                    |
-| move an instance, such as from a desktop app to a server     | `/docs/core/moving-an-instance`                    |
-| set `createPiRuntime`'s options, or read its reports         | `/docs/pi/the-runtime`                             |
-| keep each user's keys and capabilities to their own instance | `/docs/pi/models-and-ports-per-caller`             |
-| gate tool calls on an operator's approval                    | `/docs/pi/durable-approval`                        |
-| put memory or retrieved documents into a session's requests  | `/docs/pi/context`                                 |
-| add pi-durable tools, hooks or tasks of the app's own        | `/docs/pi/app-extensions`                          |
-| use tool search or code mode                                 | `/docs/pi/tools-for-pi`                            |
-| render a session's events in a UI                            | `/docs/wire/events`, `/docs/wire/the-session-view` |
-| show what a message carries in the UI, such as its files     | `/docs/wire/events#a-messages-details`             |
-| authenticate and authorize HTTP calls                        | `/docs/node/calls-and-session-events-over-http`    |
-| write a host or a store of the app's own                     | `/docs/pi/the-host-contract`                       |
+| The app wants to                                             | Page                                                     |
+| ------------------------------------------------------------ | -------------------------------------------------------- |
+| define tools, delegates, deferred tools or agents            | `/docs/core/definitions`                                 |
+| know every runtime, instance and session call                | `/docs/core/the-session-contract`                        |
+| pick a session's model, tools, approval rule or turn limit   | `/docs/core/what-a-session-runs-with`                    |
+| let tools and `autoApprove` remember what a session did      | `/docs/core/session-state`                               |
+| get a message's answer, or the reason it has none            | `/docs/core/waiting-for-an-answer`                       |
+| carry on a run that ended without an answer                  | `/docs/core/continuing-a-run`                            |
+| list sessions with their status, title them, keep metadata   | `/docs/core/listing-and-naming-sessions`                 |
+| hear every session's events on the server                    | `/docs/pi/events-from-committed-state`                   |
+| hand tasks to one sub-agent, or to several at once           | `/docs/core/delegates`                                   |
+| wait for work elsewhere, or ask another instance             | `/docs/core/deferred-tools`                              |
+| get an answer as JSON of a schema                            | `/docs/core/structured-answers`                          |
+| send or return images                                        | `/docs/core/images`                                      |
+| track spend, cap it, or show how full a session's context is | `/docs/core/usage-and-budgets`                           |
+| summarize long sessions                                      | `/docs/core/compacting-a-session`                        |
+| delete a session                                             | `/docs/core/deleting-a-session`                          |
+| move an instance, such as from a desktop app to a server     | `/docs/core/moving-an-instance`                          |
+| set `createPiRuntime`'s options, or read its reports         | `/docs/pi/the-runtime`                                   |
+| keep each user's keys and capabilities to their own instance | `/docs/pi/models-and-ports-per-caller`                   |
+| gate tool calls on an operator's approval                    | `/docs/pi/durable-approval`                              |
+| put memory or retrieved documents into a session's requests  | `/docs/pi/context`                                       |
+| tell the model something with a message that no user sees    | `/docs/core/what-a-session-runs-with#a-messages-context` |
+| add pi-durable tools, hooks or tasks of the app's own        | `/docs/pi/app-extensions`                                |
+| use tool search or code mode                                 | `/docs/pi/tools-for-pi`                                  |
+| render a session's events in a UI                            | `/docs/wire/events`, `/docs/wire/the-session-view`       |
+| show what a message carries in the UI, such as its files     | `/docs/wire/events#a-messages-details`                   |
+| authenticate and authorize HTTP calls                        | `/docs/node/calls-and-session-events-over-http`          |
+| write a host or a store of the app's own                     | `/docs/pi/the-host-contract`                             |
 
 ## Before you call it done
 

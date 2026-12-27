@@ -1,5 +1,6 @@
 import {
   ApprovalNotPendingError,
+  inputContext,
   inputRule,
   InvalidRequestError,
   mergedChange,
@@ -100,6 +101,7 @@ export function submitted(
     const at = Date.now();
     const submissionId = crypto.randomUUID();
     const rule = inputRule(input);
+    const context = inputContext(input);
     const queued: QueuedInput = {
       submissionId,
       text: input.text,
@@ -108,6 +110,7 @@ export function submitted(
       at,
       ...(input.metadata !== undefined && { metadata: input.metadata }),
       ...(input.details !== undefined && { details: input.details }),
+      ...(context.length > 0 && { context }),
       ...(rule !== undefined && { requiresApproval: rule }),
       ...(change !== undefined && { configure: change }),
       ...(replyTo !== undefined && { ask: true }),

@@ -139,6 +139,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `storedMetadata(metadata)` 檢查 session 的 `metadata` 是不是 JSON 物件，並交回它。`refusedMetadata(input)` 說明 `submit` 為什麼拒絕它自己的 `metadata`。
 - `refusedTitle(title)` 說明 `rename` 為什麼拒絕某個標題。
 - `refusedDetails(input)` 說明 `submit` 為什麼拒絕它的 `details`。
+- `refusedContext(input)` 說明 `submit` 為什麼拒絕它的 `context`。`refusedContext` 接受它之後，`inputContext(input)` 給出 input 的歷史 entry 保存它的形式。
 - `refusedInputRule(kind, tiers, input)` 說明 `submit` 或 `continue` 為什麼拒絕它的 `requiresApproval`。`refusedInputRule` 接受之後，`inputRule(input)` 給出 runtime 和 input 或 `continue` 一起保存的規則，每個 tier 只出現一次。
 - `refusedConfigure(input)` 說明 `submit` 為什麼拒絕它的 `configure`：steer 不接受。`refusedAsk` 拒絕 ask 的 `configure`。`storedInputChange(agent, change, fallback)` 像 `configure` 檢查變更那樣檢查 `configure`，丟出的錯誤也相同，並複製它、解析出它的模型；變更沒有指定任何欄位時，給出 `undefined`。`mergedChange(changes)` 是同一次 run 接手的 input 依送出順序合併的變更。
 - `refusedImages(input)` 說明 `submit` 為什麼拒絕它的 `images`。`refusedImages` 接受圖片之後，`submittedImages(input)` 給出 `submit` 儲存的圖片，只有 `{ mimeType, data }`。
