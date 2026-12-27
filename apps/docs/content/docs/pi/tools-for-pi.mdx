@@ -65,7 +65,9 @@ of pi at runtime, so a client may import an agent that has a pi tool. The tool's
   script's `details.calls`, which the script's [`tool:end`](/docs/wire/events) carries, so a UI can list what the script
   changed. The row's `args` are cut for display, and its `subject` never is.
   - `subject` gets the arguments as `execute` does. For a call that ended without an error, it also gets the call's
-    `outcome`, `{ structuredOutput, details }`, so it can name what the call made.
+    `outcome`, `{ structuredOutput, details }`, so it can name what the call made. For a result without `details`, the
+    outcome has the last ones the call gave `update`, which may have another shape.
+  - A call whose arguments the tool's schema refuses has the subject `{}`, and `subject` is not asked.
   - It has to be pure and fast. pi-durable may ask it again for the same call.
   - pi-durable keeps at most 1,024 characters of its JSON. It drops a longer one whole, and that of a `subject` that
     threw, and reports it to `onReport`. The call itself stands.

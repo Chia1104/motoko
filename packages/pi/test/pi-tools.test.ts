@@ -13,7 +13,7 @@ import { defineAgent, defineDeferredTool, defineDelegate, defineTool } from "@ch
 import type { AgentDefinition, JsonValue } from "@chia1104/motoko-core";
 
 import { createPiRuntime } from "../src/index.ts";
-import type { AppExtension, PiRuntime } from "../src/index.ts";
+import type { AppExtension, InstanceReport, PiRuntime } from "../src/index.ts";
 import { definePiTool } from "../src/tools.ts";
 import type { PiToolDefinition, PiToolSpec } from "../src/tools.ts";
 
@@ -36,7 +36,12 @@ afterAll(async () => {
 
 let runtime: PiRuntime;
 
-async function answer(agent: AgentDefinition, extensions: AppExtension[], steps: readonly FauxResponseStep[]) {
+async function answer(
+  agent: AgentDefinition,
+  extensions: AppExtension[],
+  steps: readonly FauxResponseStep[],
+  onReport: (report: InstanceReport) => void = () => undefined,
+) {
   const { faux, models, model } = fauxModels();
   const { requests, respond } = recorded(steps);
   faux.setResponses(respond);
@@ -47,6 +52,7 @@ async function answer(agent: AgentDefinition, extensions: AppExtension[], steps:
     ports: {},
     defaultModel: model,
     extensionsFor: () => extensions,
+    onReport,
   });
   const instance = runtime.get(agent, "alice");
   const session = instance.session((await instance.createSession()).id);
@@ -438,6 +444,43 @@ describe("Tools for pi", () => {
       undefined,
       { details: { url: "/7" }, structuredOutput: { id: 7 } },
     ]);
+  });
+
+  it("gives a call whose arguments the schema refuses an empty subject, and reports nothing", async () => {
+    const asked: string[] = [];
+    const remove = definePiTool({
+      name: "remove_file",
+      description: "Remove a file.",
+      tier: "write",
+      callers: ["tools"],
+      parameters: z.object({ path: z.string().refine((path) => !path.startsWith("/"), "Must be relative") }),
+      subject({ path }) {
+        asked.push(path);
+        return { path };
+      },
+      async execute() {
+        return { text: "Removed." };
+      },
+    });
+    const files = defineAgent({ kind: "files", instructions: "You keep files.", tools: [remove] });
+    const code = `for (const path of ["/etc/passwd", "a.txt"]) await tools.remove_file({ path }).catch(() => undefined);`;
+    const reports: unknown[] = [];
+    const steps = [call("codemode", { code }, "cm-1"), fauxAssistantMessage("Removed it.")];
+    await answer(files, [codemode], steps, (report) => reports.push(report));
+    const instance = runtime.get(files, "alice");
+    const [info] = await instance.listSessions();
+    let details: unknown;
+    for await (const { event } of instance.session(info!.id).events({ live: false })) {
+      if (event.type === "tool:end") details = event.details;
+    }
+    expect(details).toMatchObject({
+      calls: [
+        { status: "error", subject: {} },
+        { status: "ok", subject: { path: "a.txt" } },
+      ],
+    });
+    expect(asked).toEqual(["a.txt"]);
+    expect(reports).toEqual([]);
   });
 
   it("limits what the model reads of a call's output", async () => {

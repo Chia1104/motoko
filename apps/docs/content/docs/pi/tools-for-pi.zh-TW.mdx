@@ -50,7 +50,8 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
 - 只有程式會讀取 `structuredOutput`，所以帶有它的工具要在 `callers` 裡列出 `"tools"`，否則 `definePiTool` 會拋出 `TypeError`。
 - 腳本呼叫有 schema 的工具時，拿到的是工具的 `structuredOutput`，模型則讀取 `text`。腳本呼叫沒有 schema 的工具時，拿到的是工具的文字。
 - `subject` 說明腳本的呼叫動到了什麼，例如 `{ path }`。code mode 把它放在腳本 `details.calls` 裡這次呼叫的那一列，由腳本的 [`tool:end`](/docs/wire/events) 帶出，所以 UI 可以列出腳本改了哪些東西。那一列的 `args` 會為了顯示而截短，`subject` 則不會。
-  - `subject` 收到的參數和 `execute` 相同。呼叫沒有以錯誤結束時，它還會收到呼叫的 `outcome`，也就是 `{ structuredOutput, details }`，所以它可以說出呼叫建立了什麼。
+  - `subject` 收到的參數和 `execute` 相同。呼叫沒有以錯誤結束時，它還會收到呼叫的 `outcome`，也就是 `{ structuredOutput, details }`，所以它可以說出呼叫建立了什麼。結果沒有 `details` 時，`outcome` 帶的是這次呼叫最後一次傳給 `update` 的 `details`，形狀可能不同。
+  - 工具的 schema 拒絕參數時，這次呼叫的 subject 是 `{}`，不會呼叫 `subject`。
   - 它必須是純函式，而且要快。pi-durable 可能對同一次呼叫再問一次。
   - pi-durable 最多保留 1,024 個字元的 JSON。更長的 `subject` 會整個丟棄，拋出錯誤的也一樣，並回報給 `onReport`。呼叫本身不受影響。
   - 只有程式的呼叫才有 `subject`，所以帶有它的工具也要在 `callers` 裡列出 `"tools"`，否則 `definePiTool` 會拋出 `TypeError`。

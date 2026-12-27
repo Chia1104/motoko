@@ -31,6 +31,10 @@ export type PiToolResult<Details extends JsonValue, Output extends Schema | unde
 
 /** What a call that ended without an error produced, as the tool's `subject` reads it. */
 export interface PiToolOutcome<Details extends JsonValue, Output extends Schema | undefined> {
+  /**
+   * The result's `details`, or for a result without them the last ones the call gave `update`, whose shape this type
+   * does not check.
+   */
   readonly details: Details | undefined;
   /** What a script gets of the call: output of the tool's schema, or for a tool without one, what it returned as text. */
   readonly structuredOutput: ([Output] extends [Schema] ? SchemaOutput<Output> : JsonValue) | undefined;
@@ -90,7 +94,8 @@ export type PiToolSpec<
      * What a program's call of the tool acts on, such as `{ path }`, for a UI that lists the calls a script made. Code
      * mode keeps it in the call's row of `details.calls`. It reads the arguments as `execute` does, and for a call that
      * ended without an error its `outcome`, which may name what the call made. It must be pure and fast. pi-durable
-     * drops one longer than 1,024 characters of JSON, and one that threw, and reports it.
+     * drops one longer than 1,024 characters of JSON, and one that threw, and reports it. A call whose arguments the
+     * tool's schema refuses has the subject `{}`, without asking this.
      */
     subject?(args: SchemaOutput<Params>, outcome?: PiToolOutcome<Details, Output>): JsonObject;
     /** As a `defineTool` tool's `check`, whose result is one `execute` could return. */
@@ -166,8 +171,8 @@ export function definePiTool(
       subject(args: unknown, outcome?: PiToolOutcome<JsonValue, undefined>) {
         // pi-durable gives the arguments as the call recorded them, before the schema parsed them.
         const parsed = validated(spec.parameters, args);
-        if (!parsed.success) throw new Error(parsed.error);
-        return subject(parsed.data, outcome);
+        // `execute` refused them too, so the call failed already, and a throw here would report the tool as broken.
+        return parsed.success ? subject(parsed.data, outcome) : {};
       },
     }),
   };
