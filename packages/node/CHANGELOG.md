@@ -1,5 +1,15 @@
 # @chia1104/motoko-node
 
+## 0.1.0-beta.2
+
+### Patch Changes
+
+- Updated dependencies [a52ff1a]
+- Updated dependencies [942910f]
+  - @chia1104/motoko-core@0.1.0-beta.2
+  - @chia1104/motoko-pi@0.1.0-beta.2
+  - @chia1104/motoko-wire@0.1.0-beta.2
+
 ## 0.1.0-beta.1
 
 ### Patch Changes
