@@ -122,14 +122,15 @@ What a nested call holds while it waits is up to the tool that made it.
 - **Any other tool** awaits its nested call, so the tool's invocation keeps running. Meanwhile the instance does not
   close idle, and on Cloudflare its Durable Object stays awake.
 
-A nested call waits at most `nestedApprovalTimeoutMs`, counted from when it first
-parks. The default is an hour. A restart does not move that deadline. `createPiRuntime` throws a `TypeError` for a
-`nestedApprovalTimeoutMs` that is not a positive number of milliseconds.
+By default a nested call waits until it is decided, as a call of the model's does. `nestedApprovalTimeoutMs` limits
+the wait, counted from when the call first parks. An app with a tool that awaits its nested calls sets it, so that a
+question nobody answers does not hold the instance for good. A restart does not move the deadline. `createPiRuntime`
+throws a `TypeError` for a `nestedApprovalTimeoutMs` that is not a positive number of milliseconds.
 
 If no decision arrives by the deadline, the nested call fails for the tool that made it. Its error is
 `No decision arrived in time.`, an error diagnostic with the code `no_decision`. Its question ends as a declined
 call's question does, with an `approval:resolved` that carries `approved: false` and those words as its `comment`.
-`approve()` refuses the call with `ApprovalNotPendingError`. A call of the model's has no such deadline.
+`approve()` refuses the call with `ApprovalNotPendingError`. A call of the model's never has a deadline.
 
 A restart cuts the tool's invocation off. A replay-safe tool, such as code mode, runs again after the restart and
 finds its nested call still waiting, so the question and its decision carry on. A code mode script can also bound

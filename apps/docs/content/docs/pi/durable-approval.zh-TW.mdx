@@ -60,8 +60,8 @@ pi 的轉型不算改寫。沒有 app hook 改寫的呼叫照樣執行，即使�
 - **code mode 腳本**在只剩下暫停的呼叫要等時，會和這些呼叫一起暫停。它不占住行程，所以 instance 可以因閒置而關閉。決定送達後，腳本會從它的 journal 重新開始。腳本會拿到先前已結束的呼叫的結果，這些呼叫不會再執行一次，然後繼續往下走。帶有 `timeout_ms` 的腳本，只有在安裝了 `createCodemodeExtension()` 時才會暫停，因為要靠這個 extension 的計時器準時結束腳本。app 只安裝 code mode 工具時，這種腳本的等待方式和其他工具相同。
 - **其他工具**會 await 它的巢狀呼叫，所以那個工具的這次執行會一直進行。這段期間 instance 不會因閒置而關閉，在 Cloudflare 上它的 Durable Object 也一直保持喚醒。
 
-巢狀呼叫最多等 `nestedApprovalTimeoutMs`，從它第一次暫停時起算。預設值是一小時。重啟不會改變這個期限。`nestedApprovalTimeoutMs` 不是正的毫秒數時，`createPiRuntime` 會拋出 `TypeError`。
+巢狀呼叫預設會一直等到有人決定，和模型的呼叫一樣。`nestedApprovalTimeoutMs` 限制等待的時間，從呼叫第一次暫停時起算。app 的工具如果會 await 自己的巢狀呼叫，就要設定它，免得沒人回答的問題一直占住 instance。重啟不會改變這個期限。`nestedApprovalTimeoutMs` 不是正的毫秒數時，`createPiRuntime` 會拋出 `TypeError`。
 
-期限之前沒有決定送達時，發出巢狀呼叫的工具會收到失敗。錯誤是 `No decision arrived in time.`，一個錯誤碼為 `no_decision` 的錯誤診斷。它的問題結束的方式和被拒絕呼叫的問題相同，會送出一個帶 `approved: false` 的 `approval:resolved`，`comment` 就是這句話。`approve()` 會以 `ApprovalNotPendingError` 拒絕這個呼叫。模型的呼叫沒有這種期限。
+期限之前沒有決定送達時，發出巢狀呼叫的工具會收到失敗。錯誤是 `No decision arrived in time.`，一個錯誤碼為 `no_decision` 的錯誤診斷。它的問題結束的方式和被拒絕呼叫的問題相同，會送出一個帶 `approved: false` 的 `approval:resolved`，`comment` 就是這句話。`approve()` 會以 `ApprovalNotPendingError` 拒絕這個呼叫。模型的呼叫永遠沒有期限。
 
 重啟會中斷工具的這次執行。可以安全重播的工具，例如 code mode，會在重啟後重新執行，並發現它的巢狀呼叫仍在等待，所以問題和它的決定都會延續下去。code mode 腳本也可以替自己設上限，包括等待決定的時間。腳本 `// @options` 那一行的 `timeout_ms`，就是 code mode 對這個腳本的 `timeoutMs`。腳本預設沒有逾時。

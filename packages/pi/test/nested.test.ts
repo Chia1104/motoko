@@ -102,7 +102,7 @@ function start(
     ...(closeIdleAfterMs !== undefined && { closeIdleAfterMs }),
     ...(nestedApprovalTimeoutMs !== undefined && { nestedApprovalTimeoutMs }),
   });
-  return { faux: models.faux, instance: runtime.get(notes, "alice") };
+  return { faux: models.faux, instance: runtime.get(notes, "alice"), runtime };
 }
 
 const deleteByScript = [
@@ -287,11 +287,11 @@ describe("a nested call the gate holds", () => {
   });
 
   it.each([
-    ["a script", ""],
-    ["a script with a timeout", '// @options: {"timeout_ms": 60000}\n'],
+    ["a script", "", []],
+    ["a script with a timeout", '// @options: {"timeout_ms": 60000}\n', [expect.any(Number)]],
   ])(
     "lets its instance close idle while %s waits, and runs what the script did before only once",
-    async (_, options) => {
+    async (_, options, wakes) => {
       const deleted: string[] = [];
       let pauses = 0;
       const ports: Ports = {
@@ -300,7 +300,7 @@ describe("a nested call the gate holds", () => {
           pauses += 1;
         },
       };
-      const { faux, instance } = start(durableMemoryHost(), ports, { closeIdleAfterMs: 40 });
+      const { faux, instance, runtime } = start(durableMemoryHost(), ports, { closeIdleAfterMs: 40 });
       const code = `${options}await tools.pause({}); text(await tools.remove({ key: "a" }));`;
       faux.setResponses([
         fauxAssistantMessage(fauxToolCall("codemode", { code }, { id: "cm-1" }), { stopReason: "toolUse" }),
@@ -311,6 +311,7 @@ describe("a nested call the gate holds", () => {
       const [question] = asked(await readUntil(instance.session(id), isAsked));
       await eventually(() => instance.state === "dormant");
       expect(deleted).toEqual([]);
+      expect(runtime.inspect().instances.flatMap(({ wakeAt }) => wakeAt ?? [])).toEqual(wakes);
 
       await instance.session(id).approve([{ toolCallId: question!.toolCallId, approved: true }]);
       const items = await readUntil(instance.session(id), isRunEnd);

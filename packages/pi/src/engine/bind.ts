@@ -78,7 +78,7 @@ interface BindOptions {
   /** Reports a state of a session whose stored value its schema refuses. */
   readonly stateRefused: (sessionId: string) => StateRefused;
   readonly app: () => AppExtensions;
-  readonly nestedApprovalTimeoutMs: number;
+  readonly nestedApprovalTimeoutMs: number | undefined;
   /** Asks the app's `autoApprove` about the calls the gate holds, when the runtime has one. */
   readonly auto?: GateAuto | undefined;
   /** Stops a run of a session that spent its budget, before its first request. */

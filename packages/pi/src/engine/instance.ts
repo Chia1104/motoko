@@ -49,7 +49,6 @@ import type { MotokoEvent, RunStatus, StreamItem } from "@chia1104/motoko-wire";
 
 import type { HostWake, Lease } from "../host.ts";
 import { idFromNumber } from "../ids.ts";
-import { nestedApprovalTimeoutOf } from "../options.ts";
 import type { InstanceReport, PiReportKind, PiRuntimeOptions } from "../options.ts";
 
 import { approveAuto, ruleOf } from "./approvals.ts";
@@ -370,7 +369,7 @@ export class Instance implements PiInstance, SessionHome {
       portsFailed: this.#portsFailed,
       stateRefused: this.#stateRefused,
       app: () => app.current,
-      nestedApprovalTimeoutMs: nestedApprovalTimeoutOf(this.#options),
+      nestedApprovalTimeoutMs: this.#options.nestedApprovalTimeoutMs,
       auto: this.#gateAuto(harness),
       budgetGate: budgetGate(harness),
       images: this.images,

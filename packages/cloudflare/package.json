@@ -38,6 +38,7 @@
     "@cloudflare/workers-types": "catalog:cloudflare",
     "@earendil-works/chord": "catalog:pi",
     "@earendil-works/pi-ai": "catalog:pi",
+    "@earendil-works/pi-codemode": "catalog:pi",
     "@earendil-works/pi-durable": "catalog:pi",
     "@earendil-works/pi-schema": "catalog:pi",
     "@types/react": "catalog:react",

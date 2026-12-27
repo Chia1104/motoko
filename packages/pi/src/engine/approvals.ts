@@ -171,7 +171,7 @@ const blockedResult = (call: ToolHookCall, code: string, message: string): ToolE
 export function approvalGate(
   agent: AgentDefinition,
   toolOf: (name: string) => GatedTool,
-  nestedTimeoutMs: number,
+  nestedTimeoutMs: number | undefined,
   auto?: GateAuto,
 ): HookRegistration {
   return hook(ToolTask, {
@@ -248,7 +248,7 @@ export function approvalGate(
         }
         if (approved) auto.approve(api.conversationId, api.taskId, { toolCallId, toolName: call.name });
       }
-      if (call.parent === undefined) return { sleep: { signals } };
+      if (call.parent === undefined || nestedTimeoutMs === undefined) return { sleep: { signals } };
       const until = await api.memo(GATE_UNTIL, api.now() + nestedTimeoutMs, context);
       return api.now() < until ? { sleep: { signals, until } } : { block: NO_DECISION_IN_TIME };
     },
