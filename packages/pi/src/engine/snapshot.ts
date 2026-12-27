@@ -28,7 +28,6 @@ import type {
   SessionSnapshot,
   SnapshotSubmission,
   StorageScope,
-  StoredToolSelection,
 } from "@chia1104/motoko-core";
 import type { ChildSession, MotokoEvent, StoredImage } from "@chia1104/motoko-wire";
 
@@ -40,7 +39,7 @@ import { historyOfRecord, HistoryRecord, ImportedDoc, recordOf } from "./history
 import { detailsOf, inputContent, inputRuleOf, metadataOf, pagesOf } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
-import { keySession, SessionsDoc, TitlesDoc } from "./sessions.ts";
+import { SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { exportedState, importState } from "./state.ts";
 import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
@@ -364,10 +363,6 @@ async function sessionOf(
   if (conversation === undefined) throw new InvalidRequestError(`Session ${id} has no conversation`);
   const state = await harness.snapshot(AgentDoc, conversation.id, context);
   if (state?.model === undefined) throw new InvalidRequestError(`Session ${id} has no model`);
-  // A record from before the runtime kept a selection has pi-durable's filter, which is the tools to remove.
-  const tools: StoredToolSelection | undefined =
-    record.tools ??
-    (state.tools !== undefined && !Array.isArray(state.tools) ? { remove: [...state.tools.remove] } : undefined);
   const owned = await childrenByTask(opened, conversation.id);
   // Ids go up, so a call's children come in the order it made them, which is its tasks'.
   const madeBy: MadeBy = (taskId) =>
@@ -375,9 +370,9 @@ async function sessionOf(
       .toSorted((a, b) => Number(a) - Number(b))
       .flatMap((sessionId) => {
         const child = sessions[sessionId];
-        return child?.agent === undefined
+        return child?.agent === undefined || child.parent?.key === undefined
           ? []
-          : [{ key: child.parent?.key ?? child.agent, sessionId, agent: child.agent }];
+          : [{ key: child.parent.key, sessionId, agent: child.agent }];
       });
   const transcribed = await home.transcript(opened, conversation);
   const entries = await entriesOf(conversation);
@@ -395,13 +390,13 @@ async function sessionOf(
     // SAFETY: the runtime checked the metadata was a JSON object. A JSON copy, as a document is pi-durable's proxy.
     ...(record.metadata !== undefined && { metadata: JSON.parse(JSON.stringify(record.metadata)) as JsonObject }),
     ...(states !== undefined && { state: states }),
-    ...(record.requestId !== undefined && record.parent === undefined && { requestId: record.requestId }),
+    ...(record.requestId !== undefined && { requestId: record.requestId }),
     settings: JSON.parse(
       JSON.stringify({
         model: { provider: state.model.provider, modelId: state.model.modelId },
         ...(state.thinkingLevel !== undefined && { thinkingLevel: state.thinkingLevel }),
         ...(state.maxTurns !== undefined && { maxTurns: state.maxTurns }),
-        ...(tools !== undefined && { tools }),
+        ...(record.tools !== undefined && { tools: record.tools }),
         ...(record.requiresApproval !== undefined && { requiresApproval: record.requiresApproval }),
         ...(record.budget !== undefined && { budget: record.budget }),
       }),
@@ -510,7 +505,6 @@ export async function importSessions(
         }),
         ...(settings.tools !== undefined && toolsChangeOf(opened.tools, agent, settings.tools)),
       });
-      await keySession(tx, id);
       doc.erasing.push(id);
       ids.set(session.id, String(id));
     }

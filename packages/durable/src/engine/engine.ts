@@ -35,7 +35,6 @@ import { compactionOption } from "../compaction.ts";
 import type { CompactionPolicy } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
 import type { LoggedEntry } from "../log.ts";
-import { current } from "../log.ts";
 import type { DurableReport, DurableRuntimeOptions, DurableUsage } from "../options.ts";
 import { memoryLiveChannel, topicOf } from "../store.ts";
 import type { LiveChannel, LiveNotice, SessionDoc, SessionStore, StoredSession } from "../store.ts";
@@ -189,9 +188,9 @@ export class Engine {
     return doc.thinkingLevel ?? this.options.thinkingLevel ?? "off";
   }
 
-  /** The session's entries after seq `after`, as the runtime reads them now: every read of a log goes through it. */
-  async log(ref: SessionRef, after: number): Promise<LoggedEntry[]> {
-    return (await this.store.entries(ref.scope, ref.sessionId, after)).map(current);
+  /** The session's entries after seq `after`. */
+  log(ref: SessionRef, after: number): Promise<LoggedEntry[]> {
+    return this.store.entries(ref.scope, ref.sessionId, after);
   }
 
   /** The session's entries from seq `from` up to the document's head. */

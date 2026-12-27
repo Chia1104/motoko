@@ -207,9 +207,7 @@ async function settled(
         if (submitted.outcome !== undefined) return submitted.outcome;
         if (from === undefined) {
           if (submitted.dropped === true) return WITHDRAWN;
-          if (submitted.placed !== undefined) from = submitted.placed;
-          // A document stored before `placed` names no entry for an input a run took, so look for it from the start.
-          else if (!doc.queue.some((input) => input.submissionId === submissionId)) from = 1;
+          from = submitted.placed;
         }
         if (from !== undefined) {
           const entries = await engine.entries(ref, doc, from);
@@ -217,12 +215,8 @@ async function settled(
           const outcome = scanFor(engine.agentOf(ref.scope, doc), submissionId, scan, entries);
           if (outcome !== undefined) return outcome;
           from = doc.head + 1;
-          if (!scan.found) {
-            // A session deleted while its entries were read reads as an empty log.
-            const still = await engine.store.read(ref.scope, ref.sessionId);
-            if (still === undefined) throw new SessionNotFoundError(ref.sessionId);
-            return WITHDRAWN;
-          }
+          // A session deleted while its entries were read reads as an empty log.
+          if (!scan.found) throw new SessionNotFoundError(ref.sessionId);
         }
       }
       await notices.wait(engine.waitRecheckMs);

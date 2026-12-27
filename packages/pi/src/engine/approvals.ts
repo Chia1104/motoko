@@ -55,7 +55,7 @@ type StoredDecision = {
    * The task of the call it decided. A later call may come with the same id, as some providers give every call of a
    * turn the same ids, and only the decision's own task reads it as its approval.
    */
-  taskId?: TaskId;
+  taskId: TaskId;
   at: EpochMs;
 };
 
@@ -63,15 +63,11 @@ export type Decisions = Readonly<Record<string, StoredDecision>>;
 
 export const ApprovalsDoc = defineDoc<{ decisions: Record<string, StoredDecision> }>({
   kind: "runtime.approvals",
-  version: 2,
+  version: 1,
   scope: "conversation",
   history: "latest",
   fork: "initial",
   initial: () => ({ decisions: {} }),
-  // Version 2 gave a decision its `taskId`.
-  // SAFETY: a document of version 1 has no `taskId`, so it is a document of version 2 as it is. A call approved before
-  // it reads no approval, which a tool takes as no one's.
-  migrate: (value) => value as { decisions: Record<string, StoredDecision> },
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 64,
 });
 

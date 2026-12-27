@@ -6,8 +6,9 @@ import { drizzle } from "drizzle-orm/mysql2";
 import type { MySql2Database } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import type { Pool, PoolConnection } from "mysql2/promise";
+import { vi } from "vite-plus/test";
 
-import { createMysqlStore, migrate } from "../src/index.ts";
+import { createMysqlStore, migrate, supportedMigrations } from "../src/index.ts";
 import type { MysqlStore, MysqlStoreOptions } from "../src/index.ts";
 
 /**
@@ -26,6 +27,24 @@ function withKeyRetrieval(url: string): string {
 }
 
 export const uniqueName = (prefix: string): string => `${prefix}_${randomBytes(6).toString("hex")}`;
+
+/** A migration only `nextRelease` ships. */
+export const NEXT_MIGRATION = "29991231000000_next";
+
+/**
+ * A module as the release after this one loads it, which ships one more migration, so a database this package migrated
+ * is older than it. Its classes are its own.
+ */
+export async function nextRelease<M>(load: () => Promise<M>): Promise<M> {
+  vi.resetModules();
+  vi.doMock("../src/shipped.ts", () => ({ SHIPPED_MIGRATIONS: [...supportedMigrations(), NEXT_MIGRATION] }));
+  try {
+    return await load();
+  } finally {
+    vi.doUnmock("../src/shipped.ts");
+    vi.resetModules();
+  }
+}
 
 const textOf = (first: unknown): string =>
   typeof first === "string" ? first : String((first as { sql?: unknown }).sql);

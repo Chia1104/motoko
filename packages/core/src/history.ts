@@ -350,16 +350,6 @@ export function withChildren<I extends StoredImage | MissingImage>(
   );
 }
 
-/**
- * The children of a `delegate` entry a runtime stored, which one stored before a call could make several names as its
- * one `sessionId` and `agent`.
- */
-export function storedChildren(
-  entry: { readonly children: readonly ChildSession[] } | { readonly sessionId: string; readonly agent: string },
-): readonly ChildSession[] {
-  return "children" in entry ? entry.children : [{ key: entry.agent, sessionId: entry.sessionId, agent: entry.agent }];
-}
-
 /** A history with its images, in order, as `convert` gives back all of them at once. */
 async function withImages<A extends StoredImage | MissingImage, B extends StoredImage | MissingImage>(
   history: readonly HistoryEntry<A>[],

@@ -107,9 +107,7 @@ key on it what they keep of a conversation, each as its model allows:
 
 So a session names one id across tool rounds, resends, restarts and workers. Every session names its own id, a
 delegate's child session too, so what a provider keeps by the id belongs to one session alone. The provider session id
-is not the session's id. The app's clients address the session by its id, and no provider needs that id. A session made
-before the runtime kept a provider session id takes one in a commit of its own before its next model request. A worker
-that commits second keeps the first worker's id.
+is not the session's id. The app's clients address the session by its id, and no provider needs that id.
 
 Two workers that take the same step send the same request under the same id, and the log commits one reply. What a
 provider keeps of the other reply harms nothing. Every request is built from what the log committed. pi-ai continues

@@ -7,14 +7,33 @@ import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { drizzle as drizzlePGlite } from "drizzle-orm/pglite";
 import pg from "pg";
+import { vi } from "vite-plus/test";
 
-import { createPostgresStore, migrate } from "../src/index.ts";
+import { createPostgresStore, migrate, supportedMigrations } from "../src/index.ts";
 import type { PostgresStore, PostgresStoreOptions } from "../src/index.ts";
 import { createPostgresStore as createPGliteStore, migrate as migratePGlite } from "../src/pglite.ts";
 
 export const DATABASE_URL = process.env.TEST_DATABASE_URL;
 
 export const uniqueName = (prefix: string): string => `${prefix}_${randomBytes(6).toString("hex")}`;
+
+/** A migration only `nextRelease` ships. */
+export const NEXT_MIGRATION = "29991231000000_next";
+
+/**
+ * A module as the release after this one loads it, which ships one more migration, so a database this package migrated
+ * is older than it. Its classes are its own.
+ */
+export async function nextRelease<M>(load: () => Promise<M>): Promise<M> {
+  vi.resetModules();
+  vi.doMock("../src/shipped.ts", () => ({ SHIPPED_MIGRATIONS: [...supportedMigrations(), NEXT_MIGRATION] }));
+  try {
+    return await load();
+  } finally {
+    vi.doUnmock("../src/shipped.ts");
+    vi.resetModules();
+  }
+}
 
 /** Drizzle sends each statement as one `query()` call. */
 export class Recording<C extends object> {

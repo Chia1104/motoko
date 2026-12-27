@@ -64,11 +64,11 @@ describe("a snapshot an import takes", () => {
     expect(Object.getPrototypeOf(nested)).toBe(Object.prototype);
   });
 
-  it("takes a delegate's call as a snapshot held it before a call could make several child sessions", () => {
+  it("keeps a delegate's call's own details as they are, also when they name just its child session", () => {
     const details = { sessionId: "s2", agent: "helper" };
     const value = snapshotOf([
       { type: "user", text: "Look", at: 1 },
-      { type: "delegate", toolCallId: "d1", ...details } as unknown as HistoryEntry,
+      { type: "delegate", toolCallId: "d1", children: [{ key: "helper", ...details }] },
       { type: "result", toolCallId: "d1", toolName: "help", status: "ok", content: [], details, at: 1 },
       { type: "end", reason: "done", at: 2 },
     ]);
@@ -81,11 +81,7 @@ describe("a snapshot an import takes", () => {
       history: turn("Look", 1),
     };
     const taken = parseSnapshot({ ...value, sessions: [root, child] });
-    // The call's details are its tool's, and stay as they are even when they name the child.
-    expect(taken.sessions[0]!.history.slice(1, 3)).toEqual([
-      { type: "delegate", toolCallId: "d1", children: [{ key: "helper", ...details }] },
-      value.sessions[0]!.history[2],
-    ]);
+    expect(taken.sessions[0]!.history).toEqual(root!.history);
   });
 
   it("leaves out a key whose value is undefined, and takes a -0 as 0, as JSON does", () => {

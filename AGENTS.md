@@ -33,10 +33,11 @@ TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:5432/postgres TEST_MYSQL_URL=
 ## Design
 
 - Motoko is unreleased, so for now an API changes outright: remove the obsolete path, option or export in the same
-  change, with no compatibility layer, fallback or alias. Stored data is the exception: a store's tables change
-  through a new migration, and a pi-durable document, task or signal whose stored shape changes takes the next
-  `version` with a `migrate`. This rule ends at the first release; from then on a change keeps existing apps working
-  wherever it can.
+  change, with no compatibility layer, fallback or alias. Stored data changes outright too: a store's one migration is
+  generated anew, and a pi-durable document, task or signal keeps `version` 1 with no `migrate`. A pull request that
+  changes what is stored says that development databases and exported snapshots must be made again. This rule ends at
+  the first release. From then on a change keeps existing apps working wherever it can: a store's tables change through
+  a new migration, and a document, task or signal whose stored shape changes takes the next `version` with a `migrate`.
 - Build the simplest implementation that fully meets today's requirements, with no speculative abstraction,
   configuration or indirection. Simple is not a stopgap: make architectural decisions for the long term, and land no
   design meant to be replaced later.

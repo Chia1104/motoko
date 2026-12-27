@@ -15,7 +15,6 @@ import type { Spent } from "@chia1104/motoko-wire";
 import { agentsOf } from "./agent.ts";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { InvalidRequestError } from "./errors.ts";
-import { storedChildren } from "./history.ts";
 import type { HistoryEntry } from "./history.ts";
 import { sha256 } from "./images.ts";
 import { isJson, isJsonObject } from "./json.ts";
@@ -207,21 +206,6 @@ const historyEntry = z.discriminatedUnion("type", [
   }),
 ]);
 
-const earlierDelegate = z.strictObject({
-  type: z.literal("delegate"),
-  toolCallId: z.string(),
-  sessionId: z.string(),
-  agent: z.string(),
-});
-
-/** An entry, with a delegate's as a snapshot exported before a call could make several child sessions holds it too. */
-const carriedEntry = z.preprocess((value) => {
-  const earlier = earlierDelegate.safeParse(value);
-  if (!earlier.success) return value;
-  const { type, toolCallId, ...child } = earlier.data;
-  return { type, toolCallId, children: storedChildren(child) };
-}, historyEntry);
-
 const outcome = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("answered"), text: z.string(), data: json.optional() }),
   z.strictObject({
@@ -260,7 +244,7 @@ const sessionSnapshot = z.strictObject({
       .strictObject({ maxCost: z.number().min(0).optional(), maxTokens: z.number().min(0).optional() })
       .optional(),
   }),
-  history: z.array(carriedEntry),
+  history: z.array(historyEntry),
   submissions: z.array(
     z.strictObject({
       requestId: z.string(),

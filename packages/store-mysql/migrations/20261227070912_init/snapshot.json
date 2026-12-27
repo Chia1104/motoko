@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "mysql",
-  "id": "c80c6ed4-3654-43ed-b373-ea4c8fc8b1d8",
+  "id": "71c510aa-105c-47ba-b2a0-6736fc54ccde",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -529,6 +529,20 @@
       "table": "motoko_durable_sessions",
       "name": "commit_nonce",
       "type": "binary(16)",
+      "notNull": false,
+      "autoIncrement": false,
+      "default": null,
+      "onUpdateNow": false,
+      "onUpdateNowFsp": null,
+      "charSet": null,
+      "collation": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "motoko_durable_sessions",
+      "name": "import_claim",
+      "type": "boolean",
       "notNull": false,
       "autoIncrement": false,
       "default": null,
@@ -1495,6 +1509,26 @@
         },
         {
           "value": "request_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "using": null,
+      "algorithm": null,
+      "lock": null,
+      "nameExplicit": true,
+      "entityType": "indexes"
+    },
+    {
+      "table": "motoko_durable_sessions",
+      "name": "durable_sessions_import",
+      "columns": [
+        {
+          "value": "scope_key",
+          "isExpression": false
+        },
+        {
+          "value": "import_claim",
           "isExpression": false
         }
       ],

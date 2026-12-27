@@ -241,7 +241,6 @@ async function ask(
     return startCompaction(engine, ref, doc.head, { reason: "threshold", holds: { run: step.run } });
   }
   const { providerSessionId } = doc;
-  if (providerSessionId === undefined) return keepProviderSession(engine, ref);
   const level = engine.thinkingLevel(doc);
   const work = engine.work(ref, step.run);
   work.limit(time);
@@ -337,17 +336,6 @@ async function ask(
   return CONTINUE;
 }
 
-/**
- * Gives a session made before the runtime kept a provider session id its id, in a commit of its own, so every worker
- * reads the same one from the session before its first request. A worker that commits second keeps the first's.
- */
-async function keepProviderSession(engine: Engine, ref: SessionRef): Promise<AdvanceResult> {
-  await engine.commitWith(ref, (fresh) =>
-    fresh.providerSessionId === undefined ? { doc: { ...fresh, providerSessionId: crypto.randomUUID() } } : undefined,
-  );
-  return CONTINUE;
-}
-
 async function startCompaction(
   engine: Engine,
   ref: SessionRef,
@@ -401,7 +389,6 @@ async function compact(
   if ("missing" in found) return fail(`Model ${found.missing.provider}/${found.missing.modelId} is not available`);
   const { models, model } = found;
   const { providerSessionId } = doc;
-  if (providerSessionId === undefined) return keepProviderSession(engine, ref);
   const level = engine.thinkingLevel(doc);
   const work = engine.work(ref, doc.run);
   const returned = providerSessions.sending(engine, ref, providerSessionId);

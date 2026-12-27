@@ -106,15 +106,15 @@ export interface SessionDoc {
   readonly model: ModelRef;
   /**
    * The id its model requests give pi-ai as `sessionId`, which a provider keys its prompt cache, connections and
-   * continued replies on. Absent in a session made before the runtime kept one, until its next model request.
+   * continued replies on.
    */
-  readonly providerSessionId?: string;
+  readonly providerSessionId: string;
   readonly thinkingLevel?: ModelThinkingLevel;
   readonly maxTurns?: number;
   /**
    * Which of its agent's tools it may use, as `createSession` or `configure` selected them, when not all of them. The
    * runtime resolves it against the agent's tools at each use, so a list leaves out a tool the agent gains later, and
-   * `{ remove }` keeps it. A document written before the runtime kept the form holds a list.
+   * `{ remove }` keeps it.
    */
   readonly tools?: StoredToolSelection;
   readonly requiresApproval?: StoredApprovalRule;

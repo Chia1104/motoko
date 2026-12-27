@@ -26,7 +26,7 @@ import {
   migrate as migratePGlite,
 } from "../src/pglite.ts";
 
-import { DATABASE_URL, newPool, temporaryDatabase } from "./helpers.ts";
+import { DATABASE_URL, newPool, NEXT_MIGRATION, nextRelease, temporaryDatabase } from "./helpers.ts";
 
 const run = promisify(execFile);
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
@@ -156,17 +156,13 @@ describe("migrations and the version check on PGlite", () => {
 
   it("refuses a database older than this package", async () => {
     await migratePGlite(pglite);
-    const supported = supportedMigrations();
-    const missing = supported.at(-1)!;
-    await pglite.query(`DELETE FROM ${MIGRATIONS_SCHEMA}.${MIGRATIONS_TABLE} WHERE name = $1`, [missing]);
-    const store = createPGliteStore(pglite);
-    const older = await refusal(store.lease(scope));
-    expect(older.state).toBe("older");
-    expect(older.applied).toEqual(supported.slice(0, -1));
-    expect(older.message).toContain(
-      `older than this package (${supported.at(-2)}, it needs ${missing}): run migrate()`,
-    );
-    expect((await refusal(checkPGlite(pglite))).state).toBe("older");
+    const next = await nextRelease(() => import("../src/pglite.ts"));
+    const older = { name: "SchemaVersionError", state: "older", applied: supportedMigrations() };
+    await expect(next.createPostgresStore(pglite).lease(scope)).rejects.toMatchObject({
+      ...older,
+      message: `The Motoko tables are older than this package (${latest}, it needs ${NEXT_MIGRATION}): run migrate()`,
+    });
+    await expect(next.checkSchema(pglite)).rejects.toMatchObject(older);
   });
 
   it("lets a statement write exactly when the journal it read is current", async () => {

@@ -298,10 +298,7 @@ export function withChange(doc: SessionDoc, change: StoredInputChange | undefine
 export function stateStart(doc: SessionDoc): number {
   let first = doc.run ?? doc.head + 1;
   for (const pending of doc.replies ?? []) {
-    if (pending.answer !== undefined) continue;
-    if (pending.placed !== undefined) first = Math.min(first, pending.placed);
-    // A document stored before `placed` names no entry for an ask a run took already, so the step reads it all.
-    else if (!doc.queue.some(({ submissionId }) => submissionId === pending.submissionId)) return 1;
+    if (pending.answer === undefined && pending.placed !== undefined) first = Math.min(first, pending.placed);
   }
   return first;
 }

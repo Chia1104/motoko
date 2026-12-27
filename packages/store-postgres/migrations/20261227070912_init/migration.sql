@@ -55,8 +55,10 @@ CREATE TABLE "motoko"."durable_sessions" (
 	"request_hash" text COLLATE "C",
 	"version" bigint NOT NULL,
 	"doc" text NOT NULL,
+	"import_claim" boolean,
 	CONSTRAINT "durable_sessions_id" UNIQUE("scope_key","id"),
-	CONSTRAINT "durable_sessions_request" UNIQUE("scope_key","request_hash")
+	CONSTRAINT "durable_sessions_request" UNIQUE("scope_key","request_hash"),
+	CONSTRAINT "durable_sessions_import" UNIQUE("scope_key","import_claim")
 );
 --> statement-breakpoint
 CREATE TABLE "motoko"."entries" (

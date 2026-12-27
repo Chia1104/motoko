@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "cf063d05-4b73-478f-9b09-da762a924071",
+  "id": "7ab7796f-bdad-4265-940c-3f7eaf95e8d5",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -110,7 +110,8 @@
         "n|type|motoko.durable_sessions",
         "n|rel|motoko.durable_sessions_pkey",
         "n|rel|motoko.durable_sessions_id",
-        "n|rel|motoko.durable_sessions_request"
+        "n|rel|motoko.durable_sessions_request",
+        "n|rel|motoko.durable_sessions_import"
       ],
       "reads": [
         "n|sch|motoko"
@@ -1300,6 +1301,19 @@
       "type": "text",
       "typeSchema": null,
       "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "import_claim",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2642,6 +2656,18 @@
       "columns": [
         "scope_key",
         "request_hash"
+      ],
+      "nullsNotDistinct": false,
+      "entityType": "uniques"
+    },
+    {
+      "schema": "motoko",
+      "table": "durable_sessions",
+      "name": "durable_sessions_import",
+      "nameExplicit": true,
+      "columns": [
+        "scope_key",
+        "import_claim"
       ],
       "nullsNotDistinct": false,
       "entityType": "uniques"

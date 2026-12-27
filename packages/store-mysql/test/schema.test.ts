@@ -28,7 +28,15 @@ import {
 import { journalCheck } from "../src/migrations.ts";
 import { scopes } from "../src/schema.ts";
 
-import { MYSQL_URL, mysqlBackend, newPool, temporaryDatabase, uniqueName } from "./helpers.ts";
+import {
+  MYSQL_URL,
+  mysqlBackend,
+  newPool,
+  NEXT_MIGRATION,
+  nextRelease,
+  temporaryDatabase,
+  uniqueName,
+} from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
 
 const run = promisify(execFile);
@@ -197,17 +205,13 @@ describe.skipIf(MYSQL_URL === undefined)("migrations and the version check on My
 
   it("refuses a database older than this package", async () => {
     await migrate(pool);
-    const supported = supportedMigrations();
-    const missing = supported.at(-1)!;
-    await pool.query(`DELETE FROM ${MIGRATIONS_TABLE} WHERE name = ?`, [missing]);
-    const store = createMysqlStore(pool);
-    const older = await refusal(store.lease(scope));
-    expect(older.state).toBe("older");
-    expect(older.applied).toEqual(supported.slice(0, -1));
-    expect(older.message).toContain(
-      `older than this package (${supported.at(-2)}, it needs ${missing}): run migrate()`,
-    );
-    expect((await refusal(checkSchema(pool))).state).toBe("older");
+    const next = await nextRelease(() => import("../src/index.ts"));
+    const older = { name: "SchemaVersionError", state: "older", applied: supportedMigrations() };
+    await expect(next.createMysqlStore(pool).lease(scope)).rejects.toMatchObject({
+      ...older,
+      message: `The Motoko tables are older than this package (${latest}, it needs ${NEXT_MIGRATION}): run migrate()`,
+    });
+    await expect(next.checkSchema(pool)).rejects.toMatchObject(older);
   });
 
   it("lets a statement write exactly when the journal it read is current", async () => {
