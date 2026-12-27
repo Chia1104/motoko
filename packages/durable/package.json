@@ -1,6 +1,6 @@
 {
   "name": "@chia1104/motoko-durable",
-  "version": "0.1.0-beta.0",
+  "version": "0.1.0-beta.1",
   "description": "Motoko's runtime for a server's own durable engine: the session API on a SessionStore, advanced one step at a time by the app's driver.",
   "license": "MIT",
   "repository": {
