@@ -1,12 +1,12 @@
 ---
 title: "Tools for pi"
-description: "How definePiTool gives an app's tool pi-durable's own options, such as loading on demand, being only for scripts, a code mode namespace, output limits and output for programs, and how tool search and code mode use them."
+description: "How definePiTool gives an app's tool pi-durable's own options, such as loading on demand, being only for scripts, a code mode namespace, output limits, output for programs and a name for what a call acted on, and how tool search and code mode use them."
 ---
 
 ```ts
 import { definePiTool } from "@chia1104/motoko-pi/tools";
 
-definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?, structuredOutput? })
+definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?, structuredOutput?, subject? })
 ```
 
 `definePiTool` declares an app's tool as [`defineTool`](/docs/core/definitions#tools) does, and adds pi-durable's own
@@ -40,6 +40,10 @@ of pi at runtime, so a client may import an agent that has a pi tool. The tool's
       type: "Schema",
       description: "The schema of the structuredOutput that every successful call returns, which programs get.",
     },
+    subject: {
+      type: "(args, outcome?) => JsonObject",
+      description: "What a program's call of it acts on, for a UI that lists a script's calls.",
+    },
   }}
 />
 
@@ -57,6 +61,18 @@ of pi at runtime, so a client may import an agent that has a pi tool. The tool's
   `TypeError` for one that does not.
 - A script that calls a tool with a schema gets the tool's `structuredOutput`, and the model reads `text`. A script
   that calls a tool without a schema gets the tool's text.
+- `subject` names what a script's call acted on, such as `{ path }`. Code mode keeps it in the call's row of the
+  script's `details.calls`, which the script's [`tool:end`](/docs/wire/events) carries, so a UI can list what the script
+  changed. The row's `args` are cut for display, and its `subject` never is.
+  - `subject` gets the arguments as `execute` does. For a call that ended without an error, it also gets the call's
+    `outcome`, `{ structuredOutput, details }`, so it can name what the call made. For a result without `details`, the
+    outcome has the last ones the call gave `update`, which may have another shape.
+  - A call whose arguments the tool's schema refuses has the subject `{}`, and `subject` is not asked.
+  - It has to be pure and fast. pi-durable may ask it again for the same call.
+  - pi-durable keeps at most 1,024 characters of its JSON. It drops a longer one whole, and that of a `subject` that
+    threw, and reports it to `onReport`. The call itself stands.
+  - Only programs' calls have one, so a tool with a `subject` also names `"tools"` in its `callers`. `definePiTool`
+    throws a `TypeError` for one that does not.
 - A pi tool is one of its agent's tools like any other. A session's [`tools`](/docs/core/what-a-session-runs-with)
   choose it, and its `tier` goes through the agent's policy. The [gate](/docs/pi/durable-approval#nested-calls) asks
   before a script's call of it as it asks before the model's.

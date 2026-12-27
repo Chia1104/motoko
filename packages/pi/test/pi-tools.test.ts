@@ -13,7 +13,7 @@ import { defineAgent, defineDeferredTool, defineDelegate, defineTool } from "@ch
 import type { AgentDefinition, JsonValue } from "@chia1104/motoko-core";
 
 import { createPiRuntime } from "../src/index.ts";
-import type { AppExtension, PiRuntime } from "../src/index.ts";
+import type { AppExtension, InstanceReport, PiRuntime } from "../src/index.ts";
 import { definePiTool } from "../src/tools.ts";
 import type { PiToolDefinition, PiToolSpec } from "../src/tools.ts";
 
@@ -36,7 +36,12 @@ afterAll(async () => {
 
 let runtime: PiRuntime;
 
-async function answer(agent: AgentDefinition, extensions: AppExtension[], steps: readonly FauxResponseStep[]) {
+async function answer(
+  agent: AgentDefinition,
+  extensions: AppExtension[],
+  steps: readonly FauxResponseStep[],
+  onReport: (report: InstanceReport) => void = () => undefined,
+) {
   const { faux, models, model } = fauxModels();
   const { requests, respond } = recorded(steps);
   faux.setResponses(respond);
@@ -47,6 +52,7 @@ async function answer(agent: AgentDefinition, extensions: AppExtension[], steps:
     ports: {},
     defaultModel: model,
     extensionsFor: () => extensions,
+    onReport,
   });
   const instance = runtime.get(agent, "alice");
   const session = instance.session((await instance.createSession()).id);
@@ -399,6 +405,84 @@ describe("Tools for pi", () => {
     expect(JSON.stringify(requests[0])).toContain("The team's issue tracker");
   });
 
+  it("names what each call of a script acted on, in the script's details", async () => {
+    const seen: unknown[] = [];
+    const open = definePiTool({
+      name: "open_issue",
+      description: "Open an issue.",
+      tier: "write",
+      callers: ["tools"],
+      parameters: z.object({ title: z.string(), team: z.string().default("core") }),
+      structuredOutput: z.object({ id: z.number() }),
+      subject({ title, team }, outcome) {
+        seen.push(outcome);
+        if (title === "Broken") throw new Error("no subject");
+        return { team, ...(outcome?.structuredOutput !== undefined && { id: outcome.structuredOutput.id }) };
+      },
+      async execute({ title }) {
+        if (title === "Refused") return { text: "Refused.", isError: true };
+        return { text: "Opened #7.", details: { url: "/7" }, structuredOutput: { id: 7 } };
+      },
+    });
+    const triage = defineAgent({ kind: "triage", instructions: "You triage issues.", tools: [open] });
+    const code = `for (const title of ["Login fails", "Refused", "Broken"]) {
+      await tools.open_issue({ title }).catch(() => undefined);
+    }`;
+    await answer(triage, [codemode], [call("codemode", { code }, "cm-1"), fauxAssistantMessage("Opened it.")]);
+    const instance = runtime.get(triage, "alice");
+    const [info] = await instance.listSessions();
+    let details: unknown;
+    for await (const { event } of instance.session(info!.id).events({ live: false })) {
+      if (event.type === "tool:end") details = event.details;
+    }
+    expect(details).toMatchObject({
+      calls: [{ subject: { team: "core", id: 7 } }, { subject: { team: "core" } }, { name: "open_issue" }],
+    });
+    expect((details as { calls: object[] }).calls[2]).not.toHaveProperty("subject");
+    expect(seen).toEqual([
+      { details: { url: "/7" }, structuredOutput: { id: 7 } },
+      undefined,
+      { details: { url: "/7" }, structuredOutput: { id: 7 } },
+    ]);
+  });
+
+  it("gives a call whose arguments the schema refuses an empty subject, and reports nothing", async () => {
+    const asked: string[] = [];
+    const remove = definePiTool({
+      name: "remove_file",
+      description: "Remove a file.",
+      tier: "write",
+      callers: ["tools"],
+      parameters: z.object({ path: z.string().refine((path) => !path.startsWith("/"), "Must be relative") }),
+      subject({ path }) {
+        asked.push(path);
+        return { path };
+      },
+      async execute() {
+        return { text: "Removed." };
+      },
+    });
+    const files = defineAgent({ kind: "files", instructions: "You keep files.", tools: [remove] });
+    const code = `for (const path of ["/etc/passwd", "a.txt"]) await tools.remove_file({ path }).catch(() => undefined);`;
+    const reports: unknown[] = [];
+    const steps = [call("codemode", { code }, "cm-1"), fauxAssistantMessage("Removed it.")];
+    await answer(files, [codemode], steps, (report) => reports.push(report));
+    const instance = runtime.get(files, "alice");
+    const [info] = await instance.listSessions();
+    let details: unknown;
+    for await (const { event } of instance.session(info!.id).events({ live: false })) {
+      if (event.type === "tool:end") details = event.details;
+    }
+    expect(details).toMatchObject({
+      calls: [
+        { status: "error", subject: {} },
+        { status: "ok", subject: { path: "a.txt" } },
+      ],
+    });
+    expect(asked).toEqual(["a.txt"]);
+    expect(reports).toEqual([]);
+  });
+
   it("limits what the model reads of a call's output", async () => {
     const log = definePiTool({
       name: "read_log",
@@ -463,6 +547,13 @@ describe("definePiTool", () => {
     expect(() => definePiTool(output)).toThrow(refusal);
     expect(() => definePiTool({ ...output, callers: ["model"] })).toThrow(refusal);
     expect(definePiTool({ ...output, callers: ["model", "tools"] }).pi.callers).toEqual(["model", "tools"]);
+  });
+
+  it("refuses a subject whose callers let no program in", () => {
+    const subject = () => ({ list: "notes" });
+    const refusal = new TypeError('Tool `count_notes` has a `subject`, so its `callers` must name "tools"');
+    expect(() => definePiTool({ ...spec, subject })).toThrow(refusal);
+    expect(() => definePiTool({ ...spec, callers: ["model"], subject })).toThrow(refusal);
   });
 
   it("types a tool's calls to return output of its structuredOutput schema, and a tool's without one to return none", () => {

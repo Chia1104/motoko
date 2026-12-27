@@ -48,6 +48,8 @@ const closeIssue = definePiTool({
   callers: ["tools"],
   namespace: { name: "tracker", description: "The team's issue tracker" },
   parameters: z.object({ id: z.string() }),
+  // A UI that lists the script's calls links each to its issue.
+  subject: ({ id }) => ({ issue: id }),
   async execute({ id }, { ports }: ToolContext<Ports>) {
     ports.tracker.delete(id);
     return { text: `Closed #${id}.` };
