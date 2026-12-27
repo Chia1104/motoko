@@ -51,6 +51,10 @@ took, so no later step checks the call again. A step cut off before that commit 
 checks it again. A call that was asked about without a `check` entry, because a deploy brought the check later, is
 checked once it is approved.
 
+A call's running [`output`](/docs/core/definitions#tools) goes out as a `tool:update` at most once every 100 ms, since
+each update carries all of the output so far. Output that no update carried when the call ends is not sent, as the
+result follows. A call's `update(details)` goes out at once.
+
 A message's [images](/docs/core/images) and a tool result's are stored in its log entry. With an
 [image store](/docs/core/images#an-image-store), the entry holds them by reference. Every later request reads them,
 and compaction counts their estimated tokens. A result keeps its text and images in order, as the model reads them.

@@ -59,6 +59,7 @@ createDurableRuntime(options): DurableRuntime  // session 契約的 MotokoRuntim
       type: "{ maxRetries?, baseDelayMs? }",
       description: "模型請求因暫時性原因失敗時，例如 provider 過載，runtime 重送它的次數和間隔。",
       default: "3 次，從 2000 ms 開始加倍，最多到 60 s",
+      typeDescriptionLink: "/docs/durable/the-runtime#retries",
     },
     images: {
       type: "ImageStoreOptions",
@@ -125,6 +126,15 @@ createDurableRuntime(options): DurableRuntime  // session 契約的 MotokoRuntim
     },
   }}
 />
+
+## 重試 [#retries]
+
+`retry` 決定模型請求因暫時性原因失敗後，runtime 如何重送它：
+
+- `maxRetries` 是 runtime 重送的次數。它必須是整數，`0` 表示不重送任何請求。
+- `baseDelayMs` 是第一次重送前的等待時間，以毫秒為單位，從 `0` 到 `2147483647`。之後每次等待都加倍，而且都不會超過 60 s。
+
+其他的值會讓 `createDurableRuntime` 丟出 `TypeError`，例如 `Infinity` 或 `NaN`。
 
 ## 報告 [#reports]
 
