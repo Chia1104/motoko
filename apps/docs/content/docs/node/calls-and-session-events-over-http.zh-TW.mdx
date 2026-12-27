@@ -54,7 +54,11 @@ data: {"sessionId":"1","cursor":"1.0.9.f0421efc541e40d7.1","event":{"type":"run:
 
 ```
 
-`data` 符合 wire 的 `followedEventSchema`。`id` 是緊接在這個 event 之後的 cursor，所以瀏覽器的 `lastEventId` 永遠是 client 收到的最後一個 event 的 cursor。回應會設定 `Cache-Control: no-cache` 和 `X-Accel-Buffering: no`，讓 nginx 不會扣住 event。stream 還會帶另外兩種 frame：
+`data` 符合 wire 的 `followedEventSchema`。`id` 是緊接在這個 event 之後的 cursor，所以瀏覽器的 `lastEventId` 永遠是 client 收到的最後一個 event 的 cursor。回應會設定 `Cache-Control: no-cache` 和 `X-Accel-Buffering: no`，讓 nginx 不會扣住 event。
+
+handler 不會送出 provider、工具或伺服器的錯誤文字。它讓每個 event 先經過 `present`，預設是 wire 的 `publicEvent`（[用戶端讀到的錯誤](/docs/wire/events#what-a-client-reads-of-an-error)）。`present` 丟出錯誤時，follow 以 `internal` 結束，錯誤交給 `onError`。
+
+stream 還會帶另外兩種 frame：
 
 - `event: ended` 在伺服器停止 follow 這個 session 時出現。它的 `data` 符合 `followEndedSchema`，也就是 `{ sessionId, error }`。session 已刪除時，伺服器會停止，錯誤是 `session_not_found`。伺服器無法讀取 session 時也會停止。這個 frame 之後，stream 就會關閉。收到 `ended` 時，請關閉 `EventSource`。不然瀏覽器會重新連線，而 handler 會以 404 回應這次重連。
 - `: heartbeat` 是一行註解，每 `heartbeatMs` 出現一次，預設是 15 000，這樣代理伺服器就不會關掉沒有動靜的 stream。`EventSource` 會忽略註解。`heartbeatMs` 必須介於 1 到 2 147 483 647，也就是 `setInterval` 能保留的延遲。遇到其他值，`motokoHandler` 會拋出 `TypeError`，因為 `setInterval` 會大約每毫秒送出一次 heartbeat。
@@ -133,7 +137,7 @@ const handler = motokoHandler(runtime, {
 
 - core 的 `runCall` 執行呼叫，`callErrorOf` 讀取 `runCall` reject 的錯誤。
 - `statusOf(code)` 是 handler 回應那個錯誤時用的狀態碼。
-- `sessionEventStream(instance, sessionId, options)` 是 follow 的回應，也就是 [follow 一個 session](#following-a-session) 說明的 `text/event-stream` `Response`。它有 heartbeat 和 `ended` frame，並在 `signal` abort 後停止 session 的 reader。`from` 是 client 送來的原始 cursor，來自 `Last-Event-ID` 或查詢參數。空的 `from` 代表 session 的開頭。
+- `sessionEventStream(instance, sessionId, options)` 是 follow 的回應，也就是 [follow 一個 session](#following-a-session) 說明的 `text/event-stream` `Response`。它有 heartbeat、`ended` frame 和 handler 的 `present`，並在 `signal` abort 後停止 session 的 reader。`from` 是 client 送來的原始 cursor，來自 `Last-Event-ID` 或查詢參數。空的 `from` 代表 session 的開頭。
 
 `sessionEventStream` 在以下情況會在 stream 開始前 reject，`callErrorOf` 和 `statusOf` 會依錯誤碼回應每一種：
 

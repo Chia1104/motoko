@@ -486,6 +486,8 @@ export class MotokoSocketObject extends DurableObject<Cloudflare.Env> {
     defaultModel: this.#faux.model,
     ports: {},
     connections: this.webSockets,
+    // This object's clients read each event as the runtime gave it.
+    present: (event) => event,
   });
   readonly lifecycle = Lifecycle.install(this).use(this.motoko).use(this.webSockets);
 

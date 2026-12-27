@@ -44,7 +44,8 @@ export async function answerOf(
   const [message] = (record.answer === undefined ? undefined : await read(record.answer))?.model ?? [];
   if (message?.role !== "assistant") return { text: `${who}'s answer could not be read.`, isError: true };
   if (message.stopReason === "error" || message.stopReason === "aborted") {
-    return { text: `${who}'s answer failed: ${message.errorMessage ?? message.stopReason}`, isError: true };
+    // The provider's words stay out of what a model reads, as in `unansweredAnswer`.
+    return { text: `${who}'s answer failed.`, isError: true };
   }
   return { ...replyAnswer(agent, message), isError: false };
 }

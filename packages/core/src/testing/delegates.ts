@@ -310,6 +310,33 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     assertEqual(new Set(council.started.map(({ requestId }) => requestId)).size, 2, "the calls' requestIds");
   },
 
+  async "keeps a sub-agent's provider error out of what its parent's model reads, and shows it in the child's stream"({
+    instance,
+    script,
+    lastMessages,
+  }) {
+    const refused = "401 Incorrect API key provided: sk-secret";
+    script([
+      callTool("research", { task: "Look into it" }, "r-1"),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: refused }),
+      fauxAssistantMessage("Research failed."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Research it", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    const read = lastMessages.at(-1) ?? "";
+    if (!read.includes("The sub-agent ended without an answer (model_error).") || read.includes("sk-secret")) {
+      fail(`the parent's model read ${read}`);
+    }
+    if (show(items).includes("sk-secret")) fail("the parent's stream quotes the sub-agent's provider");
+    const child = await readUntil(instance.session(childOf(items, "r-1")), isRunEnd);
+    assertEqual(
+      eventOf(child, "run:end"),
+      { type: "run:end", reason: "error", code: "model_error", error: refused },
+      "the child's end",
+    );
+  },
+
   async "gives finish an error for a sub-agent whose run ended without an answer, beside the others' answers"({
     instance,
     script,

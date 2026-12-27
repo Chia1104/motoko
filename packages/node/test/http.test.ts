@@ -18,7 +18,7 @@ import {
 } from "@chia1104/motoko-core";
 import { createPiRuntime, inProcessLeases, processHost } from "@chia1104/motoko-pi";
 import type { PiRuntime } from "@chia1104/motoko-pi";
-import { encodeCursor, foldEvents, followedEventSchema, followEndedSchema } from "@chia1104/motoko-wire";
+import { encodeCursor, foldEvents, followedEventSchema, followEndedSchema, publicEvent } from "@chia1104/motoko-wire";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { motokoHandler, sessionEventStream, statusOf } from "../src/http.ts";
@@ -741,6 +741,72 @@ describe("following a session over SSE", () => {
     sse.disconnect();
     await eventually(() => instance.state === "dormant", 2_000);
     expect(readersOf(runtime)).toBe(0);
+  });
+});
+
+describe("what a client reads of an error", () => {
+  const refused = "401 Incorrect API key provided: sk-secret";
+
+  async function failedRun(options: Partial<MotokoHandlerOptions<MotokoTarget>> = {}) {
+    faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: refused })]);
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime, options);
+    const id = await createSession(handler);
+    await call(handler, "submit", { sessionId: id, text: "Hi", requestId: "m1" });
+    const session = runtime.get(agent, "a").session(id);
+    for await (const { event } of session.events()) if (event.type === "run:end") break;
+    return { runtime, handler, id };
+  }
+
+  async function followed(response: Response): Promise<{ text: string; events: MotokoEvent[] }> {
+    const events: MotokoEvent[] = [];
+    let text = "";
+    for await (const { event, data } of framesOf(response.body!)) {
+      text += data ?? "";
+      if (event === "ended") break;
+      if (data === undefined) continue;
+      const followed = followedEventSchema.parse(JSON.parse(data));
+      events.push(followed.event);
+      if (followed.event.type === "run:end") break;
+    }
+    return { text, events };
+  }
+
+  const streamOf = (id: string) => new Request(`http://app.test/motoko/sessions/${id}/events`);
+
+  it("never quotes the provider by default, on the handler and on the app's own route", async () => {
+    const { runtime, handler, id } = await failedRun();
+    const instance = runtime.get(agent, "a");
+    for (const response of [await handler(streamOf(id)), await sessionEventStream(instance, id)]) {
+      const { text, events } = await followed(response);
+      expect(text).not.toContain("sk-secret");
+      expect(events.at(-1)).toEqual({
+        type: "run:end",
+        reason: "error",
+        code: "model_error",
+        error: "The model request failed.",
+      });
+    }
+  });
+
+  it("is what the app's present makes of the event as the runtime gave it", async () => {
+    const present = (event: MotokoEvent): MotokoEvent =>
+      event.type === "run:end" ? { ...event, error: `Seen: ${event.error}` } : publicEvent(event);
+    const { handler, id } = await failedRun({ present });
+    const { events } = await followed(await handler(streamOf(id)));
+    expect(events.at(-1)).toMatchObject({ type: "run:end", error: `Seen: ${refused}` });
+    expect(events.find((event) => event.type === "assistant:end")?.error).toBe("The model request failed.");
+  });
+
+  it("ends the follow as internal when present throws, and reports it", async () => {
+    const present = () => {
+      throw new Error("no such view");
+    };
+    const { handler, id } = await failedRun({ present });
+    const { text, events } = await followed(await handler(streamOf(id)));
+    expect(events).toEqual([]);
+    expect(followEndedSchema.parse(JSON.parse(text)).error).toEqual({ code: "internal", message: "Internal error" });
+    expect(reported).toEqual([new Error("no such view")]);
   });
 });
 

@@ -205,7 +205,7 @@ runtime 把 session 的狀態存成一個依名稱索引的 JSON 物件，也就
 - `newReplyToken()` 產生由 24 個隨機位元組組成的十六進位回覆 token。
 - `sameReplyToken(expected, given)` 比較兩個 token，花費的時間和它們在哪裡不同無關。所以猜測得不到任何資訊。
 - `DROPPED_ASK_ANSWER` 是中止或 budget 的停止丟掉 ask 的 input 時，ask 得到的回答。
-- `unansweredAnswer(who, end)` 是 run 沒有回答就結束時，delegate 的上層和發問者讀到的回答。它的內容是 `<who> ended without an answer (<code>: <error>).`，取自 run 的 `run:end` 的 `code`（沒有時用 `reason`）和 `error`。
+- `unansweredAnswer(who, end)` 是 run 沒有回答就結束時，delegate 的上層和發問者讀到的回答。它的內容是 `<who> ended without an answer (<code>: <error>).`，取自 run 的 `run:end` 的 `code`（沒有時用 `reason`）和 `error`。`error` 不是 Motoko 自己的文字時會省略，由 wire 的 `publicRunError` 判斷，因為模型可能轉述它讀到的內容。
 - `replyRetryOption(given)` 檢查 runtime 的 `replyRetry` 選項，並從 `REPLY_RETRY` 補上省略的欄位。`REPLY_DEADLINE_PASSED` 是嘗試晚於 `giveUpMs` 時，最後一次 `reply_failed` 回報的錯誤（[信差](/docs/core/deferred-tools#the-courier)）。
 
 ### Delegate 的呼叫 [#delegate-calls]

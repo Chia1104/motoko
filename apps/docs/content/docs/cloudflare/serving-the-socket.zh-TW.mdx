@@ -9,6 +9,8 @@ description: "MotokoCapability 如何在 Durable Object 的 WebSocket 上提供 
 
 `subscribe` 呼叫會為連線啟動一個 `session.events({ from })` 的讀取器。它會取代同一個連線上同一個 session 先前的讀取器。伺服器在讀取器的第一個 event 之前送出呼叫的結果。結果抵達之前，client 會丟掉那個 session 的 event，所以在同一個 socket 上重新開始的 follow，絕不會和它取代的那個混在一起。每個 event 都以 `motoko:event` frame 送出，附上它的 cursor。屬於別的 session 的 `from` cursor 會得到 `invalid_cursor` 的回答。session 遭到刪除或無法讀取時，follow 以 `motoko:ended` frame 結束。
 
+capability 不會送出 provider、工具或 object 的錯誤文字。它讓每個 event 先經過 `present` 選項，預設是 wire 的 `publicEvent`（[用戶端讀到的錯誤](/docs/wire/events#what-a-client-reads-of-an-error)）。`present` 丟出錯誤時，follow 以 `internal` 結束。
+
 重新連線時，以 client 的 cursor 為準。新的連線不 follow 任何東西。所以每次 `open` 時，client 都會從它最後折疊的 event 的 cursor 重新 subscribe。它會得到 [motoko-pi 的 stream](/docs/pi/events-from-committed-state#cursors) 對那個 cursor 給出的內容。run 進行中時，記憶體裡的 instance 可能仍在它的 log 中保有那個位置，這時 client 剛好收到那之後的 event。否則，它會收到 cursor 之後 commit 的 event，以及目前進行中的狀態，兩者會折疊成同一個 view。
 
 休眠時，以伺服器那份 cursor 為準。capability 每送出一個 event，就把 session 的 cursor 寫進連線的 state，這份 state 跟著 socket 的休眠 attachment 保存。object 會因為訊息、RPC 呼叫或它的 alarm 醒來。這時 capability 的 `onStart` 會讀取每個開啟中連線的 state，從各自的 cursor 繼續 follow 每個 session。所以一直保持連線的 socket 不必詢問，就能接著聽到後續發生的事，沒有缺漏也沒有重複。run 進行時，object 無法休眠。當機或部署這類重設會關閉 object 的 socket，client 再重新連線。

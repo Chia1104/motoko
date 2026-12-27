@@ -346,6 +346,7 @@ async function ask(
   const attempt = (doc.retry?.attempt ?? 0) + 1;
   const retryable = message.stopReason === "error" && !overflow && isRetryableAssistantError(message);
   const ms = retryable ? engine.retryDelay(attempt) : undefined;
+  engine.requestFailed(ref, "reply", message, attempt, ms);
   if (ms !== undefined) {
     const error = clip(message.errorMessage ?? "The model request failed");
     await engine.commitAt(ref, doc.head, (fresh) => ({
@@ -470,6 +471,7 @@ async function compact(
   }
   const attempt = (compaction.retry?.attempt ?? 0) + 1;
   const ms = outcome.retryable ? engine.retryDelay(attempt) : undefined;
+  engine.requestFailed(ref, "compaction", message, attempt, ms);
   if (ms === undefined) return fail(outcome.error);
   await settle({ ...compaction, retry: { attempt, at: Date.now() + ms } });
   return { kind: "sleep", ms };

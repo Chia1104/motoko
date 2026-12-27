@@ -24,6 +24,8 @@ import type { LiveChannel, SessionStore } from "./store.ts";
  * `ports_failed` name a model request or a tool call that failed for it. `auto_approve_failed` is a throw or rejection
  * of `autoApprove`, whose call waits for an operator. `cancel_failed` is a throw of a deferred tool's `cancel`, after
  * which the call ends all the same. `usage_failed` is a throw of `onUsage`, which leaves that request unmetered.
+ * `request_failed` is a model request its provider failed, for a reply or a compaction's summary, with the provider's own
+ * `error`, which clients are not shown: its `attempt` from 1, the last one once it `gaveUp`.
  * `cleanup_failed` is a throw of pi-ai's `cleanupSessionResources`, which freed what this process kept for the
  * session's provider session. `state_invalid` names a state whose stored value its schema refuses, which read as its
  * `initial`, with the schema's `error`. `image_missing` names an image the image store no longer holds, and
@@ -45,6 +47,16 @@ export type DurableReport =
         | "cleanup_failed";
       readonly error: unknown;
       readonly toolCallId?: string;
+    }
+  | {
+      readonly scope: StorageScope;
+      readonly sessionId: string;
+      readonly kind: "request_failed";
+      readonly purpose: DurableUsage["purpose"];
+      readonly model: ModelRef;
+      readonly error: string;
+      readonly attempt: number;
+      readonly gaveUp: boolean;
     }
   | {
       readonly scope: StorageScope;

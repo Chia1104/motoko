@@ -74,7 +74,13 @@ data: {"sessionId":"1","cursor":"1.0.9.f0421efc541e40d7.1","event":{"type":"run:
 
 `data` follows wire's `followedEventSchema`. `id` is the cursor right after the event, so the browser's `lastEventId`
 is always the cursor of the last event the client received. The response sets `Cache-Control: no-cache` and
-`X-Accel-Buffering: no`, so nginx does not hold events back. The stream carries two other frames:
+`X-Accel-Buffering: no`, so nginx does not hold events back.
+
+The handler sends no error text of a provider's, a tool's or the server's. It sends each event through `present`, by
+default wire's `publicEvent` ([What a client reads of an error](/docs/wire/events#what-a-client-reads-of-an-error)). A
+`present` that throws ends the follow with `internal`, and the error goes to `onError`.
+
+The stream carries two other frames:
 
 - `event: ended` comes when the server stops following the session. Its `data` follows `followEndedSchema`,
   `{ sessionId, error }`. The server stops when the session was deleted, with `session_not_found`, or when it cannot
@@ -196,8 +202,8 @@ parts the handler is made of:
 - Core's `runCall` runs a call, and `callErrorOf` reads what `runCall` rejects with.
 - `statusOf(code)` is the status the handler answers that error with.
 - `sessionEventStream(instance, sessionId, options)` is a follow's answer, the `text/event-stream` `Response` that
-  [Following a session](#following-a-session) describes. It has the heartbeat and the `ended` frame, and it stops the
-  session's reader once `signal` aborts. `from` is the cursor as the client sent it, from `Last-Event-ID` or a query
+  [Following a session](#following-a-session) describes. It has the heartbeat, the `ended` frame and the handler's
+  `present`, and it stops the session's reader once `signal` aborts. `from` is the cursor as the client sent it, from `Last-Event-ID` or a query
   parameter. An empty `from` means the session's start.
 
 `sessionEventStream` rejects before the stream starts in these cases, and `callErrorOf` and `statusOf` answer each by

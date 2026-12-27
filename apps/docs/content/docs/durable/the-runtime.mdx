@@ -151,6 +151,7 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 | `advance_failed`      | a throw of `advance` that the runtime's own `memoryDriver` calls again, when the app gives no `start`                                    |
 | `live_failed`         | a notice the live channel refused, or an unsubscribe of it that threw or rejected                                                        |
 | `models_failed`       | a `modelsFor` that threw or gave no `Models`, which ends the run as `model_error`                                                        |
+| `request_failed`      | a model request its provider failed, for a reply or a compaction's summary                                                               |
 | `ports_failed`        | a `portsFor` that threw, which ends that call with an error result                                                                       |
 | `auto_approve_failed` | an `autoApprove` that threw or rejected, whose call waits for an operator                                                                |
 | `cancel_failed`       | a deferred tool's `cancel` that threw, after which the call ends all the same                                                            |
@@ -164,6 +165,9 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 Some kinds carry more fields:
 
 - `ports_failed`, `auto_approve_failed` and `cancel_failed` name the call by its `toolCallId`.
+- `request_failed` carries the request's `purpose`, its `model`, its `attempt` from 1, and `gaveUp`, which says whether it
+  goes no more. Its `error` is the provider's own text, which [no client reads](/docs/wire/events#what-a-client-reads-of-an-error), so
+  this is where an app logs it. An overflow that a compaction follows is not reported.
 - `state_invalid` names the state by `state`, and its `error` is the schema's, as a string.
 - `image_missing` names the image by `ref` and has no `error`. A runtime with no image store reports each image that
   the log holds by reference this way.

@@ -29,6 +29,8 @@ else console.error(`No answer: ${outcome.reason}${outcome.code === undefined ? "
   ([Continuing a run](/docs/core/continuing-a-run)).
 - `wait` reads committed state. So it serves a submission after a restart, and it resolves at once for a submission
   that settled long ago. A submission settles once, so a second wait resolves the same outcome.
+- `error` may quote the model's provider. A server that hands an outcome to a client gives it wire's
+  `publicRunError(outcome)` instead ([What a client reads of an error](/docs/wire/events#what-a-client-reads-of-an-error)).
 - `signal` ends the wait. The wait then rejects with the signal's reason at once, even while it still reads storage.
   The input goes on. To stop it, abort the session.
 - `wait` rejects with `InvalidRequestError` for a submission of another session.

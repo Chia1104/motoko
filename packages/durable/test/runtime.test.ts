@@ -310,6 +310,35 @@ describe("the durable runtime", () => {
     });
   });
 
+  it("reports each model request its provider failed, with the provider's own words, and which was the last", async () => {
+    const reports: DurableReport[] = [];
+    const failed = (errorMessage: string) => fauxAssistantMessage("", { stopReason: "error", errorMessage });
+    const busy = "503 Service Unavailable";
+    const refused = "401 Incorrect API key provided: sk-secret";
+    const replies = [failed(busy), noted, failed(refused), noted, failed(refused)];
+    const options = {
+      retry: { baseDelayMs: 1 },
+      onReport: (report: DurableReport) => void reports.push(report),
+    };
+    await withNotes(replies, options, async ({ session }) => {
+      for (const [requestId, text] of [
+        ["m1", long("FIRST-NOTE")],
+        ["m2", "Again"],
+        ["m3", long("SECOND-NOTE")],
+      ] as const) {
+        await session.wait((await session.submit({ text, requestId })).submissionId);
+      }
+      await session.compact();
+      await read(session, (events) => events.at(-1)?.type === "compaction:end").done;
+      expect(reports).toMatchObject([
+        { kind: "request_failed", purpose: "reply", error: busy, attempt: 1, gaveUp: false },
+        { kind: "request_failed", purpose: "reply", error: refused, attempt: 1, gaveUp: true },
+        { kind: "request_failed", purpose: "compaction", error: refused, attempt: 1, gaveUp: true },
+      ]);
+      expect(reports[0]).toMatchObject({ sessionId: session.id, model: { modelId: "faux-1" } });
+    });
+  });
+
   it("reports an onUsage that throws as usage_failed, and the run goes on", async () => {
     const reports: DurableReport[] = [];
     const broken = new Error("The meter is down");

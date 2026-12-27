@@ -6,7 +6,7 @@ description: "motokoHandler、sessionEventStream、nodeListener、nodeCluster �
 ```ts
 // @chia1104/motoko-node/http
 motokoHandler<T, C = void>(runtime, options: MotokoHandlerOptions<T, C>): MotokoHandler<C>
-sessionEventStream(instance, sessionId, { from?, signal?, heartbeatMs?, onError? }?): Promise<Response>  // follow 的回應，給 app 自己的路由用
+sessionEventStream(instance, sessionId, { from?, signal?, heartbeatMs?, present?, onError? }?): Promise<Response>  // follow 的回應，給 app 自己的路由用
 statusOf(code: CallErrorCode): number                                     // 回應一個呼叫錯誤時用的狀態碼
 type CallOverrides<T> = { [M in CallMethod]?: (params, { target, request, run }) => CallResult<M> }  // calls：app 自己的處理方式
 type MotokoHandler<C = void> = (request: Request, context: C) => Promise<Response>  // context：app 的，給 resolve 用
@@ -53,6 +53,12 @@ type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
     calls: {
       type: "CallOverrides<T>",
       description: "app 自己處理部分呼叫的方式，依 method 區分。",
+    },
+    present: {
+      type: "(event: MotokoEvent) => MotokoEvent",
+      description: "follow 的每個 event 給用戶端讀的樣子。引用 provider、工具或伺服器文字的錯誤，會換成 Motoko 的文字。",
+      default: "wire 的 publicEvent",
+      typeDescriptionLink: "/docs/wire/events#what-a-client-reads-of-an-error",
     },
     onError: {
       type: "(error: unknown) => void",

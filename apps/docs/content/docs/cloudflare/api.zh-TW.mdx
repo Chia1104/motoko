@@ -139,6 +139,12 @@ MAX_SUBSCRIPTIONS                              // 8：一個連線最多可以 f
       description: <>socket 上每個 <code>createSession</code> 建立的 session 所使用的選項。</>,
       default: "agent 和 runtime 的預設值",
     },
+    present: {
+      type: "(event: MotokoEvent) => MotokoEvent",
+      description: "client follow 的每個 event 給它讀的樣子。引用 provider、工具或 object 文字的錯誤，會換成 Motoko 的文字。",
+      default: "wire 的 publicEvent",
+      typeDescriptionLink: "/docs/wire/events#what-a-client-reads-of-an-error",
+    },
     wake: {
       type: "{ waitBudgetMs?, heartbeatMs?, maxBackoffMs? }",
       description: "wake job 如何等待 instance 的工作，以及如何處理失敗。",

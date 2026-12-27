@@ -17,8 +17,16 @@ import type {
   StorageScope,
 } from "@chia1104/motoko-core";
 import { LeaseHeldError } from "@chia1104/motoko-pi/store";
-import { callSchemas, cursorSchema, decodeCursor, sessionIdSchema } from "@chia1104/motoko-wire";
-import type { Call, CallError, CallErrorCode, CallMethod, CallResult, Cursor } from "@chia1104/motoko-wire";
+import { callSchemas, cursorSchema, decodeCursor, publicEvent, sessionIdSchema } from "@chia1104/motoko-wire";
+import type {
+  Call,
+  CallError,
+  CallErrorCode,
+  CallMethod,
+  CallResult,
+  Cursor,
+  PresentEvent,
+} from "@chia1104/motoko-wire";
 
 /** The instance a request is for, as `resolve` answers it. Any other field the app puts on it reaches `authorize`. */
 export interface MotokoTarget {
@@ -96,6 +104,11 @@ export interface MotokoHandlerOptions<T extends MotokoTarget, C = void> {
    * again on that node. So what it does before `run` must be safe to do twice.
    */
   readonly calls?: CallOverrides<T>;
+  /**
+   * What a client reads of an event, for each event of a follow. Default: wire's `publicEvent`, which tells an error that
+   * quotes a provider, a tool or the server in Motoko's own words. One that throws ends the follow with `internal`.
+   */
+  readonly present?: PresentEvent;
   /** Receives an error that is not the runtime's, such as one `resolve` throws. Its request is answered `internal`. */
   readonly onError?: (error: unknown) => void;
   /**
@@ -182,6 +195,8 @@ export interface SessionEventStreamOptions {
    * stream rejects with a `TypeError`. Default: 15 000.
    */
   readonly heartbeatMs?: number;
+  /** What a client reads of an event, as `motokoHandler`'s `present`. Default: wire's `publicEvent`. */
+  readonly present?: PresentEvent;
   /** Receives an error that is not the runtime's, which ends the follow with `internal`. */
   readonly onError?: (error: unknown) => void;
 }
@@ -204,7 +219,8 @@ export async function sessionEventStream(
   await assertFollowable(instance, sessionId);
   const stop = new AbortController();
   const signal = options.signal === undefined ? stop.signal : AbortSignal.any([options.signal, stop.signal]);
-  const frames = framesOf(instance, sessionId, from, signal, errorWith(options.onError));
+  const present = options.present ?? publicEvent;
+  const frames = framesOf(instance, sessionId, from, signal, present, errorWith(options.onError));
   return new Response(eventStream(frames, signal, stop, heartbeatMs), {
     headers: EVENT_STREAM_HEADERS,
   });
@@ -279,6 +295,7 @@ export function motokoHandler<T extends MotokoTarget, C = void>(
         from,
         signal: request.signal,
         heartbeatMs,
+        ...(options.present !== undefined && { present: options.present }),
         ...(options.onError !== undefined && { onError: options.onError }),
       }),
     );
@@ -407,6 +424,7 @@ async function* framesOf(
   sessionId: string,
   from: Cursor | undefined,
   signal: AbortSignal,
+  present: PresentEvent,
   errorOf: (error: unknown) => CallError,
 ): AsyncGenerator<string, void, undefined> {
   let cursor = from;
@@ -417,7 +435,8 @@ async function* framesOf(
       let sent = false;
       for await (const item of events) {
         if (signal.aborted) return;
-        yield `id: ${item.cursor}\ndata: ${JSON.stringify({ sessionId, cursor: item.cursor, event: item.event })}\n\n`;
+        const event = present(item.event);
+        yield `id: ${item.cursor}\ndata: ${JSON.stringify({ sessionId, cursor: item.cursor, event })}\n\n`;
         sent = true;
         cursor = item.cursor;
       }
