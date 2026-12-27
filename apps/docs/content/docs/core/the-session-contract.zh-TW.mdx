@@ -21,7 +21,7 @@ session.wait(submissionId, { signal? })         // { status: "answered", text, d
 session.events({ from?, live?, signal? })       // AsyncIterable<{ cursor, event }>；live: false 讀到最新的 commit 就結束
 session.approve([{ toolCallId, approved, comment? }])  // [{ toolCallId, outcome: "applied" | "already_decided" }]；整批全部套用，或全部不套用
 session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
-session.abort()
+session.abort()                                 // { withdrawn }，原本在等待的 input
 session.compact({ instructions? })              // 被接受後就 resolve；stream 會顯示它的進行
 session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata? })  // 一次 commit；null 換回 agent 的設定
 session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, budget?, metadata? }

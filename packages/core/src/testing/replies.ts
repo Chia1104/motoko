@@ -342,7 +342,7 @@ export const repliesCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Ask Bob why", requestId: "m1" });
     await readUntil(session, (event) => event.type === "reply:wait");
-    await asked.abort();
+    assertEqual(await asked.abort(), { withdrawn: [] }, "what the abort hands back, with only an ask waiting");
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.status, "error", "the asking call's end");
     assertEqual(

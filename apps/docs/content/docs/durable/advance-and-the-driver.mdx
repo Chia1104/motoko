@@ -74,7 +74,8 @@ promises three things:
    `setTimeout`'s longest delay, about 24.8 days, at a time.
 
 A session call can throw after its commit landed, such as a `submit` whose `start` failed. The app calls it again with
-the same `requestId` or the same decisions, or calls `abort` again, and the call starts the driver again.
+the same `requestId` or the same decisions, or calls `abort` again, and the call starts the driver again. The session
+keeps the inputs an `abort` took until a call hands them back, so the second `abort` lists those the failed one took.
 
 ## A driver on a job queue
 

@@ -184,6 +184,31 @@ export const inputsCases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["wait"], "what the tools ran");
   },
 
+  async "hands back the inputs an abort takes from the queue, in order, once"({ instance, script }) {
+    script([callTool("wait", {}, "w-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Wait", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    const gone = await session.submit({ text: "Not now", requestId: "m2" });
+    await session.withdraw(gone.submissionId);
+    const details = { file: "a.png" };
+    const metadata = { secret: true };
+    const queued = await session.submit({ text: "Later", images: [PIXEL], details, metadata, requestId: "m3" });
+    const steer = await session.submit({ text: "Faster", requestId: "m4", whenBusy: "steer" });
+    assertEqual(
+      await session.abort(),
+      {
+        withdrawn: [
+          { submissionId: queued.submissionId, text: "Later", whenBusy: "queue", details, images: [PIXEL] },
+          { submissionId: steer.submissionId, text: "Faster", whenBusy: "steer" },
+        ],
+      },
+      "what the abort hands back",
+    );
+    assertEqual(await session.abort(), { withdrawn: [] }, "what a second abort hands back");
+  },
+
   async "waits for a submission to settle with its run's answer, and gives the answer again once settled"({
     instance,
     script,

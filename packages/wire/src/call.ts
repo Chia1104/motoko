@@ -1,7 +1,7 @@
 import * as z from "zod";
 
 import { streamItemSchema } from "./cursor.ts";
-import { IMAGE_REF_PATTERN, imageSchema, spentSchema } from "./events.ts";
+import { IMAGE_REF_PATTERN, imageSchema, spentSchema, withdrawnInputSchema } from "./events.ts";
 
 export const sessionIdSchema = z.string().min(1).max(64);
 
@@ -131,7 +131,16 @@ const schemas = {
     result: z.object({ outcome: z.enum(["applied", "already_replied"]) }),
     writes: true,
   },
-  abort: { params: z.object({ sessionId: sessionIdSchema }), result: z.null(), writes: true },
+  /**
+   * Stops the run and takes back every input that waits for one. `withdrawn` lists those inputs, in the order they were
+   * submitted, so a client can hand them back to the user. An ask's is not among them, because its asker gets an answer.
+   * An `abort` sent again lists only what waited since.
+   */
+  abort: {
+    params: z.object({ sessionId: sessionIdSchema }),
+    result: z.object({ withdrawn: z.array(withdrawnInputSchema) }),
+    writes: true,
+  },
   /** What the session spent on model requests, its child sessions' included. */
   usage: { params: z.object({ sessionId: sessionIdSchema }), result: spentSchema, writes: false },
   /** How many tokens the session's next model request holds, as the runtime estimates them. */

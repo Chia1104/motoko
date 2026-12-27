@@ -17,7 +17,7 @@ the calls in its own envelope. It adds only what it alone has, such as following
 | `continue`      | `sessionId`, `requestId`                                             | `{ submissionId }`          | yes      |
 | `approve`       | `sessionId`, `decisions: [{ toolCallId, approved, comment? }]`       | `[{ toolCallId, outcome }]` | yes      |
 | `reply`         | `sessionId`, `toolCallId`, `token`, `text`, `isError?`               | `{ outcome }`               | yes      |
-| `abort`         | `sessionId`                                                          | `null`                      | yes      |
+| `abort`         | `sessionId`                                                          | `{ withdrawn }`             | yes      |
 | `usage`         | `sessionId`                                                          | `{ total, models }`         | no       |
 | `contextTokens` | `sessionId`                                                          | a number of tokens          | no       |
 | `image`         | `sessionId`, `ref`                                                   | `{ data }` or `null`        | no       |
@@ -71,8 +71,14 @@ as `listSessions` lists it then. It is absent for an ask, and for a session that
 - `already_placed`: a run took the input first.
 - `settled`: the input was answered, withdrawn or dropped already. So a client may send the same `withdraw` again.
 
-`abort` stops the run, and drops every waiting input too. What the run produced so far is kept, and the run ends as
-`aborted`.
+`abort` stops the run, and takes back every waiting input too. What the run produced so far is kept, and the run ends as
+`aborted`. The result's `withdrawn` lists the inputs taken back, in the order they were submitted, so a client can put
+them back in its message box. Each has the fields it has in a [`queue` event](/docs/wire/events#steering-and-the-queue),
+and its `images`, inline or by reference as in a `user` event. The `image` call still reads those by reference. An ask's
+input is not listed, because its asker gets an answer. An `abort` sent again lists only the inputs that waited since, so
+a client whose connection broke during the call cannot ask for the list again. On motoko-pi the call is answered only
+once the run has stopped, so a proxy's timeout can cut it off too ([Inputs to a busy
+session](/docs/pi/the-runtime#inputs-to-a-busy-session)).
 
 `compact` asks for a compaction, with `instructions` for what its summary should keep. The server answers once it
 admits the compaction, and the stream shows the compaction go ([Compactions](/docs/wire/events#compactions)).

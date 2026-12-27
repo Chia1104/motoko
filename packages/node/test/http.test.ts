@@ -212,7 +212,10 @@ describe("calls", () => {
     await eventually(() => has(reader.items, "run:end"));
     await reader.stop();
 
-    expect(await call(handler, "abort", { sessionId: id })).toEqual({ status: 200, body: { result: null } });
+    expect(await call(handler, "abort", { sessionId: id })).toEqual({
+      status: 200,
+      body: { result: { withdrawn: [] } },
+    });
     expect(await call(handler, "deleteSession", { sessionId: id })).toEqual({ status: 200, body: { result: null } });
     expect(await call(handler, "listSessions")).toEqual({ status: 200, body: { result: [] } });
   });

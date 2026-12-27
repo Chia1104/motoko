@@ -26,7 +26,7 @@ client.continue(sessionId, { requestId? }?): Promise<{ submissionId }>  // carri
 client.withdraw(sessionId, submissionId): Promise<{ outcome }>  // withdrawn · already_placed · settled
 client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
 client.reply(sessionId, { toolCallId, token, text, isError? }): Promise<{ outcome }>  // applied · already_replied
-client.abort(sessionId): Promise<void>
+client.abort(sessionId): Promise<{ withdrawn }>   // the inputs that waited in the queue, but an ask's
 client.usage(sessionId): Promise<{ total, models }>  // what the session spent, its child sessions' included
 client.contextTokens(sessionId): Promise<number>     // how many tokens the session's next request holds
 client.image(sessionId, { mimeType, ref }): Promise<{ mimeType, data } | undefined>  // an image shown by reference
@@ -54,7 +54,7 @@ useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & 
   continue({ requestId? }?): Promise<{ submissionId }>  // carries on a run that ended without an answer
   withdraw(submissionId): Promise<{ outcome }>     // an input waiting in view.queued
   decide(decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
-  abort(): Promise<void>
+  abort(): Promise<{ withdrawn }>                  // the inputs that waited in view.queued, but an ask's
   compact(instructions?): Promise<void>
 }
 useMotokoSessions(client: MotokoClient): MotokoSessionsState & {

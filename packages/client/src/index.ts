@@ -18,6 +18,7 @@ export type {
   StartSessionResult,
   SubmitInput,
   SubmitResult,
+  AbortResult,
   WithdrawResult,
 } from "./client.ts";
 export { HTTP_RECONNECT, httpTransport } from "./http.ts";
@@ -39,4 +40,5 @@ export type {
   SessionViewItem,
   ToolItem,
   ToolStatus,
+  WithdrawnInput,
 } from "@chia1104/motoko-wire";

@@ -233,7 +233,7 @@ describe("a socket client of an Agent with Motoko installed", () => {
     await expect(client.approve(sessionId, [{ toolCallId: "nobody", approved: true }])).rejects.toMatchObject({
       code: "approval_not_pending",
     });
-    await expect(client.abort(sessionId)).resolves.toBeUndefined();
+    expect(await client.abort(sessionId)).toEqual({ withdrawn: [] });
   });
 
   it("ends a follow when its session is deleted, and refuses a cursor of another session", async () => {

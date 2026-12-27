@@ -18,7 +18,7 @@ import type {
   StoredInputChange,
   SubmitResult,
 } from "@chia1104/motoko-core";
-import type { RunStatus } from "@chia1104/motoko-wire";
+import type { QueuedInput as ShownInput, RunStatus } from "@chia1104/motoko-wire";
 
 import { answerOf, nextStep, startsRun } from "../log.ts";
 import type { EndEntry, Entry, LoggedEntry, OpenCall, ResultEntry } from "../log.ts";
@@ -328,6 +328,14 @@ export const withReplies = (doc: SessionDoc, replies: readonly PendingReply[]): 
   const { replies: _replies, ...rest } = doc;
   return replies.length === 0 ? rest : { ...rest, replies };
 };
+
+/** An input that waits, as a `queue` event shows it. */
+export const shownInput = ({ submissionId, text, whenBusy, details }: QueuedInput): ShownInput => ({
+  submissionId,
+  text,
+  whenBusy,
+  ...(details !== undefined && { details }),
+});
 
 /** The document with its queue dropped. An ask dropped with it is answered with an error. */
 export function withoutQueue(doc: SessionDoc): SessionDoc {

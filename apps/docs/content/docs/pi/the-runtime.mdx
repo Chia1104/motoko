@@ -222,8 +222,11 @@ With no run going, an input of any of the three starts a run. The session's stre
 `queue` events, and it marks a steer's `user` event ([wire](/docs/wire/events#steering-and-the-queue)).
 
 `withdraw` takes back an input that is still waiting, by the `submissionId` that its `submit` returned. It rejects with
-`InvalidRequestError` for a submission the session does not hold, and for an ask's input. `abort` drops every input
-that waits, as pi-durable's abort does.
+`InvalidRequestError` for a submission the session does not hold, and for an ask's input. `abort` takes back
+every input that waits, as pi-durable's abort does, and resolves with those that are not asks. It takes them back at
+once, but resolves only when the session is idle, so a tool that ignores its `signal` holds the answer up. An `abort`
+that rejects meanwhile, such as when the instance closes, has taken the inputs already, and a later one does not list
+them.
 
 The runtime stores a steer as a `motoko.steer` entry rather than `pi.user`, whichever run the steer lands in. The
 stream can then tell an input that joined a run from one that a failed run handed to the next. The runtime stores any

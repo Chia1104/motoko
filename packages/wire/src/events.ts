@@ -86,6 +86,13 @@ const queuedInputSchema = z.object({
 });
 export type QueuedInput = z.infer<typeof queuedInputSchema>;
 
+/** An input an `abort` took back while it waited for a run: what a client needs to put it back in its message box. */
+export const withdrawnInputSchema = queuedInputSchema.extend({
+  /** The images submitted with the text, in order, as a `user` event shows them. */
+  images: z.array(storedImageSchema).optional(),
+});
+export type WithdrawnInput = z.infer<typeof withdrawnInputSchema>;
+
 /** A child session a delegate's call made: the key of the task it works on, and the kind of the sub-agent it runs. */
 export const childSessionSchema = z.object({ key: z.string(), sessionId: z.string(), agent: z.string() });
 export type ChildSession = z.infer<typeof childSessionSchema>;

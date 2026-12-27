@@ -22,7 +22,7 @@ session.wait(submissionId, { signal? })         // { status: "answered", text, d
 session.events({ from?, live?, signal? })       // AsyncIterable<{ cursor, event }>; live: false ends at the newest commit
 session.approve([{ toolCallId, approved, comment? }])  // [{ toolCallId, outcome: "applied" | "already_decided" }]; all of the batch, or none
 session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
-session.abort()
+session.abort()                                 // { withdrawn }, the inputs that waited
 session.compact({ instructions? })              // resolves once admitted; the stream shows it go
 session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata? })  // one commit; null puts back the agent's
 session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, budget?, metadata? }

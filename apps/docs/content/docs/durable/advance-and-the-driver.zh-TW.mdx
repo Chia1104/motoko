@@ -53,7 +53,7 @@ session 有工作時，runtime 呼叫 driver 的 `start(ref)`。工作是指開�
 2. `advance` 丟出錯誤後，會有東西再呼叫它。
 3. `sleep` 之後，過了 `ms` 會有東西再呼叫它。提早呼叫也無妨。它會回傳剩餘時間的 `sleep`，所以計時器有最長延遲的 driver 可以分段等待。`memoryDriver` 每次最多等 `setTimeout` 的最長延遲，大約 24.8 天。
 
-session 呼叫可能在 commit 成功後才丟出錯誤，例如 `start` 失敗的 `submit`。app 用相同的 `requestId` 或相同的決定再呼叫一次，或再呼叫一次 `abort`，這次呼叫就會再次啟動 driver。
+session 呼叫可能在 commit 成功後才丟出錯誤，例如 `start` 失敗的 `submit`。app 用相同的 `requestId` 或相同的決定再呼叫一次，或再呼叫一次 `abort`，這次呼叫就會再次啟動 driver。`abort` 收回的 input 會留在 session 裡，直到有一次呼叫交還它們，所以第二次 `abort` 會列出失敗的那次收回的 input。
 
 ## 工作佇列上的 driver [#a-driver-on-a-job-queue]
 

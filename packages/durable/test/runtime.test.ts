@@ -53,6 +53,32 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("hands back what an abort took to the abort after it, when the driver's start failed", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    let down = false;
+    let starts = 0;
+    const start = () => {
+      if (down) throw new Error("The job queue is down");
+      starts += 1;
+    };
+    const { runtime } = fauxRuntime(agent, [], { start });
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      await session.submit({ text: "Hi", requestId: "m1" });
+      const { submissionId } = await session.submit({ text: "Later", requestId: "m2" });
+      down = true;
+      await expect(session.abort()).rejects.toThrow("The job queue is down");
+      down = false;
+      starts = 0;
+      expect(await session.abort()).toEqual({ withdrawn: [{ submissionId, text: "Later", whenBusy: "queue" }] });
+      expect(starts).toBe(1);
+      expect(await session.abort()).toEqual({ withdrawn: [] });
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("reads the run's log of the renamed session alone for its status, not those of the scope's other runs", async () => {
     const remove = defineTool({
       name: "remove",

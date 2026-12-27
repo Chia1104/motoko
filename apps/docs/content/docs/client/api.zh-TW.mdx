@@ -26,7 +26,7 @@ client.continue(sessionId, { requestId? }?): Promise<{ submissionId }>  // 接�
 client.withdraw(sessionId, submissionId): Promise<{ outcome }>  // withdrawn · already_placed · settled
 client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
 client.reply(sessionId, { toolCallId, token, text, isError? }): Promise<{ outcome }>  // applied · already_replied
-client.abort(sessionId): Promise<void>
+client.abort(sessionId): Promise<{ withdrawn }>   // 原本在佇列中等待的 input，不含 ask 的
 client.usage(sessionId): Promise<{ total, models }>  // session 的花費，含它的 child session
 client.contextTokens(sessionId): Promise<number>     // session 的下一次請求有多少 token
 client.image(sessionId, { mimeType, ref }): Promise<{ mimeType, data } | undefined>  // 以參照顯示的圖片
@@ -54,7 +54,7 @@ useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & 
   continue({ requestId? }?): Promise<{ submissionId }>  // 接續一次沒有回答就結束的 run
   withdraw(submissionId): Promise<{ outcome }>     // view.queued 中等待的 input
   decide(decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
-  abort(): Promise<void>
+  abort(): Promise<{ withdrawn }>                  // 原本在 view.queued 中等待的 input，不含 ask 的
   compact(instructions?): Promise<void>
 }
 useMotokoSessions(client: MotokoClient): MotokoSessionsState & {

@@ -1,7 +1,16 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 
-import type { Cursor, Image, ReplyAddress, RunEndReason, RunStatus, Spent, StreamItem } from "@chia1104/motoko-wire";
+import type {
+  Cursor,
+  Image,
+  ReplyAddress,
+  RunEndReason,
+  RunStatus,
+  Spent,
+  StreamItem,
+  WithdrawnInput,
+} from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
@@ -290,6 +299,15 @@ export interface WithdrawResult {
   readonly outcome: "withdrawn" | "already_placed" | "settled";
 }
 
+/** What `abort` did. */
+export interface AbortResult {
+  /**
+   * The inputs that waited for a run and now never reach the agent, in the order they were submitted, for a client to
+   * hand back to the user. An ask's is not among them, because its asker gets an answer.
+   */
+  readonly withdrawn: WithdrawnInput[];
+}
+
 export interface WaitOptions {
   /** Ends the wait, which rejects with the signal's reason. The input goes on. */
   readonly signal?: AbortSignal;
@@ -387,8 +405,13 @@ export interface MotokoSession {
    * whose token is another.
    */
   reply(input: ReplyInput): Promise<ReplyResult>;
-  /** Stops the run. What it produced so far is kept, and the run ends as aborted. */
-  abort(): Promise<void>;
+  /**
+   * Stops the run and takes back every input that waits for one, all in one commit. What the run produced so far is
+   * kept, and it ends as aborted. Resolves with the inputs taken back. An `abort` of a session with no run and nothing
+   * waiting changes nothing, so one sent again lists only what waited since. A call that rejects may have taken the
+   * inputs already. Whether the next `abort` then lists them is the runtime's: motoko-durable's does, motoko-pi's does not.
+   */
+  abort(): Promise<AbortResult>;
   /**
    * Summarizes the session's older messages into what the model reads from then on. The thread keeps them. Resolves
    * once the compaction is admitted. It runs while the session keeps working, and its summary lands at once when the

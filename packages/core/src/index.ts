@@ -94,6 +94,7 @@ export type {
   SubmitResult,
   ToolSelection,
   WaitOptions,
+  AbortResult,
   WithdrawResult,
 } from "./session.ts";
 export { SUMMARY_PROMPT, SUMMARY_SYSTEM_PROMPT, summaryText } from "./compaction.ts";

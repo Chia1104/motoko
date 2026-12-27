@@ -15,6 +15,7 @@ import { eventsOf, startsRun } from "../log.ts";
 import type { AssistantEntry, EndEntry, LoggedEntry } from "../log.ts";
 import type { LiveNotice, StoredSubmission } from "../store.ts";
 
+import { shownInput } from "./doc.ts";
 import type { Engine } from "./engine.ts";
 
 const WITHDRAWN: SubmissionOutcome = { status: "unanswered", reason: "withdrawn" };
@@ -281,12 +282,7 @@ export async function* events(
       }
     }
     delivered = Math.max(delivered, doc.head);
-    const items = doc.queue.map(({ submissionId, text, whenBusy, details }) => ({
-      submissionId,
-      text,
-      whenBusy,
-      ...(details !== undefined && { details }),
-    }));
+    const items = doc.queue.map(shownInput);
     const queue = JSON.stringify(items);
     if (queue !== shownQueue) {
       shownQueue = queue;

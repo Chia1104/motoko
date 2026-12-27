@@ -52,10 +52,7 @@ const handlers: {
     ),
   reply: (instance, { sessionId, toolCallId, token, text, isError }) =>
     instance.session(sessionId).reply({ toolCallId, token, text, ...(isError !== undefined && { isError }) }),
-  abort: async (instance, { sessionId }) => {
-    await instance.session(sessionId).abort();
-    return null;
-  },
+  abort: (instance, { sessionId }) => instance.session(sessionId).abort(),
   usage: (instance, { sessionId }) => instance.session(sessionId).usage(),
   contextTokens: (instance, { sessionId }) => instance.session(sessionId).contextTokens(),
   image: async (instance, { sessionId, ref }) => {
