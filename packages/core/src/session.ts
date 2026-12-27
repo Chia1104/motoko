@@ -159,6 +159,13 @@ export interface SessionOptions {
    */
   readonly maxTurns?: number;
   /**
+   * The most tool calls one run makes, in the order the model made them. A call past it does not run and asks no
+   * operator: it ends with an error that tells the model to answer with what it has. The run goes on, so `maxTurns` is
+   * what ends one that calls on all the same. The agent's `answer` and the nested calls a tool makes do not count. It is
+   * an integer of 1 or more. By default there is no limit.
+   */
+  readonly maxToolCalls?: number;
+  /**
    * The agent's tools the session may use. By default it may use all of them. It leaves alone a tool the runtime adds
    * besides the agent's, such as one of motoko-pi's app extensions.
    */
@@ -182,12 +189,13 @@ export interface SessionOptions {
 /**
  * A change to what a session runs with. A field left out keeps its value, and `null` puts back the agent's. For
  * `model`, `null` puts back the model a new session gets, which is the agent's or else the runtime's `defaultModel`.
- * For `thinkingLevel` and `maxTurns`, it puts back the runtime's default.
+ * For `thinkingLevel`, `maxTurns` and `maxToolCalls`, it puts back the runtime's default.
  */
 export interface SessionChange {
   readonly model?: ModelRef | null;
   readonly thinkingLevel?: ModelThinkingLevel | null;
   readonly maxTurns?: number | null;
+  readonly maxToolCalls?: number | null;
   readonly tools?: ToolSelection | null;
   readonly requiresApproval?: ApprovalRule | null;
   /** Replaces the budget whole. `null` takes it away. */
@@ -200,7 +208,7 @@ export interface SessionChange {
  * What an input changes in what its session runs with, as `configure` changes it. A field left out keeps its value, and
  * `null` puts back the default.
  */
-export type InputChange = Pick<SessionChange, "model" | "thinkingLevel" | "maxTurns" | "tools">;
+export type InputChange = Pick<SessionChange, "model" | "thinkingLevel" | "maxTurns" | "maxToolCalls" | "tools">;
 
 /** What a session runs with now. */
 export interface SessionSettings {
@@ -208,6 +216,8 @@ export interface SessionSettings {
   readonly thinkingLevel: ModelThinkingLevel;
   /** The most tool rounds one run takes. When absent, there is no limit. */
   readonly maxTurns?: number;
+  /** The most tool calls one run makes. When absent, there is no limit. */
+  readonly maxToolCalls?: number;
   /**
    * The agent's tools the session may use, in the agent's order. A tool the runtime adds besides the agent's, such as
    * one of motoko-pi's app extensions, is never listed, and the session may use it all the same.

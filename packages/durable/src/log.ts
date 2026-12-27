@@ -222,6 +222,24 @@ export const callsOf = (message: AssistantMessage): ToolCall[] =>
 export const callsAt = (seq: number, message: AssistantMessage): ToolCall[] =>
   callsOf(message).map((call) => ({ ...call, id: uniqueCallId(seq, call.id) }));
 
+/**
+ * The calls the model made in run `run` past the first `limit`, by their unique ids. Calls of `answer`, the name of the
+ * agent's own `answer` tool, do not count.
+ */
+export function callsPast(
+  log: readonly LoggedEntry[],
+  run: number,
+  limit: number | undefined,
+  answer: string | undefined,
+): ReadonlySet<string> {
+  if (limit === undefined) return new Set();
+  const calls = log.flatMap(({ seq, entry }) =>
+    seq > run && entry.type === "assistant" ? callsAt(seq, entry.message) : [],
+  );
+  const counted = calls.filter(({ name }) => name !== answer);
+  return new Set(counted.slice(limit).map(({ id }) => id));
+}
+
 export const startsRun = (entry: Entry) =>
   entry.type === "continue" || (entry.type === "user" && entry.joined === undefined);
 

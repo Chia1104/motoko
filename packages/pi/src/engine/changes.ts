@@ -39,6 +39,7 @@ type KeptChange = {
   model?: { provider: string; modelId: string };
   thinkingLevel?: ModelThinkingLevel | null;
   maxTurns?: number | null;
+  maxToolCalls?: number | null;
   tools?: StoredToolSelection | null;
 };
 
@@ -75,7 +76,8 @@ export function toolsChangeOf(
 export type ApplyChange = (tx: Tx, conversationId: ConversationId, change: StoredInputChange) => Promise<void>;
 
 /**
- * Applies a change as `configure` applies it: to pi-durable's agent, and the tools selection to the session's record.
+ * Applies a change as `configure` applies it: to pi-durable's agent, and the tools selection and the limit of tool calls
+ * to the session's record.
  * `tools` are the agent's own registrations.
  */
 export function applyChangeOf(agent: AgentDefinition, tools: () => ReadonlyMap<string, ToolRegistration>): ApplyChange {
@@ -87,10 +89,13 @@ export function applyChangeOf(agent: AgentDefinition, tools: () => ReadonlyMap<s
       ...(change.tools !== undefined && toolsChangeOf(tools(), agent, change.tools)),
     };
     if (Object.keys(agentChange).length > 0) await configure(tx, conversationId, agentChange);
-    if (change.tools === undefined) return;
+    if (change.tools === undefined && change.maxToolCalls === undefined) return;
     const doc = await tx.doc(SessionsDoc);
     const record = doc.sessions[String(conversationId)];
     if (record === undefined) return;
+    if (change.maxToolCalls === null) delete record.maxToolCalls;
+    else if (change.maxToolCalls !== undefined) record.maxToolCalls = change.maxToolCalls;
+    if (change.tools === undefined) return;
     if (change.tools === null) delete record.tools;
     else record.tools = change.tools;
     if (record.tools !== undefined) doc.agentTools = [...tools().keys()];

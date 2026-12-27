@@ -34,6 +34,7 @@ export interface SnapshotSettings {
   readonly model: ModelRef;
   readonly thinkingLevel?: ModelThinkingLevel;
   readonly maxTurns?: number;
+  readonly maxToolCalls?: number;
   readonly tools?: StoredToolSelection;
   readonly requiresApproval?: StoredApprovalRule;
   readonly budget?: SessionBudget;
@@ -233,6 +234,7 @@ const sessionSnapshot = z.strictObject({
     model: modelRef,
     thinkingLevel: z.enum(THINKING_LEVELS).optional(),
     maxTurns: z.int().positive().optional(),
+    maxToolCalls: z.int().positive().optional(),
     tools: z.union([z.array(z.string()), z.strictObject({ remove: z.array(z.string()) })]).optional(),
     requiresApproval: z
       .union([

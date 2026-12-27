@@ -14,7 +14,7 @@ import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { contextTokens, planCompaction, summaryOf, summaryPrompt } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
-import { callsAt, callsOf, clip, endOf, messagesOf, nextStep, systemChange } from "../log.ts";
+import { callsAt, callsOf, callsPast, clip, endOf, messagesOf, nextStep, systemChange } from "../log.ts";
 import type { AssistantEntry, Entry, LoggedEntry, Step } from "../log.ts";
 import type { CompactionState, PendingReply, SessionDoc } from "../store.ts";
 
@@ -96,7 +96,17 @@ async function takeStep(
     case "model":
       return { next: await ask(engine, ref, agent, doc, await context(), step), delivery };
     case "tools":
-      return { next: await callTools(engine, ref, agent, doc, step), delivery };
+      return {
+        next: await callTools(
+          engine,
+          ref,
+          agent,
+          doc,
+          step,
+          callsPast(state, step.run, doc.maxToolCalls, agent.answer?.name),
+        ),
+        delivery,
+      };
   }
 }
 

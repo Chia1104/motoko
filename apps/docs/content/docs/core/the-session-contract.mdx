@@ -10,7 +10,7 @@ takes the app's messages and runs:
 runtime.get(agent | kind, name): MotokoInstance  // the instance `name` of the agent
 runtime.close()                                 // lets go of what it holds; calls on its instances reject afterwards
 instance.scope · instance.agent                 // { kind, name }, and the agent's definition
-instance.createSession({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata?, requestId? })
+instance.createSession({ model?, thinkingLevel?, maxTurns?, maxToolCalls?, tools?, requiresApproval?, budget?, metadata?, requestId? })
 instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata?, status }], oldest first
 instance.usage()                                // { total, models }: what its sessions spent
 instance.export()                               // its sessions as a snapshot, once every one has settled
@@ -24,8 +24,8 @@ session.approve([{ toolCallId, approved, comment? }])  // [{ toolCallId, outcome
 session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
 session.abort()                                 // { withdrawn }, the inputs that waited
 session.compact({ instructions? })              // resolves once admitted; the stream shows it go
-session.configure({ model?, thinkingLevel?, maxTurns?, tools?, requiresApproval?, budget?, metadata? })  // one commit; null puts back the agent's
-session.settings()                              // { model, thinkingLevel, maxTurns?, tools, requiresApproval?, budget?, metadata? }
+session.configure({ model?, thinkingLevel?, maxTurns?, maxToolCalls?, tools?, requiresApproval?, budget?, metadata? })  // one commit; null puts back the agent's
+session.settings()                              // { model, thinkingLevel, maxTurns?, maxToolCalls?, tools, requiresApproval?, budget?, metadata? }
 session.usage()                                 // { total, models }: what it and its child sessions spent
 session.contextTokens()                         // how many tokens its next model request holds
 session.image(ref)                              // base64 of an image it stored by reference, or undefined

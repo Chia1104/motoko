@@ -188,6 +188,8 @@ export interface DelegateTask<Ports = any> {
   readonly thinkingLevel?: ModelThinkingLevel;
   /** How many tool rounds the child session's run may take, 1 or more, in place of the caller's session's `maxTurns`. */
   readonly maxTurns?: number;
+  /** How many tool calls the child session's run may make, 1 or more, in place of the caller's session's `maxToolCalls`. */
+  readonly maxToolCalls?: number;
 }
 
 /** What a delegate's `start` hands its sub-agents. One that keeps a state gives `DelegateTasksWithState`. */
@@ -410,6 +412,7 @@ export interface StartedTask {
   readonly model?: ModelRef;
   readonly thinkingLevel?: ModelThinkingLevel;
   readonly maxTurns?: number;
+  readonly maxToolCalls?: number;
 }
 
 /** What a delegate's call started, as a runtime stores it. It is JSON. */
@@ -423,7 +426,8 @@ export interface StartedDelegate {
  * ends the call without any. `args` are the arguments the delegate's parameters validated, and `context` makes what
  * `start` gets, called only for a delegate that has one. It rejects with what `start` threw, and with a `TypeError`
  * for tasks no runtime takes: none, two of one key, one for an agent that is not the delegate's, one with a
- * `thinkingLevel` pi-ai does not have, or one with a `maxTurns` that is not an integer of 1 or more.
+ * `thinkingLevel` pi-ai does not have, or one with a `maxTurns` or `maxToolCalls` that is not an
+ * integer of 1 or more.
  */
 export async function startDelegate(
   tool: DelegateDefinition,
@@ -435,17 +439,20 @@ export async function startDelegate(
       ? { tasks: [{ agent: tool.agents[0]!, task: delegateParameters.parse(args).task }] }
       : await tool.start(args, await context());
   if (!("tasks" in started)) return { result: started };
-  const tasks = started.tasks.map(({ agent, task, key = agent.kind, model, thinkingLevel, maxTurns }): StartedTask => ({
-    key,
-    agent: agent.kind,
-    task,
-    ...(model !== undefined && { model: { provider: model.provider, modelId: model.modelId } }),
-    ...(thinkingLevel !== undefined && { thinkingLevel }),
-    ...(maxTurns !== undefined && { maxTurns }),
-  }));
+  const tasks = started.tasks.map(
+    ({ agent, task, key = agent.kind, model, thinkingLevel, maxTurns, maxToolCalls }): StartedTask => ({
+      key,
+      agent: agent.kind,
+      task,
+      ...(model !== undefined && { model: { provider: model.provider, modelId: model.modelId } }),
+      ...(thinkingLevel !== undefined && { thinkingLevel }),
+      ...(maxTurns !== undefined && { maxTurns }),
+      ...(maxToolCalls !== undefined && { maxToolCalls }),
+    }),
+  );
   if (tasks.length === 0) throw new TypeError(`Delegate \`${tool.name}\` started no task`);
   const keys = new Set<string>();
-  for (const [index, { key, agent, thinkingLevel, maxTurns }] of tasks.entries()) {
+  for (const [index, { key, agent, thinkingLevel, maxTurns, maxToolCalls }] of tasks.entries()) {
     if (!tool.agents.includes(started.tasks[index]!.agent)) {
       throw new TypeError(`Delegate \`${tool.name}\` gave a task to \`${agent}\`, which is not one of its agents`);
     }
@@ -456,10 +463,12 @@ export async function startDelegate(
         `Delegate \`${tool.name}\` gave the task \`${key}\` a \`thinkingLevel\` of ${String(thinkingLevel)}, not one of ${Object.keys(THINKING_LEVELS).join(", ")}`,
       );
     }
-    if (maxTurns !== undefined && !(Number.isSafeInteger(maxTurns) && maxTurns >= 1)) {
-      throw new TypeError(
-        `Delegate \`${tool.name}\` gave the task \`${key}\` a \`maxTurns\` of ${String(maxTurns)}, not an integer of 1 or more`,
-      );
+    for (const [name, limit] of Object.entries({ maxTurns, maxToolCalls })) {
+      if (limit !== undefined && !(Number.isSafeInteger(limit) && limit >= 1)) {
+        throw new TypeError(
+          `Delegate \`${tool.name}\` gave the task \`${key}\` a \`${name}\` of ${String(limit)}, not an integer of 1 or more`,
+        );
+      }
     }
   }
   const { state = null } = started;

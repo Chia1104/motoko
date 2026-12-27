@@ -8,6 +8,8 @@ import { ApprovalNotPendingError, InvalidRequestError } from "../errors.ts";
 import { modelCallId } from "../history.ts";
 import type { JsonValue } from "../json.ts";
 import { validated } from "../schema.ts";
+import type { MotokoSession } from "../session.ts";
+import { toolCallLimitText } from "../settings.ts";
 import { defineTool } from "../tool.ts";
 import type { ToolSpec } from "../tool.ts";
 
@@ -986,6 +988,101 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "approval:resolved")?.auto, undefined, "the decision");
     assertEqual(checked, [], "the calls autoApprove was asked about");
+  },
+
+  async "ends a run's calls past maxToolCalls unasked, counting those before an approval, and lets the next run call again"({
+    instance,
+    script,
+    ran,
+    requests,
+  }) {
+    const round = [
+      fauxToolCall("lookup", { key: "b" }, { id: "look-1" }),
+      fauxToolCall("lookup", { key: "c" }, { id: "look-2" }),
+      fauxToolCall("remove", { key: "d" }, { id: "remove-2" }),
+    ];
+    script([
+      callTool("remove", { key: "a" }, "remove-1"),
+      fauxAssistantMessage(round, { stopReason: "toolUse" }),
+      fauxAssistantMessage("I could not finish."),
+      callTool("lookup", { key: "e" }, "look-3"),
+      fauxAssistantMessage("Apples."),
+    ]);
+    const session = instance.session((await instance.createSession({ maxToolCalls: 2 })).id);
+    const { submissionId } = await session.submit({ text: "Tidy up", requestId: "m1" });
+    await readUntil(session, asksAbout("remove-1"));
+    await session.approve([{ toolCallId: await callId(session, "remove-1"), approved: true }]);
+    assertEqual(await session.wait(submissionId), { status: "answered", text: "I could not finish." }, "the outcome");
+    assertEqual(ran, ["remove a", "lookup b"], "what the tools ran");
+    assertEqual(
+      resultRead(requests),
+      { isError: true, content: [{ type: "text", text: toolCallLimitText(2) }] },
+      "what the model read of the last call",
+    );
+    const items = await readToNow(session);
+    const ends = items.flatMap(({ event }) =>
+      event.type === "tool:end" ? [`${modelCallId(event.toolCallId)} ${event.status}`] : [],
+    );
+    assertEqual(ends.toSorted(), ["look-1 ok", "look-2 error", "remove-1 ok", "remove-2 error"], "the calls' ends");
+    assertEqual(items.filter(({ event }) => event.type === "approval:request").length, 1, "the questions");
+    await session.wait((await session.submit({ text: "And e?", requestId: "m2" })).submissionId);
+    assertEqual(ran, ["remove a", "lookup b", "lookup e"], "what the tools ran with the next run");
+  },
+
+  async "counts a continue's calls anew against maxToolCalls"({ instance, script, ran }) {
+    script([
+      callTool("lookup", { key: "a" }, "look-1"),
+      callTool("lookup", { key: "b" }, "look-2"),
+      callTool("lookup", { key: "c" }, "look-3"),
+    ]);
+    const session = instance.session((await instance.createSession({ maxTurns: 1, maxToolCalls: 1 })).id);
+    await session.submit({ text: "Look them up", requestId: "m1" });
+    await readUntil(session, runEnds(1));
+    await session.continue({ requestId: "c1" });
+    await readUntil(session, runEnds(2));
+    await session.continue({ requestId: "c2" });
+    await readUntil(session, runEnds(3));
+    assertEqual(ran, ["lookup a", "lookup b", "lookup c"], "what the tools ran");
+  },
+
+  async "lets a call that waits for a decision or a reply go on when a configure lowers maxToolCalls, and ends the calls after it"({
+    instance,
+    script,
+    asked,
+    ran,
+  }) {
+    const rest = [callTool("lookup", { key: "c" }, "look-2"), fauxAssistantMessage("Done.")];
+    script([
+      callTool("lookup", { key: "a" }, "look-1"),
+      callTool("remove", { key: "b" }, "wait-1"),
+      ...rest,
+      callTool("lookup", { key: "a" }, "look-1"),
+      callTool("ask", { question: "Which?" }, "wait-1"),
+      ...rest,
+    ]);
+    const lowered = async (
+      waits: "approval:request" | "reply:wait",
+      settle: (session: MotokoSession) => Promise<unknown>,
+    ) => {
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "Tidy up", requestId: "m1" });
+      await readUntil(session, (event) => event.type === waits);
+      await session.configure({ maxToolCalls: 1 });
+      await settle(session);
+      await session.wait(submissionId);
+      const ends = (await readToNow(session)).flatMap(({ event }) =>
+        event.type === "tool:end" ? [`${modelCallId(event.toolCallId)} ${event.status}`] : [],
+      );
+      assertEqual(ends, ["look-1 ok", "wait-1 ok", "look-2 error"], `the calls' ends after ${waits}`);
+    };
+    await lowered("approval:request", async (session) =>
+      session.approve([{ toolCallId: await callId(session, "wait-1"), approved: true }]),
+    );
+    await lowered("reply:wait", async (session) => {
+      const { toolCallId, token } = asked[0]!.replyTo;
+      await session.reply({ toolCallId, token, text: "The red one." });
+    });
+    assertEqual(ran, ["lookup a", "remove b", "lookup a"], "what the tools ran");
   },
 };
 

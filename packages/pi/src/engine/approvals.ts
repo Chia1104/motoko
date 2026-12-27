@@ -7,6 +7,7 @@ import { defineDoc, defineSignal, hook, LiveDoc, ToolTask } from "@earendil-work
 import type {
   ConversationId,
   Harness,
+  HookApi,
   HookRegistration,
   JsonObject,
   SignalState,
@@ -27,13 +28,13 @@ import type {
   StateRefused,
   StorageScope,
 } from "@chia1104/motoko-core";
-import { ApprovalNotPendingError, declinedText, gateOf, modelCallId } from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, declinedText, gateOf, modelCallId, toolCallLimitText } from "@chia1104/motoko-core";
 
-import { callIdIn, callsOf, withUniqueCalls } from "./calls.ts";
+import { callIdIn, CallsDoc, callsOf, withUniqueCalls } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
 import { checkedCall, MODEL_ARGS } from "./extensions.ts";
 import type { CallApi, Checked, GatedTool } from "./extensions.ts";
-import { isObject, runRules } from "./inputs.ts";
+import { callsUpTo, isObject, runRules } from "./inputs.ts";
 import { SessionsDoc } from "./sessions.ts";
 import { sessionState } from "./state.ts";
 
@@ -89,8 +90,8 @@ const GATE_CHECK = "motoko.gate.check";
 const GATE_AUTO = "motoko.gate.auto";
 
 /**
- * Why the call's own tool refused it: its `check` threw, or its parameters refuse the arguments. The model reads it as
- * it is, and a check that threw runs no more.
+ * Why the call was refused before an operator was asked: its tool's `check` threw, its parameters refuse the arguments,
+ * or it is past its run's `maxToolCalls`. The model reads it as it is, and a check that threw runs no more.
  */
 const GATE_REFUSED = "motoko.gate.refused";
 
@@ -168,6 +169,11 @@ const blockedResult = (call: ToolHookCall, code: string, message: string): ToolE
   diagnostics: call.parent === undefined ? [] : [{ severity: "error", code, message }],
 });
 
+/** Whether the call started before, as a call that parked runs the gate again when it wakes. */
+const started = async (api: HookApi, callId: string, context: Context): Promise<boolean> =>
+  (await api.snapshot(CallsDoc, api.conversationId, context))?.calls[await callIdIn(api, callId, context)] !==
+  undefined;
+
 export function approvalGate(
   agent: AgentDefinition,
   toolOf: (name: string) => GatedTool,
@@ -183,6 +189,16 @@ export function approvalGate(
       const refused = await api.memo<string>(GATE_REFUSED, context);
       if (refused !== undefined) return { block: refused };
       const asked = await api.memo<JsonObject>(GATE_ARGS, context);
+      if (asked === undefined && state === undefined && call.parent === undefined && call.name !== agent.answer?.name) {
+        const limit = (await api.snapshot(SessionsDoc, context))?.sessions[String(api.conversationId)]?.maxToolCalls;
+        if (
+          limit !== undefined &&
+          (await callsUpTo(api, context, call.id, agent.answer?.name)) > limit &&
+          !(await started(api, call.id, context))
+        ) {
+          return { block: await api.memo(GATE_REFUSED, toolCallLimitText(limit), context) };
+        }
+      }
       // SAFETY: pi-ai's JSON arguments differ from pi-durable's JSON only in typing their arrays readonly.
       let args = asked ?? (call.arguments as JsonObject);
       if (tool.check !== undefined) {
