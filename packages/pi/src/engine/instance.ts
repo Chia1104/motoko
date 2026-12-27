@@ -419,6 +419,7 @@ export class Instance implements PiInstance, SessionHome {
         ...(env !== undefined && { env }),
         models,
         registry,
+        conversationCreated: (tx, { id }) => keySession(tx, id),
         settings: () => ({
           ...(typeof settings === "function" ? settings() : settings),
           extensions: selection(),
@@ -723,7 +724,6 @@ export class Instance implements PiInstance, SessionHome {
         const rule = requiresApproval === undefined ? undefined : opened.storedRule(this.agent, requiresApproval);
         const createdAt = Date.now();
         const { id } = await tx.createConversation({ ownership: { kind: "ownerless" } });
-        await keySession(tx, id);
         const record: SessionRecord = {
           createdAt,
           updatedAt: createdAt,

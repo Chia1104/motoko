@@ -62,6 +62,7 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
       type: "{ maxRetries?, baseDelayMs? }",
       description: "How often the runtime sends a model request again after it failed for a passing reason, such as an overloaded provider.",
       default: "3 times, from 2000 ms, doubling up to 60 s",
+      typeDescriptionLink: "/docs/durable/the-runtime#retries",
     },
     images: {
       type: "ImageStoreOptions",
@@ -129,6 +130,16 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
     },
   }}
 />
+
+## Retries
+
+`retry` says how the runtime sends a model request again after it failed for a passing reason:
+
+- `maxRetries` is how often the runtime sends it again. It is a whole number, and `0` sends no request again.
+- `baseDelayMs` is the wait before the first resend, in milliseconds, from `0` to `2147483647`. Each later wait is twice
+  as long, and no wait is longer than 60 s.
+
+`createDurableRuntime` throws a `TypeError` for any other value, such as `Infinity` or `NaN`.
 
 ## Reports
 

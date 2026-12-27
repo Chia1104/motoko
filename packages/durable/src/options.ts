@@ -114,7 +114,8 @@ interface DurableRuntimeCommonOptions<Ports> {
   readonly thinkingLevel?: ModelThinkingLevel;
   /**
    * How often a model request that failed for a passing reason, such as an overloaded provider, is sent again, and
-   * the wait before the first resend, which doubles each time. Default: 3 times, from 2000 ms.
+   * the wait before the first resend, which doubles each time, up to 60 s. Default: 3 times, from 2000 ms. Throws a
+   * TypeError unless `maxRetries` is a whole number of 0 or more and `baseDelayMs` a number of milliseconds.
    */
   readonly retry?: { readonly maxRetries?: number; readonly baseDelayMs?: number };
   /**

@@ -42,7 +42,7 @@ import { historyOfRecord, HistoryRecord, ImportedDoc, recordOf } from "./history
 import { detailsOf, inputContent, inputRuleOf, metadataOf, pagesOf } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
-import { keySession, SessionsDoc, TitlesDoc } from "./sessions.ts";
+import { SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { exportedState, importState } from "./state.ts";
 import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
@@ -511,7 +511,6 @@ export async function importSessions(
         }),
         ...(settings.tools !== undefined && toolsChangeOf(opened.tools, agent, settings.tools)),
       });
-      await keySession(tx, id);
       doc.erasing.push(id);
       ids.set(session.id, String(id));
     }

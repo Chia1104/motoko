@@ -73,7 +73,8 @@ export const SessionsDoc = defineDoc<Sessions>({
 /**
  * What tells a session from every other, also from one of another store: a store counts its ids from the start, and an
  * import gives a session an id that another session of the store it came from may have. The `requestId`s of its calls
- * hold it. The commit that makes a session gives it one (`keySession`).
+ * hold it. The commit that makes a conversation gives it one (`keySession`), also a conversation that an app extension
+ * makes, whose calls run the agent's tools too.
  */
 export const SessionKeyDoc = defineDoc<{ key: string }>({
   kind: "runtime.session-key",
@@ -85,7 +86,7 @@ export const SessionKeyDoc = defineDoc<{ key: string }>({
   checkpointWhen: () => false,
 });
 
-/** Gives a session the commit makes a key of its own. */
+/** Gives a conversation the commit makes a key of its own. */
 export async function keySession(tx: Tx, id: ConversationId): Promise<void> {
   (await tx.doc(SessionKeyDoc, id)).key = crypto.randomUUID();
 }

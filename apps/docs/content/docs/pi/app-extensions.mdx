@@ -49,6 +49,9 @@ An app tool's call can park on its own work, when the tool's `execute` returns `
 a call in `runtime.calls` before it parks. Its sleep raises no question, and `approve()` refuses it, as it refuses a
 deferred call.
 
+An app tool may make a conversation of its own, as pi-durable's subagent tool does. The conversation starts with the
+agent's tools, and their calls there have [`requestId`s](/docs/core/definitions#tools) of their own, as a session's do.
+
 ## Hooks
 
 An app's `beforeTool` hook may watch a call, give it other `arguments`, or `block` it. It cannot make the call wait,

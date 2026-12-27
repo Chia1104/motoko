@@ -29,6 +29,8 @@ session 的 `tools` 只在它 agent 自己的工具裡挑選。app 的工具一�
 
 工具的 `execute` 回傳 `{ sleep }` 時，app 工具的呼叫可以為了自己的工作而暫停。runtime 會在這種呼叫暫停之前，把它記在 `runtime.calls`。它的休眠不會提出問題，`approve()` 也會拒絕它，和拒絕 deferred 呼叫一樣。
 
+app 工具可以建立自己的 conversation，pi-durable 的 subagent 工具就是這樣做。這個 conversation 一開始就有 agent 的工具，它們在那裡的呼叫有自己的 [`requestId`](/docs/core/definitions#tools)，和 session 的呼叫一樣。
+
 ## Hook [#hooks]
 
 app 的 `beforeTool` hook 可以觀察呼叫、給它其他 `arguments`，或 `block` 它。它不能讓呼叫等待，因為只有關卡能在呼叫執行前暫停它。hook 回傳 `sleep` 時，呼叫會以被擋下結束，錯誤說明 app hook 不能讓呼叫等待，也不會提出任何問題。hook 需要什麼，就自己 await 它。

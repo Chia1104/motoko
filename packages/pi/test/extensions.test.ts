@@ -1,11 +1,12 @@
 // Each test expects what the pi docs' "App extensions" says.
 
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
-import { defineExtension, defineTool as definePiDurableTool, wrapTool } from "@earendil-works/pi-durable";
+import { configure, defineExtension, defineTool as definePiDurableTool, wrapTool } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { describe, expect, it } from "vite-plus/test";
+import * as z from "zod";
 
-import { ApprovalNotPendingError, defineAgent, defineDelegate, modelCallId } from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, defineAgent, defineDelegate, defineTool, modelCallId } from "@chia1104/motoko-core";
 import type { ApprovedBy, AutoApprove } from "@chia1104/motoko-core";
 
 import { approvedBy } from "../src/index.ts";
@@ -144,6 +145,70 @@ describe("app extensions", () => {
       ["auto-1", "auto"],
       ["read-1", undefined],
     ]);
+  });
+
+  it("runs the agent's tools in the conversations an app tool makes, each call with a requestId of its own", async () => {
+    const requestIds: string[] = [];
+    const save = defineTool({
+      name: "save",
+      description: "Save a note",
+      tier: "write",
+      parameters: z.object({}),
+      async execute(_args, { requestId }) {
+        requestIds.push(requestId);
+        return { text: "Saved." };
+      },
+    });
+    const keeper = defineAgent({ kind: "keeper", instructions: "You keep notes.", tools: [save] });
+    // pi-durable's own subagent tool, as its README has it.
+    const subagent = defineExtension({
+      name: "subagent",
+      tools: [
+        definePiDurableTool({
+          name: "subagent",
+          description: "Hand a task to a subagent",
+          parameters: { type: "object", properties: {} },
+          async execute(_args, api, context) {
+            const child = await api.commit(async (tx) => {
+              const { id } = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
+              await configure(tx, id, { extensions: { remove: [subagent] } });
+              return id;
+            }, context);
+            const conversation = (await api.conversation(child, context))!;
+            const settled = await (
+              await conversation.submit({ type: "input", content: "Save it" }, context)
+            ).wait(context);
+            return { output: text(settled.status) };
+          },
+        }),
+      ],
+    });
+    const { faux, models, model } = fauxModels();
+    const runtime = openRuntime({
+      agents: [keeper],
+      host: memoryHost(),
+      models,
+      ports: {},
+      defaultModel: model,
+      extensionsFor: () => [{ extension: subagent, tier: () => "read" }],
+    });
+    faux.setResponses([
+      ...["s-1", "s-2"].flatMap((id) => [
+        call("subagent", {}, id),
+        call("save", {}, "call-0"),
+        fauxAssistantMessage("Saved."),
+      ]),
+      call("save", {}, "call-0"),
+      fauxAssistantMessage("Done."),
+    ]);
+    const instance = runtime.get(keeper, "alice");
+    const session = instance.session((await instance.createSession()).id);
+    const { submissionId } = await session.submit({ text: "Save it three times", requestId: "1" });
+    expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Done." });
+    // Without its round's number and the model's id, a requestId names the conversation by its id and its key.
+    const conversations = requestIds.map((each) => each.replace(/:\d+:call-0$/, ""));
+    for (const each of conversations) expect(each).toMatch(/:\d+:[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/);
+    expect(new Set(conversations).size).toBe(3);
   });
 
   it("asks before every call of a tool the app gives no tier, whatever the session's rule says", async () => {
