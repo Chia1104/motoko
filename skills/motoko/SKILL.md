@@ -1,6 +1,6 @@
 ---
 name: motoko
-description: Build apps on Motoko, the durable runtime for interactive AI agents published as the `@chia1104/motoko-*` packages. Use it for any task in a project that depends on a `@chia1104/motoko-*` package or asks for Motoko by name, even a one-line change. That covers defining agents and tools (defineAgent, defineTool, delegates, deferred tools), running them with createPiRuntime or createDurableRuntime, and choosing a host and store (SQLite in Node or Electron, Postgres or MySQL, a Cloudflare Durable Object, a durable engine such as Temporal or Vercel Workflow). It also covers per-user instances with modelsFor and portsFor, tool approval, steering a run, serving with motokoHandler or MotokoCapability, and following sessions from a browser with motokoClient and its React hooks. Motoko is unreleased, no model was trained on it, and its API changes without deprecation, so load this skill and read the docs it points to rather than guessing an API.
+description: Build apps on Motoko, the durable runtime for interactive AI agents published as the `@chia1104/motoko-*` packages. Use it for any task in a project that depends on a `@chia1104/motoko-*` package or asks for Motoko by name, even a one-line change. That covers defining agents and tools (defineAgent, defineTool, delegates, deferred tools), running them with createPiRuntime or createDurableRuntime, and choosing a host and store (SQLite in Node or Electron, Postgres or MySQL, a Cloudflare Durable Object, a durable engine such as Temporal or Vercel Workflow). It also covers per-user instances with modelsFor and portsFor, tool approval, steering a run, serving with motokoHandler or MotokoCapability, and following sessions from a browser with motokoClient and its React hooks. Motoko is in beta, no model was trained on it, and its API changes without deprecation, so load this skill and read the docs it points to rather than guessing an API.
 ---
 
 # Motoko
@@ -11,7 +11,7 @@ definition runs in Electron, on Node.js, or in a Cloudflare Durable Object.
 
 ## Read before you write
 
-No model was trained on Motoko, and until its first release an API changes outright, with no deprecation. A call
+No model was trained on Motoko, and until its first stable release an API changes outright, with no deprecation. A call
 written from memory, or from this skill alone, is likely to be wrong. Read the page that covers an API before you
 write code that uses it.
 
@@ -58,6 +58,9 @@ https://motoko.chia1104.dev/docs/choosing-packages.md for the install commands, 
 
 Every app also takes `@chia1104/motoko-core` for its definitions. A browser takes `@chia1104/motoko-client`, whichever
 server it talks to: [references/browser-client.md](references/browser-client.md).
+
+Motoko is in beta, so take every `@chia1104/motoko-*` package from npm's `beta` tag, as the docs' commands do, and keep
+them all at one version ([The beta](https://motoko.chia1104.dev/docs/choosing-packages.md#the-beta)).
 
 pi (`@earendil-works/*`) is the app's own dependency. Every Motoko package takes it as a peer at exactly the version
 Motoko was tested on, `1.11.0` today, because pi changes its API even in patch releases. A plain install saves a range

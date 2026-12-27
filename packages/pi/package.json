@@ -1,8 +1,13 @@
 {
   "name": "@chia1104/motoko-pi",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.0",
   "description": "Motoko's runtime on pi-durable: createPiRuntime, the host contract and the shared-database store.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Chia1104/motoko.git",
+    "directory": "packages/pi"
+  },
   "type": "module",
   "sideEffects": false,
   "files": [

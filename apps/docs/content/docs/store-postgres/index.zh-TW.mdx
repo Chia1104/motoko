@@ -6,7 +6,7 @@ description: "Motoko 以 Drizzle 實作的 Postgres store，把許多 agent inst
 `@chia1104/motoko-store-postgres` 是 Motoko 在 Postgres 上的 store。它以 Drizzle 實作，給每個 instance 一個 pi-durable `Storage` 和一個單一寫入者的 lease。許多 instance 共用 `motoko` schema 裡一組固定的資料表。每個 instance 以 `{ kind, name }` 為 scope，開啟新的 instance 會插入一列。store 從不執行 DDL。
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-postgres pg
+npm i @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-store-postgres@beta pg
 npm i -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
 ```
 

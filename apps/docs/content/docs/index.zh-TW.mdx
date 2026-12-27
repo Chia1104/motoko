@@ -8,7 +8,7 @@ app 為每個使用者或工作區各開一個具名的 agent instance。使用�
 同一份 agent 定義可以在 Electron、Node.js 和 Cloudflare Durable Object 裡執行。你的 host 自己擁有 instance 的狀態時，使用 [`@chia1104/motoko-pi`](/docs/pi) 搭配 pi-durable。你的伺服器已經有 durable 引擎時，使用 [`@chia1104/motoko-durable`](/docs/durable)。兩個 runtime 實作的是同一份 [session 契約](/docs/core/the-session-contract)。
 
 <Callout type="warn" title="實驗性">
-  Motoko 還在實驗階段，尚未發布任何版本。第一個版本發布前，API、wire 協定或 store 資料表的變更都會直接上線，沒有棄用期。目前請不要用在正式環境。
+  Motoko 還在實驗階段，目前只有 [beta 版](/docs/choosing-packages#the-beta)。第一個穩定版發布前，API、wire 協定或 store 資料表的變更都會直接上線，沒有棄用期。目前請不要用在正式環境。
 </Callout>
 
 <Cards>

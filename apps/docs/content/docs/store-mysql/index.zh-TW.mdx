@@ -6,7 +6,7 @@ description: "Motoko 以 Drizzle 實作的 MySQL store，把許多 agent instanc
 `@chia1104/motoko-store-mysql` 是 Motoko 在 MySQL 8.0.24 以上版本的 store。它以 Drizzle 實作，給每個 instance 一個 pi-durable `Storage` 和一個單一寫入者的 lease。許多 instance 共用一組固定的 `motoko_*` 資料表，這些資料表位在 app 的連線池所連的資料庫裡。每個 instance 以 `{ kind, name }` 為 scope，開啟新的 instance 會插入一列。store 從不執行 DDL。
 
 ```npm
-npm i @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-mysql mysql2
+npm i @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-store-mysql@beta mysql2
 npm i -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
 ```
 

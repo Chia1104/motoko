@@ -11,7 +11,7 @@ app 在一個 transport 上建立一個 client，而 client 在每種 transport 
 套件只匯入 `@chia1104/motoko-wire`，`/react` 另外匯入 React。它不含任何伺服器、Agents SDK、pi 或 Node 的程式碼。React `^19` 是選用的 peer dependency，只有 hook 需要它。套件重新匯出 view 的型別，以及 UI 讀取 view 用的輔助函式，wire 的 [view](/docs/wire/the-session-view) 有說明它們。所以瀏覽器 app 只需要從 client 匯入。
 
 ```npm
-npm i @chia1104/motoko-client
+npm i @chia1104/motoko-client@beta
 ```
 
 ## Entry [#entries]

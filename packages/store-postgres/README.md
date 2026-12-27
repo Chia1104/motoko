@@ -6,7 +6,7 @@ share one fixed set of tables in the `motoko` schema; each instance gets its own
 `@chia1104/motoko-durable`'s runtime, in the same database.
 
 ```bash
-pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-postgres pg
+pnpm add @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-store-postgres@beta pg
 pnpm add -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 \
   @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
 ```

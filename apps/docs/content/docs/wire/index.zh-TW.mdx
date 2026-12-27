@@ -8,7 +8,7 @@ Motoko 的用戶端會讀取 session 的 event，把它們折疊成一個 view�
 伺服器從已 commit 的對話狀態推導出每個 event。即時 event、重播的歷史紀錄和恢復的 stream，都經過同一個 reducer 折疊。所以晚加入、重新連線或跟著重啟過的行程的用戶端，最後得到的 view，會和從頭到尾都連著的用戶端相同。
 
 ```npm
-npm i @chia1104/motoko-wire
+npm i @chia1104/motoko-wire@beta
 ```
 
 它有兩個 entry：
