@@ -32,6 +32,7 @@ import {
   timeLimit,
   withCompaction,
   withoutQueue,
+  withoutRequest,
   withReplies,
 } from "./doc.ts";
 import type { Ending, RunningCompaction } from "./doc.ts";
@@ -68,6 +69,9 @@ async function takeStep(
   const state = await engine.entries(ref, doc, stateStart(doc));
   const step = nextStep(state);
   if (doc.abort !== undefined) {
+    // The step whose request the abort stopped ends the run with the partial reply, which this one does not have.
+    const grace = doc.abort === doc.run ? (doc.requesting?.endsBy ?? 0) - Date.now() : 0;
+    if (grace > 0) return { next: { kind: "sleep", ms: grace } };
     const open = step.kind === "tools" ? step.calls : [];
     if (doc.abort === doc.run) await cancel(engine, ref, agent, open);
     await engine.commitAt(ref, doc.head, (fresh) => {
@@ -257,6 +261,13 @@ async function ask(
       await work.recheck();
       work.signal.throwIfAborted();
     }
+    // A step sent again, after one that was cut off, finds the request marked already.
+    if (doc.requesting === undefined) {
+      const marked = await engine.commitAt(ref, doc.head, (fresh) =>
+        fresh.abort === undefined ? { doc: { ...fresh, requesting: {} } } : undefined,
+      );
+      if (!marked) return CONTINUE;
+    }
     const stream = models.streamSimple(
       model,
       { messages: request },
@@ -286,6 +297,10 @@ async function ask(
     // Stopped before the model answered: a read of the images that hung, or a stream that threw as it was aborted.
     engine.checkOpen(ref.scope);
     if (time !== undefined && work.timedOut()) return end(timeLimit(time.limit));
+    // It has no reply for the run's end, so the next step need not wait for it.
+    await engine.commitAt(ref, doc.head, (fresh) =>
+      fresh.requesting === undefined ? undefined : { doc: withoutRequest(fresh) },
+    );
     return CONTINUE;
   }
   const spent = work.spent();
@@ -319,7 +334,7 @@ async function ask(
   if (ms !== undefined) {
     const error = clip(message.errorMessage ?? "The model request failed");
     await engine.commitAt(ref, doc.head, (fresh) => ({
-      doc: { ...spend(fresh, spent, message), retry: { attempt, at: Date.now() + ms, error } },
+      doc: { ...withoutRequest(spend(fresh, spent, message)), retry: { attempt, at: Date.now() + ms, error } },
     }));
     return { kind: "sleep", ms };
   }

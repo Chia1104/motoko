@@ -81,6 +81,12 @@ export function ownSubmission(submissions: SessionDoc["submissions"], requestId:
   return { submissionId, ...(title !== undefined && { title }) };
 }
 
+/** The document once the step that sent the run's model request is done with it, having committed no reply. */
+export function withoutRequest(doc: SessionDoc): SessionDoc {
+  const { requesting: _requesting, ...rest } = doc;
+  return rest;
+}
+
 export const compacting = (doc: SessionDoc) => doc.compaction?.status === "running";
 
 export function withCompaction(doc: SessionDoc, state: CompactionState | undefined): SessionDoc {
@@ -114,7 +120,8 @@ export function statusOf(run: readonly LoggedEntry[]): RunStatus {
 
 /**
  * The document and the numbered entries a change commits on top of `before`. What the entries say of the run, the
- * model's context, the retry and the submissions they place is kept in the document here, so no call keeps it by hand.
+ * model's context, the request, the retry and the submissions they place is kept in the document here, so no call keeps
+ * it by hand.
  */
 export function applied(before: SessionDoc, change: Change): { doc: SessionDoc; entries: LoggedEntry[] } {
   const entries = (change.entries ?? []).map((entry, index) => ({ seq: before.head + index + 1, entry }));
@@ -122,6 +129,7 @@ export function applied(before: SessionDoc, change: Change): { doc: SessionDoc; 
     run: _run,
     context: _context,
     abort: changedAbort,
+    requesting: changedRequesting,
     retry: changedRetry,
     worked: changedWorked,
     ...doc
@@ -129,6 +137,7 @@ export function applied(before: SessionDoc, change: Change): { doc: SessionDoc; 
   let run = before.run;
   let context = before.context;
   let abort = changedAbort;
+  let requesting = changedRequesting;
   let retry = changedRetry;
   let worked = changedWorked;
   const placed = new Map<string, number>();
@@ -136,7 +145,7 @@ export function applied(before: SessionDoc, change: Change): { doc: SessionDoc; 
     if (startsRun(entry)) run = seq;
     if (entry.type === "compaction") context = entry.firstKept;
     if (entry.type === "user" || entry.type === "continue") placed.set(entry.submissionId, seq);
-    if (entry.type === "assistant" || entry.type === "end") retry = undefined;
+    if (entry.type === "assistant" || entry.type === "end") retry = requesting = undefined;
     if (entry.type === "end") run = abort = worked = undefined;
   }
   // An input that leaves the queue without an entry was withdrawn, or dropped with an aborted run.
@@ -171,6 +180,7 @@ export function applied(before: SessionDoc, change: Change): { doc: SessionDoc; 
       ...(run !== undefined && { run }),
       ...(context !== undefined && { context }),
       ...(abort !== undefined && { abort }),
+      ...(requesting !== undefined && { requesting }),
       ...(retry !== undefined && { retry }),
       ...(worked !== undefined && { worked }),
     },

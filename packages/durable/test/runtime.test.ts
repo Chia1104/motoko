@@ -1,7 +1,7 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool, ModelsUnavailableError } from "@chia1104/motoko-core";
@@ -49,6 +49,38 @@ describe("the durable runtime", () => {
       }
       expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
     } finally {
+      await runtime.close();
+    }
+  });
+
+  it("ends an aborted run whose step died with its model request, once that step had its time", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    const { promise: requested, resolve: request } = Promise.withResolvers<void>();
+    // The step that sends it never comes back, as in a process that died.
+    const lost: FauxResponseStep = () => {
+      request();
+      return new Promise(() => undefined);
+    };
+    const { runtime } = fauxRuntime(agent, [lost], { start: () => undefined });
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      const session = instance.session(id);
+      const ref = { scope: instance.scope, sessionId: id };
+      const { submissionId } = await session.submit({ text: "Hi", requestId: "m1" });
+      void runtime.advance(ref);
+      await requested;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      await session.abort();
+      expect(await runtime.advance(ref)).toEqual({ kind: "sleep", ms: 3_000 });
+      vi.setSystemTime(Date.now() + 1_000);
+      await session.abort();
+      expect(await runtime.advance(ref)).toEqual({ kind: "sleep", ms: 2_000 });
+      vi.setSystemTime(Date.now() + 2_000);
+      expect(await runtime.advance(ref)).toEqual({ kind: "continue" });
+      expect(await session.wait(submissionId)).toEqual({ status: "unanswered", reason: "aborted", code: "aborted" });
+    } finally {
+      vi.useRealTimers();
       await runtime.close();
     }
   });

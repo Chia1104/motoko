@@ -67,6 +67,8 @@ app 呼叫 `abort`，runtime 就在 store 裡標記這次 run。為這次 run �
 
 下一步以 `aborted` 結束 run，它進行中的呼叫也以 `aborted` 結束。讀取發現 run 已經結束時，步驟的工作也會停下。這發生在另一個 worker 先結束了已中止的 run 時，結束 run 會一併清除標記。
 
+被中止的 run 會保留目前為止串流的回覆，以及它的請求花費的用量。只有送出請求的步驟擁有這些內容。所以步驟在送出請求之前，會先在 session 的文件上做記號。abort 發現這個記號時，會給那個步驟 3 秒來結束 run。由 abort 另外啟動的 driver 會得到 `sleep`，時間是剩下的毫秒數。時間過後，任何步驟都會結束 run，但不含那則回覆，因為送出請求的步驟可能已經死掉。沒有發現請求的 abort 會立刻結束 run。
+
 讀取了請求圖片的步驟，在送出請求之前會再讀一次 session。只有 run 仍在進行時，它才送出請求。這次讀取失敗會讓步驟丟出錯誤，由它的 driver 再次呼叫。
 
 在 abort 生效後才 commit run 結束的步驟，同樣以 `aborted` 結束 run。所以在 abort 之前讀取 session 的步驟，不會讓任何 abort 遺失。引擎永遠不必取消正在執行的步驟。
@@ -84,6 +86,8 @@ app 呼叫 `abort`，runtime 就在 store 裡標記這次 run。為這次 run �
 3. 每次 commit 在生效後丟出一次錯誤；
 4. 每次 start 同時執行兩次。
 
-每次執行都必須歸併成和正常執行相同的 view，時間和回覆的用量除外。再次執行的步驟會在 session 的 [provider session id](/docs/durable/what-it-runs#the-provider-session) 下重送請求，provider 會從快取讀取重送請求中更多的內容。最後一個案例會中止一個重試要 sleep 一小時的 session，run 必須在 suite 的逾時內結束。
+每次執行都必須歸併成和正常執行相同的 view，時間和回覆的用量除外。再次執行的步驟會在 session 的 [provider session id](/docs/durable/what-it-runs#the-provider-session) 下重送請求，provider 會從快取讀取重送請求中更多的內容。
+
+另外兩個案例會中止 session。一個在重試要 sleep 一小時的時候中止，run 必須在 suite 的逾時內結束。另一個在回覆串流途中中止，run 必須保留已經串流的內容。
 
 driver 如果在迴圈結束時丟掉剛送達的 start，就違反了承諾 1，但它仍可能通過 suite。發生這種情況的時間窗只有幾個 microtask 寬。

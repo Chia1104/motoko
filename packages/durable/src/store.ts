@@ -134,6 +134,12 @@ export interface SessionDoc {
   readonly active: boolean;
   /** The run `abort` stopped, which its loop ends as aborted. */
   readonly abort?: number;
+  /**
+   * Set as a step of the run sends a model request, until the step commits what came of it. A step that was cut off
+   * leaves it behind. An `abort` that finds it sets `endsBy`: until then, only the step that sent the request ends the
+   * run, so the reply it got so far is kept.
+   */
+  readonly requesting?: { readonly endsBy?: number };
   readonly queue: readonly QueuedInput[];
   /**
    * The inputs `abort` took from the queue and has not handed back yet, oldest first. They stay after a call that failed
