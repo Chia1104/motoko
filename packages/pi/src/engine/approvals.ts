@@ -280,34 +280,34 @@ export async function decide(
     ids.add(toolCallId);
   }
   if (decisions.length === 0) return [];
-  const [stored, calls, decided] = await Promise.all([
+  const [stored, calls] = await Promise.all([
     harness.snapshot(LiveDoc, conversationId, context),
     callsOf(harness, conversationId),
-    decisionsOf(harness, conversationId),
   ]);
   const live = stored && withUniqueCalls(stored);
-  const tasks = decisions.map((decision) => {
-    const waiting = [...(live?.tools ?? []), ...(live?.nestedTools ?? [])].find(
-      (slot) =>
-        slot.callId === decision.toolCallId &&
-        ((slot.status === "sleeping" && calls[slot.callId] === undefined) ||
-          (slot.status === "pending" && gated(slot.name))),
-    );
-    if (waiting?.taskId !== undefined) return waiting.taskId;
-    // A decision sent again after its call went on.
-    if (Object.hasOwn(decided, decision.toolCallId)) return undefined;
-    throw new ApprovalNotPendingError(decision.toolCallId);
-  });
+  const slots = [...(live?.tools ?? []), ...(live?.nestedTools ?? [])];
+  /** The task of each call that waits, and `undefined` for a call that waits for no decision. */
+  const tasks = decisions.map(
+    ({ toolCallId }) =>
+      slots.find(
+        (slot) =>
+          slot.callId === toolCallId &&
+          ((slot.status === "sleeping" && calls[toolCallId] === undefined) ||
+            (slot.status === "pending" && gated(slot.name))),
+      )?.taskId,
+  );
   return harness.commit(async (tx) => {
     const outcomes: ApprovalOutcome[] = [];
     const doc = await tx.doc(ApprovalsDoc, conversationId);
     // Read before any write, because a transaction reads no table after its first write.
     const asked = await Promise.all(tasks.map(async (task) => task && (await tx.task(task))?.memos?.[GATE_ARGS]));
+    // The decisions as this commit finds them, since a call that waited in the snapshot may be decided and over by now.
+    const decided = decisions.map(({ toolCallId }) => Object.hasOwn(doc.decisions, toolCallId));
     // All at once, because a delivery reads its task's table and then writes it.
     const deliveries = await Promise.all(
       decisions.map(({ toolCallId, approved, comment }, index) => {
         const task = tasks[index];
-        if (task === undefined) return "duplicate";
+        if (task === undefined || decided[index]) return undefined;
         return tx.signal(task, ApprovalSignal, modelCallId(toolCallId), {
           approved,
           ...(comment !== undefined && { comment }),
@@ -316,12 +316,11 @@ export async function decide(
     );
     for (const [index, decision] of decisions.entries()) {
       const comment = decision.comment;
-      const delivered = deliveries[index];
-      if (delivered === "duplicate") {
+      if (decided[index]) {
         outcomes.push({ toolCallId: decision.toolCallId, outcome: "already_decided" });
         continue;
       }
-      if (delivered !== "delivered") throw new ApprovalNotPendingError(decision.toolCallId);
+      if (deliveries[index] !== "delivered") throw new ApprovalNotPendingError(decision.toolCallId);
       const args = asked[index];
       const stored: StoredDecision = {
         approved: decision.approved,

@@ -2,8 +2,9 @@
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { Harness } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
-import { afterAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import * as z from "zod";
 
 import { ApprovalNotPendingError, defineAgent } from "@chia1104/motoko-core";
@@ -125,6 +126,53 @@ describe("a call of the model's the gate holds", () => {
     expect(await session.approve([approval])).toEqual([{ toolCallId, outcome: "applied" }]);
     await readUntil(session, isRunEnd);
     expect(deleted).toEqual(["a"]);
+  });
+
+  it("is already_decided for an approval that commits once another decided it and it ended", async () => {
+    // Holds the commit of the next `approve`, which has then read the session already.
+    let hold: { reached: () => void; released: Promise<void> } | undefined;
+    const open = Harness.open;
+    const opening = vi.spyOn(Harness, "open").mockImplementation(async (...args) => {
+      const harness = await open(...args);
+      const commit = harness.commit.bind(harness);
+      harness.commit = async (...given) => {
+        const held = hold;
+        hold = undefined;
+        held?.reached();
+        await held?.released;
+        return commit(...given);
+      };
+      return harness;
+    });
+    onTestFinished(() => opening.mockRestore());
+    const deleted: string[] = [];
+    const { faux, instance } = start(durableMemoryHost(), { deleted });
+    faux.setResponses([
+      fauxAssistantMessage(
+        ["a", "b"].map((key) => fauxToolCall("remove", { key }, { id: `rm-${key}` })),
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Deleted both."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Delete a and b", requestId: "1" });
+    const questions = asked(await readUntil(session, (_event, items) => asked(items).length === 2));
+    const [a, b] = questions.map(({ toolCallId }) => ({ toolCallId, approved: true }));
+
+    const { promise: reached, resolve: reach } = Promise.withResolvers<void>();
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    hold = { reached: reach, released };
+    const late = session.approve([a!, b!]);
+    await reached;
+    expect(await session.approve([a!])).toEqual([{ toolCallId: a!.toolCallId, outcome: "applied" }]);
+    await readUntil(session, (event) => event.type === "tool:end" && event.toolCallId === a!.toolCallId);
+    release();
+    expect(await late).toEqual([
+      { toolCallId: a!.toolCallId, outcome: "already_decided" },
+      { toolCallId: b!.toolCallId, outcome: "applied" },
+    ]);
+    await readUntil(session, isRunEnd);
+    expect(deleted).toEqual(["a", "b"]);
   });
 });
 
