@@ -17,10 +17,10 @@ export const STEER_ENTRY = "motoko.steer";
 /** pi-durable's `pi.user` holds no data. */
 const INPUT_ENTRY = "motoko.input";
 
-/**
- * An input's own content: what was submitted, without the context its app extensions put after it, whose names its
- * entry's `data` lists.
- */
+/** Stands for the context an input was submitted with in its entry's list of whose context it holds. */
+const SUBMITTED = "submit";
+
+/** An input's own content: its images and text, without the contexts after it, which its entry's `data` lists. */
 export function inputContent(data: JsonValue | undefined, content: UserMessage["content"]): UserMessage["content"] {
   const context = isObject(data) && Array.isArray(data.context) ? data.context.length : 0;
   return context === 0 || typeof content === "string" ? content : content.slice(0, -context);
@@ -96,8 +96,8 @@ interface InputData {
 }
 
 /**
- * The entry an input is placed as. Its data holds what it was submitted with and, as `context`, the names of the app
- * extensions whose context follows its own content, in order.
+ * The entry an input is placed as. Its data holds what it was submitted with and, as `context`, whose context follows its
+ * own content, in order: `SUBMITTED`, or an app extension's name.
  */
 function inputEntry(
   steer: boolean,
@@ -118,8 +118,8 @@ function inputEntry(
 }
 
 /**
- * What an input is admitted with: its content, its images then its text, followed by the context of its session's app
- * extensions, and its entry.
+ * What an input is admitted with: its content, its images then its text, followed by the context it was submitted with
+ * and that of its session's app extensions, and its entry.
  */
 export interface ResolvedInput {
   readonly content: UserMessage["content"];
@@ -130,6 +130,8 @@ export interface UnresolvedInput {
   readonly session: ContextSession;
   readonly text: string;
   readonly images?: readonly StoredImage[];
+  /** The `context` it was submitted with, a text each. */
+  readonly submitted?: readonly string[];
   readonly metadata?: MetadataObject;
   readonly details?: MetadataObject;
   readonly requiresApproval?: { add: string[] };
@@ -142,13 +144,16 @@ export function contextSession(id: string, metadata: JsonObject | undefined): Co
   return { id, ...(metadata !== undefined && { metadata: JSON.parse(JSON.stringify(metadata)) as MetadataObject }) };
 }
 
-/** Runs each `context`, in order, and puts what they return after the input's own content, one text block each. */
+/**
+ * Runs each `context`, in order, and puts what they return after the input's own content and the context it was
+ * submitted with, one text block each.
+ */
 export async function resolveInput(
   contexts: readonly SelectedContext[],
-  { session, text, images = [], metadata, details, requiresApproval, steer }: UnresolvedInput,
+  { session, text, images = [], submitted = [], metadata, details, requiresApproval, steer }: UnresolvedInput,
 ): Promise<ResolvedInput> {
-  const names: string[] = [];
-  const kept: string[] = [];
+  const names = submitted.map(() => SUBMITTED);
+  const kept = [...submitted];
   for (const { name, context } of contexts) {
     const resolved: unknown = await context({ session, text, ...(metadata !== undefined && { metadata }) });
     if (resolved === undefined || resolved === "") continue;

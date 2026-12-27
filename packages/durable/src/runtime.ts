@@ -12,6 +12,7 @@ import {
   ownsImage,
   refusedAsk,
   refusedConfigure,
+  refusedContext,
   refusedDetails,
   refusedImages,
   refusedInputRule,
@@ -105,6 +106,7 @@ async function submit(
     input.replyTo === undefined
       ? (refusedMetadata(input) ??
         refusedDetails(input) ??
+        refusedContext(input) ??
         refusedImages(input) ??
         refusedInputRule(agent.kind, agent.tiers, input) ??
         refusedConfigure(input))

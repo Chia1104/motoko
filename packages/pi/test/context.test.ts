@@ -287,7 +287,7 @@ describe("a context's input", () => {
     ]);
   });
 
-  it("puts each extension's context in the order extensionsFor lists them, leaving out what adds none", async () => {
+  it("puts the submitted context first, then each extension's in the order extensionsFor lists them, leaving out what adds none", async () => {
     const { instance, script, requests } = start({
       extensions: () => [
         defineContext({ name: "first", input: () => "one" }),
@@ -298,9 +298,9 @@ describe("a context's input", () => {
     });
     script([answer("done")]);
     const session = instance.session((await instance.createSession()).id);
-    await session.submit({ text: "Go", requestId: "1" });
+    await session.submit({ text: "Go", context: "submitted", requestId: "1" });
     await readUntil(session, isRunEnd);
-    expect(users(requests[0]!)).toEqual(["Go|<first>\none\n</first>|plain|<last>\ntwo\n</last>"]);
+    expect(users(requests[0]!)).toEqual(["Go|submitted|<first>\none\n</first>|plain|<last>\ntwo\n</last>"]);
   });
 
   it("refuses a context that returns something other than a string", async () => {

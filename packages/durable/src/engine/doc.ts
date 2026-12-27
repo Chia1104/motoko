@@ -250,6 +250,7 @@ export function takeInputs(
       type: "user",
       text: input.text,
       ...(input.images !== undefined && { images: input.images }),
+      ...(input.context !== undefined && { context: input.context }),
       at: input.at,
       submissionId: input.submissionId,
       ...(joined !== undefined && { joined }),

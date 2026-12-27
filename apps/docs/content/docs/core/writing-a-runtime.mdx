@@ -184,6 +184,8 @@ A runtime refuses the same settings as every other runtime, with the checks core
   says why `submit` refuses its own.
 - `refusedTitle(title)` says why `rename` refuses a title.
 - `refusedDetails(input)` says why `submit` refuses its `details`.
+- `refusedContext(input)` says why `submit` refuses its `context`. `inputContext(input)` gives it as the input's history
+  entry keeps it, once `refusedContext` took it.
 - `refusedInputRule(kind, tiers, input)` says why `submit` or `continue` refuses its `requiresApproval`.
   `inputRule(input)` gives the rule the runtime keeps with the input or the `continue`, its tiers once each, once
   `refusedInputRule` took it.

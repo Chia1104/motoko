@@ -31,7 +31,8 @@ each session it holds:
 - Its history, as one list of entries of what the model read and what the stream showed. The entries are inputs and
   `continue`s, the model's replies as pi-ai returned them, decisions on gated calls, delegates' child sessions, the
   results of calls, compactions and the ends of runs.
-  - An input keeps the context its runtime kept with it, such as motoko-pi's [`defineContext`](/docs/pi/context). The
+  - An input keeps the [context](/docs/core/what-a-session-runs-with#a-messages-context) it was submitted with, and
+    what its runtime added, as motoko-pi's [`defineContext`](/docs/pi/context) does. The
     model reads that context after the input, and the stream does not show it.
   - A result keeps its text and images in the order its tool gave them.
   - A `continue` keeps the reply its runtime gave the model in place of a request. One such reply is motoko-pi's answer

@@ -108,6 +108,25 @@ await session.submit({
 
 `submit` 和 `continue` 會拒絕 `configure` 拒絕的變更，錯誤也相同，而且什麼都不接受。以它們接受過的 `requestId` 重試時，回傳第一次回傳的結果，不拒絕任何變更，即使 `configure` 這時會拒絕它。steer 加入進行中的 run，所以不接受 `configure`，ask 也不接受。wire 的 `submit` 同樣不接受，因為 session 的執行設定由 app 的伺服器選擇。
 
+## 訊息的 context [#a-messages-context]
+
+app 在 `submit` 帶上 `context`，隨訊息告訴模型一些不給用戶端看的內容。例如目前時間、使用者所在的頁面，或使用者輸入的指令代表什麼。`text` 仍然是使用者寫的文字。
+
+```ts
+await session.submit({
+  text: "/summarize",
+  context: "The user is reading /posts/42.\nThe command asks for a summary of that page in three points.",
+  requestId,
+});
+```
+
+- 模型把 context 當作獨立的文字區塊，接在訊息的文字之後讀取，在它的 run 和之後的每個 run 裡都一樣。它不會改變，所以 provider 的 prefix cache 不會失效。compaction 會把它和訊息一起摘要。
+- `user` event、佇列和 session 的標題都不含 context，`abort` 交還的 input 也不含。app 再次提交這樣的 input 時，要重新給它 context。
+- steer 也接受 context，ask 不接受。空白的 context 不會加入任何東西。context 不是字串時，`submit` 會以 `InvalidRequestError` 拒絕，什麼都不接受。
+- wire 的 `submit` 不接受 `context`，因為除了使用者的文字之外還要告訴模型什麼，由 app 的伺服器決定。用戶端該顯示的訊息內容放在 [`details`](/docs/wire/events#a-messages-details)，模型從不讀取它。
+- [搬移](/docs/core/moving-an-instance)到另一個 runtime 的 instance 會帶著每則訊息的 context。
+- 在 motoko-pi 上，[`defineContext`](/docs/pi/context) 的 context 接在它之後。
+
 ## 由 app 決定的呼叫 [#calls-the-app-decides]
 
 runtime 的 `autoApprove` 選項，在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。它收到的呼叫是一個 `ApprovalCall`，包含 instance 的 `scope`、`sessionId` 和 session 的 `metadata`、呼叫的 `toolCallId`、`toolName` 和 `tier`、呼叫執行時使用的 `args`、巢狀呼叫的 `parentToolCallId`、讀取 [session 狀態](/docs/core/session-state)的 `state`，以及 run 停止或 instance 關閉時會中止的 `signal`。它回傳 `true` 讓呼叫執行，回傳 `false` 則去問操作者，也可以是 async。

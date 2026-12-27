@@ -233,6 +233,7 @@ async function fill(instance: MotokoInstance, script: SnapshotCase["script"]): P
     requestId: "m1",
     metadata: { from: "test" },
     details: { files: [{ name: "a.txt" }] },
+    context: "The user is on page 3.",
   });
   await session.wait(first.submissionId);
   const second = await session.submit({ text: "Delete a", requestId: "m2" });

@@ -68,7 +68,7 @@ export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
       readonly requiresApproval?: InputApprovalRule;
       /**
        * What the runtime kept with the input for the model, which the model reads after it and its stream does not
-       * show: on motoko-pi, the context of its app extensions, a text each.
+       * show, a text each: the `context` from `submit`, then, on motoko-pi, that of its app extensions.
        */
       readonly context?: readonly string[];
     }
