@@ -280,6 +280,9 @@ type InstanceReport =
       kind: "reply_failed"; sessionId: string; requestId: string;
       to: { scope, sessionId, toolCallId };  // the reply address, without its token
       attempt: number; gaveUp: boolean }
+  | { source: "runtime"; scope: StorageScope; error: string;
+      kind: "request_failed"; sessionId: string; purpose: "reply" | "compaction";
+      model?: ModelRef; attempt: number; gaveUp: boolean }
   | { source: "runtime"; scope: StorageScope; kind: "state_invalid"; sessionId: string; state: string; error: string }
   | { source: "runtime"; scope: StorageScope; kind: "image_missing"; sessionId: string; ref: string }
   | { source: "runtime"; scope: StorageScope; error: unknown; kind: "image_read_failed"; sessionId: string; ref: string };
@@ -301,6 +304,13 @@ faulted or a storage failure. The runtime's own kinds mean the following:
 - `auto_approve_failed`: `autoApprove` threw or rejected for the call it names, which waits for an operator, or the
   runtime could not commit the approval of a call `autoApprove` let run
   ([Durable approval](/docs/pi/durable-approval#calls-autoapprove-decides)).
+
+`request_failed` is a model request its provider failed, or a compaction that got no summary for another reason. Its
+`error` is the provider's own text, which [no client reads](/docs/wire/events#what-a-client-reads-of-an-error), so this
+is where an app logs it. `attempt` counts from 1, and `model` is there for a `reply` only. `gaveUp` is `false` while the
+run or the compaction goes on: the request is sent again, or a compaction follows an overflow. An abort before then ends
+the run with no further report. The runtime reads these from the session's commits as `onEvent` does, so it reports none
+that [`onEvent` would not hear](/docs/pi/events-from-committed-state#every-sessions-events).
 
 `state_invalid` names a state by `state`, whose stored value its schema refuses, with the schema's `error`. It read as
 its `initial` ([Session state](/docs/core/session-state#changing-its-shape)).

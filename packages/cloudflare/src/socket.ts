@@ -3,8 +3,8 @@ import * as z from "zod";
 
 import { callErrorOf, InstanceClosedError, InvalidCursorError, runCall } from "@chia1104/motoko-core";
 import type { MotokoInstance, SessionOptions, StorageScope } from "@chia1104/motoko-core";
-import { cursorSchema, decodeCursor } from "@chia1104/motoko-wire";
-import type { CallError, Cursor } from "@chia1104/motoko-wire";
+import { cursorSchema, decodeCursor, publicEvent } from "@chia1104/motoko-wire";
+import type { CallError, Cursor, PresentEvent } from "@chia1104/motoko-wire";
 import { callFrameSchema, motokoCalls, motokoFrame } from "@chia1104/motoko-wire/socket";
 import type {
   MotokoCall,
@@ -32,10 +32,11 @@ export type MotokoSessionOptions = (
   connection: Connection,
 ) => Omit<SessionOptions, "requestId"> | Promise<Omit<SessionOptions, "requestId">>;
 
-/** The app's decisions on the calls of a connection. */
+/** The app's decisions on the calls of a connection, and on what its clients read of the events. */
 export interface MotokoSocketOptions {
   readonly authorize?: MotokoAuthorize | undefined;
   readonly sessionOptions?: MotokoSessionOptions | undefined;
+  readonly present?: PresentEvent | undefined;
 }
 
 const STATE_KEY = "motoko";
@@ -81,19 +82,21 @@ export class MotokoSockets {
   readonly #report: (error: unknown) => void;
   readonly #authorize: MotokoAuthorize | undefined;
   readonly #sessionOptions: MotokoSessionOptions | undefined;
+  readonly #present: PresentEvent;
   readonly #readers = new Map<Connection, Map<string, Reader>>();
 
   constructor(
     connections: MotokoConnections,
     instance: () => MotokoInstance,
     report: (error: unknown) => void,
-    { authorize, sessionOptions }: MotokoSocketOptions = {},
+    { authorize, sessionOptions, present = publicEvent }: MotokoSocketOptions = {},
   ) {
     this.#connections = connections;
     this.#instance = instance;
     this.#report = report;
     this.#authorize = authorize;
     this.#sessionOptions = sessionOptions;
+    this.#present = present;
   }
 
   reattach(): void {
@@ -241,7 +244,8 @@ export class MotokoSockets {
         let sent = false;
         for await (const { cursor, event } of events) {
           if (signal.aborted) return;
-          if (!send(connection, { type: "motoko:event", sessionId, cursor, event })) return;
+          const shown = this.#present(event);
+          if (!send(connection, { type: "motoko:event", sessionId, cursor, event: shown })) return;
           sent = true;
           reader.cursor = cursor;
           this.#store(connection);

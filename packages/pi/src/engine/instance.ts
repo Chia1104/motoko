@@ -137,6 +137,8 @@ export class Instance implements PiInstance, SessionHome {
     info: (opened, conversation) => this.#toolInfo(opened, conversation.id),
     report: (error) => this.#runtimeReport("listener_error", error),
     heard: (sessionId, event) => void this.#heard(sessionId, event),
+    failed: (sessionId, failure) =>
+      this.#report({ source: "runtime", scope: this.scope, kind: "request_failed", sessionId, ...failure }),
   });
   /** Sessions a `deleteSession` is deleting: its abort settles their inputs, whose waits reject as deleted. */
   readonly #deleting = new Set<string>();

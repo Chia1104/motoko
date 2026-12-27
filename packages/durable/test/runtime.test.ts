@@ -18,11 +18,14 @@ import {
   long,
   noted,
   onFirst,
+  OVERFLOW,
+  overflowed,
   pollUntil,
   withNotes,
   read,
   runEnds,
 } from "./helpers.ts";
+import type { Session } from "./helpers.ts";
 
 describe("the durable runtime", () => {
   it("ends a run as aborted when the abort lands while the model's answer commits", async () => {
@@ -307,6 +310,81 @@ describe("the durable runtime", () => {
       const shown = events.flatMap((event) => (event.type === "assistant:end" ? [event.usage] : []));
       const answeredRequests = usages.slice(1, 3);
       expect(answeredRequests.map(({ usage }) => usage)).toEqual(shown);
+    });
+  });
+
+  it("reports each model request its provider failed, with the provider's own words, and which was the last", async () => {
+    const reports: DurableReport[] = [];
+    const failed = (errorMessage: string) => fauxAssistantMessage("", { stopReason: "error", errorMessage });
+    const busy = "503 Service Unavailable";
+    const refused = "401 Incorrect API key provided: sk-secret";
+    const replies = [failed(busy), noted, failed(refused), noted, failed(refused)];
+    const options = {
+      retry: { baseDelayMs: 1 },
+      onReport: (report: DurableReport) => void reports.push(report),
+    };
+    await withNotes(replies, options, async ({ session }) => {
+      for (const [requestId, text] of [
+        ["m1", long("FIRST-NOTE")],
+        ["m2", "Again"],
+        ["m3", long("SECOND-NOTE")],
+      ] as const) {
+        await session.wait((await session.submit({ text, requestId })).submissionId);
+      }
+      await session.compact();
+      await read(session, (events) => events.at(-1)?.type === "compaction:end").done;
+      expect(reports).toMatchObject([
+        { kind: "request_failed", purpose: "reply", error: busy, attempt: 1, gaveUp: false },
+        { kind: "request_failed", purpose: "reply", error: refused, attempt: 1, gaveUp: true },
+        { kind: "request_failed", purpose: "compaction", error: refused, attempt: 1, gaveUp: true },
+      ]);
+      expect(reports[0]).toMatchObject({ sessionId: session.id, model: { modelId: "faux-1" } });
+    });
+  });
+
+  it("reports an overflow whose run goes on with a compaction, and a summary that is none", async () => {
+    const reports: DurableReport[] = [];
+    const cut = fauxAssistantMessage("Half a", { stopReason: "length" });
+    const options = { onReport: (report: DurableReport) => void reports.push(report) };
+    await withNotes([noted, overflowed, cut], options, async ({ session }) => {
+      await session.wait((await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" })).submissionId);
+      const { submissionId } = await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      expect(await session.wait(submissionId)).toMatchObject({
+        status: "unanswered",
+        code: "model_error",
+        error: OVERFLOW,
+      });
+      expect(reports).toMatchObject([
+        { kind: "request_failed", purpose: "reply", error: OVERFLOW, attempt: 1, gaveUp: false },
+        { kind: "request_failed", purpose: "compaction", attempt: 1, gaveUp: true },
+      ]);
+      expect(reports[1]).toMatchObject({ error: "Summarization hit the token limit; the summary is incomplete" });
+    });
+  });
+
+  it("reports a failed request that an abort keeps from being sent again as the last one", async () => {
+    const reports: DurableReport[] = [];
+    const store = memorySessionStore();
+    let session: Session | undefined;
+    const busy = fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" });
+    let aborting: Promise<unknown> | undefined;
+    const commits: SessionStore = {
+      ...store,
+      async commit(scope, id, commit) {
+        // The abort lands between the response and the commit of its retry.
+        if (commit.doc.retry !== undefined && aborting === undefined) {
+          aborting = session!.abort();
+          await pollUntil(async () => (await store.read(scope, id))!.doc.abort !== undefined);
+        }
+        return store.commit(scope, id, commit);
+      },
+    };
+    const options = { store: commits, onReport: (report: DurableReport) => void reports.push(report) };
+    await withNotes([busy], options, async (notes) => {
+      session = notes.session;
+      await session.wait((await session.submit({ text: "Note this", requestId: "m1" })).submissionId);
+      await aborting;
+      expect(reports).toMatchObject([{ kind: "request_failed", purpose: "reply", attempt: 1, gaveUp: true }]);
     });
   });
 

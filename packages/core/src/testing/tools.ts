@@ -33,6 +33,7 @@ import {
   PIXEL,
   runEnds,
   replayedEvents,
+  shownErrors,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
@@ -50,6 +51,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await session.approve([{ toolCallId: await callId(session, "call-1"), approved: true }]);
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
+    assertEqual(shownErrors(items), ["The tool is not available."], "what a client reads of the call's error");
     assertEqual(ran, [], "what the tools ran");
     assertEqual(runEndsOf(items).at(-1)?.reason, "done", "the run's end");
   },
@@ -1024,6 +1026,8 @@ export const toolsCases: Record<string, RuntimeCase> = {
       event.type === "tool:end" ? [`${modelCallId(event.toolCallId)} ${event.status}`] : [],
     );
     assertEqual(ends.toSorted(), ["look-1 ok", "look-2 error", "remove-1 ok", "remove-2 error"], "the calls' ends");
+    const usedUp = "The run used up its tool calls.";
+    assertEqual(shownErrors(items), [usedUp, usedUp], "what a client reads of the calls' errors");
     assertEqual(items.filter(({ event }) => event.type === "approval:request").length, 1, "the questions");
     await session.wait((await session.submit({ text: "And e?", requestId: "m2" })).submissionId);
     assertEqual(ran, ["remove a", "lookup b", "lookup e"], "what the tools ran with the next run");

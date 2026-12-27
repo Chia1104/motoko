@@ -39,6 +39,34 @@ description: "每個 wire event、steer、compaction 和收尾各自送出什麼
 
 帶有 `parentToolCallId` 的 `approval:request` 屬於一個巢狀呼叫。巢狀呼叫是某個工具呼叫經由 pi-durable 的 `executeTool()` 發出的呼叫，code mode 的腳本就會這樣做。`parentToolCallId` 指出巢狀呼叫是在模型的哪個呼叫底下發出的。巢狀呼叫沒有自己的 `tool:start` 或 `tool:end`。它的提問會隨著它所屬的呼叫一起結束。
 
+## 用戶端讀到的錯誤 [#what-a-client-reads-of-an-error]
+
+event 的 `error` 可能引用別人的文字，包括模型的 provider、工具丟出的錯誤，或伺服器本身。這樣的文字可能含有金鑰的一部分、URL 或伺服器的內部資訊。所以 transport 送出每個 event 之前，都先經過 `publicEvent`，它會換成 Motoko 自己的文字：
+
+| Event            | `error`                                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------- |
+| `assistant:end`  | `The model request failed.`                                                                        |
+| `retry:wait`     | `The model request failed.`                                                                        |
+| `tool:end`       | `The call failed.`，或 Motoko 自己結束呼叫的原因                                                   |
+| `compaction:end` | `The compaction failed.`                                                                           |
+| `run:end`        | `model_error` 和 `no_credentials` 是 `The model request failed.`，其他是 `The run did not finish.` |
+
+code 是 `turn_limit`、`time_limit`、`budget_exceeded` 或 `no_model` 的 `run:end` 保留它的 `error`，因為那已經是 Motoko 的文字。沒有 `error` 的 event 不會多出一個，其他欄位也都不變。所以 UI 依 `code` 和 `status` 決定顯示什麼。
+
+有些呼叫是 Motoko 自己結束的，沒有工具的結果，用戶端讀得到原因。超過期限的 deferred 呼叫是 `No reply came in time.`，超過 run 的 `maxToolCalls` 的呼叫是 `The run used up its tool calls.`，session 沒有的工具的呼叫是 `The tool is not available.`。
+
+app 想讓使用者知道呼叫為什麼失敗時，把內容放在結果的 `details`，`publicEvent` 不會動它。想顯示更多的 app 傳給 transport 一個 `present`，它收到的每個 event 都是 runtime 給的原樣：
+
+<include meta='title="examples/present.ts"'>../../../../../packages/wire/examples/present.ts</include>
+
+`motokoHandler` 和 `sessionEventStream`（[HTTP](/docs/node/calls-and-session-events-over-http)），以及 `MotokoCapability`（[socket](/docs/cloudflare/serving-the-socket)）都接受 `present`。
+
+<Callout type="warn" title="session.events 屬於伺服器">
+  伺服器上的 `session.events()` 會原封不動地給出每個錯誤，供 app 寫入日誌，motoko-pi 的 [`onEvent`](/docs/pi/events-from-committed-state#every-sessions-events) 也一樣。app 如果用自己的 RPC 或 socket 把這些 event 送給用戶端，就必須讓每個 event 經過 `publicEvent`。`publicRunError({ code, error })` 對 [`wait`](/docs/core/waiting-for-an-answer) 的結果做同樣的事，只有在 `error` 是 Motoko 的文字時才給出它。
+</Callout>
+
+詢問 sub-agent 或其他 agent 的模型也讀不到 provider 的文字，因為模型可能會轉述。它讀到 code，例如 `The sub-agent ended without an answer (model_error).`，只有在錯誤是 Motoko 的文字時才也讀到錯誤，例如 `(turn_limit: 3 turns)`。
+
 ## Steer 和佇列 [#steering-and-the-queue]
 
 app 把 `whenBusy` 傳給 `submit`，指定 run 進行中時 input 該怎麼做。使用預設值 `queue` 時，input 會等 run 回答，再開始自己的一次 run。使用 `steer` 時，input 會在 run 目前這一輪工具拿到結果後加入進行中的 run，所以模型在下一則回覆之前就會讀到它。在 run 最後一輪工具之後才到的 steer，會像排入佇列的 input 一樣等待回答。之後它和一起等待的 input 一同開始下一次 run。

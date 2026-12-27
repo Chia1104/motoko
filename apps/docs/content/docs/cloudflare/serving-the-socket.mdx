@@ -16,6 +16,10 @@ drops that session's events until the result arrives, so a follow started again 
 the one it replaced. Each event goes out as a `motoko:event` frame with its cursor. A `from` cursor of another session
 is answered `invalid_cursor`. A follow ends with a `motoko:ended` frame when its session is deleted or cannot be read.
 
+The capability sends no error text of a provider's, a tool's or the object's. It sends each event through its `present`
+option, by default wire's `publicEvent` ([What a client reads of an error](/docs/wire/events#what-a-client-reads-of-an-error)).
+A `present` that throws ends the follow with `internal`.
+
 Across reconnects, the client's cursor is the one that counts. A new connection follows nothing. So on every `open`,
 the client subscribes again from the cursor of the last event it folded. It gets what
 [motoko-pi's stream](/docs/pi/events-from-committed-state#cursors) gives for that cursor. During a run, the instance in

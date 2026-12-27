@@ -141,6 +141,12 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
       description: <>The options of each session that a <code>createSession</code> on the socket makes.</>,
       default: "the agent's and the runtime's defaults",
     },
+    present: {
+      type: "(event: MotokoEvent) => MotokoEvent",
+      description: "What a client reads of an event, for each event it follows. An error that quotes a provider, a tool or the object is told in Motoko's words.",
+      default: "wire's publicEvent",
+      typeDescriptionLink: "/docs/wire/events#what-a-client-reads-of-an-error",
+    },
     wake: {
       type: "{ waitBudgetMs?, heartbeatMs?, maxBackoffMs? }",
       description: "How the wake job waits on the instance's work, and on failures.",

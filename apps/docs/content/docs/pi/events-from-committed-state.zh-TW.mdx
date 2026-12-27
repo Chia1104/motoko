@@ -35,6 +35,7 @@ cursor 指向已 commit 狀態中的一個位置。它包含 session、client �
 <include meta='title="examples/on-event.ts"'>../../../../../packages/pi/examples/on-event.ts</include>
 
 - `onEvent` 在 event 的 commit 落地之後聽到它，順序和 session 的順序相同。它聽到的內容，就是加入 session 即時 log 的讀取者會讀到的內容，包括串流的 delta。它不會聽到 `stream:reset`。
+- 它聽到的錯誤是 provider 或工具的原文。app 要把聽到的 event 送給用戶端時，先讓每個 event 經過 wire 的 `publicEvent`（[用戶端讀到的錯誤](/docs/wire/events#what-a-client-reads-of-an-error)）。
 - 它也會聽到 child session，從 child session 的 run 開始算起。這時 `sessionId` 是 child session 自己的 id。
 - app 聽到某個 event 時開始的列表請求，會顯示每個 session 在該 event 之後的狀態，或更晚的狀態。
 - 它不會重聽任何東西。instance 開啟時，`onEvent` 聽到的是留在其中的工作如何繼續，不包括先前已 commit 的內容。行程終止當下 commit 的 event 可能沒有被聽到。因此 app 啟動時要先列出 session，而不能漏掉任何 event 的 app，要用 cursor 讀取 session 的 `events()`。

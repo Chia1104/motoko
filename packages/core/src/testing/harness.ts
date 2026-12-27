@@ -4,7 +4,7 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { getSystemMessageText } from "@earendil-works/pi-ai/utils/text";
 import * as z from "zod";
 
-import { foldEvents } from "@chia1104/motoko-wire";
+import { foldEvents, publicEvent } from "@chia1104/motoko-wire";
 import type { ChildSession, MotokoEvent, ReplyAddress, StreamItem } from "@chia1104/motoko-wire";
 
 import { defineAgent } from "../agent.ts";
@@ -161,6 +161,13 @@ export const foldItems = (items: readonly StreamItem[]) => foldEvents(items.map(
 
 export const eventOf = <T extends MotokoEvent["type"]>(items: readonly StreamItem[], type: T) =>
   items.map((item) => item.event).find((event): event is Extract<MotokoEvent, { type: T }> => event.type === type);
+
+/** The errors of the calls' ends, as a client reads them. */
+export const shownErrors = (items: readonly StreamItem[]) =>
+  items.flatMap(({ event }) => {
+    const shown = publicEvent(event);
+    return shown.type === "tool:end" && shown.error !== undefined ? [shown.error] : [];
+  });
 
 const KEEP_RECENT_TOKENS = 20_000;
 const LONG_MESSAGE_TOKENS = KEEP_RECENT_TOKENS + 3_000;

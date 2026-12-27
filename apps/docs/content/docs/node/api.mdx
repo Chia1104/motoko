@@ -6,7 +6,7 @@ description: "The signatures of motokoHandler, sessionEventStream, nodeListener,
 ```ts
 // @chia1104/motoko-node/http
 motokoHandler<T, C = void>(runtime, options: MotokoHandlerOptions<T, C>): MotokoHandler<C>
-sessionEventStream(instance, sessionId, { from?, signal?, heartbeatMs?, onError? }?): Promise<Response>  // a follow's answer, for the app's own route
+sessionEventStream(instance, sessionId, { from?, signal?, heartbeatMs?, present?, onError? }?): Promise<Response>  // a follow's answer, for the app's own route
 statusOf(code: CallErrorCode): number                                     // the status a call error is answered with
 type CallOverrides<T> = { [M in CallMethod]?: (params, { target, request, run }) => CallResult<M> }  // calls: the app's own handling
 type MotokoHandler<C = void> = (request: Request, context: C) => Promise<Response>  // context: the app's, for resolve
@@ -53,6 +53,12 @@ type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
     calls: {
       type: "CallOverrides<T>",
       description: "The app's own handling of some calls, by method.",
+    },
+    present: {
+      type: "(event: MotokoEvent) => MotokoEvent",
+      description: "What a client reads of an event, for each event of a follow. An error that quotes a provider, a tool or the server is told in Motoko's words.",
+      default: "wire's publicEvent",
+      typeDescriptionLink: "/docs/wire/events#what-a-client-reads-of-an-error",
     },
     onError: {
       type: "(error: unknown) => void",

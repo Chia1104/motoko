@@ -90,7 +90,6 @@ const CODES: readonly (readonly [abstract new (...args: never[]) => Error, CallE
   [BudgetExceededError, "budget_exceeded"],
   [InvalidCursorError, "invalid_cursor"],
   [InstanceClosedError, "instance_closed"],
-  [LeaseHeldError, "lease_held"],
 ];
 
 /**
@@ -98,6 +97,8 @@ const CODES: readonly (readonly [abstract new (...args: never[]) => Error, CallE
  * an error is not the client's to read, so the transport reports it and answers `internal`.
  */
 export function callErrorOf(error: unknown): CallError | undefined {
+  // A store's `LeaseHeldError` names the holder, such as a node's internal URL.
+  if (error instanceof LeaseHeldError) return { code: "lease_held", message: "Another writer holds this instance" };
   for (const [type, code] of CODES) if (error instanceof type) return { code, message: error.message };
   return undefined;
 }

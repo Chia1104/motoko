@@ -13,6 +13,7 @@ import type {
 } from "@earendil-works/pi-durable";
 
 import { InvalidCursorError } from "@chia1104/motoko-core";
+import type { ModelRef } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor } from "@chia1104/motoko-wire";
 import type { MotokoEvent, Cursor, CursorPosition, RunStatus, StreamItem } from "@chia1104/motoko-wire";
 
@@ -20,7 +21,7 @@ import { decisionsOf, gateOfTask } from "./approvals.ts";
 import { callsOf } from "./calls.ts";
 import { ContinueEntry, isInput, joinsRun, pagesOf } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
-import { inboxOf, liveOf, stoppedOr, Transcriber } from "./transcriber.ts";
+import { inboxOf, liveOf, newestOf, stoppedOr, Transcriber } from "./transcriber.ts";
 import type { Endings, History, Position, RunEnding, ToolInfo, Transcribed } from "./transcriber.ts";
 import { BudgetStopsDoc, budgetStopOf } from "./usage.ts";
 
@@ -32,6 +33,53 @@ const busy = (view: ConversationView) => {
   const live = liveOf(view);
   return live?.run !== undefined || (live?.compactions?.length ?? 0) > 0 || (inboxOf(view)?.items.length ?? 0) > 0;
 };
+
+/** A model request that failed, or a compaction that got no summary for another reason. */
+export interface RequestFailure {
+  readonly purpose: "reply" | "compaction";
+  /** The model of a reply's request. pi-durable does not say which model a summary was asked of. */
+  readonly model?: ModelRef;
+  /** The provider's own text, which clients are not shown. */
+  readonly error: string;
+  /** The request that failed, from 1. */
+  readonly attempt: number;
+  /** The run or the compaction ended with it, so it is not sent again. */
+  readonly gaveUp: boolean;
+}
+
+/** The model requests that the commit from `was` to `next` says failed. */
+function failedRequests(was: ConversationView, next: ConversationView): RequestFailure[] {
+  const before = liveOf(was);
+  const now = liveOf(next);
+  const newest = newestOf(was);
+  const replies = next.entries.flatMap((entry): RequestFailure[] => {
+    if (entry.id <= newest || !AssistantEntry.is(entry)) return [];
+    const message = entry.model?.[0];
+    if (message?.role !== "assistant" || message.stopReason !== "error") return [];
+    return [
+      {
+        purpose: "reply",
+        model: { provider: message.provider, modelId: message.model },
+        error: message.errorMessage ?? "The model request failed",
+        attempt: before?.generation?.attempt ?? 1,
+        // A retry and a compaction after an overflow keep the run going.
+        gaveUp: before?.run === undefined || now?.run?.taskId !== before.run.taskId,
+      },
+    ];
+  });
+  const statusBefore = (taskId: number) => before?.compactions?.find((status) => status.taskId === taskId);
+  const summaries = (now?.compactions ?? []).flatMap(({ taskId, attempt, retry }): RequestFailure[] =>
+    retry === undefined || statusBefore(taskId)?.retry !== undefined
+      ? []
+      : [{ purpose: "compaction", error: retry.error, attempt, gaveUp: false }],
+  );
+  const failure = now?.compactionFailure;
+  if (failure !== undefined && failure.taskId !== before?.compactionFailure?.taskId) {
+    const attempt = statusBefore(failure.taskId)?.attempt ?? 1;
+    summaries.push({ purpose: "compaction", error: failure.error, attempt, gaveUp: true });
+  }
+  return [...replies, ...summaries];
+}
 
 // SAFETY: entry ids are numbers under pi-durable's brand; these bound scans of real ids.
 const entryId = (id: number) => id as EntryId;
@@ -144,6 +192,8 @@ export interface SessionWatchOptions {
   readonly report: (error: unknown) => void;
   /** Hears each event of a commit as it joins the log, whether or not the session has a reader. It must not throw. */
   readonly heard: (event: MotokoEvent) => void;
+  /** Hears each model request that a commit says failed. It must not throw. */
+  readonly failed: (failure: RequestFailure) => void;
   readonly onClose: () => void;
 }
 
@@ -286,9 +336,11 @@ export class SessionWatch {
 
   async #step(next: ConversationView) {
     if (this.#closed || !this.#view) return;
-    const transcribed = await this.#transcriber.commit(this.#view, next);
+    const was = this.#view;
+    const transcribed = await this.#transcriber.commit(was, next);
     this.#view = next;
     for (const { event, position } of transcribed) this.#push(event, position);
+    for (const failure of failedRequests(was, next)) this.#options.failed(failure);
   }
 
   #push(event: MotokoEvent, position: Position) {
@@ -465,6 +517,7 @@ interface SessionWatchesOptions {
   info(opened: Opened, conversation: Conversation): SessionWatchOptions["info"];
   readonly report: SessionWatchOptions["report"];
   heard(sessionId: string, event: MotokoEvent): void;
+  failed(sessionId: string, failure: RequestFailure): void;
 }
 
 /** An instance's watches, one for each of its sessions that has a reader, a call under way or work. */
@@ -498,6 +551,7 @@ export class SessionWatches {
       info: this.#options.info(opened, conversation),
       report: this.#options.report,
       heard: (event) => this.#options.heard(String(conversation.id), event),
+      failed: (failure) => this.#options.failed(String(conversation.id), failure),
       onClose: () => void this.#watches.delete(conversation.id),
     });
     this.#watches.set(conversation.id, watch);

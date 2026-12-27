@@ -14,6 +14,7 @@ import type {
   PiPortsOption,
   MotokoStore,
 } from "@chia1104/motoko-pi";
+import type { PresentEvent } from "@chia1104/motoko-wire";
 
 import { MotokoSockets } from "./socket.ts";
 import type { MotokoAuthorize, MotokoConnections, MotokoSessionOptions } from "./socket.ts";
@@ -52,6 +53,12 @@ export type MotokoCapabilityOptions<Ports> = Omit<
      * request ID. Asked for each such call, a retry's too. Default: the agent's and the runtime's defaults.
      */
     readonly sessionOptions?: MotokoSessionOptions;
+    /**
+     * What a client on `connections` reads of an event, for each event it follows. Default: wire's `publicEvent`, which
+     * tells an error that quotes a provider, a tool or the object in Motoko's own words. One that throws is reported and
+     * ends the follow with `internal`.
+     */
+    readonly present?: PresentEvent;
     /**
      * How the wake job waits on the instance's work: at most `waitBudgetMs` in one alarm, due again `heartbeatMs` later
      * meanwhile, and after a failed job due again from `heartbeatMs`, doubling, up to `maxBackoffMs`. Each field left
@@ -107,7 +114,7 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
           this.lifecycle.events.emit("motoko:socket_error", {
             error: error instanceof Error ? error.message : String(error),
           }),
-        { authorize: options.authorize, sessionOptions: options.sessionOptions },
+        { authorize: options.authorize, sessionOptions: options.sessionOptions, present: options.present },
       );
   }
 

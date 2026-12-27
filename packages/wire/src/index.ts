@@ -28,6 +28,8 @@ export type {
   UsageTotals,
   WithdrawnInput,
 } from "./events.ts";
+export { publicEvent, publicRunError } from "./public.ts";
+export type { PresentEvent } from "./public.ts";
 export { cursorSchema, decodeCursor, encodeCursor, streamItemSchema } from "./cursor.ts";
 export type { Cursor, CursorPosition, StreamItem } from "./cursor.ts";
 export { applyEvent, canContinue, emptySessionView, foldEvents, isBusy } from "./view.ts";

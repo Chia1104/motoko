@@ -94,6 +94,29 @@ const shape = (state: MotokoSessionState) =>
         : { kind: item.kind, text: "text" in item ? item.text : item.summary },
   );
 
+describe("what a socket client reads of an error", () => {
+  it.each([
+    { what: "is told in Motoko's words by default", object: () => agent(), error: "The model request failed." },
+    {
+      what: "is what the object's present makes of it",
+      object: () => env.SOCKETS.getByName(crypto.randomUUID()),
+      error: "401 Incorrect API key provided: sk-secret",
+    },
+  ])("$what", async ({ object, error }) => {
+    const stub = object();
+    await stub.script([{ error: "401 Incorrect API key provided: sk-secret" }]);
+    const socket = await new TestSocket(() => stub).connect();
+    const client = clientOf(socket);
+    const { id: sessionId } = await client.createSession();
+    const unfollow = client.follow(sessionId, () => undefined);
+    await until(client, sessionId, (state) => state.status === "live");
+    await client.submit(sessionId, { text: "Hi", requestId: "r-1" });
+    await runEnded(socket, sessionId);
+    expect(socket.eventsOf(sessionId).at(-1)).toEqual({ type: "run:end", reason: "error", code: "model_error", error });
+    unfollow();
+  });
+});
+
 describe("a socket client of an Agent with Motoko installed", () => {
   it("subscribes, submits and receives the run's events in order, folded into the session view", async () => {
     const stub = agent();

@@ -1,3 +1,5 @@
+import { publicRunError } from "@chia1104/motoko-wire";
+
 import { backoffOption } from "./async.ts";
 import type { Backoff } from "./async.ts";
 import { scopeKey } from "./scope.ts";
@@ -63,12 +65,14 @@ export const DROPPED_ASK_ANSWER = { text: "The asked agent never answered.", isE
 
 /**
  * The answer an agent that waited for a run reads when the run ended without one, `who` naming the agent that ran it:
- * the code of the run's `run:end`, or its reason, and its error.
+ * the code of the run's `run:end`, or its reason, and its error when that is in Motoko's own words. A model may repeat
+ * what it reads to anyone, so a provider's words stay out.
  */
 export function unansweredAnswer(
   who: string,
   end: { readonly reason: string; readonly code?: string | undefined; readonly error?: string | undefined },
 ): { readonly text: string; readonly isError: true } {
-  const error = end.error === undefined ? "" : `: ${end.error}`;
-  return { text: `${who} ended without an answer (${end.code ?? end.reason}${error}).`, isError: true };
+  const error = publicRunError(end);
+  const why = error === undefined ? "" : `: ${error}`;
+  return { text: `${who} ended without an answer (${end.code ?? end.reason}${why}).`, isError: true };
 }

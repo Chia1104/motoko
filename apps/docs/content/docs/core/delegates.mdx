@@ -87,8 +87,9 @@ parent's [usage](/docs/core/usage-and-budgets).
 An app follows a child session, decides in it and aborts it like any session, under its sub-agent:
 
 - **Following it.** Once its children exist, the delegate's call names them in the `children` of its tool item, each as
-  `{ key, sessionId, agent }`, in the order of the tasks. A UI follows a child with
-  `instance.session(sessionId).events()`. The parent's call stays `running` in its view while a child works. The call's
+  `{ key, sessionId, agent }`, in the order of the tasks. A UI follows a child
+  by its `sessionId`, as it follows any session, with the client's
+  [`follow`](/docs/client/api) or an app's own transport. The parent's call stays `running` in its view while a child works. The call's
   `details` are the ones its `start` or `finish` returned.
 - **Deciding in it.** A call that the sub-agent's policy gates waits in the child. Approve it with the child session's
   `approve()`. The parent shows no question, and the parent's `approve()` refuses the delegate's call. Meanwhile
