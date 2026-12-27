@@ -30,7 +30,7 @@
     "@earendil-works/pi-ai": "catalog:pi",
     "@earendil-works/pi-durable": "catalog:pi",
     "@earendil-works/pi-schema": "catalog:pi",
-    "agents": ">=0.37.0 <0.38.0"
+    "agents": ">=0.38.0 <0.39.0"
   },
   "devDependencies": {
     "@chia1104/motoko-client": "workspace:*",

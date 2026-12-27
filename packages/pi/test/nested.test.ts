@@ -2,7 +2,8 @@
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import { Harness } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, Harness } from "@earendil-works/pi-durable";
+import type { Extension } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import * as z from "zod";
@@ -83,7 +84,13 @@ function start(
     models = fauxModels(),
     closeIdleAfterMs,
     nestedApprovalTimeoutMs,
-  }: { models?: ReturnType<typeof fauxModels>; closeIdleAfterMs?: number; nestedApprovalTimeoutMs?: number } = {},
+    extension = createCodemodeExtension({ sandbox, models: false }),
+  }: {
+    models?: ReturnType<typeof fauxModels>;
+    closeIdleAfterMs?: number;
+    nestedApprovalTimeoutMs?: number;
+    extension?: Extension;
+  } = {},
 ) {
   const runtime = openRuntime({
     agents: [notes],
@@ -91,7 +98,7 @@ function start(
     models: models.models,
     ports,
     defaultModel: models.model,
-    extensionsFor: () => [{ extension: createCodemodeExtension({ sandbox, models: false }), tier: () => "exec" }],
+    extensionsFor: () => [{ extension, tier: () => "exec" }],
     ...(closeIdleAfterMs !== undefined && { closeIdleAfterMs }),
     ...(nestedApprovalTimeoutMs !== undefined && { nestedApprovalTimeoutMs }),
   });
@@ -279,13 +286,62 @@ describe("a nested call the gate holds", () => {
     await reader.stop();
   });
 
-  it("keeps its instance open while it waits, since the script's call awaits it", async () => {
+  it.each([
+    ["a script", ""],
+    ["a script with a timeout", '// @options: {"timeout_ms": 60000}\n'],
+  ])(
+    "lets its instance close idle while %s waits, and runs what the script did before only once",
+    async (_, options) => {
+      const deleted: string[] = [];
+      let pauses = 0;
+      const ports: Ports = {
+        deleted,
+        pause: async () => {
+          pauses += 1;
+        },
+      };
+      const { faux, instance } = start(durableMemoryHost(), ports, { closeIdleAfterMs: 40 });
+      const code = `${options}await tools.pause({}); text(await tools.remove({ key: "a" }));`;
+      faux.setResponses([
+        fauxAssistantMessage(fauxToolCall("codemode", { code }, { id: "cm-1" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("Deleted a."),
+      ]);
+      const { id } = await instance.createSession();
+      await instance.session(id).submit({ text: "Delete a", requestId: "1" });
+      const [question] = asked(await readUntil(instance.session(id), isAsked));
+      await eventually(() => instance.state === "dormant");
+      expect(deleted).toEqual([]);
+
+      await instance.session(id).approve([{ toolCallId: question!.toolCallId, approved: true }]);
+      const items = await readUntil(instance.session(id), isRunEnd);
+      expect(codemodeItem(items)).toMatchObject({ status: "ok" });
+      expect({ deleted, pauses }).toEqual({ deleted: ["a"], pauses: 1 });
+    },
+  );
+
+  it("keeps its instance open while a tool other than code mode awaits it", async () => {
     const idle = 40;
     const deleted: string[] = [];
-    const { faux, instance } = start(durableMemoryHost(), { deleted }, { closeIdleAfterMs: idle });
-    faux.setResponses(deleteByScript);
+    const tidy = defineTool({
+      name: "tidy",
+      description: "Delete note a",
+      parameters: { type: "object", properties: {} },
+      async execute(_args, api, context) {
+        const { isError } = await api.executeTool("remove", { key: "a" }, context);
+        return { output: [{ type: "text", text: isError ? "kept" : "tidied" }] };
+      },
+    });
+    const { faux, instance } = start(
+      durableMemoryHost(),
+      { deleted },
+      { closeIdleAfterMs: idle, extension: defineExtension({ name: "tidy", tools: [tidy] }) },
+    );
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("tidy", {}, { id: "t-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Tidied."),
+    ]);
     const { id } = await instance.createSession();
-    await instance.session(id).submit({ text: "Delete a", requestId: "1" });
+    await instance.session(id).submit({ text: "Tidy up", requestId: "1" });
     const [question] = asked(await readUntil(instance.session(id), isAsked));
     await new Promise((resolve) => setTimeout(resolve, idle * 5));
     expect(instance.state).toBe("open");

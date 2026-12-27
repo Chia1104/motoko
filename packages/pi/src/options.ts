@@ -138,10 +138,10 @@ interface PiRuntimeCommonOptions<Ports> {
   readonly closeIdleAfterMs?: number;
   /**
    * How long a nested call waits at the approval gate for a decision, in ms, from when it first parks. A nested call
-   * is one a tool makes through pi-durable's `executeTool()`, such as a call from a code mode script. The tool that
-   * made it awaits it, so its invocation runs and the instance does not close idle meanwhile. With no decision by
-   * then, the nested call fails for that tool with `No decision arrived in time.` A call of the model's holds no
-   * process while it waits, and waits until it is decided. It defaults to an hour.
+   * is one a tool makes through pi-durable's `executeTool()`, such as a call from a code mode script. A code mode
+   * script parks while it waits, so it holds no process. Any other tool awaits its nested call, so its invocation runs
+   * and the instance does not close idle meanwhile. With no decision by then, the nested call fails for that tool with
+   * `No decision arrived in time.` A call of the model's waits until it is decided. It defaults to an hour.
    */
   readonly nestedApprovalTimeoutMs?: number;
   /**

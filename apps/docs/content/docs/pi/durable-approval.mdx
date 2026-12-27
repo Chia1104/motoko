@@ -112,9 +112,17 @@ diagnostic with the code `declined`. A code mode script's call rejects with that
 
 ### How long a nested call waits
 
-A nested call that waits for a decision holds a process, unlike a call of the model's. The tool that made it awaits
-it, so that tool's invocation keeps running. Meanwhile the instance does not close idle, and on Cloudflare its Durable
-Object stays awake. A nested call therefore waits at most `nestedApprovalTimeoutMs`, counted from when it first
+What a nested call holds while it waits is up to the tool that made it.
+
+- **A code mode script** parks with its calls once it waits on nothing else. It holds no process, so the instance may
+  close idle. A decision starts the script again from its journal. The script gets the results of the calls that ended
+  before, which do not run again, and goes on. A script with a `timeout_ms` parks only where
+  `createCodemodeExtension()` is installed, since that extension's timer ends the script on time. Where an app installs
+  the code mode tool alone, such a script waits as any other tool does.
+- **Any other tool** awaits its nested call, so the tool's invocation keeps running. Meanwhile the instance does not
+  close idle, and on Cloudflare its Durable Object stays awake.
+
+A nested call waits at most `nestedApprovalTimeoutMs`, counted from when it first
 parks. The default is an hour. A restart does not move that deadline. `createPiRuntime` throws a `TypeError` for a
 `nestedApprovalTimeoutMs` that is not a positive number of milliseconds.
 
