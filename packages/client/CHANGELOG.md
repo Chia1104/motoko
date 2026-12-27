@@ -1,5 +1,12 @@
 # @chia1104/motoko-client
 
+## 0.1.0-beta.3
+
+### Patch Changes
+
+- Updated dependencies [0b99353]
+  - @chia1104/motoko-wire@0.1.0-beta.3
+
 ## 0.1.0-beta.2
 
 ### Patch Changes
