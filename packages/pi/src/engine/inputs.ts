@@ -274,7 +274,9 @@ export async function runRules(
 
 /**
  * How many calls the model made in the run going on up to the call `callId` of its newest reply, that call included,
- * without calls of `answer`, the agent's own tool. A run a `continue` started counts its own calls only.
+ * without calls of `answer`, the agent's own tool. A run a `continue` started counts its own calls only. It begins at
+ * the continue's entry or, for one that took queued messages and so has none, at those: the inputs placed by no task,
+ * since a run's own tasks place the ones that join it.
  */
 export async function callsUpTo(
   api: HookApi,
@@ -282,8 +284,10 @@ export async function callsUpTo(
   callId: string,
   answer: string | undefined,
 ): Promise<number> {
-  const { entries = [], inputs = [] } = (await runEntries(api, context)) ?? {};
-  const start = entries.findLastIndex((entry) => ContinueEntry.is(entry) && inputs.includes(entry.data.submissionId));
+  const { entries = [] } = (await runEntries(api, context)) ?? {};
+  const start = entries.findLastIndex(
+    (entry) => ContinueEntry.is(entry) || (isInput(entry) && entry.byTaskId === undefined),
+  );
   const rounds = entries.slice(start + 1).flatMap(({ model }) => {
     const [message] = model ?? [];
     if (message?.role !== "assistant" || message.stopReason !== "toolUse") return [];

@@ -1045,6 +1045,45 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["lookup a", "lookup b", "lookup c"], "what the tools ran");
   },
 
+  async "counts anew against maxToolCalls the calls of a continue that takes a message the failed run left queued"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([callTool("remove", { key: "a" }, "remove-1"), callTool("lookup", { key: "b" }, "look-1")]);
+    const session = instance.session((await instance.createSession({ maxTurns: 1, maxToolCalls: 1 })).id);
+    await session.submit({ text: "Tidy up", requestId: "m1" });
+    await readUntil(session, asksAbout("remove-1"));
+    await session.submit({ text: "And b?", requestId: "m2" });
+    await session.approve([{ toolCallId: await callId(session, "remove-1"), approved: true }]);
+    await readUntil(session, runEnds(1));
+    await session.continue({ requestId: "c1" });
+    await readUntil(session, runEnds(2));
+    assertEqual(ran, ["remove a", "lookup b"], "what the tools ran");
+  },
+
+  async "tells the model of maxToolCalls for a call past it whose arguments the tool refuses"({
+    instance,
+    script,
+    ran,
+    requests,
+  }) {
+    script([
+      callTool("lookup", { key: "a" }, "look-1"),
+      callTool("lookup", {}, "look-2"),
+      fauxAssistantMessage("Apples."),
+    ]);
+    const session = instance.session((await instance.createSession({ maxToolCalls: 1 })).id);
+    const { submissionId } = await session.submit({ text: "Look them up", requestId: "m1" });
+    assertEqual(await session.wait(submissionId), { status: "answered", text: "Apples." }, "the outcome");
+    assertEqual(ran, ["lookup a"], "what the tools ran");
+    assertEqual(
+      resultRead(requests),
+      { isError: true, content: [{ type: "text", text: toolCallLimitText(1) }] },
+      "what the model read of the last call",
+    );
+  },
+
   async "lets a call that waits for a decision or a reply go on when a configure lowers maxToolCalls, and ends the calls after it"({
     instance,
     script,

@@ -36,8 +36,8 @@ says a run goes on, and then only from the entry that started the run. A call of
 The runtime runs a round's tool calls one at a time. It parks a gated call until an operator decides it. A call is gated
 by the session's rule, else the agent's policy, and by the tiers the run's inputs add. A call past the session's
 [`maxToolCalls`](/docs/core/what-a-session-runs-with#each-setting) ends before the gate. Its step counts the run's calls
-in the log. Each input keeps its rule in its
-log entry. A `continue` entry keeps its own rule, and the tiers of the run it carries on, which it reads from the log
+in the log, and the round's reply entry keeps the limit, so a later change leaves the round's calls alone. Each input
+keeps its rule in its log entry. A `continue` entry keeps its own rule, and the tiers of the run it carries on, which it reads from the log
 once, so a step still reads the log only from its run's start. With an
 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides), the step that would park a call the
 session's rule or the agent's policy gates asks it first. A call it lets run gets a `decision` entry with `auto: true`

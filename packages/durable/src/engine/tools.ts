@@ -165,14 +165,14 @@ async function checked(
  * The step of a run whose model called tools: it takes one open call one move on. It has the call's tool `check` it,
  * parks the run at a call that waits for a decision, ends a call that cannot run or was declined, runs an app tool's
  * call to its result, or hands a deferred tool's or a delegate's call on to `deferred` or `delegate`. `past` holds the
- * calls past the session's `maxToolCalls`, which end unless they started already.
+ * calls past the round's `maxToolCalls`, which end without running.
  */
 export async function callTools(
   engine: Engine,
   ref: SessionRef,
   agent: AgentDefinition,
   doc: SessionDoc,
-  { run, sequential, calls, inputs }: Extract<Step, { kind: "tools" }>,
+  { run, sequential, maxToolCalls, calls, inputs }: Extract<Step, { kind: "tools" }>,
   past: ReadonlySet<string>,
 ): Promise<AdvanceResult> {
   const time = engine.timeLeft(ref, doc);
@@ -219,14 +219,14 @@ export async function callTools(
     if (next.delegate !== undefined) await cancel(engine, ref, agent, [next]);
     return finish(doc.head, "error", `Tool \`${call.name}\` is not available in this session`);
   }
-  const { asked, decision, claimed, defer, delegate: started } = next;
-  const unjudged = !asked && !claimed && decision === undefined && defer === undefined && started === undefined;
-  if (unjudged && past.has(call.id)) return finish(doc.head, "error", toolCallLimitText(doc.maxToolCalls!));
+  if (past.has(call.id)) return finish(doc.head, "error", toolCallLimitText(maxToolCalls!));
   // pi-ai gives `{}` for arguments that are no JSON object, which a tool of no required parameter would take.
   const parsed =
     call.argumentsError === undefined
       ? validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments))
       : { success: false as const, error: `Invalid arguments for tool \`${call.name}\`: ${call.argumentsError}` };
+  const { asked, decision, claimed, defer, delegate: started } = next;
+  const unjudged = !asked && !claimed && decision === undefined && defer === undefined && started === undefined;
   if (unjudged && !parsed.success) return finish(doc.head, "error", parsed.error);
   // A deploy may bring the check to a call that was asked about already, which is checked once it is approved.
   const goesOn = !asked || decision?.approved === true;

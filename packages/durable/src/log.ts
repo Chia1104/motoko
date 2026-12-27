@@ -72,6 +72,11 @@ export interface AssistantEntry {
    * round starts, so a later change to the session's tools leaves the order alone.
    */
   readonly sequential?: true;
+  /**
+   * The session's `maxToolCalls` as its calls' round starts. It is fixed then, so a later change cannot end a call that
+   * already runs, which the log does not show for a call that may run twice.
+   */
+  readonly maxToolCalls?: number;
 }
 
 /**
@@ -208,6 +213,8 @@ export type Step =
       readonly run: number;
       /** Whether the round runs its calls in call order. */
       readonly sequential: boolean;
+      /** The limit of the run's calls that the round's are held to. */
+      readonly maxToolCalls?: number;
       readonly calls: readonly OpenCall[];
       /** The approval rules of the run's inputs, and of the run a `continue` carries on, which the gate adds. */
       readonly inputs: readonly InputApprovalRule[];
@@ -303,7 +310,15 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
       };
     });
   if (calls.length > 0) {
-    return { kind: "tools", run, sequential: reply.sequential === true, calls, inputs: rulesOf(entries) };
+    const { sequential = false, maxToolCalls } = reply;
+    return {
+      kind: "tools",
+      run,
+      sequential,
+      ...(maxToolCalls !== undefined && { maxToolCalls }),
+      calls,
+      inputs: rulesOf(entries),
+    };
   }
   const rounds = replies.filter((entry) => callsOf(entry.message).length > 0).length;
   const steeredThisRound = after.some((entry) => entry.type === "user" && entry.joined === "round");

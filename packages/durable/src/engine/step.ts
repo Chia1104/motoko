@@ -103,7 +103,7 @@ async function takeStep(
           agent,
           doc,
           step,
-          callsPast(state, step.run, doc.maxToolCalls, agent.answer?.name),
+          callsPast(state, step.run, step.maxToolCalls, agent.answer?.name),
         ),
         delivery,
       };
@@ -342,7 +342,12 @@ async function ask(
     ending === undefined
       ? {
           doc: spend(fresh, spent, message),
-          entries: sent({ type: "assistant", message, ...(sequential && { sequential }) }),
+          entries: sent({
+            type: "assistant",
+            message,
+            ...(sequential && { sequential }),
+            ...(fresh.maxToolCalls !== undefined && { maxToolCalls: fresh.maxToolCalls }),
+          }),
         }
       : ended(spend(fresh, 0, message), ending, sent({ type: "assistant", message })),
   );
