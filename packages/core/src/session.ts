@@ -408,7 +408,8 @@ export interface MotokoSession {
   /**
    * Stops the run and takes back every input that waits for one, all in one commit. What the run produced so far is
    * kept, and it ends as aborted. Resolves with the inputs taken back. An `abort` of a session with no run and nothing
-   * waiting changes nothing, so one sent again lists only what waited since.
+   * waiting changes nothing, so one sent again lists only what waited since. A call that rejects may have taken the
+   * inputs already. Whether the next `abort` then lists them is the runtime's: motoko-durable's does, motoko-pi's does not.
    */
   abort(): Promise<AbortResult>;
   /**

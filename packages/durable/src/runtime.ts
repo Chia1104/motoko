@@ -48,6 +48,7 @@ import {
   configured,
   continued,
   created,
+  handedBack,
   renamed,
   replied,
   submitted,
@@ -193,7 +194,10 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
     events: (options) => events(engine, ref, options),
     approve: (decisions) => engine.mutate(ref, approved(decisions)),
     reply: (input) => engine.mutate(ref, replied(input)),
-    abort: () => engine.mutate(ref, aborted),
+    abort: async () => {
+      await engine.mutate(ref, aborted);
+      return engine.mutate(ref, handedBack);
+    },
     compact: (options = {}) => engine.mutate(ref, compactionStarted(options)),
     configure: async (change) => engine.mutate(ref, configured(agent, change, engine.options.defaultModel)),
     settings: async (): Promise<SessionSettings> => {

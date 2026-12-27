@@ -136,6 +136,12 @@ export interface SessionDoc {
   readonly abort?: number;
   readonly queue: readonly QueuedInput[];
   /**
+   * The inputs `abort` took from the queue and has not handed back yet, oldest first. They stay after a call that failed
+   * once its commit landed, such as one whose driver's `start` threw, for the next `abort` to hand back. Absent when
+   * there are none.
+   */
+  readonly withdrawn?: readonly QueuedInput[];
+  /**
    * The milliseconds the run going on spent in model requests and tool calls, kept while its agent has a time limit
    * (`maxRunMs`).
    */

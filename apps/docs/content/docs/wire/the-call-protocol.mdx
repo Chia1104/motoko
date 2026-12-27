@@ -76,7 +76,9 @@ as `listSessions` lists it then. It is absent for an ask, and for a session that
 them back in its message box. Each has the fields it has in a [`queue` event](/docs/wire/events#steering-and-the-queue),
 and its `images`, inline or by reference as in a `user` event. The `image` call still reads those by reference. An ask's
 input is not listed, because its asker gets an answer. An `abort` sent again lists only the inputs that waited since, so
-a client whose connection broke during the call cannot ask for the list again.
+a client whose connection broke during the call cannot ask for the list again. On motoko-pi the call is answered only
+once the run has stopped, so a proxy's timeout can cut it off too ([Inputs to a busy
+session](/docs/pi/the-runtime#inputs-to-a-busy-session)).
 
 `compact` asks for a compaction, with `instructions` for what its summary should keep. The server answers once it
 admits the compaction, and the stream shows the compaction go ([Compactions](/docs/wire/events#compactions)).

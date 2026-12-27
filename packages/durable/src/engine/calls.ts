@@ -263,29 +263,38 @@ export function replied(input: ReplyInput): Build<ReplyResult> {
 }
 
 /**
- * Marks the run for its next step to stop, and drops the queue, whose inputs but asks it hands back. An idle session
- * only drops its queue.
+ * Marks the run for its next step to stop, and drops the queue. An idle session only drops its queue. The document keeps
+ * the inputs taken but asks for `handedBack`, so a call whose driver's `start` failed loses none.
  */
-export const aborted: Build<AbortResult> = ({ stored: { doc } }) => {
-  const result: AbortResult = {
-    withdrawn: doc.queue.flatMap((input) =>
-      input.ask === true
-        ? []
-        : [{ ...shownInput(input), ...(input.images !== undefined && { images: [...input.images] }) }],
-    ),
-  };
-  const asks = doc.queue.some((input) => input.ask === true);
-  if (doc.run === undefined) {
-    if (doc.queue.length === 0) return { result };
-    const change = { doc: { ...withoutQueue(doc), ...(asks && { active: true }) } };
-    return { result, change, restart: asks };
-  }
-  if (doc.abort === doc.run && doc.queue.length === 0) return { result, restart: true };
+export const aborted: Build<void> = ({ stored: { doc } }) => {
+  const stops = doc.run !== undefined && doc.abort !== doc.run;
+  if (!stops && doc.queue.length === 0) return { result: undefined, restart: true };
+  const taken = doc.queue.filter((input) => input.ask !== true);
+  const asks = taken.length < doc.queue.length;
   return {
-    result,
-    change: { doc: { ...withoutQueue(doc), abort: doc.run, active: true } },
+    result: undefined,
+    change: {
+      doc: {
+        ...withoutQueue(doc),
+        ...(taken.length > 0 && { withdrawn: [...(doc.withdrawn ?? []), ...taken] }),
+        ...(doc.run !== undefined && { abort: doc.run }),
+        ...((doc.run !== undefined || asks) && { active: true }),
+      },
+    },
     restart: true,
   };
+};
+
+/** Takes the inputs `aborted` kept out of the document, so of the calls that abort a session, one hands each back. */
+export const handedBack: Build<AbortResult> = ({ stored: { doc } }) => {
+  const { withdrawn = [], ...rest } = doc;
+  const result: AbortResult = {
+    withdrawn: withdrawn.map((input) => ({
+      ...shownInput(input),
+      ...(input.images !== undefined && { images: [...input.images] }),
+    })),
+  };
+  return withdrawn.length === 0 ? { result } : { result, change: { doc: rest } };
 };
 
 export function compactionStarted(options: CompactOptions): Build<void> {

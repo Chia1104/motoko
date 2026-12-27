@@ -27,7 +27,7 @@ export interface MotokoSessionHandle extends MotokoSessionState {
   /** Takes back an input waiting in `view.queued`. */
   withdraw(submissionId: string): Promise<WithdrawResult>;
   decide(decisions: readonly ApprovalDecision[]): Promise<ApprovalOutcome[]>;
-  /** Stops the run. `withdrawn` lists the inputs that waited in `view.queued`, to put back in the message box. */
+  /** Stops the run. `withdrawn` lists the inputs that waited in `view.queued` but an ask's, to put back in the message box. */
   abort(): Promise<AbortResult>;
   /** Summarizes the session's older messages; `view.compaction` shows it going on, or why it failed. */
   compact(instructions?: string): Promise<void>;
