@@ -61,7 +61,7 @@ import { isPiTool } from "../tools.ts";
 import { answerOf } from "./answers.ts";
 import { approvalGate, approvedBy } from "./approvals.ts";
 import type { GateAuto } from "./approvals.ts";
-import { CallsDoc, delegateDetails, shownDetails, startedCall } from "./calls.ts";
+import { callIdIn, CallsDoc, delegateDetails, shownDetails } from "./calls.ts";
 import { withChecksAnswered, withImagesStored } from "./extensions.ts";
 import type { AppExtensions, CallCheck, GatedTool } from "./extensions.ts";
 import { resolveInput } from "./inputs.ts";
@@ -103,15 +103,16 @@ async function portsFor({ ports, portsFailed }: BindOptions, target: PortsTarget
   }
 }
 
-/** The `requestId` of a call, which its task's id tells from the session's other calls. */
+/** The `requestId` of the call `toolCallId`. */
 async function requestIdOf(
   tool: ToolDefinition,
   scope: StorageScope,
-  api: Pick<ToolExecutionApi, "conversationId" | "taskId" | "callId" | "snapshot">,
+  api: Pick<ToolExecutionApi, "conversationId" | "snapshot">,
+  toolCallId: string,
   context: Context,
 ): Promise<string> {
   const { key } = (await api.snapshot(SessionKeyDoc, api.conversationId, context))!;
-  return callRequestId(tool.kind, scope, `${api.conversationId}:${key}`, api.callId, api.taskId);
+  return callRequestId(tool.kind, scope, `${api.conversationId}:${key}`, toolCallId);
 }
 
 /** The changes of a call whose `execute` ended well, until its result is final. */
@@ -144,16 +145,17 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions, changes: Pendin
       const parsed = validated(tool.parameters, args);
       if (!parsed.success) throw new Error(parsed.error);
       const signal = operationSignal(context.abortSignal);
+      const toolCallId = await callIdIn(api, api.callId, context);
       const target: PortsTarget = {
         scope,
         sessionId: String(api.conversationId),
-        toolCallId: api.callId,
+        toolCallId,
         toolName: tool.name,
         signal,
       };
       const ports = await portsFor(options, target);
       const approver = await approvedBy(api, context);
-      const requestId = await requestIdOf(tool, scope, api, context);
+      const requestId = await requestIdOf(tool, scope, api, toolCallId, context);
       // A call stopped while its ports and decision were read starts no work, since a tool that waits for the abort
       // listens only from its start.
       signal.throwIfAborted();
@@ -167,7 +169,7 @@ function toPiTool(tool: AppToolDefinition, options: BindOptions, changes: Pendin
           signal,
           scope,
           sessionId: target.sessionId,
-          toolCallId: api.callId,
+          toolCallId,
           requestId,
           ...(approver !== undefined && { approvedBy: approver }),
           state,
@@ -243,10 +245,11 @@ const checkOf =
     const { scope } = options;
     const signal = operationSignal(context.abortSignal);
     const sessionId = String(api.conversationId);
-    const ports = await portsFor(options, { scope, sessionId, toolCallId: call.id, toolName: tool.name, signal });
+    const toolCallId = await callIdIn(api, call.id, context);
+    const ports = await portsFor(options, { scope, sessionId, toolCallId, toolName: tool.name, signal });
     signal.throwIfAborted();
     const state = sessionState(api, context, options.stateRefused(sessionId));
-    const result = await tool.check!(parsed.data, { ports, signal, scope, sessionId, toolCallId: call.id, state });
+    const result = await tool.check!(parsed.data, { ports, signal, scope, sessionId, toolCallId, state });
     return result && appResultOf(tool, result);
   };
 
@@ -339,22 +342,23 @@ function toDelegate(
       if (!parsed.success) throw new Error(parsed.error);
       const signal = operationSignal(context.abortSignal);
       const sessionId = String(api.conversationId);
+      const toolCallId = await callIdIn(api, api.callId, context);
       const contextOf = async (): Promise<DelegateContext> => {
         const ports = await portsFor(options, {
           scope,
           sessionId,
-          toolCallId: api.callId,
+          toolCallId,
           toolName: tool.name,
           signal,
         });
-        const requestId = await requestIdOf(tool, scope, api, context);
+        const requestId = await requestIdOf(tool, scope, api, toolCallId, context);
         signal.throwIfAborted();
         return {
           ports,
           signal,
           scope,
           sessionId,
-          toolCallId: api.callId,
+          toolCallId,
           requestId,
         };
       };
@@ -370,7 +374,7 @@ function toDelegate(
         started = (await api.memo(STARTED, given as unknown as JsonValue, context)) as unknown as StartedDelegate;
       }
       const { tasks, state } = started;
-      const requestId = `delegate:${api.callId}`;
+      const requestId = `delegate:${toolCallId}`;
       const children = await api.commit(async (tx) => {
         // Table reads come before the commit's first write.
         const owned = (await tx.scanConversations({ ownerTaskId: api.taskId }, tasks.length)).items;
@@ -407,11 +411,11 @@ function toDelegate(
             createdAt,
             updatedAt: createdAt,
             agent: agent.kind,
-            parent: { sessionId, toolCallId: api.callId, key: task.key },
+            parent: { sessionId, key: task.key },
           };
           made.push({ ...task, id, answered: answeredKey(task.key), submitted: false });
         }
-        calls.calls[api.callId] = { kind: "delegate", taskId: api.taskId };
+        calls.calls[toolCallId] = { kind: "delegate" };
         return made;
       }, context);
       const named = children.map(({ key, id, agent }) => ({ key, sessionId: String(id), agent }));
@@ -440,7 +444,7 @@ function toDelegate(
         );
         for (const { id, answered, resolved } of inputs) {
           const child = await api.conversation(id, context);
-          if (child === undefined) throw new Error(`The child session ${id} of call ${api.callId} is gone`);
+          if (child === undefined) throw new Error(`The child session ${id} of call ${toolCallId} is gone`);
           await options.whileFollowing(id, () =>
             child.submit(
               {
@@ -500,7 +504,7 @@ const keepChildren = (agent: AgentDefinition): HookRegistration =>
     },
   });
 
-type Waiting = { token: string; until: number };
+type Waiting = { toolCallId: string; token: string; until: number };
 
 /**
  * A deferred tool for pi-durable. Only the model may call it. A tool that called it through `executeTool()`, as a code
@@ -511,16 +515,17 @@ function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistr
   const contextOf = async (api: ToolExecutionApi, waiting: Waiting, context: Context): Promise<DeferredContext> => {
     const signal = operationSignal(context.abortSignal);
     const sessionId = String(api.conversationId);
-    const target = { scope, sessionId, toolCallId: api.callId, toolName: tool.name, signal };
+    const { toolCallId, token } = waiting;
+    const target = { scope, sessionId, toolCallId, toolName: tool.name, signal };
     const ports = await portsFor(options, target);
     return {
       ports,
       signal,
       scope,
       sessionId,
-      toolCallId: api.callId,
-      requestId: await requestIdOf(tool, scope, api, context),
-      replyTo: { scope, sessionId, toolCallId: api.callId, token: waiting.token },
+      toolCallId,
+      requestId: await requestIdOf(tool, scope, api, toolCallId, context),
+      replyTo: { scope, sessionId, toolCallId, token },
     };
   };
   return defineTool({
@@ -536,14 +541,21 @@ function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistr
       if (reply !== undefined) return { output: text("No reply came in time."), isError: true };
       const waiting = await api.memo<Waiting>(
         "runtime.deferred",
-        { token: newReplyToken(), until: api.now() + tool.timeoutMs },
+        {
+          toolCallId: await callIdIn(api, api.callId, context),
+          token: newReplyToken(),
+          until: api.now() + tool.timeoutMs,
+        },
         context,
       );
       await api.commit(async (tx) => {
         const calls = await tx.doc(CallsDoc, api.conversationId);
-        if (startedCall(calls.calls, api.callId, api.taskId) === undefined) {
-          calls.calls[api.callId] = { kind: "reply", token: waiting.token, until: waiting.until, taskId: api.taskId };
-        }
+        calls.calls[waiting.toolCallId] ??= {
+          kind: "reply",
+          taskId: api.taskId,
+          token: waiting.token,
+          until: waiting.until,
+        };
       }, context);
       const deferred = await contextOf(api, waiting, context);
       deferred.signal.throwIfAborted();

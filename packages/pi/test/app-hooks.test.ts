@@ -16,6 +16,7 @@ import type { MotokoHost, AppExtension } from "../src/index.ts";
 import {
   asked,
   call,
+  callId,
   durableMemoryHost,
   fauxModels,
   fold,
@@ -108,7 +109,7 @@ describe("app hooks", () => {
 
     ({ instance } = start([...app, stamp], durableMemoryHost(place), models));
     const [waiting] = asked(await readUntil(instance.session(id), isAsked));
-    await instance.session(id).approve([{ toolCallId: "w-1", approved: true }]);
+    await instance.session(id).approve([{ toolCallId: waiting!.toolCallId, approved: true }]);
     await readUntil(instance.session(id), isRunEnd);
     const replayed = await readUntil(instance.session(id), isRunEnd);
     const [again] = asked(replayed);
@@ -116,14 +117,15 @@ describe("app hooks", () => {
     expect(passes).toBeGreaterThan(1);
     expect(ended).toBe(1);
     expect(cities).toEqual([expect.stringMatching(/^Taipei at \d+, pass 1$/)]);
-    const question = { type: "approval:request", toolCallId: "w-1", args: { city: cities[0] } };
+    const { toolCallId } = weatherItem(replayed)!;
+    const question = { type: "approval:request", toolCallId, args: { city: cities[0] } };
     expect([live, waiting, again]).toEqual([
       expect.objectContaining(question),
       expect.objectContaining(question),
       expect.objectContaining(question),
     ]);
     expect(
-      replayed.find(({ event }) => event.type === "tool:start" && event.toolCallId === "w-1")?.event,
+      replayed.find(({ event }) => event.type === "tool:start" && event.toolCallId === toolCallId)?.event,
     ).toMatchObject({ args: { city: "Taipei" } });
     expect(weatherItem(replayed)).toMatchObject({ status: "ok", args: { city: cities[0] } });
   });
@@ -142,8 +144,8 @@ describe("app hooks", () => {
     faux.setResponses(weatherInTaipei);
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Weather?", requestId: "1" });
-    await readUntil(session, isAsked);
-    await session.approve([{ toolCallId: "w-1", approved: true }]);
+    const [question] = asked(await readUntil(session, isAsked));
+    await session.approve([{ toolCallId: question!.toolCallId, approved: true }]);
     await readUntil(session, isRunEnd);
 
     expect(passes).toBeGreaterThan(1);
@@ -193,12 +195,12 @@ describe("app hooks", () => {
   });
 });
 
-function holding(callId: string, rewrite?: JsonObject) {
+function holding(given: string, rewrite?: JsonObject) {
   const { promise: reached, resolve: reach } = Promise.withResolvers<void>();
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
   const extension = hooks("hold", {
     async beforeTool(call) {
-      if (call.id !== callId) return undefined;
+      if (call.id !== given) return undefined;
       reach();
       await released;
       return rewrite === undefined ? undefined : { arguments: rewrite };
@@ -232,12 +234,11 @@ describe("a call approved before it parked", () => {
     faux.setResponses(model.responses);
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Weather?", requestId: "1" });
-    await readUntil(session, isAsked);
-    await session.approve([{ toolCallId: "w-1", approved: true }]);
+    const [question] = asked(await readUntil(session, isAsked));
+    await session.approve([{ toolCallId: question!.toolCallId, approved: true }]);
     await hold.reached;
-    expect(await session.approve([{ toolCallId: "w-2", approved: true }])).toEqual([
-      { toolCallId: "w-2", outcome: "applied" },
-    ]);
+    const toolCallId = await callId(session, "w-2");
+    expect(await session.approve([{ toolCallId, approved: true }])).toEqual([{ toolCallId, outcome: "applied" }]);
     hold.release();
     await readUntil(session, isRunEnd);
 
@@ -263,10 +264,10 @@ describe("a call approved before it parked", () => {
     faux.setResponses(model.responses);
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Weather?", requestId: "1" });
-    await readUntil(session, isAsked);
-    await session.approve([{ toolCallId: "w-1", approved: true }]);
+    const [question] = asked(await readUntil(session, isAsked));
+    await session.approve([{ toolCallId: question!.toolCallId, approved: true }]);
     await hold.reached;
-    await session.approve([{ toolCallId: "w-2", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "w-2"), approved: true }]);
     hold.release();
     await readUntil(session, isRunEnd);
 

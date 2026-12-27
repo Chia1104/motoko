@@ -5,7 +5,7 @@ import { defineExtension, defineTool as definePiDurableTool } from "@earendil-wo
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { describe, expect, it } from "vite-plus/test";
 
-import { defineAgent } from "@chia1104/motoko-core";
+import { defineAgent, modelCallId } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
@@ -51,16 +51,16 @@ describe("execution environment", () => {
         },
         extensionsFor: () => [{ extension: where, tier: () => "read" }],
       });
-    const ask = async (runtime: PiRuntime, name: string, sessionId: string | undefined, toolCallId: string) => {
+    const ask = async (runtime: PiRuntime, name: string, sessionId: string | undefined, given: string) => {
       const instance = runtime.get(agent, name);
       const id = sessionId ?? (await instance.createSession()).id;
       faux.setResponses([
-        fauxAssistantMessage(fauxToolCall("where", {}, { id: toolCallId }), { stopReason: "toolUse" }),
+        fauxAssistantMessage(fauxToolCall("where", {}, { id: given }), { stopReason: "toolUse" }),
         fauxAssistantMessage("Done."),
       ]);
       const session = instance.session(id);
-      await session.submit({ text: "Where?", requestId: toolCallId });
-      const ended = ({ event }: StreamItem) => event.type === "tool:end" && event.toolCallId === toolCallId;
+      await session.submit({ text: "Where?", requestId: given });
+      const ended = ({ event }: StreamItem) => event.type === "tool:end" && modelCallId(event.toolCallId) === given;
       const items = await readUntil(session, (event, read) => isRunEnd(event) && read.some(ended));
       return { id, end: items.find(ended)?.event };
     };

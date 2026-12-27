@@ -10,10 +10,12 @@ import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoHost } from "../src/index.ts";
 
 import {
+  asked,
   durableMemoryHost,
   eventually,
   fauxModels,
   follow,
+  isAsked,
   isRunEnd,
   memoryPlace,
   openRuntime,
@@ -155,13 +157,12 @@ describe("an idle instance", () => {
     const { id } = await instance.createSession();
     const session = instance.session(id);
     await session.submit({ text: "Delete a", requestId: "1" });
-    await readUntil(session, (event) => event.type === "approval:request");
+    const [question] = asked(await readUntil(session, isAsked));
+    const { toolCallId } = question!;
     await eventually(() => instance.state === "dormant");
     expect(ports.deleted).toEqual([]);
 
-    expect(await session.approve([{ toolCallId: "rm-1", approved: true }])).toEqual([
-      { toolCallId: "rm-1", outcome: "applied" },
-    ]);
+    expect(await session.approve([{ toolCallId, approved: true }])).toEqual([{ toolCallId, outcome: "applied" }]);
     const items = await readUntil(session, isRunEnd);
     expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
     expect(ports.deleted).toEqual(["a"]);

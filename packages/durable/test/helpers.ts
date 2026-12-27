@@ -4,7 +4,7 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { vi } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineDeferredTool, defineTool } from "@chia1104/motoko-core";
+import { defineAgent, defineDeferredTool, defineTool, modelCallId } from "@chia1104/motoko-core";
 import type { AgentDefinition, DeferredContext, PortsResolver } from "@chia1104/motoko-core";
 import type { MotokoEvent, ReplyAddress } from "@chia1104/motoko-wire";
 
@@ -94,6 +94,10 @@ export function read(session: Session, until: (events: readonly MotokoEvent[]) =
 
 export const runEnds = (count: number) => (events: readonly MotokoEvent[]) =>
   events.filter((event) => event.type === "run:end").length >= count;
+
+/** How each call ended, by the model's id of it. */
+export const endsOf = (events: readonly MotokoEvent[]) =>
+  events.flatMap((event) => (event.type === "tool:end" ? [[modelCallId(event.toolCallId), event.status]] : []));
 
 export const compactionOf = (events: readonly MotokoEvent[]) =>
   events.filter((event) => event.type.startsWith("compaction:") || event.type === "session:compacted");

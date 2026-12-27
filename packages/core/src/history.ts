@@ -27,13 +27,26 @@ export interface MissingImage {
   readonly missing: string;
 }
 
+/**
+ * The id of a call, unique in its session, by which its events, its decision, its reply and its tool name it. A
+ * provider gives the calls of one reply different ids, but some give the calls of every reply the same ones, so it is
+ * the model's own id after the number `round`, which the runtime gives no other reply of the session. The messages the
+ * model reads keep the model's id, `modelCallId`.
+ */
+export const uniqueCallId = (round: number, modelCallId: string): string => `${round}:${modelCallId}`;
+
+/** The model's own id of the call that `uniqueCallId` made `toolCallId` for. */
+export const modelCallId = (toolCallId: string): string => toolCallId.slice(toolCallId.indexOf(":") + 1);
+
 /** An image as a snapshot carries it: by its bytes, or as one the runtime it came from no longer held. */
 export type SnapshotImage = Image | MissingImage;
 
 /**
  * One step of a session's history, as every runtime reads it: what the model read and what its stream showed, without
  * how the runtime that ran it worked. `I` is how it holds an image: as a snapshot carries it, or as a runtime keeps it,
- * by reference with an image store.
+ * by reference with an image store. A `toolCallId` is the call's unique id where a runtime keeps the entry, and the
+ * model's own id in a snapshot, where it names the call of the newest reply before it: a runtime that imports the entry
+ * numbers its replies anew.
  */
 export type HistoryEntry<I extends StoredImage | MissingImage = SnapshotImage> =
   | {
@@ -147,8 +160,8 @@ export function userContent(
 }
 
 /**
- * The message a history entry holds for the model, or `undefined` for one that holds none. A reply that failed or was
- * cut off holds its message, which `entryMessages` leaves out.
+ * The message an entry a runtime keeps holds for the model, or `undefined` for one that holds none. A reply that
+ * failed or was cut off holds its message, which `entryMessages` leaves out.
  */
 export function historyMessage(entry: HistoryEntry<StoredImage>): Message | undefined {
   switch (entry.type) {
@@ -165,7 +178,7 @@ export function historyMessage(entry: HistoryEntry<StoredImage>): Message | unde
     case "result":
       return {
         role: "toolResult",
-        toolCallId: entry.toolCallId,
+        toolCallId: modelCallId(entry.toolCallId),
         toolName: entry.toolName,
         content: entry.content.map((part) => (part.type === "text" ? part : imageContentOf(part))),
         isError: entry.status !== "ok",
@@ -201,14 +214,17 @@ const resultText = (content: readonly ResultPart<StoredImage | MissingImage>[]) 
   content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 
 /**
- * The events a history entry shows a session's stream, as any runtime shows them, with `messageId` as the id of the
- * entry that holds it. `describe` gives a tool of the session's agent its label and tier.
+ * The events an entry a runtime keeps shows a session's stream, as any runtime shows them. `id` is the number of the
+ * entry that holds it, which its message goes by, and `round` the number a reply's calls go by, for a runtime that does
+ * not number a reply by its entry. `describe` gives a tool of the session's agent its label and tier.
  */
 export function historyEvents(
   entry: HistoryEntry<StoredImage>,
-  messageId: string,
+  id: number,
   describe: (toolName: string) => { readonly label: string; readonly tier: string },
+  round = id,
 ): MotokoEvent[] {
+  const messageId = String(id);
   switch (entry.type) {
     case "user":
       return [
@@ -246,7 +262,8 @@ export function historyEvents(
         },
         ...callsOf(message).map((call): MotokoEvent => {
           const { label, tier } = describe(call.name);
-          return { type: "tool:start", toolCallId: call.id, toolName: call.name, label, tier, args: call.arguments };
+          const toolCallId = uniqueCallId(round, call.id);
+          return { type: "tool:start", toolCallId, toolName: call.name, label, tier, args: call.arguments };
         }),
       ];
     }
@@ -327,6 +344,12 @@ export function carriedRules<I extends StoredImage | MissingImage>(
   carried.push(ruleOf());
   return carried;
 }
+
+/** The entry with the id of the call it names, if it names one, as `convert` gives it. */
+export const withCallId = <I extends StoredImage | MissingImage>(
+  entry: HistoryEntry<I>,
+  convert: (toolCallId: string) => string,
+): HistoryEntry<I> => ("toolCallId" in entry ? { ...entry, toolCallId: convert(entry.toolCallId) } : entry);
 
 /**
  * A history with the child sessions it names by the ids `ids` maps them to, as a runtime that imports it gives its

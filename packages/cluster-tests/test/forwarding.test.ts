@@ -110,10 +110,14 @@ for (const { name, open, skip } of databases) {
       expect(submitted).toMatchObject({ status: 200, body: { result: { submissionId: expect.any(String) } } });
       const instance = b.runtime.get(agent, user);
       await eventually(async () => (await instance.listSessions())[0]?.status === "awaiting_approval");
-      const decisions = [{ toolCallId: "call-1", approved: true }];
+      let toolCallId: string | undefined;
+      for await (const { event } of instance.session(session.id).events({ live: false })) {
+        if (event.type === "approval:request") ({ toolCallId } = event);
+      }
+      const decisions = [{ toolCallId, approved: true }];
       expect(await call(a.url, "approve", { sessionId: session.id, decisions }, as)).toMatchObject({
         status: 200,
-        body: { result: [{ toolCallId: "call-1", outcome: "applied" }] },
+        body: { result: [{ toolCallId, outcome: "applied" }] },
       });
       await readDirectUntilRunEnd(b.runtime, user, session.id, undefined);
       expect(await call(a.url, "listSessions", {}, as)).toMatchObject({

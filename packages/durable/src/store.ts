@@ -101,8 +101,8 @@ export interface SessionDoc {
   readonly metadata?: JsonObject;
   /** The kind of the sub-agent a child session runs. Absent for a session of its instance's agent. */
   readonly agent?: string;
-  /** The session and the delegate's call that own a child session. */
-  readonly parent?: { readonly sessionId: string; readonly toolCallId: string };
+  /** The session whose delegate's call owns a child session. */
+  readonly parent?: { readonly sessionId: string };
   readonly model: ModelRef;
   /**
    * The id its model requests give pi-ai as `sessionId`, which a provider keys its prompt cache, connections and

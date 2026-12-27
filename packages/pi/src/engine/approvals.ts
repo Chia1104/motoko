@@ -27,9 +27,9 @@ import type {
   StateRefused,
   StorageScope,
 } from "@chia1104/motoko-core";
-import { ApprovalNotPendingError, declinedText, gateOf } from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, declinedText, gateOf, modelCallId } from "@chia1104/motoko-core";
 
-import { callsOf, startedCall } from "./calls.ts";
+import { callIdIn, callsOf, withUniqueCalls } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
 import { checkedCall, MODEL_ARGS } from "./extensions.ts";
 import type { CallApi, Checked, GatedTool } from "./extensions.ts";
@@ -51,14 +51,10 @@ type StoredDecision = {
   args?: JsonObject;
   /** The app's `autoApprove` decided it, and no question came before it. */
   auto?: true;
-  /**
-   * The task of the call it decided. A later call may come with the same id, as some providers give every call of a
-   * turn the same ids, and only the decision's own task reads it as its approval.
-   */
-  taskId: TaskId;
   at: EpochMs;
 };
 
+/** The decisions of a session's calls, by the calls' unique ids. */
 export type Decisions = Readonly<Record<string, StoredDecision>>;
 
 export const ApprovalsDoc = defineDoc<{ decisions: Record<string, StoredDecision> }>({
@@ -223,6 +219,7 @@ export function approvalGate(
       const signals = [ApprovalSignal.key(call.id)];
       if (gate === "policy" && auto !== undefined && tool.tier !== undefined) {
         await api.memo(GATE_CHECK, true, context);
+        const toolCallId = await callIdIn(api, call.id, context);
         let approved = await api.memo<boolean>(GATE_AUTO, context);
         if (approved === undefined) {
           const metadata = own?.metadata;
@@ -232,11 +229,13 @@ export function approvalGate(
               sessionId: String(api.conversationId),
               // SAFETY: the runtime checked the metadata was a JSON object. A copy, so the app cannot change it.
               ...(metadata !== undefined && { metadata: JSON.parse(JSON.stringify(metadata)) as JsonObject }),
-              toolCallId: call.id,
+              toolCallId,
               toolName: call.name,
               tier: tool.tier,
               args: JSON.parse(JSON.stringify(held)) as JsonObject,
-              ...(call.parent !== undefined && { parentToolCallId: call.parent.callId }),
+              ...(call.parent !== undefined && {
+                parentToolCallId: await callIdIn(api, call.parent.callId, context),
+              }),
               state: sessionState(api, context, auto.stateRefused(String(api.conversationId))),
               signal: operationSignal(context.abortSignal),
             },
@@ -247,7 +246,7 @@ export function approvalGate(
           if (verdict === undefined) return { sleep: { signals } };
           approved = await api.memo(GATE_AUTO, verdict, context);
         }
-        if (approved) auto.approve(api.conversationId, api.taskId, { toolCallId: call.id, toolName: call.name });
+        if (approved) auto.approve(api.conversationId, api.taskId, { toolCallId, toolName: call.name });
       }
       if (call.parent === undefined) return { sleep: { signals } };
       const until = await api.memo(GATE_UNTIL, api.now() + nestedTimeoutMs, context);
@@ -281,48 +280,52 @@ export async function decide(
     ids.add(toolCallId);
   }
   if (decisions.length === 0) return [];
-  const [live, calls] = await Promise.all([
+  const [stored, calls] = await Promise.all([
     harness.snapshot(LiveDoc, conversationId, context),
     callsOf(harness, conversationId),
   ]);
-  const tasks = decisions.map((decision) => {
-    const named = (candidate: { callId: string }) => candidate.callId === decision.toolCallId;
-    const slot = live?.tools?.find(named) ?? live?.nestedTools?.find(named);
-    const waiting =
-      slot !== undefined &&
-      ((slot.status === "sleeping" && startedCall(calls, slot.callId, slot.taskId) === undefined) ||
-        (slot.status === "pending" && gated(slot.name)));
-    if (!waiting || slot.taskId === undefined) throw new ApprovalNotPendingError(decision.toolCallId);
-    return slot.taskId;
-  });
+  const live = stored && withUniqueCalls(stored);
+  const slots = [...(live?.tools ?? []), ...(live?.nestedTools ?? [])];
+  /** The task of each call that waits, and `undefined` for a call that waits for no decision. */
+  const tasks = decisions.map(
+    ({ toolCallId }) =>
+      slots.find(
+        (slot) =>
+          slot.callId === toolCallId &&
+          ((slot.status === "sleeping" && calls[toolCallId] === undefined) ||
+            (slot.status === "pending" && gated(slot.name))),
+      )?.taskId,
+  );
   return harness.commit(async (tx) => {
     const outcomes: ApprovalOutcome[] = [];
     const doc = await tx.doc(ApprovalsDoc, conversationId);
     // Read before any write, because a transaction reads no table after its first write.
-    const asked = await Promise.all(tasks.map(async (task) => (await tx.task(task))?.memos?.[GATE_ARGS]));
+    const asked = await Promise.all(tasks.map(async (task) => task && (await tx.task(task))?.memos?.[GATE_ARGS]));
+    // The decisions as this commit finds them, since a call that waited in the snapshot may be decided and over by now.
+    const decided = decisions.map(({ toolCallId }) => Object.hasOwn(doc.decisions, toolCallId));
     // All at once, because a delivery reads its task's table and then writes it.
     const deliveries = await Promise.all(
-      decisions.map(({ toolCallId, approved, comment }, index) =>
-        tx.signal(tasks[index]!, ApprovalSignal, toolCallId, {
+      decisions.map(({ toolCallId, approved, comment }, index) => {
+        const task = tasks[index];
+        if (task === undefined || decided[index]) return undefined;
+        return tx.signal(task, ApprovalSignal, modelCallId(toolCallId), {
           approved,
           ...(comment !== undefined && { comment }),
-        }),
-      ),
+        });
+      }),
     );
     for (const [index, decision] of decisions.entries()) {
       const comment = decision.comment;
-      const delivered = deliveries[index];
-      if (delivered === "duplicate") {
+      if (decided[index]) {
         outcomes.push({ toolCallId: decision.toolCallId, outcome: "already_decided" });
         continue;
       }
-      if (delivered !== "delivered") throw new ApprovalNotPendingError(decision.toolCallId);
+      if (deliveries[index] !== "delivered") throw new ApprovalNotPendingError(decision.toolCallId);
       const args = asked[index];
       const stored: StoredDecision = {
         approved: decision.approved,
         ...(comment !== undefined && { comment }),
         ...(isObject(args) && { args }),
-        taskId: tasks[index]!,
         at: Date.now(),
       };
       doc.decisions[decision.toolCallId] = stored;
@@ -347,13 +350,12 @@ export async function approveAuto(
     const doc = await tx.doc(ApprovalsDoc, conversationId);
     // Read before any write, because a transaction reads no table after its first write.
     const args = (await tx.task(taskId))?.memos?.[GATE_ARGS];
-    const delivered = await tx.signal(taskId, ApprovalSignal, toolCallId, { approved: true });
+    const delivered = await tx.signal(taskId, ApprovalSignal, modelCallId(toolCallId), { approved: true });
     if (delivered !== "delivered") return;
     doc.decisions[toolCallId] = {
       approved: true,
       ...(isObject(args) && { args }),
       auto: true,
-      taskId,
       at: Date.now(),
     };
   }, context);
@@ -365,15 +367,15 @@ export async function decisionsOf(harness: Harness, conversationId: Conversation
 
 /**
  * Who approved the call a tool runs, as its `api` names it: `operator` or `auto` for a call that waited for a decision,
- * and `undefined` for one that waited for none. It reads the stored decision of the call's own task, so a call that
- * runs again after a restart reads the same, and a later call that reuses its id reads none. An app extension's tool
- * calls it in its `execute`, as the runtime does for the agent's own tools.
+ * and `undefined` for one that waited for none. It reads the stored decision, so a call that runs again after a restart
+ * reads the same. An app extension's tool calls it in its `execute`, as the runtime does for the agent's own tools.
  */
 export async function approvedBy(
-  api: Pick<ToolExecutionApi, "conversationId" | "taskId" | "callId" | "snapshot">,
+  api: Pick<ToolExecutionApi, "conversationId" | "callId" | "snapshot">,
   context: Context,
 ): Promise<ApprovedBy | undefined> {
-  const decision = (await api.snapshot(ApprovalsDoc, api.conversationId, context))?.decisions[api.callId];
-  if (decision?.approved !== true || decision.taskId !== api.taskId) return undefined;
+  const toolCallId = await callIdIn(api, api.callId, context);
+  const decision = (await api.snapshot(ApprovalsDoc, api.conversationId, context))?.decisions[toolCallId];
+  if (decision?.approved !== true) return undefined;
   return decision.auto === true ? "auto" : "operator";
 }

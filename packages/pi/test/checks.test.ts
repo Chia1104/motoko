@@ -24,6 +24,7 @@ import { definePiTool } from "../src/tools.ts";
 import {
   asked,
   call,
+  callId,
   durableMemoryHost,
   eventually,
   fauxModels,
@@ -197,11 +198,11 @@ describe("an app extension's check", () => {
     let { instance } = start([app, secure], { host: durableMemoryHost(place), models });
     const { id } = await instance.createSession();
     await instance.session(id).submit({ text: "Read it", requestId: "1" });
-    await readUntil(instance.session(id), isAsked);
+    const [question] = asked(await readUntil(instance.session(id), isAsked));
     await instance.close();
 
     ({ instance } = start([app, secure], { host: durableMemoryHost(place), models }));
-    await instance.session(id).approve([{ toolCallId: "r-1", approved: true }]);
+    await instance.session(id).approve([{ toolCallId: question!.toolCallId, approved: true }]);
     const items = await readUntil(instance.session(id), isRunEnd);
 
     // `find` is a tool no rule gates, and its calls are checked too.
@@ -257,7 +258,7 @@ describe("an app extension's check", () => {
       const session = instance.session((await instance.createSession()).id);
       await session.submit({ text: "Read it", requestId: "1" });
       await reached;
-      await session.approve([{ toolCallId: "r-1", approved: false, comment: "Not that one" }]);
+      await session.approve([{ toolCallId: await callId(session, "r-1"), approved: false, comment: "Not that one" }]);
       decline();
       const items = await readUntil(session, isRunEnd);
 
@@ -319,11 +320,11 @@ describe("an app extension's check", () => {
     faux.setResponses([call("read", { url: "a" }, "r-1"), fauxAssistantMessage("Done.")]);
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Read it", requestId: "1" });
-    await readUntil(session, isAsked);
+    const [question] = asked(await readUntil(session, isAsked));
     current = after.app;
     await instance.refreshExtensions();
     await eventually(() => checked.length === 1);
-    await session.approve([{ toolCallId: "r-1", approved: true }]);
+    await session.approve([{ toolCallId: question!.toolCallId, approved: true }]);
     const items = await readUntil(session, isRunEnd);
 
     expect(asked(items)).toMatchObject([{ args: { url: "a1" } }]);
@@ -404,18 +405,19 @@ describe("an agent's tool's check", () => {
     await session.wait((await session.submit({ text: "Save it", requestId: "1" })).submissionId);
     const refused = await readUntil(session, isRunEnd);
     expect(asked(refused)).toEqual([]);
-    expect(toolItem(fold(refused), "s-1")).toMatchObject({
+    const refusal = toolItem(fold(refused), "s-1")!;
+    expect(refusal).toMatchObject({
       status: "error",
       error: expect.stringContaining("Tool `save` could not run"),
     });
-    expect(reports).toMatchObject([{ kind: "ports_failed", toolCallId: "s-1" }]);
+    expect(reports).toMatchObject([{ kind: "ports_failed", toolCallId: refusal.toolCallId }]);
 
     place.granted = true;
     faux.setResponses([call("save", {}, "s-2"), fauxAssistantMessage("Saved.")]);
     const { submissionId } = await session.submit({ text: "Again", requestId: "2" });
-    await readUntil(session, isAsked);
+    const [question] = asked(await readUntil(session, isAsked));
     expect(seen).toEqual(["check 1"]);
-    await session.approve([{ toolCallId: "s-2", approved: true }]);
+    await session.approve([{ toolCallId: question!.toolCallId, approved: true }]);
     expect(await session.wait(submissionId)).toMatchObject({ status: "answered" });
     expect(seen).toEqual(["check 1", "save 2"]);
   });
@@ -550,14 +552,14 @@ describe("autoApprove", () => {
     faux.setResponses([call("read", { url: "a" }, "r-1"), fauxAssistantMessage("Done.")]);
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Read it", requestId: "1" });
-    await readUntil(session, isAsked);
+    const [question] = asked(await readUntil(session, isAsked));
     expect(reports).toEqual([
       {
         source: "runtime",
         scope: instance.scope,
         kind: "auto_approve_failed",
         sessionId: session.id,
-        toolCallId: "r-1",
+        toolCallId: question!.toolCallId,
         toolName: "read",
         error,
       },
@@ -580,9 +582,11 @@ describe("autoApprove", () => {
     ]);
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Read them", requestId: "1" });
-    expect(asked(await readUntil(session, isAsked))).toMatchObject([{ toolCallId: "r-2" }]);
+    const questions = asked(await readUntil(session, isAsked));
+    const toolCallId = await callId(session, "r-2");
+    expect(questions).toMatchObject([{ toolCallId }]);
     expect(read).toEqual(["a"]);
-    await session.approve([{ toolCallId: "r-2", approved: false }]);
+    await session.approve([{ toolCallId, approved: false }]);
     await readUntil(session, isRunEnd);
   });
 });

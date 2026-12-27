@@ -128,7 +128,9 @@ app 的工具用 `approvedBy` 讀出誰核准了它的呼叫，就像 agent 自�
 approvedBy(api: ToolExecutionApi, context: Context): Promise<"operator" | "auto" | undefined>
 ```
 
-操作者核准的呼叫是 `operator`，app 的 `autoApprove` 放行的是 `auto`，沒有等待決定的呼叫是 `undefined`。它讀的是 `runtime.approvals` 為呼叫自己的任務保存的決定，所以重啟後再執行一次的 safe 呼叫讀到的也一樣，之後沿用同一個 ID 的呼叫則讀不到。巢狀呼叫讀它自己的決定。
+操作者核准的呼叫是 `operator`，app 的 `autoApprove` 放行的是 `auto`，沒有等待決定的呼叫是 `undefined`。它讀的是 `runtime.approvals` 為這個呼叫保存的決定，所以重啟後再執行一次的 safe 呼叫讀到的也一樣。巢狀呼叫讀它自己的決定。
+
+app extension 的 hook、`check` 和工具拿到的是 pi-durable 裡的呼叫，它的 `id` 或 `callId` 是模型自己的 id。Motoko 的 event 用 [`toolCallId`](/docs/wire/events) 指稱同一個呼叫，它以那個 id 結尾。
 
 ## Input metadata [#input-metadata]
 

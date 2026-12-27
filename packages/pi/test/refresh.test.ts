@@ -14,7 +14,7 @@ import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-searc
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { ApprovalNotPendingError, defineAgent, defineTool } from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, defineAgent, defineTool, modelCallId } from "@chia1104/motoko-core";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
 import type { AppExtension, ExtensionsResolver, InstanceReport } from "../src/index.ts";
@@ -111,8 +111,8 @@ function start(listed: ExtensionsResolver) {
   return { runtime, faux: models.faux, instance: runtime.get(desk, "alice"), reports };
 }
 
-const toolEnd = (items: readonly StreamItem[], toolCallId: string) =>
-  items.find(({ event }) => event.type === "tool:end" && event.toolCallId === toolCallId)?.event;
+const toolEnd = (items: readonly StreamItem[], given: string) =>
+  items.find(({ event }) => event.type === "tool:end" && modelCallId(event.toolCallId) === given)?.event;
 
 describe("refreshing app extensions", () => {
   it("offers a tool a refresh adds from the next model request of the run already going", async () => {
@@ -126,13 +126,12 @@ describe("refreshing app extensions", () => {
     faux.setResponses(respond);
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Tidy up", requestId: "1" });
-    await readUntil(session, isAsked);
+    const [question] = asked(await readUntil(session, isAsked));
+    const { toolCallId } = question!;
 
     listed = [search, extra];
     await instance.refreshExtensions();
-    expect(await session.approve([{ toolCallId: "r-1", approved: true }])).toEqual([
-      { toolCallId: "r-1", outcome: "applied" },
-    ]);
+    expect(await session.approve([{ toolCallId, approved: true }])).toEqual([{ toolCallId, outcome: "applied" }]);
     const items = await readUntil(session, isRunEnd);
     expect(offered(requests[0]!)).toEqual(["remove", "tool_search"]);
     expect(offered(requests[1]!)).toEqual(["extra", "remove", "tool_search"]);
@@ -182,15 +181,13 @@ describe("refreshing app extensions", () => {
       faux.setResponses(respond);
       const session = instance.session((await instance.createSession()).id);
       await session.submit({ text: "Run it", requestId: "1" });
-      await readUntil(session, isAsked);
+      const [question] = asked(await readUntil(session, isAsked));
+      const { toolCallId } = question!;
+      const approve = () => session.approve([{ toolCallId, approved: true }]);
 
       listed = after;
       await instance.refreshExtensions();
-      if (decided) {
-        expect(await session.approve([{ toolCallId: "sh-1", approved: true }])).toEqual([
-          { toolCallId: "sh-1", outcome: "applied" },
-        ]);
-      }
+      if (decided) expect(await approve()).toEqual([{ toolCallId, outcome: "applied" }]);
       const items = await readUntil(session, isRunEnd);
       expect(toolEnd(items, "sh-1")).toMatchObject({
         type: "tool:end",
@@ -199,9 +196,8 @@ describe("refreshing app extensions", () => {
         error: expect.stringContaining("Tool shell is not available"),
       });
       expect(offered(requests[1]!)).not.toContain("shell");
-      await expect(session.approve([{ toolCallId: "sh-1", approved: true }])).rejects.toBeInstanceOf(
-        ApprovalNotPendingError,
-      );
+      if (decided) expect(await approve()).toEqual([{ toolCallId, outcome: "already_decided" }]);
+      else await expect(approve()).rejects.toBeInstanceOf(ApprovalNotPendingError);
     },
   );
 

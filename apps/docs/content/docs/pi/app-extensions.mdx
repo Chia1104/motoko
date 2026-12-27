@@ -204,9 +204,11 @@ approvedBy(api: ToolExecutionApi, context: Context): Promise<"operator" | "auto"
 ```
 
 It gives `operator` for a call an operator approved, `auto` for one the app's `autoApprove` let run, and `undefined`
-for a call that waited for no decision. It reads the decision that `runtime.approvals` stores for the call's own task,
-so a safe call that runs again after a restart reads the same, and a later call that reuses its ID reads none. A nested
-call reads its own decision.
+for a call that waited for no decision. It reads the decision that `runtime.approvals` stores for the call, so
+a safe call that runs again after a restart reads the same. A nested call reads its own decision.
+
+A hook, a `check` and a tool of an app extension get the call as pi-durable has it, whose `id` or `callId` is the model's
+own. Motoko's events name the same call by its [`toolCallId`](/docs/wire/events), which ends in that id.
 
 ## Input metadata
 

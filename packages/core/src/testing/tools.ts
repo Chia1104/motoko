@@ -2,7 +2,10 @@ import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
 
+import type { StreamItem } from "@chia1104/motoko-wire";
+
 import { ApprovalNotPendingError, InvalidRequestError } from "../errors.ts";
+import { modelCallId } from "../history.ts";
 import type { JsonValue } from "../json.ts";
 import { validated } from "../schema.ts";
 import { defineTool } from "../tool.ts";
@@ -12,8 +15,12 @@ import {
   fail,
   show,
   assertEqual,
+  asksAbout,
   assertRejects,
   readUntil,
+  readToNow,
+  eventually,
+  callId,
   isRunEnd,
   typesOf,
   runEndsOf,
@@ -38,7 +45,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Delete a", requestId: "m1" });
     await readUntil(session, (event) => event.type === "approval:request");
     await session.configure({ tools: { remove: ["remove"] } });
-    await session.approve([{ toolCallId: "call-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "call-1"), approved: true }]);
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
     assertEqual(ran, [], "what the tools ran");
@@ -48,8 +55,9 @@ export const toolsCases: Record<string, RuntimeCase> = {
   async "runs a tool call and hands its result to the model"({ instance, script, ran, lastMessages }) {
     script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
     const { id } = await instance.createSession();
-    await instance.session(id).submit({ text: "What is a?", requestId: "m1" });
-    const items = await readUntil(instance.session(id), isRunEnd);
+    const session = instance.session(id);
+    await session.submit({ text: "What is a?", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
     assertEqual(
       typesOf(items),
       ["run:start", "user", "assistant:end", "tool:start", "tool:end", "assistant:end", "run:end"],
@@ -59,7 +67,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
       eventOf(items, "tool:start"),
       {
         type: "tool:start",
-        toolCallId: "call-1",
+        toolCallId: await callId(session, "call-1"),
         toolName: "lookup",
         label: "Look up",
         tier: "read",
@@ -122,7 +130,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
       eventOf(items, "tool:end"),
       {
         type: "tool:end",
-        toolCallId: "sc-1",
+        toolCallId: await callId(session, "sc-1"),
         toolName: "scan",
         status: "error",
         error: "Half a scan.",
@@ -173,8 +181,8 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(
       ends.map(({ toolCallId, status, error, details }) => ({ toolCallId, status, error, details })),
       [
-        { toolCallId: "ar-1", status: "error", error: "There is no note gone." },
-        { toolCallId: "ar-2", status: "ok", details: { archived: true } },
+        { toolCallId: await callId(session, "ar-1"), status: "error", error: "There is no note gone." },
+        { toolCallId: await callId(session, "ar-2"), status: "ok", details: { archived: true } },
       ],
       "the calls' ends",
     );
@@ -196,7 +204,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await readUntil(instance.session(id), (event) => event.type === "approval:request");
     assertEqual(ran, ["check a"], "what ran before the decision");
     const session = (await reopen(agents)).instance.session(id);
-    await session.approve([{ toolCallId: "ar-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "ar-1"), approved: true }]);
     await readUntil(session, isRunEnd);
     assertEqual(ran, ["check a", "archive a"], "what the tool ran");
   },
@@ -216,7 +224,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(ran, [], "what ran before the deploy");
     const checking = deployed({ add: [checkedTool(ran, async () => undefined)] });
     const session = (await reopen([checking])).instance.session(id);
-    await session.approve([{ toolCallId: "ar-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "ar-1"), approved: true }]);
     await readUntil(session, isRunEnd);
     assertEqual(ran, ["check a", "archive a"], "what the tool ran");
   },
@@ -257,7 +265,9 @@ export const toolsCases: Record<string, RuntimeCase> = {
     if (!lastMessages.some((message) => message.includes("Name a note"))) fail("the model never read why");
     const refusal = validated(noteKey, { key: "" });
     assertEqual(
-      items.flatMap(({ event }) => (event.type === "tool:end" && event.toolCallId === "ar-2" ? [event.error] : [])),
+      items.flatMap(({ event }) =>
+        event.type === "tool:end" && modelCallId(event.toolCallId) === "ar-2" ? [event.error] : [],
+      ),
       [refusal.success ? undefined : refusal.error],
       "why the parameters' own validation refused the call",
     );
@@ -310,20 +320,21 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Remove a", requestId: "m1" });
     const asked = await readUntil(session, (event) => event.type === "approval:request");
+    const toolCallId = await callId(session, "rm-1");
     assertEqual(
       eventOf(asked, "approval:request"),
-      { type: "approval:request", toolCallId: "rm-1", toolName: "remove", tier: "write", args: { key: "a" } },
+      { type: "approval:request", toolCallId, toolName: "remove", tier: "write", args: { key: "a" } },
       "the question",
     );
     assertEqual(ran, [], "what ran before the decision");
     assertEqual(
-      await session.approve([{ toolCallId: "rm-1", approved: true }]),
-      [{ toolCallId: "rm-1", outcome: "applied" }],
+      await session.approve([{ toolCallId, approved: true }]),
+      [{ toolCallId, outcome: "applied" }],
       "the decision",
     );
     assertEqual(
-      await session.approve([{ toolCallId: "rm-1", approved: false }]),
-      [{ toolCallId: "rm-1", outcome: "already_decided" }],
+      await session.approve([{ toolCallId, approved: false }]),
+      [{ toolCallId, outcome: "already_decided" }],
       "a second decision",
     );
     const items = await readUntil(session, isRunEnd);
@@ -345,7 +356,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await session.configure({ requiresApproval: [] });
     assertEqual((await instance.listSessions())[0]?.status, "awaiting_approval", "the session's status");
     assertEqual(ran, [], "what ran before the decision");
-    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "rm-1"), approved: true }]);
     await readUntil(session, isRunEnd);
     assertEqual(ran, ["remove a"], "what the tools ran");
   },
@@ -369,8 +380,9 @@ export const toolsCases: Record<string, RuntimeCase> = {
       { pendingApprovals: [], status: "aborted" },
       "the view after the abort",
     );
+    const toolCallId = await callId(session, "rm-1");
     await assertRejects(
-      () => session.approve([{ toolCallId: "rm-1", approved: true }]),
+      () => session.approve([{ toolCallId, approved: true }]),
       ApprovalNotPendingError,
       "a decision after the abort",
     );
@@ -394,7 +406,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Remove a, then report", requestId: "m1" });
     await readUntil(session, (event) => event.type === "approval:request");
     assertEqual(ran, [], "what ran before the decision");
-    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "rm-1"), approved: true }]);
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
     assertEqual(ran, ["remove a", "report"], "what the tools ran");
@@ -422,7 +434,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await readUntil(session, (event) => event.type === "approval:request");
     assertEqual(ran, ["report"], "what ran before the decision");
     await session.configure({ tools: { remove: ["report"] } });
-    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "rm-1"), approved: true }]);
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
     assertEqual(ran, ["report", "remove a", "lookup a"], "what the tools ran");
@@ -439,11 +451,12 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Remove a", requestId: "m1" });
     await readUntil(session, (event) => event.type === "approval:request");
-    await session.approve([{ toolCallId: "rm-1", approved: false, comment: "Keep the apples." }]);
+    const toolCallId = await callId(session, "rm-1");
+    await session.approve([{ toolCallId, approved: false, comment: "Keep the apples." }]);
     const items = await readUntil(session, isRunEnd);
     assertEqual(
       eventOf(items, "approval:resolved"),
-      { type: "approval:resolved", toolCallId: "rm-1", approved: false, comment: "Keep the apples." },
+      { type: "approval:resolved", toolCallId, approved: false, comment: "Keep the apples." },
       "the resolved question",
     );
     assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
@@ -462,7 +475,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Remove a", requestId: "m1" });
     await readUntil(session, (event) => event.type === "approval:request");
-    await session.approve([{ toolCallId: "rm-1", approved: false, comment: "  " }]);
+    await session.approve([{ toolCallId: await callId(session, "rm-1"), approved: false, comment: "  " }]);
     await readUntil(session, isRunEnd);
     assertEqual(ran, [], "what the tools ran");
     assertDeclined(requests, "This call was declined.");
@@ -478,18 +491,20 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Remove a", requestId: "m1" });
     await readUntil(session, (event) => event.type === "approval:request");
+    const toolCallId = await callId(session, "rm-1");
     await assertRejects(
       () =>
         session.approve([
-          { toolCallId: "rm-1", approved: false },
-          { toolCallId: "no-such-call", approved: true },
+          { toolCallId, approved: false },
+          // A name every object has, which no record of the decisions may take for one.
+          { toolCallId: "toString", approved: true },
         ]),
       ApprovalNotPendingError,
       "a batch with a call that is not waiting",
     );
     assertEqual(
-      await session.approve([{ toolCallId: "rm-1", approved: true }]),
-      [{ toolCallId: "rm-1", outcome: "applied" }],
+      await session.approve([{ toolCallId, approved: true }]),
+      [{ toolCallId, outcome: "applied" }],
       "the call the refused batch left waiting",
     );
     await readUntil(session, isRunEnd);
@@ -511,18 +526,21 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Look up a", requestId: "m1", requiresApproval: { add: ["read"] } });
     const asked = await readUntil(session, (event) => event.type === "approval:request");
+    const toolCallId = await callId(session, "look-1");
     assertEqual(
       eventOf(asked, "approval:request"),
-      { type: "approval:request", toolCallId: "look-1", toolName: "lookup", tier: "read", args: { key: "a" } },
+      { type: "approval:request", toolCallId, toolName: "lookup", tier: "read", args: { key: "a" } },
       "the question",
     );
     assertEqual(ran, [], "what ran before the decision");
-    await session.approve([{ toolCallId: "look-1", approved: true }]);
+    await session.approve([{ toolCallId, approved: true }]);
     await readUntil(session, isRunEnd);
     await session.submit({ text: "Look up b", requestId: "m2" });
     const items = await readUntil(session, runEnds(2));
     assertEqual(
-      replayedEvents(items).flatMap((event) => (event.type === "approval:request" ? [event.toolCallId] : [])),
+      replayedEvents(items).flatMap((event) =>
+        event.type === "approval:request" ? [modelCallId(event.toolCallId)] : [],
+      ),
       ["look-1"],
       "the calls that waited",
     );
@@ -553,9 +571,9 @@ export const toolsCases: Record<string, RuntimeCase> = {
     });
     release();
     const asked = await readUntil(session, (event) => event.type === "approval:request");
-    assertEqual(eventOf(asked, "approval:request")?.toolCallId, "look-1", "the call that waits");
+    assertEqual(eventOf(asked, "approval:request")?.toolCallId, await callId(session, "look-1"), "the call that waits");
     assertEqual(ran, ["hold"], "what ran before the decision");
-    await session.approve([{ toolCallId: "look-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "look-1"), approved: true }]);
     const items = await readUntil(session, isRunEnd);
     assertEqual(
       inputsOf(items),
@@ -588,12 +606,14 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Look up b", requestId: "m2", requiresApproval: { add: ["read"] } });
     release();
     const asked = await readUntil(session, (event) => event.type === "approval:request");
-    assertEqual(eventOf(asked, "approval:request")?.toolCallId, "look-2", "the call that waits");
+    assertEqual(eventOf(asked, "approval:request")?.toolCallId, await callId(session, "look-2"), "the call that waits");
     assertEqual(ran, ["hold", "lookup a"], "what ran before the decision");
-    await session.approve([{ toolCallId: "look-2", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "look-2"), approved: true }]);
     const items = await readUntil(session, runEnds(2));
     assertEqual(
-      replayedEvents(items).flatMap((event) => (event.type === "approval:request" ? [event.toolCallId] : [])),
+      replayedEvents(items).flatMap((event) =>
+        event.type === "approval:request" ? [modelCallId(event.toolCallId)] : [],
+      ),
       ["look-2"],
       "the calls that waited",
     );
@@ -610,12 +630,12 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Look up a and b", requestId: "m1", requiresApproval: { add: ["read"] } });
     await readUntil(session, (event) => event.type === "approval:request");
-    await session.approve([{ toolCallId: "look-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "look-1"), approved: true }]);
     assertEqual(eventOf(await readUntil(session, isRunEnd), "run:end")?.code, "turn_limit", "the first run's end");
     await session.continue({ requestId: "c1" });
-    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-2");
+    await readUntil(session, asksAbout("look-2"));
     assertEqual(ran, ["lookup a"], "what ran before the second decision");
-    await session.approve([{ toolCallId: "look-2", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "look-2"), approved: true }]);
     await readUntil(session, runEnds(2));
     assertEqual(ran, ["lookup a", "lookup b"], "what the tools ran");
   },
@@ -637,18 +657,20 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await readUntil(session, isRunEnd);
     assertEqual(ran, ["lookup a"], "what ran before the continue");
     await session.continue({ requestId: "c1", requiresApproval: { add: ["read"] } });
-    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-2");
-    await session.approve([{ toolCallId: "look-2", approved: true }]);
+    await readUntil(session, asksAbout("look-2"));
+    await session.approve([{ toolCallId: await callId(session, "look-2"), approved: true }]);
     await readUntil(session, runEnds(2));
     await session.continue({ requestId: "c2" });
-    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-3");
+    await readUntil(session, asksAbout("look-3"));
     assertEqual(ran, ["lookup a", "lookup b"], "what ran before the third call's decision");
-    await session.approve([{ toolCallId: "look-3", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "look-3"), approved: true }]);
     await readUntil(session, runEnds(3));
     await session.submit({ text: "Look up d", requestId: "m2" });
     const items = await readUntil(session, runEnds(4));
     assertEqual(
-      replayedEvents(items).flatMap((event) => (event.type === "approval:request" ? [event.toolCallId] : [])),
+      replayedEvents(items).flatMap((event) =>
+        event.type === "approval:request" ? [modelCallId(event.toolCallId)] : [],
+      ),
       ["look-2", "look-3"],
       "the calls that waited",
     );
@@ -670,9 +692,9 @@ export const toolsCases: Record<string, RuntimeCase> = {
     release();
     await readUntil(session, runEnds(1));
     await session.continue({ requestId: "c1", requiresApproval: { add: ["read"] } });
-    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-1");
+    await readUntil(session, asksAbout("look-1"));
     assertEqual(ran, ["hold"], "what ran before the decision");
-    await session.approve([{ toolCallId: "look-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "look-1"), approved: true }]);
     await readUntil(session, runEnds(2));
     assertEqual(ran, ["hold", "lookup a"], "what the tools ran");
   },
@@ -736,7 +758,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     approvals,
     autoApprove,
   }) {
-    autoApprove(({ toolCallId }) => toolCallId === "auto-1");
+    autoApprove(({ toolCallId }) => modelCallId(toolCallId) === "auto-1");
     script([
       callTool("remove", { key: "a" }, "op-1"),
       callTool("remove", { key: "b" }, "auto-1"),
@@ -747,16 +769,81 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Tidy up", requestId: "m1" });
     await readUntil(session, (event) => event.type === "approval:request");
-    await session.approve([{ toolCallId: "op-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "op-1"), approved: true }]);
     await readUntil(session, isRunEnd);
     assertEqual(
       approvals,
       [
-        { toolCallId: "op-1", approvedBy: "operator" },
-        { toolCallId: "auto-1", approvedBy: "auto" },
-        { toolCallId: "read-1" },
+        { toolCallId: await callId(session, "op-1"), approvedBy: "operator" },
+        { toolCallId: await callId(session, "auto-1"), approvedBy: "auto" },
+        { toolCallId: await callId(session, "read-1") },
       ],
       "who approved each call, as its tool read it",
+    );
+  },
+
+  async "asks about a call the model gave an earlier call's id by an id of its own, which no earlier decision reaches"({
+    instance,
+    script,
+    ran,
+  }) {
+    // Some providers give the calls of every reply the same ids.
+    script([
+      callTool("remove", { key: "a" }, "call-0"),
+      callTool("remove", { key: "b" }, "call-0"),
+      fauxAssistantMessage("Removed both."),
+      callTool("remove", { key: "c" }, "call-0"),
+      fauxAssistantMessage("Removed c."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    const live: StreamItem[] = [];
+    const following = (async () => {
+      const ends = runEnds(2);
+      live.push(...(await readUntil(session, ends)));
+    })();
+    const decided: string[] = [];
+    for (const [index, key] of ["a", "b", "c"].entries()) {
+      if (key !== "b") await session.submit({ text: `Remove ${key}`, requestId: key });
+      let asked = 0;
+      const items = await readUntil(session, (event) => event.type === "approval:request" && ++asked === index + 1);
+      const view = foldItems(items);
+      const [toolCallId = fail(`nothing waits for a decision about ${key}`)] = view.pendingApprovals;
+      const waiting = view.items.findLast((item) => item.kind === "tool");
+      assertEqual(
+        { toolCallId: waiting?.toolCallId, args: waiting?.args, status: waiting?.status },
+        { toolCallId, args: { key }, status: "awaiting_approval" },
+        `the call that waits for a decision about ${key}`,
+      );
+      if (decided.includes(toolCallId)) fail(`the call that removes ${key} has the id of an earlier call`);
+      // An approval sent again, as after a lost response, decides nothing about the call that waits now.
+      for (const earlier of decided) {
+        assertEqual(
+          await session.approve([{ toolCallId: earlier, approved: true }]),
+          [{ toolCallId: earlier, outcome: "already_decided" }],
+          "an earlier call's decision sent again",
+        );
+      }
+      assertEqual(ran.length, index, `the calls that ran before the decision about ${key}`);
+      await session.approve([{ toolCallId, approved: key !== "b" }]);
+      decided.push(toolCallId);
+      if (key !== "a") await readUntil(session, runEnds(index));
+      else await eventually(() => ran.length === 1, "the first call's run");
+      if (key === "b") ran.push("declined b");
+    }
+    await following;
+    assertEqual(ran, ["remove a", "declined b", "remove c"], "what the tools ran");
+    const replayed = await readToNow(session);
+    assertEqual(foldItems(replayed), foldItems(live), "the view of a reader that comes after the runs");
+    assertEqual(
+      foldItems(replayed).items.flatMap((item) =>
+        item.kind === "tool" ? [{ id: item.toolCallId, args: item.args, approved: item.approval?.approved }] : [],
+      ),
+      [
+        { id: decided[0], args: { key: "a" }, approved: true },
+        { id: decided[1], args: { key: "b" }, approved: false },
+        { id: decided[2], args: { key: "c" }, approved: true },
+      ],
+      "each call and its own decision",
     );
   },
 
@@ -776,14 +863,15 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Remove a", requestId: "m1" });
     await readUntil(session, (event) => event.type === "approval:request");
-    await session.approve([{ toolCallId: "call-0", approved: true }]);
+    const first = await callId(session, "call-0");
+    await session.approve([{ toolCallId: first, approved: true }]);
     await readUntil(session, isRunEnd);
     await session.configure({ requiresApproval: [] });
     await session.submit({ text: "Remove b", requestId: "m2" });
     await readUntil(session, runEnds(2));
     assertEqual(
       approvals,
-      [{ toolCallId: "call-0", approvedBy: "operator" }, { toolCallId: "call-0" }],
+      [{ toolCallId: first, approvedBy: "operator" }, { toolCallId: await callId(session, "call-0") }],
       "who approved each call, as its tool read it",
     );
   },
@@ -802,6 +890,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Remove a", requestId: "m1" });
     const live = await readUntil(session, isRunEnd);
     const replayed = await readUntil(session, isRunEnd);
+    const toolCallId = await callId(session, "rm-1");
     for (const [items, what] of [
       [live, "live"],
       [replayed, "replayed"],
@@ -809,7 +898,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
       assertEqual(eventOf(items, "approval:request"), undefined, `the question, ${what}`);
       assertEqual(
         eventOf(items, "approval:resolved"),
-        { type: "approval:resolved", toolCallId: "rm-1", approved: true, auto: true },
+        { type: "approval:resolved", toolCallId, approved: true, auto: true },
         `the decision, ${what}`,
       );
     }
@@ -824,7 +913,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
           scope: instance.scope,
           sessionId: id,
           metadata: { mode: "auto" },
-          toolCallId: "rm-1",
+          toolCallId,
           toolName: "remove",
           tier: "write",
           args: { key: "a" },
@@ -854,24 +943,25 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const { id } = await instance.createSession();
     const session = instance.session(id);
     await session.submit({ text: "Look up a, then remove b and boom", requestId: "m1" });
-    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "rm-1");
-    await session.approve([{ toolCallId: "rm-1", approved: true }]);
-    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "rm-2");
-    await session.approve([{ toolCallId: "rm-2", approved: true }]);
+    await readUntil(session, asksAbout("rm-1"));
+    await session.approve([{ toolCallId: await callId(session, "rm-1"), approved: true }]);
+    await readUntil(session, asksAbout("rm-2"));
+    await session.approve([{ toolCallId: await callId(session, "rm-2"), approved: true }]);
     const items = await readUntil(session, isRunEnd);
+    const [first, second] = [await callId(session, "rm-1"), await callId(session, "rm-2")];
     assertEqual(
       replayedEvents(items).flatMap((event) =>
         event.type === "approval:resolved" ? [{ toolCallId: event.toolCallId, auto: event.auto }] : [],
       ),
       [
-        { toolCallId: "rm-1", auto: undefined },
-        { toolCallId: "rm-2", auto: undefined },
+        { toolCallId: first, auto: undefined },
+        { toolCallId: second, auto: undefined },
       ],
       "the decisions",
     );
     assertEqual(
       checked.map(({ toolCallId }) => toolCallId),
-      ["rm-1", "rm-2"],
+      [first, second],
       "the calls autoApprove was asked about",
     );
     assertEqual(ran, ["lookup a", "remove b", "remove boom"], "what the tools ran");
@@ -890,9 +980,9 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Remove a", requestId: "m1", requiresApproval: { add: ["write"] } });
     const asked = await readUntil(session, (event) => event.type === "approval:request");
-    assertEqual(eventOf(asked, "approval:request")?.toolCallId, "rm-1", "the call that waits");
+    assertEqual(eventOf(asked, "approval:request")?.toolCallId, await callId(session, "rm-1"), "the call that waits");
     assertEqual(ran, [], "what ran before the decision");
-    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "rm-1"), approved: true }]);
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "approval:resolved")?.auto, undefined, "the decision");
     assertEqual(checked, [], "the calls autoApprove was asked about");

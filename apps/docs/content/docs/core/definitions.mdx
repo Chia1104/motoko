@@ -21,15 +21,16 @@ keeps its images and `details`.
 - `ports`, the app's ports for the call.
 - `signal`, which aborts when the call is stopped because the session is aborted or the instance closes.
 - `scope`, the instance the call runs in, and `sessionId`.
-- `toolCallId`, the model's ID for the call. A replay after a restart keeps the same ID. Some providers give the calls
-  of every turn the same IDs, so it names no effect of a call's.
+- `toolCallId`, the call's ID, which its events and its approval carry too. It is unique in the session, and a replay
+  after a restart keeps it ([Events](/docs/wire/events)). Another session's call may have the same one, so use
+  `requestId` for what the call creates outside the session.
 - `requestId`, the call's idempotency key. It is the same in every run of the call and belongs to this call alone,
   across sessions, instances and stores. A tool that creates something uses it as the key of what it creates, or makes
   an ID from it. A call that runs again after a crash then finds what its first run made.
 - `approvedBy`, who approved a call that waited for a decision: `operator` for an operator's `approve`, or `auto` for
   the app's [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides). It is absent for a call that
   waited for no decision. The runtime reads it from the stored decision, so a safe call that runs again after a crash
-  reads the same. It is this call's own decision, never that of an earlier call with the same ID. A tool that must run
+  reads the same. A tool that must run
   only on a person's word, such as one that lets code touch a live account, checks for `operator` here rather than
   keeping its own record of the decision.
 - `state`, which reads and changes the [session's state](/docs/core/session-state).

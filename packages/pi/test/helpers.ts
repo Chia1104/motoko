@@ -12,7 +12,7 @@ import type { ConversationId, JsonObject, Storage, StorageWrite, ToolRegistratio
 import { expect, onTestFinished, vi } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineTool, scopeKey } from "@chia1104/motoko-core";
+import { defineTool, modelCallId, scopeKey } from "@chia1104/motoko-core";
 import type { MotokoSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor, foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
@@ -256,8 +256,18 @@ export const offered = (messages: readonly Message[]) =>
 
 export const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
 
-export const toolItem = (view: MotokoSessionView, toolCallId: string) =>
-  view.items.find((item): item is ToolItem => item.kind === "tool" && item.toolCallId === toolCallId);
+/** The newest call of `view` that the model gave the id `given`. */
+export const toolItem = (view: MotokoSessionView, given: string) =>
+  view.items.findLast((item): item is ToolItem => item.kind === "tool" && modelCallId(item.toolCallId) === given);
+
+/** The unique id of the newest call of `session` that the model gave the id `given`. */
+export async function callId(session: MotokoSession, given: string): Promise<string> {
+  const items: StreamItem[] = [];
+  for await (const item of session.events({ live: false })) items.push(item);
+  const item = toolItem(fold(items), given);
+  if (item === undefined) throw new Error(`The session has no call ${given}`);
+  return item.toolCallId;
+}
 
 export const isAsked = (event: MotokoEvent) => event.type === "approval:request";
 export const asked = (items: readonly StreamItem[]) =>

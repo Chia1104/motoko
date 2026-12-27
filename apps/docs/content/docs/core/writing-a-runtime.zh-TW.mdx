@@ -176,12 +176,17 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `tokensOf(usage)` 計算 provider 計算的每個 token：input、output，以及快取的讀取和寫入。
 - `overBudget(budget, spent)` 說明有這個 budget 的 session 為什麼不再接受 input，還有 budget 剩下時則給出 `undefined`。它的原因會放進 `BudgetExceededError`。
 
+### 呼叫的 ID [#call-ids]
+
+runtime 顯示或接受 `toolCallId` 的地方，它在 session 裡都是唯一的，包括 event、`approve`、`reply`、回覆地址、回報和工具的 context。模型可能給兩個回覆裡的呼叫同一個 id，所以由 runtime 產生這個 id：
+
+- `uniqueCallId(round, modelCallId)` 給出呼叫的 `toolCallId`。`round` 是 session 的其他回覆都沒有的數字。會送出 `tool:draft` 的 runtime 在保存回覆之前就需要它。motoko-durable 用回覆在日誌裡的位置，motoko-pi 用向模型提問的 task 的 id。
+- `modelCallId(toolCallId)` 還原模型自己的 id，模型讀到的訊息保留的是這個 id。
+- `withCallId(entry, convert)` 給出以另一個 id 指稱呼叫的歷史 entry。snapshot 以模型的 id 指稱呼叫，因為匯入它的 runtime 會重新為回覆編號。
+
 ### Request ID [#request-ids]
 
-`callRequestId(kind, scope, session, toolCallId, call)` 是呼叫拿到的 `requestId`，任何 `kind` 的工具都一樣：
-
-- `session` 把這個 session 和其他所有 session 區分開來。服務同一個 scope 的兩個 store 之間，以及 session 和 import 從它複製出來的 session 之間，它都必須不同。session id 是隨機值的 runtime 直接傳入 id。motoko-pi 的 id 在每個 store 裡都從頭開始數，所以它會加上一個隨機 key，每個 session 在建立時各得到一個。
-- `call` 是用來區分 session 中各個呼叫的數字，因為模型可能在之後某一輪的呼叫沿用先前呼叫的 id。runtime 會為呼叫保存它，所以它在呼叫的每次執行中都相同。
+`callRequestId(kind, scope, session, toolCallId)` 是呼叫拿到的 `requestId`，任何 `kind` 的工具都一樣。`toolCallId` 是呼叫的[唯一 id](#call-ids)。`session` 把這個 session 和其他所有 session 區分開來。服務同一個 scope 的兩個 store 之間，以及 session 和 import 從它複製出來的 session 之間，它都必須不同。session id 是隨機值的 runtime 直接傳入 id。motoko-pi 的 id 在每個 store 裡都從頭開始數，所以它會加上一個隨機 key，每個 session 在建立時各得到一個。
 
 ### Session 狀態 [#session-state]
 

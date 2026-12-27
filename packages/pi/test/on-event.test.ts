@@ -13,11 +13,12 @@ import type { MotokoEvent } from "@chia1104/motoko-wire";
 import type { InstanceEvent, InstanceReport, MotokoHost, PiRuntimeOptions } from "../src/index.ts";
 
 import {
+  callId,
   durableMemoryHost,
   eventually,
   fauxModels,
-  heldStreams,
   follow,
+  heldStreams,
   isRunEnd,
   memoryHost,
   memoryPlace,
@@ -149,10 +150,11 @@ describe("onEvent", () => {
     await parent.submit({ text: "Tidy up", requestId: "1" });
     await eventually(() => heard.some(({ event }) => event.type === "approval:request"));
     const childId = heard.find(({ event }) => event.type === "approval:request")!.sessionId;
+    const toolCallId = await callId(instance.session(childId), "r");
     expect(childId).not.toBe(parent.id);
     expect(of(childId)[0]).toEqual({ type: "run:start" });
     const child = instance.session(childId);
-    await child.approve([{ toolCallId: "r", approved: true }]);
+    await child.approve([{ toolCallId, approved: true }]);
     await eventually(() => ends(parent.id) === 1);
     // A listing the app makes as it hears an event shows the session as that event left it, or later.
     expect((await listed[0])!.map(({ id, status }) => ({ id, status }))).toEqual([
@@ -168,14 +170,15 @@ describe("onEvent", () => {
     const { id } = await first.instance.createSession();
     await first.instance.session(id).submit({ text: "Delete a", requestId: "1" });
     await eventually(() => first.of(id).some(({ type }) => type === "approval:request"));
+    const toolCallId = await callId(first.instance.session(id), "r");
     await first.runtime.close();
 
     const second = start([fauxAssistantMessage("Deleted.")], { host: durableMemoryHost(place) });
     await second.instance.open();
     expect(second.of(id)).toEqual([]);
-    await second.instance.session(id).approve([{ toolCallId: "r", approved: true }]);
+    await second.instance.session(id).approve([{ toolCallId, approved: true }]);
     await eventually(() => second.ends(id) === 1);
-    expect(second.of(id)[0]).toMatchObject({ type: "approval:resolved", toolCallId: "r" });
+    expect(second.of(id)[0]).toMatchObject({ type: "approval:resolved", toolCallId });
     expect(second.of(id).some(({ type }) => type === "run:start")).toBe(false);
   });
 

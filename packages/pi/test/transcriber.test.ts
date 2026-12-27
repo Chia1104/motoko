@@ -26,6 +26,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
+import { uniqueCallId } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
@@ -48,6 +49,9 @@ const info = (toolName: string) => ({
 });
 
 const TASK = 1 as TaskId;
+
+/** The unique id of a call of a reply that `TASK` made. */
+const idOf = (modelId: string) => uniqueCallId(TASK, modelId);
 
 const usage = {
   input: 3,
@@ -125,8 +129,12 @@ async function session(window?: ConversationWindow) {
     },
     user: async (tx: Tx, words: string): Promise<EntryId> =>
       (await tx.appendEntry(UserEntry, id, { model: [{ role: "user", content: words, timestamp: 1 }] })).id,
-    reply: async (tx: Tx, message: AssistantMessage): Promise<EntryId> =>
-      (await tx.appendEntry(AssistantEntry, id, { model: [message] })).id,
+    reply: async (tx: Tx, message: AssistantMessage, byTaskId = TASK): Promise<EntryId> => {
+      const entry = await tx.appendEntry(AssistantEntry, id, { model: [message] });
+      // pi-durable names the task on what a task's own commit appends, and no task runs here. The record it returns is
+      // the one it commits.
+      return Object.assign(entry, { byTaskId }).id;
+    },
     result: async (
       tx: Tx,
       callId: string,
@@ -152,19 +160,18 @@ async function session(window?: ConversationWindow) {
       ).id,
     input: async (tx: Tx, entry: EntryId): Promise<SubmissionId> =>
       (await tx.createSubmission({ conversationId: id, type: "input", status: "placed", entry })).id,
-    decide: async (tx: Tx, toolCallId: string, approved: boolean, args?: JsonObject) => {
-      (await tx.doc(ApprovalsDoc, id)).decisions[toolCallId] = {
+    decide: async (tx: Tx, callId: string, approved: boolean, args?: JsonObject) => {
+      (await tx.doc(ApprovalsDoc, id)).decisions[idOf(callId)] = {
         approved,
         ...(args !== undefined && { args }),
-        taskId: TASK,
         at: 4,
       };
     },
-    defer: async (tx: Tx, toolCallId: string, taskId: TaskId) => {
-      (await tx.doc(CallsDoc, id)).calls[toolCallId] = { kind: "reply", taskId, token: "t", until: 5_000 };
+    defer: async (tx: Tx, callId: string) => {
+      (await tx.doc(CallsDoc, id)).calls[idOf(callId)] = { kind: "reply", taskId: TASK, token: "t", until: 5_000 };
     },
-    replied: async (tx: Tx, toolCallId: string) => {
-      const record = (await tx.doc(CallsDoc, id)).calls[toolCallId];
+    replied: async (tx: Tx, callId: string) => {
+      const record = (await tx.doc(CallsDoc, id)).calls[idOf(callId)];
       if (record?.kind === "reply") record.repliedAt = 4_000;
     },
   };
@@ -253,12 +260,12 @@ describe("a client resuming mid-run", () => {
     expect(events(back)).toEqual([
       { type: "queue", items: [] },
       { type: "compaction:end" },
-      { type: "tool:end", toolCallId: "b1", toolName: "build", status: "ok", details: { ok: true } },
+      { type: "tool:end", toolCallId: idOf("b1"), toolName: "build", status: "ok", details: { ok: true } },
       { type: "retry:end" },
       { type: "assistant:start", messageId: stream },
       { type: "assistant:delta", messageId: stream, channel: "thinking", delta: "Checking" },
       { type: "assistant:delta", messageId: stream, channel: "text", delta: "It is bu" },
-      { type: "tool:draft", toolCallId: "d1", toolName: "deploy" },
+      { type: "tool:draft", toolCallId: idOf("d1"), toolName: "deploy" },
     ]);
     expect(back.at(-1)!.position).toEqual({ entry: built, run: user });
 
@@ -268,9 +275,9 @@ describe("a client resuming mid-run", () => {
     expect(view.items).toMatchObject([
       { kind: "user", text: "Build it" },
       { kind: "assistant", text: "Building.", streaming: false, stopReason: "toolUse" },
-      { kind: "tool", toolCallId: "b1", status: "ok", details: { ok: true } },
+      { kind: "tool", toolCallId: idOf("b1"), status: "ok", details: { ok: true } },
       { kind: "assistant", text: "It is bu", thinking: "Checking", streaming: true },
-      { kind: "tool", toolCallId: "d1", status: "drafting" },
+      { kind: "tool", toolCallId: idOf("d1"), status: "drafting" },
     ]);
   });
 
@@ -330,8 +337,15 @@ describe("a run orphaned without an entry saying so", () => {
       { type: "run:start" },
       { type: "user", messageId: String(first), text: "First", at: 1 },
       { type: "assistant:end", messageId: String(asked), text: "", stopReason: "toolUse", usage: wireUsage, at: 2 },
-      { type: "tool:start", toolCallId: "c1", toolName: "lookup", label: "lookup", tier: "read", args: { key: "a" } },
-      { type: "tool:end", toolCallId: "c1", toolName: "lookup", status: "aborted" },
+      {
+        type: "tool:start",
+        toolCallId: idOf("c1"),
+        toolName: "lookup",
+        label: "lookup",
+        tier: "read",
+        args: { key: "a" },
+      },
+      { type: "tool:end", toolCallId: idOf("c1"), toolName: "lookup", status: "aborted" },
       { type: "run:end", reason: "error", code: "orphaned", error: "missing_task" },
       { type: "run:start" },
       { type: "user", messageId: String(second), text: "Second", at: 1 },
@@ -390,12 +404,22 @@ describe("a run that no entry the stream reads starts", () => {
     expect(started).toEqual([
       { type: "run:start" },
       { type: "assistant:end", messageId: String(asked), text: "", stopReason: "toolUse", usage: wireUsage, at: 2 },
-      { type: "tool:start", toolCallId: "c2", toolName: "remove", label: "remove", tier: "write", args: { key: "b" } },
-      { type: "approval:request", toolCallId: "c2", toolName: "remove", tier: "write", args: { key: "b" } },
+      {
+        type: "tool:start",
+        toolCallId: idOf("c2"),
+        toolName: "remove",
+        label: "remove",
+        tier: "write",
+        args: { key: "b" },
+      },
+      { type: "approval:request", toolCallId: idOf("c2"), toolName: "remove", tier: "write", args: { key: "b" } },
     ]);
     expect(live.sent.map(({ position }) => position.run)).toEqual(["*", "*", "*", "*"]);
 
-    expect(foldEvents(events(live.sent))).toMatchObject({ status: "awaiting_approval", pendingApprovals: ["c2"] });
+    expect(foldEvents(events(live.sent))).toMatchObject({
+      status: "awaiting_approval",
+      pendingApprovals: [idOf("c2")],
+    });
     await expectEveryResumeFolds(s, live.sent);
   });
 });
@@ -403,7 +427,13 @@ describe("a run that no entry the stream reads starts", () => {
 describe("a call whose arguments a hook rewrote before the gate", () => {
   const CALL = 3 as TaskId;
   const rewritten = { key: "a", at: "noon" };
-  const question = { type: "approval:request", toolCallId: "r1", toolName: "remove", tier: "write", args: rewritten };
+  const question = {
+    type: "approval:request",
+    toolCallId: idOf("r1"),
+    toolName: "remove",
+    tier: "write",
+    args: rewritten,
+  };
 
   async function asking() {
     const s = await session();
@@ -430,8 +460,60 @@ describe("a call whose arguments a hook rewrote before the gate", () => {
     const deciding = await s.commit(decided);
     expect(events(await transcriber.commit(parking.was, parking.next)).at(-1)).toEqual(question);
     expect(events(await transcriber.commit(deciding.was, deciding.next))).toEqual([
-      { type: "approval:resolved", toolCallId: "r1", approved: true },
+      { type: "approval:resolved", toolCallId: idOf("r1"), approved: true },
     ]);
+  });
+});
+
+describe("a call of a later round with an earlier call's id", () => {
+  it("is asked about with its own arguments and stays undecided, for a stream that reads both rounds late", async () => {
+    const LATER = 5 as TaskId;
+    const later = uniqueCallId(LATER, "r1");
+    const s = await session();
+    const transcriber = s.transcriber();
+    await transcriber.start(s.view);
+    let input: SubmissionId | undefined;
+    const slots = (status: "sleeping" | "running") => [
+      { callId: "r1", name: "remove", status, taskId: 3 as TaskId } as const,
+    ];
+    const writes: Write[] = [
+      async (tx, pi) => {
+        input = await s.input(tx, await s.user(tx, "Delete a and b"));
+        pi.run = { taskId: TASK, inputs: [input], turns: 0 };
+      },
+      async (tx, pi) => {
+        await s.reply(tx, reply([call("r1", "remove", { key: "a" })], "toolUse"));
+        pi.tools = slots("sleeping");
+      },
+      async (tx, pi) => {
+        await s.decide(tx, "r1", true, { key: "a", at: "noon" });
+        pi.tools = slots("running");
+      },
+      async (tx, pi) => {
+        await s.result(tx, "r1", "remove", "deleted a");
+        delete pi.tools;
+        pi.run = { taskId: LATER, inputs: [input!], turns: 1 };
+      },
+      async (tx, pi) => {
+        await s.reply(tx, reply([call("r1", "remove", { key: "b" })], "toolUse"), LATER);
+        pi.tools = slots("sleeping");
+      },
+    ];
+    const commits: Awaited<ReturnType<Session["commit"]>>[] = [];
+    for (const write of writes) commits.push(await s.commit(write));
+    const sent: Transcribed[] = [];
+    for (const { was, next } of commits) sent.push(...(await transcriber.commit(was, next)));
+
+    const gate = { toolName: "remove", tier: "write" };
+    for (const read of [sent, await catchUp(s)]) {
+      expect(events(read).filter(({ type }) => type.startsWith("approval:"))).toEqual([
+        { type: "approval:request", toolCallId: idOf("r1"), ...gate, args: { key: "a", at: "noon" } },
+        { type: "approval:resolved", toolCallId: idOf("r1"), approved: true },
+        { type: "approval:request", toolCallId: later, ...gate, args: { key: "b" } },
+      ]);
+      expect(foldEvents(events(read))).toMatchObject({ status: "awaiting_approval", pendingApprovals: [later] });
+    }
+    await expectEveryResumeFolds(s, sent);
   });
 });
 
@@ -453,14 +535,14 @@ describe("a nested call parked at the gate", () => {
   const rewritten = { key: "a", at: "noon" };
   const question = {
     type: "approval:request",
-    toolCallId: "cm-1/c1",
+    toolCallId: idOf("cm-1/c1"),
     toolName: "remove",
     tier: "write",
     args: rewritten,
-    parentToolCallId: "cm-1",
+    parentToolCallId: idOf("cm-1"),
   };
   const scriptOf = (sent: readonly Transcribed[]) =>
-    foldEvents(events(sent)).items.find((item) => item.kind === "tool" && item.toolCallId === "cm-1");
+    foldEvents(events(sent)).items.find((item) => item.kind === "tool" && item.toolCallId === idOf("cm-1"));
 
   async function scripting() {
     const s = await session();
@@ -491,7 +573,7 @@ describe("a nested call parked at the gate", () => {
       tx.settleSubmission(input, { status: "unanswered", reason: "aborted" });
     });
     expect(sent).toEqual([
-      { type: "tool:end", toolCallId: "cm-1", toolName: "codemode", status: "aborted" },
+      { type: "tool:end", toolCallId: idOf("cm-1"), toolName: "codemode", status: "aborted" },
       { type: "run:end", reason: "aborted", code: "aborted" },
     ]);
     const view = foldEvents(events(live.sent));
@@ -514,7 +596,7 @@ describe("a nested call parked at the gate", () => {
       }),
     ).toEqual([
       { ...question, args: { key: "a" } },
-      { type: "approval:resolved", toolCallId: "cm-1/c1", approved: true },
+      { type: "approval:resolved", toolCallId: idOf("cm-1/c1"), approved: true },
     ]);
     await expectEveryResumeFolds(s, live.sent);
   });
@@ -531,14 +613,14 @@ describe("a nested call parked at the gate", () => {
     const sent = await live.commit(async (_tx, pi) => {
       pi.nestedTools = [{ ...nested("running"), name: "batch" }, deeper];
     });
-    expect(sent).toEqual([{ ...question, toolCallId: "cm-1/c1/1", args: { key: "a" } }]);
+    expect(sent).toEqual([{ ...question, toolCallId: idOf("cm-1/c1/1"), args: { key: "a" } }]);
     await expectEveryResumeFolds(s, live.sent);
   });
 
   it("raises no question while it is parked on its own work", async () => {
     const { s, live } = await scripting();
     await live.commit(async (tx, pi) => {
-      await s.defer(tx, "cm-1/c1", NESTED);
+      await s.defer(tx, "cm-1/c1");
       pi.nestedTools = [{ ...nested("sleeping"), name: "ask" }];
     });
     expect(live.sent.some(({ event }) => event.type === "approval:request")).toBe(false);
@@ -565,13 +647,13 @@ describe("a deferred call woken from its wait", () => {
     });
     await live.commit(async (tx, pi) => {
       await s.reply(tx, reply([call("a1", "ask")], "toolUse"));
-      await s.defer(tx, "a1", CALL);
+      await s.defer(tx, "a1");
       pi.tools = [slot("running")];
     });
     const parked = await live.commit(async (_tx, pi) => {
       pi.tools = [slot("sleeping")];
     });
-    expect(parked).toEqual([{ type: "reply:wait", toolCallId: "a1", until: 5_000 }]);
+    expect(parked).toEqual([{ type: "reply:wait", toolCallId: idOf("a1"), until: 5_000 }]);
 
     for (const write of wake(s)) {
       await live.commit(write);
@@ -602,7 +684,7 @@ describe("a call cut off before its result", () => {
         });
         pi.tools = [{ callId: "w1", name: "wait", status: "done", taskId: TASK, entry: cut }];
       }),
-    ).toEqual([{ type: "tool:end", toolCallId: "w1", toolName: "wait", status: "aborted" }]);
+    ).toEqual([{ type: "tool:end", toolCallId: idOf("w1"), toolName: "wait", status: "aborted" }]);
     expect(
       await live.commit(async (_tx, pi) => {
         delete pi.run;
@@ -702,7 +784,7 @@ describe("drafted calls", () => {
     expect(first).toEqual([
       { type: "assistant:start", messageId: stream },
       { type: "assistant:delta", messageId: stream, channel: "text", delta: "Let me" },
-      { type: "tool:draft", toolCallId: "c1", toolName: "lookup" },
+      { type: "tool:draft", toolCallId: idOf("c1"), toolName: "lookup" },
     ]);
     expect(
       await live.commit(async (_tx, pi) => {
@@ -713,7 +795,7 @@ describe("drafted calls", () => {
       }),
     ).toEqual([
       { type: "assistant:delta", messageId: stream, channel: "text", delta: " check" },
-      { type: "tool:draft", toolCallId: "c2", toolName: "remove" },
+      { type: "tool:draft", toolCallId: idOf("c2"), toolName: "remove" },
     ]);
     let stored: EntryId | undefined;
     expect(
@@ -740,17 +822,31 @@ describe("drafted calls", () => {
         usage: wireUsage,
         at: 2,
       },
-      { type: "tool:start", toolCallId: "c1", toolName: "lookup", label: "lookup", tier: "read", args: { key: "a" } },
-      { type: "tool:start", toolCallId: "c2", toolName: "remove", label: "remove", tier: "write", args: { key: "b" } },
-      { type: "approval:request", toolCallId: "c2", toolName: "remove", tier: "write", args: { key: "b" } },
+      {
+        type: "tool:start",
+        toolCallId: idOf("c1"),
+        toolName: "lookup",
+        label: "lookup",
+        tier: "read",
+        args: { key: "a" },
+      },
+      {
+        type: "tool:start",
+        toolCallId: idOf("c2"),
+        toolName: "remove",
+        label: "remove",
+        tier: "write",
+        args: { key: "b" },
+      },
+      { type: "approval:request", toolCallId: idOf("c2"), toolName: "remove", tier: "write", args: { key: "b" } },
     ]);
     const view = foldEvents(events(live.sent));
-    expect(view).toMatchObject({ status: "awaiting_approval", pendingApprovals: ["c2"] });
+    expect(view).toMatchObject({ status: "awaiting_approval", pendingApprovals: [idOf("c2")] });
     expect(view.items).toMatchObject([
       { kind: "user" },
       { kind: "assistant", messageId: String(stored), text: "Let me check", streaming: false },
-      { kind: "tool", toolCallId: "c1", status: "running", args: { key: "a" } },
-      { kind: "tool", toolCallId: "c2", status: "awaiting_approval", args: { key: "b" } },
+      { kind: "tool", toolCallId: idOf("c1"), status: "running", args: { key: "a" } },
+      { kind: "tool", toolCallId: idOf("c2"), status: "awaiting_approval", args: { key: "b" } },
     ]);
   });
 });
@@ -770,13 +866,13 @@ describe("a stream that opens mid-run", () => {
       await live.commit(async (_tx, pi) => {
         pi.tools = [{ callId: "c1", name: "lookup", status: "running", taskId: TASK, output: "step 1\nstep 2\n" }];
       }),
-    ).toEqual([{ type: "tool:update", toolCallId: "c1", output: "step 1\nstep 2\n" }]);
+    ).toEqual([{ type: "tool:update", toolCallId: idOf("c1"), output: "step 1\nstep 2\n" }]);
     expect(
       await live.commit(async (tx, pi) => {
         const found = await s.result(tx, "c1", "lookup", "a is here");
         pi.tools = [{ callId: "c1", name: "lookup", status: "done", taskId: TASK, entry: found }];
       }),
-    ).toEqual([{ type: "tool:end", toolCallId: "c1", toolName: "lookup", status: "ok" }]);
+    ).toEqual([{ type: "tool:end", toolCallId: idOf("c1"), toolName: "lookup", status: "ok" }]);
     const started = await live.commit(async (_tx, pi) => {
       delete pi.tools;
       pi.generation = { attempt: 1, message: reply([text("Fou")], "pending") };
@@ -832,8 +928,15 @@ describe("a commit that appends more than the observer's window holds", () => {
       { type: "run:start" },
       { type: "user", messageId: asking, text: "Look up a", at: 1 },
       { type: "assistant:end", messageId: asked, text: "", stopReason: "toolUse", usage: wireUsage, at: 2 },
-      { type: "tool:start", toolCallId: "c1", toolName: "lookup", label: "lookup", tier: "read", args: { key: "a" } },
-      { type: "tool:end", toolCallId: "c1", toolName: "lookup", status: "ok" },
+      {
+        type: "tool:start",
+        toolCallId: idOf("c1"),
+        toolName: "lookup",
+        label: "lookup",
+        tier: "read",
+        args: { key: "a" },
+      },
+      { type: "tool:end", toolCallId: idOf("c1"), toolName: "lookup", status: "ok" },
       { type: "assistant:end", messageId: answered, text: "Found.", stopReason: "stop", usage: wireUsage, at: 2 },
       { type: "run:end", reason: "done" },
     ]);

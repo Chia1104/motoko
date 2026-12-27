@@ -43,7 +43,7 @@ snapshot 是 JSON。它從最舊的 session 開始列出，每個 child session 
 
 ## import 做了什麼 [#what-the-import-does]
 
-- **新的 id。** 每個 session 都會得到 runtime 自己產生的新 id，從不是已刪除 session 用過的 id。`sessionIds` 把每個 session 在 snapshot 裡的 id 對應到它的新 id。delegate 的呼叫用新的 id 指稱它的 child。每個呼叫的 details 都維持它的工具給的樣子。stream 的 cursor 屬於舊的 runtime，所以用戶端要從頭讀搬過來的 session。
+- **新的 id。** 每個 session 都會得到 runtime 自己產生的新 id，從不是已刪除 session 用過的 id。`sessionIds` 把每個 session 在 snapshot 裡的 id 對應到它的新 id。delegate 的呼叫用新的 id 指稱它的 child。呼叫會得到新的 `toolCallId`。每個呼叫的 details 都維持它的工具給的樣子。stream 的 cursor 屬於舊的 runtime，所以用戶端要從頭讀搬過來的 session。
 - **先複製。** import 在讀寫任何東西之前，會先複製 snapshot。import 期間變動的值，不會改變 import 寫入的任何內容。值為 `undefined` 的鍵視為省略，和 JSON 省略它一樣。
 - **什麼都不執行。** import 不送模型請求、不執行工具，也不做任何遞送。模型的下一次請求讀到的歷史紀錄，和舊 runtime 會送出的一樣，從最新一次 compaction 的摘要和那次 compaction 保留的內容開始。runtime 會再次告訴模型它的 agent 的 instructions 和工具，和 compaction 之後一樣。
 - **重試仍然得到回應。** 以舊 runtime 接受過的 `requestId` 重試的 `createSession` 或 `submit`，會回傳它在舊 runtime 回傳的結果，包括 session 當時的標題。`wait` 會給出那個 submission 如何 settle。所以回覆在搬移中遺失的請求，不會開始任何事。submission 和 session 一樣有新的 id，重試的 `submit` 會回傳新的 id。
@@ -58,7 +58,7 @@ snapshot 是 JSON。它從最舊的 session 開始列出，每個 child session 
   - 兩個 session 有同一個 id，或兩個 session 以同一個 `requestId` 建立；
   - 一個 session 接受了同一個 `requestId` 兩次；
   - 以 `requestId` 建立的 child session，或沒有指定 agent 的 child session；
-  - 排在擁有它的 session 之前的 child session、指定了 snapshot 裡沒有的 child 的 session，以及不是由它的 delegate 的呼叫所建立的 child；
+  - 排在擁有它的 session 之前的 child session、指定了 snapshot 裡沒有的 child、或指定同一個 child 兩次的 session，以及不是由它的 delegate 的呼叫所建立的 child；
   - `rename` 會拒絕的標題；
   - 缺少 runtime 要讀的內容的回覆，例如它的用量；
   - 保留了排在自己之後的 entry 的 compaction；

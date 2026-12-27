@@ -186,7 +186,7 @@ A call that went past the gate is never gated again, whatever the session's rule
 ## Delegates
 
 A [delegate's](/docs/core/delegates) call runs each of its tasks in a child session of the caller's, in the same scope.
-A child's `agent` and `parent` fields name its sub-agent, and the session and call that own it.
+A child's `agent` and `parent` fields name its sub-agent and the session that owns it.
 
 After the gate, the call takes four kinds of step:
 

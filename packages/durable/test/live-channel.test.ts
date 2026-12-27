@@ -10,7 +10,7 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineDeferredTool, defineTool, InstanceClosedError } from "@chia1104/motoko-core";
+import { defineAgent, defineDeferredTool, defineTool, InstanceClosedError, modelCallId } from "@chia1104/motoko-core";
 import type { AgentDefinition, ReplyAddress } from "@chia1104/motoko-core";
 
 import { Engine } from "../src/engine/engine.ts";
@@ -148,7 +148,9 @@ describe("a step and readers on a live channel whose unsubscribe throws before l
       expect(ran).toEqual(["lookup tide", "send bob"]);
       expect(started).toHaveLength(1);
       const entries = (await store.entries(ref.scope, ref.sessionId, 0)).map(({ entry }) => entry);
-      expect(entries.flatMap((entry) => (entry.type === "result" ? [[entry.toolCallId, entry.status]] : []))).toEqual([
+      expect(
+        entries.flatMap((entry) => (entry.type === "result" ? [[modelCallId(entry.toolCallId), entry.status]] : [])),
+      ).toEqual([
         ["lookup-1", "ok"],
         ["send-1", "ok"],
         ["ask-1", "ok"],
@@ -285,9 +287,9 @@ describe("a live channel whose subscribe throws", () => {
       await advanceAll(runtime, ref);
       expect(ran).toEqual(["bob"]);
       const log = await entries();
-      expect(log.flatMap((entry) => (entry.type === "result" ? [[entry.toolCallId, entry.status]] : []))).toEqual([
-        ["send-1", "ok"],
-      ]);
+      expect(
+        log.flatMap((entry) => (entry.type === "result" ? [[modelCallId(entry.toolCallId), entry.status]] : [])),
+      ).toEqual([["send-1", "ok"]]);
       expect(log.at(-1)).toMatchObject({ type: "end", reason: "done" });
     } finally {
       await runtime.close();

@@ -9,7 +9,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
-import { callErrorOf, defineAgent, defineTool, memoryImageStore, runCall } from "@chia1104/motoko-core";
+import { callErrorOf, defineAgent, defineTool, memoryImageStore, modelCallId, runCall } from "@chia1104/motoko-core";
 import type { ImageStore, MotokoSession } from "@chia1104/motoko-core";
 import { nodeListener, sqliteStorage } from "@chia1104/motoko-node";
 import { motokoHandler, sessionEventStream, statusOf } from "@chia1104/motoko-node/http";
@@ -207,10 +207,10 @@ describe("httpTransport against motokoHandler", () => {
       title: "Tell Bob",
     });
     await eventually(() => client.sessionState(id).view.status === "awaiting_approval");
-    expect(client.sessionState(id).view.pendingApprovals).toEqual(["call-1"]);
-    expect(await client.approve(id, [{ toolCallId: "call-1", approved: true }])).toEqual([
-      { toolCallId: "call-1", outcome: "applied" },
-    ]);
+    const { pendingApprovals } = client.sessionState(id).view;
+    expect(pendingApprovals.map(modelCallId)).toEqual(["call-1"]);
+    const toolCallId = pendingApprovals[0]!;
+    expect(await client.approve(id, [{ toolCallId, approved: true }])).toEqual([{ toolCallId, outcome: "applied" }]);
     await eventually(() => has(delivered, "run:end") && has(stayed.items, "run:end"));
 
     expect(delivered).toEqual(stayed.items);

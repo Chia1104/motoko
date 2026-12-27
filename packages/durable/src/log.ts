@@ -1,7 +1,14 @@
 import { getCurrentSystemMessage, getToolStateChanges } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message, SystemMessage, Tool, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
-import { entryMessages, historyEvents, replyAnswer, summaryText, unansweredAnswer } from "@chia1104/motoko-core";
+import {
+  entryMessages,
+  historyEvents,
+  replyAnswer,
+  summaryText,
+  unansweredAnswer,
+  uniqueCallId,
+} from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
   HistoryEntry,
@@ -174,9 +181,8 @@ export interface LoggedEntry {
 }
 
 export interface OpenCall {
+  /** The call, by its unique id. */
   readonly call: ToolCall;
-  /** The `seq` of the reply that made the call, which tells it from another round's call of the same id. */
-  readonly round: number;
   readonly checked: boolean;
   readonly asked: boolean;
   readonly decision?: DecisionEntry;
@@ -211,6 +217,10 @@ const IDLE: Step = { kind: "idle" };
 
 export const callsOf = (message: AssistantMessage): ToolCall[] =>
   message.stopReason === "toolUse" ? message.content.filter((part): part is ToolCall => part.type === "toolCall") : [];
+
+/** The calls of the reply the log holds at `seq`, by their unique ids. */
+export const callsAt = (seq: number, message: AssistantMessage): ToolCall[] =>
+  callsOf(message).map((call) => ({ ...call, id: uniqueCallId(seq, call.id) }));
 
 export const startsRun = (entry: Entry) =>
   entry.type === "continue" || (entry.type === "user" && entry.joined === undefined);
@@ -251,10 +261,9 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
   if (reply === undefined)
     return { kind: "model", run, rounds: 0, afterTools: false, steeredThisRound: false, continued };
   const at = entries.lastIndexOf(reply);
-  const round = logged[at]!.seq;
   const after = entries.slice(at + 1);
   const ended = new Set(after.flatMap((entry) => (entry.type === "result" ? [entry.toolCallId] : [])));
-  const calls = callsOf(reply.message)
+  const calls = callsAt(logged[at]!.seq, reply.message)
     .filter((call) => !ended.has(call.id))
     .map((call): OpenCall => {
       const of = (type: Entry["type"]) =>
@@ -265,7 +274,6 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
       const delegate = of("delegate") as DelegateEntry | undefined;
       return {
         call,
-        round,
         checked: of("check") !== undefined,
         asked: of("ask") !== undefined,
         ...(decision !== undefined && { decision }),
@@ -432,9 +440,9 @@ export function eventsOf(agent: AgentDefinition, { seq, entry }: LoggedEntry): M
     case "wait":
       return [{ type: "reply:wait", toolCallId: entry.toolCallId, until: entry.until }];
     case "ask":
-      return historyEvents({ ...entry, type: "approval" }, String(seq), describe);
+      return historyEvents({ ...entry, type: "approval" }, seq, describe);
     default:
-      return historyEvents(entry, String(seq), describe);
+      return historyEvents(entry, seq, describe);
   }
 }
 

@@ -14,7 +14,7 @@ import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { contextTokens, planCompaction, summaryOf, summaryPrompt } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
-import { callsOf, clip, endOf, messagesOf, nextStep, systemChange } from "../log.ts";
+import { callsAt, callsOf, clip, endOf, messagesOf, nextStep, systemChange } from "../log.ts";
 import type { AssistantEntry, Entry, LoggedEntry, Step } from "../log.ts";
 import type { CompactionState, PendingReply, SessionDoc } from "../store.ts";
 
@@ -292,9 +292,12 @@ async function ask(
   engine.meter(ref, "reply", message);
   engine.checkOpen(ref.scope);
   if (time !== undefined && work.timedOut()) {
-    const stopped = callsOf(message).map((call) => resultEntry(call.id, call.name, "aborted", CALL_ENDED.timedOut));
+    const entries = sent({ type: "assistant", message });
+    const stopped = callsAt(doc.head + entries.length, message).map((call) =>
+      resultEntry(call.id, call.name, "aborted", CALL_ENDED.timedOut),
+    );
     await engine.commitAt(ref, doc.head, (fresh) =>
-      ended(spend(fresh, 0, message), timeLimit(time.limit), [...sent({ type: "assistant", message }), ...stopped]),
+      ended(spend(fresh, 0, message), timeLimit(time.limit), [...entries, ...stopped]),
     );
     return CONTINUE;
   }

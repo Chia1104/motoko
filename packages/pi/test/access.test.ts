@@ -12,6 +12,7 @@ import type { InstanceReport } from "../src/index.ts";
 
 import {
   durableMemoryHost,
+  fold,
   follow,
   isRunEnd,
   keyedModel,
@@ -21,6 +22,7 @@ import {
   openRuntime,
   readUntil,
   runEnds,
+  toolItem,
 } from "./helpers.ts";
 
 interface UserPorts {
@@ -109,7 +111,7 @@ describe("per-instance models and per-call ports", () => {
       expect(answer).not.toContain(other);
       const mine = resolvedPorts.filter((target) => target.scope.name === user);
       expect(mine.map(({ sessionId, toolCallId, toolName }) => ({ sessionId, toolCallId, toolName }))).toEqual([
-        { sessionId: id, toolCallId: `who-${user}`, toolName: "whoami" },
+        { sessionId: id, toolCallId: toolItem(fold(items), `who-${user}`)!.toolCallId, toolName: "whoami" },
       ]);
     }
     expect(callers.get("alice")!.faux.state.callCount).toBe(2);
@@ -201,9 +203,9 @@ describe("a resolver that fails", () => {
     const items = await readUntil(session, isRunEnd);
 
     expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
-    const ends = toolEnds(items);
-    expect(ends.find((end) => end.toolCallId === "bad")).toMatchObject({ status: "error" });
-    expect(ends.find((end) => end.toolCallId === "good")).toMatchObject({ status: "ok" });
+    const view = fold(items);
+    expect(toolItem(view, "bad")).toMatchObject({ status: "error" });
+    expect(toolItem(view, "good")).toMatchObject({ status: "ok" });
     const bad = (sawResults as { toolCallId: string; isError: boolean; content: unknown }[]).find(
       (m) => m.toolCallId === "bad",
     );
@@ -216,7 +218,7 @@ describe("a resolver that fails", () => {
         scope: { kind: "assistant", name: "alice" },
         kind: "ports_failed",
         sessionId: id,
-        toolCallId: "bad",
+        toolCallId: toolItem(view, "bad")!.toolCallId,
         toolName: "search",
         error: expect.objectContaining({ message: "grants table unreachable" }),
       },
@@ -225,7 +227,7 @@ describe("a resolver that fails", () => {
     failing = false;
     await session.submit({ text: "Again", requestId: "2" });
     const next = await readUntil(session, (_event, read) => runEnds(read) === 2);
-    expect(toolEnds(next).find((end) => end.toolCallId === "later")).toMatchObject({ status: "ok" });
+    expect(toolItem(fold(next), "later")).toMatchObject({ status: "ok" });
   });
 
   it("fails the model requests it serves with a clear error, keeps the instance usable, and recovers", async () => {
@@ -456,11 +458,12 @@ describe("a run resumed after a restart", () => {
     releaseTool();
     const items = await reading;
 
+    const { toolCallId } = toolItem(fold(items), "s-1")!;
     expect(after.models).toEqual([{ kind: "worker", name: "w1" }]);
     expect(after.ports.map(({ scope, sessionId, toolCallId }) => ({ scope, sessionId, toolCallId }))).toEqual([
-      { scope: { kind: "worker", name: "w1" }, sessionId: id, toolCallId: "s-1" },
+      { scope: { kind: "worker", name: "w1" }, sessionId: id, toolCallId },
     ]);
-    expect(toolEnds(items).at(-1)).toMatchObject({ toolCallId: "s-1", status: "ok" });
+    expect(toolEnds(items).at(-1)).toMatchObject({ toolCallId, status: "ok" });
     expect(answers(items).at(-1)).toContain("answered with second-key");
     expect(answers(items).at(-1)).toContain("done for w1@second");
     expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
@@ -468,7 +471,7 @@ describe("a run resumed after a restart", () => {
       { kind: "worker", name: "w1" },
       { kind: "worker", name: "w1" },
     ]);
-    expect(before.ports.map(({ toolCallId }) => toolCallId)).toEqual(["s-1"]);
+    expect(before.ports.map((target) => target.toolCallId)).toEqual([toolCallId]);
   });
 });
 

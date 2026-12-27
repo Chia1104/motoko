@@ -9,6 +9,7 @@ import {
   fail,
   assertEqual,
   assertRejects,
+  callId,
   callTool,
   eventOf,
   foldItems,
@@ -93,13 +94,14 @@ export const persistenceCases: Record<string, RuntimeCase> = {
     await readUntil(instance.session(id), (event) => event.type === "approval:request");
 
     const { instance: reopened } = await reopen();
+    const session = reopened.session(id);
     assertEqual(
       (await reopened.listSessions()).map((info) => info.status),
       ["awaiting_approval"],
       "the listed status after a restart",
     );
-    await reopened.session(id).approve([{ toolCallId: "rm-1", approved: true }]);
-    await readUntil(reopened.session(id), isRunEnd);
+    await session.approve([{ toolCallId: await callId(session, "rm-1"), approved: true }]);
+    await readUntil(session, isRunEnd);
     assertEqual(
       (await reopened.listSessions()).map((info) => info.status),
       ["idle"],
@@ -253,7 +255,7 @@ export const persistenceCases: Record<string, RuntimeCase> = {
       await session.submit({ text: `Look up ${key}`, requestId: "m1" });
       const items = await readUntil(session, (event) => event.type === "approval:request" || isRunEnd(event));
       waited[key] = typesOf(items).includes("approval:request");
-      if (waited[key]) await session.approve([{ toolCallId: `call-${key}`, approved: true }]);
+      if (waited[key]) await session.approve([{ toolCallId: await callId(session, `call-${key}`), approved: true }]);
       await readUntil(session, isRunEnd);
     }
     assertEqual(
@@ -336,13 +338,14 @@ export const persistenceCases: Record<string, RuntimeCase> = {
     const { instance: reopened } = await reopen();
     const session = reopened.session(id);
     const asked = await readUntil(session, (event) => event.type === "approval:request");
-    assertEqual(eventOf(asked, "approval:request")?.toolCallId, "rm-1", "the question after the restart");
-    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    const toolCallId = await callId(session, "rm-1");
+    assertEqual(eventOf(asked, "approval:request")?.toolCallId, toolCallId, "the question after the restart");
+    await session.approve([{ toolCallId, approved: true }]);
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "approval:resolved")?.auto, undefined, "the decision");
     assertEqual(
-      checked.map(({ toolCallId }) => toolCallId),
-      ["rm-1"],
+      checked.map((call) => call.toolCallId),
+      [toolCallId],
       "the calls autoApprove was asked about",
     );
     assertEqual(ran, ["remove a"], "what the tools ran");

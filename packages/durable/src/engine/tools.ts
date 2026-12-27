@@ -354,7 +354,7 @@ export async function callTools(
         scope: ref.scope,
         sessionId: ref.sessionId,
         toolCallId: call.id,
-        requestId: callRequestId(tool.kind, ref.scope, ref.sessionId, call.id, next.round),
+        requestId: callRequestId(tool.kind, ref.scope, ref.sessionId, call.id),
         ...(approver !== undefined && { approvedBy: approver }),
         state,
         output(text) {
@@ -477,7 +477,7 @@ async function delegate(
   ref: SessionRef,
   { doc, run, open, tool, args, time, stopped, finish }: DelegateStep,
 ): Promise<AdvanceResult> {
-  const { call, round, delegate } = open;
+  const { call, delegate } = open;
   // The app's part of the call, `start` or `finish`, which the run's time limit counts.
   const ran = async <T>(
     job: (context: () => Promise<DelegateContext>) => Promise<T>,
@@ -496,7 +496,7 @@ async function delegate(
           scope: ref.scope,
           sessionId: ref.sessionId,
           toolCallId: call.id,
-          requestId: callRequestId(tool.kind, ref.scope, ref.sessionId, call.id, round),
+          requestId: callRequestId(tool.kind, ref.scope, ref.sessionId, call.id),
         };
       });
       settled = { value };
@@ -543,7 +543,7 @@ async function delegate(
                       createdAt: at,
                       updatedAt: at,
                       agent,
-                      parent: { sessionId: ref.sessionId, toolCallId: call.id },
+                      parent: { sessionId: ref.sessionId },
                       model: model ?? tool.agents.find(({ kind }) => kind === agent)?.model ?? fresh.model,
                       ...(thinkingLevel !== undefined && { thinkingLevel }),
                       ...(maxTurns !== undefined && { maxTurns }),
@@ -612,7 +612,7 @@ async function delegate(
 async function deferredContext(
   engine: Engine,
   ref: SessionRef,
-  { call, round }: OpenCall,
+  { call }: OpenCall,
   defer: DeferEntry,
   signal: AbortSignal,
 ): Promise<DeferredContext<unknown>> {
@@ -623,7 +623,7 @@ async function deferredContext(
     scope: ref.scope,
     sessionId: ref.sessionId,
     toolCallId: call.id,
-    requestId: callRequestId("deferred", ref.scope, ref.sessionId, call.id, round),
+    requestId: callRequestId("deferred", ref.scope, ref.sessionId, call.id),
     replyTo: { scope: ref.scope, sessionId: ref.sessionId, toolCallId: call.id, token: defer.token },
   };
 }

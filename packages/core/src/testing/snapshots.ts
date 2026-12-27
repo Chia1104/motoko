@@ -8,7 +8,7 @@ import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition } from "../agent.ts";
 import { InvalidRequestError, SessionNotFoundError, SessionUnsettledError } from "../errors.ts";
-import { withChildren } from "../history.ts";
+import { modelCallId, withChildren } from "../history.ts";
 import { IMAGE_UNAVAILABLE, ImageStoreError } from "../images.ts";
 import type { JsonObject } from "../json.ts";
 import type { MotokoInstance, MotokoRuntime, MotokoSession } from "../session.ts";
@@ -18,7 +18,9 @@ import type { ImportResult, InstanceSnapshot } from "../snapshot.ts";
 import { inAnyOrder } from "./delegates.ts";
 import {
   assertEqual,
+  asksAbout,
   assertRejects,
+  callId,
   callTool,
   childOf,
   childrenOf,
@@ -63,7 +65,8 @@ export type SnapshotRuntimeCase = (test: SnapshotCase) => Promise<void>;
 
 /**
  * The view a session's stream folds, with the ids a runtime gives its entries named by the order they come in, the ids
- * of child sessions as `ids` maps them, and images by their type, which a runtime names by where it keeps them.
+ * of child sessions as `ids` maps them, and images by their type, which a runtime names by where it keeps them. A call's
+ * id keeps the model's own beside the name.
  */
 function viewOf(items: readonly StreamItem[], ids?: Readonly<Record<string, string>>) {
   const names = new Map<string, string>();
@@ -79,13 +82,13 @@ function viewOf(items: readonly StreamItem[], ids?: Readonly<Record<string, stri
     if (event.type === "assistant:end" || event.type === "session:compacted") {
       return { ...event, messageId: named(event.messageId) };
     }
+    if (!("toolCallId" in event)) return event;
+    const toolCallId = `${named(event.toolCallId)}:${modelCallId(event.toolCallId)}`;
     if (event.type === "tool:update" && event.children !== undefined && ids !== undefined) {
-      return {
-        ...event,
-        children: event.children.map((child) => ({ ...child, sessionId: ids[child.sessionId] ?? "" })),
-      };
+      const children = event.children.map((child) => ({ ...child, sessionId: ids[child.sessionId] ?? "" }));
+      return { ...event, toolCallId, children };
     }
-    return event;
+    return { ...event, toolCallId };
   });
   return foldEvents(events);
 }
@@ -135,10 +138,10 @@ function assertLinked(snapshot: InstanceSnapshot, what: string): void {
   for (const { id, parent } of snapshot.sessions) {
     if (parent === undefined) continue;
     const history = sessions.get(parent.sessionId)?.history ?? [];
-    const calls = history.flatMap((entry) =>
-      entry.type === "delegate" && entry.children.some(({ sessionId }) => sessionId === id) ? [entry.toolCallId] : [],
+    const named = history.filter(
+      (entry) => entry.type === "delegate" && entry.children.some(({ sessionId }) => sessionId === id),
     );
-    assertEqual(calls, [parent.toolCallId], `the delegates' calls in ${what} that name child session ${id}`);
+    assertEqual(named.length, 1, `the delegates' calls in ${what} that name child session ${id}`);
   }
 }
 
@@ -234,7 +237,7 @@ async function fill(instance: MotokoInstance, script: SnapshotCase["script"]): P
   await session.wait(first.submissionId);
   const second = await session.submit({ text: "Delete a", requestId: "m2" });
   await readUntil(session, (event) => event.type === "approval:request");
-  await session.approve([{ toolCallId: "call-2", approved: true, comment: "Fine." }]);
+  await session.approve([{ toolCallId: await callId(session, "call-2"), approved: true, comment: "Fine." }]);
   await session.wait(second.submissionId);
   const seen = await session.submit({ text: "What is on screen?", images: [PIXEL], requestId: "m3" });
   await session.wait(seen.submissionId);
@@ -300,8 +303,8 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await session.submit({ text: "Look up a, b and c", requestId: "m1" });
     await readUntil(session, isRunEnd);
     await session.continue({ requestId: "c1", requiresApproval: { add: ["read"] } });
-    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-2");
-    await session.approve([{ toolCallId: "look-2", approved: true }]);
+    await readUntil(session, asksAbout("look-2"));
+    await session.approve([{ toolCallId: await callId(session, "look-2"), approved: true }]);
     await readUntil(session, runEnds(2));
     const snapshot = await instance.export();
     const continued = snapshot.sessions[0]?.history.find((entry) => entry.type === "continue");
@@ -315,13 +318,10 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const moved = imported.session(sessionIds[id]!);
     await moved.continue({ requestId: "c2" });
     const ends = runEnds(3);
-    const items = await readUntil(
-      moved,
-      (event) => (event.type === "approval:request" && event.toolCallId === "look-3") || ends(event),
-    );
+    const items = await readUntil(moved, (event) => asksAbout("look-3")(event) || ends(event));
     assertEqual(items.at(-1)?.event.type, "approval:request", "what the moved continue's call waits for");
     assertEqual(ran, ["lookup a", "lookup b"], "what ran before the third decision");
-    await moved.approve([{ toolCallId: "look-3", approved: true }]);
+    await moved.approve([{ toolCallId: await callId(moved, "look-3"), approved: true }]);
     await readUntil(moved, runEnds(3));
     assertEqual(ran, ["lookup a", "lookup b", "lookup c"], "what the tools ran");
   },
@@ -345,34 +345,31 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Look up a, b, c and d", requestId: "m1", requiresApproval: { add: ["read"] } });
     await readUntil(session, (event) => event.type === "approval:request");
-    await session.approve([{ toolCallId: "look-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "look-1"), approved: true }]);
     await readUntil(session, isRunEnd);
     await session.continue({ requestId: "c1" });
-    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "look-2");
-    await session.approve([{ toolCallId: "look-2", approved: true }]);
+    await readUntil(session, asksAbout("look-2"));
+    await session.approve([{ toolCallId: await callId(session, "look-2"), approved: true }]);
     await readUntil(session, runEnds(2));
 
     const { sessionIds } = await imported.import(await instance.export());
     const moved = imported.session(sessionIds[id]!);
     await moved.continue({ requestId: "c2" });
     const ends = runEnds(3);
-    const items = await readUntil(
-      moved,
-      (event) => (event.type === "approval:request" && event.toolCallId === "look-3") || ends(event),
-    );
+    const items = await readUntil(moved, (event) => asksAbout("look-3")(event) || ends(event));
     assertEqual(items.at(-1)?.event.type, "approval:request", "what the moved continue's call waits for");
     assertEqual(ran, ["lookup a", "lookup b"], "what ran before the third decision");
-    await moved.approve([{ toolCallId: "look-3", approved: true }]);
+    await moved.approve([{ toolCallId: await callId(moved, "look-3"), approved: true }]);
     await readUntil(moved, runEnds(3));
     await moved.configure({ maxTurns: 2 });
     await moved.continue({ requestId: "c3" });
-    await readUntil(moved, (event) => event.type === "approval:request" && event.toolCallId === "look-4");
+    await readUntil(moved, asksAbout("look-4"));
     // A message queued behind the run starts a run of its own once it answers, which gates nothing of the earlier runs'.
     await moved.submit({ text: "Look up e", requestId: "m2" });
-    await moved.approve([{ toolCallId: "look-4", approved: true }]);
+    await moved.approve([{ toolCallId: await callId(moved, "look-4"), approved: true }]);
     const later = await readUntil(moved, runEnds(5));
     assertEqual(
-      later.flatMap(({ event }) => (event.type === "approval:request" ? [event.toolCallId] : [])),
+      later.flatMap(({ event }) => (event.type === "approval:request" ? [modelCallId(event.toolCallId)] : [])),
       ["look-1", "look-2", "look-3", "look-4"],
       "the calls that waited",
     );
@@ -677,6 +674,21 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
       "the children the delegates' calls name after the move",
     );
     await readAlike({ script, requests }, [session, moved], "what the next request read");
+    script([
+      callTool("research", { task: "Look into c" }, "same"),
+      fauxAssistantMessage("c is for cherries."),
+      fauxAssistantMessage("Research says cherries."),
+    ]);
+    await turn(moved, "Research c", "m4");
+    const calls = (await streamOf(moved, 5)).flatMap(({ event }) =>
+      event.type === "tool:start" || event.type === "tool:end" ? [event.toolCallId] : [],
+    );
+    assertEqual(new Set(calls).size, 4, `the ids of the four calls after the move, of ${show(calls)}`);
+    assertEqual(
+      calls.filter((_id, index) => index % 2 === 0),
+      calls.filter((_id, index) => index % 2 === 1),
+      "the calls that started and those that ended",
+    );
   },
 
   async "links a delegate's call to each child session its tasks ran in, and keeps the details finish gave"({
@@ -851,7 +863,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await session.submit({ text: "Delete a", requestId: "m1" });
     await readUntil(session, (event) => event.type === "approval:request");
     await session.submit({ text: "And note it", requestId: "m2" });
-    await session.approve([{ toolCallId: "call-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "call-1"), approved: true }]);
     // The run ends at its turn limit, and leaves the input that queued behind it for the continue.
     await readUntil(session, runEnds(1));
     await session.wait((await session.continue({ requestId: "c1" })).submissionId);
@@ -1118,13 +1130,13 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const root = snapshot.sessions[0]!;
     const other = "conformance-extractor";
     const twin = { ...root, id: "twin", requestId: "s1" };
-    const child = { ...root, id: "child", parent: { sessionId: root.id, toolCallId: "c" } };
+    const child = { ...root, id: "child", parent: { sessionId: root.id } };
     for (const [what, value] of [
       ["a value of another format", { ...snapshot, format: "other" }],
       ["a later version", { ...snapshot, version: 2 }],
       [
         "a session after its child",
-        { ...snapshot, sessions: [{ ...root, parent: { sessionId: "x", toolCallId: "c" }, agent: agent.kind }] },
+        { ...snapshot, sessions: [{ ...root, parent: { sessionId: "x" }, agent: agent.kind }] },
       ],
       // A runtime would take the run up again with the next input, and run what it holds.
       [

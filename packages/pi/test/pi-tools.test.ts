@@ -19,6 +19,7 @@ import type { PiToolDefinition, PiToolSpec } from "../src/tools.ts";
 
 import {
   call,
+  callId,
   durableMemoryHost,
   fauxModels,
   memoryHost,
@@ -152,9 +153,10 @@ describe("Tools for pi", () => {
       }
       if (event.type === "run:end") break;
     }
+    const parent = await callId(session, "cm-1");
     expect(asked).toEqual([
-      { args: { id: "1" }, parent: "cm-1", closed: [] },
-      { args: { id: "3" }, parent: "cm-1", closed: ["1"] },
+      { args: { id: "1" }, parent, closed: [] },
+      { args: { id: "3" }, parent, closed: ["1"] },
     ]);
     expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Closed both." });
   });

@@ -19,7 +19,7 @@ import type {
   ToolSlot,
 } from "@earendil-works/pi-durable";
 
-import { historyEvents, storedImageOf } from "@chia1104/motoko-core";
+import { historyEvents, storedImageOf, uniqueCallId } from "@chia1104/motoko-core";
 import type {
   Approval,
   MotokoEvent,
@@ -33,7 +33,7 @@ import type {
 
 import { NO_DECISION_IN_TIME } from "./approvals.ts";
 import type { Decisions, GateMemo } from "./approvals.ts";
-import { shownDetails, startedCall } from "./calls.ts";
+import { roundOf, shownDetails, withUniqueCalls } from "./calls.ts";
 import type { Calls } from "./calls.ts";
 import { historyOfRecord, HistoryRecord } from "./history.ts";
 import { detailsOf, inputContent, isInput, joinsRun } from "./inputs.ts";
@@ -174,13 +174,18 @@ const wrapupOf = (live: LiveState | undefined): Wrapup => ({
 
 const UNFINISHED = new Set(["aborted", "abandoned", "interrupted"]);
 
-function toolEndOf(entry: EntryRecord, message: ToolResultMessage, details: unknown): MotokoEventOf<"tool:end"> {
+function toolEndOf(
+  entry: EntryRecord,
+  toolCallId: string,
+  message: ToolResultMessage,
+  details: unknown,
+): MotokoEventOf<"tool:end"> {
   const diagnostics = ToolResultEntry.is(entry) ? entry.data.diagnostics : [];
   const unfinished = diagnostics.some((diagnostic) => UNFINISHED.has(diagnostic.code ?? ""));
   const status = unfinished ? "aborted" : message.isError ? "error" : "ok";
   return {
     type: "tool:end",
-    toolCallId: message.toolCallId,
+    toolCallId,
     toolName: message.toolName,
     status,
     ...(status === "error" && { error: clip(contentText(message.content, "\n")) }),
@@ -191,8 +196,12 @@ function toolEndOf(entry: EntryRecord, message: ToolResultMessage, details: unkn
 // pi-durable wraps a summary in a note for the model; the thread shows what is inside.
 const SUMMARY = /<summary>\n([\s\S]*)\n<\/summary>/;
 
-// SAFETY: a view keys each built-in document by its kind, so this holds `pi.live`.
-export const liveOf = (view: ConversationView) => view.docs[LiveDoc.definition.kind] as LiveState | undefined;
+/** A view's `pi.live`, its calls by their unique ids. */
+export function liveOf(view: ConversationView): LiveState | undefined {
+  // SAFETY: a view keys each built-in document by its kind, so this holds `pi.live`.
+  const live = view.docs[LiveDoc.definition.kind] as LiveState | undefined;
+  return live && withUniqueCalls(live);
+}
 
 // SAFETY: a view keys each built-in document by its kind, so this holds `pi.inbox`.
 export const inboxOf = (view: ConversationView) => view.docs[InboxDoc.definition.kind] as InboxState | undefined;
@@ -226,7 +235,7 @@ const underWay = (live: LiveState | undefined) =>
   sleeps(live) || live?.tools?.some((slot) => slot.status === "running") === true;
 
 const atGate = (slot: ToolSlot | NestedToolSlot, calls: Calls) =>
-  slot.status === "sleeping" && startedCall(calls, slot.callId, slot.taskId) === undefined;
+  slot.status === "sleeping" && calls[slot.callId] === undefined;
 
 interface Asking {
   readonly name: string;
@@ -247,11 +256,11 @@ const lapsed = (slot: NestedToolSlot): Approval | undefined =>
   slot.summary?.error === NO_DECISION_IN_TIME ? { approved: false, comment: NO_DECISION_IN_TIME } : undefined;
 
 function awaitedReply(slot: ToolSlot, calls: Calls) {
-  const record = startedCall(calls, slot.callId, slot.taskId);
+  const record = calls[slot.callId];
   return slot.status === "sleeping" && record?.kind === "reply" && record.repliedAt === undefined ? record : undefined;
 }
 
-const deferred = (slot: ToolSlot, calls: Calls) => startedCall(calls, slot.callId, slot.taskId)?.kind === "reply";
+const deferred = (slot: ToolSlot, calls: Calls) => calls[slot.callId]?.kind === "reply";
 
 /** The images of a user message's content, as the wire carries them: by reference when the image store keeps them. */
 function imagesOf(content: UserMessage["content"]): StoredImage[] {
@@ -320,6 +329,8 @@ export class Transcriber {
   #endings: Endings | undefined;
   #last: EntryRecord | undefined;
   #reply: EntryRecord | undefined;
+  /** The number the calls of the newest reply go by. */
+  #round = 0;
   #steered = false;
   #over: CommitEnd = NOT_ENDED;
   /** The event last shown of each part of the state, as JSON. A part with none is one a cursor cannot tell. */
@@ -597,9 +608,11 @@ export class Transcriber {
     const closing =
       answering(now) === undefined || entries.some((entry) => AssistantEntry.is(entry) || mayStartRun(entry));
     if (closing && [...this.#open.keys()].some((callId) => undecided(callId))) return true;
+    let round = this.#round;
     for (const entry of entries) {
       const [message] = entry.model ?? [];
-      if (message?.role === "toolResult" && undecided(message.toolCallId)) return true;
+      if (AssistantEntry.is(entry)) round = roundOf(entry);
+      if (message?.role === "toolResult" && undecided(uniqueCallId(round, message.toolCallId))) return true;
     }
     for (const slot of was?.tools ?? []) {
       if (slot.status !== "sleeping" || !undecided(slot.callId)) continue;
@@ -686,7 +699,7 @@ export class Transcriber {
 
   #read(entry: EntryRecord, decisions: Decisions) {
     if (HistoryRecord.is(entry)) {
-      for (const event of historyEvents(historyOfRecord(entry), String(entry.id), this.#info)) this.#emit(event);
+      for (const event of historyEvents(historyOfRecord(entry), entry.id, this.#info)) this.#emit(event);
       return;
     }
     const [message] = entry.model ?? [];
@@ -723,10 +736,13 @@ export class Transcriber {
       this.#reply = entry;
       const reply: AssistantMessage = message;
       this.#closeOpen(decisions);
-      const events = historyEvents({ type: "assistant", message: reply }, String(entry.id), this.#info);
+      this.#round = roundOf(entry);
+      const events = historyEvents({ type: "assistant", message: reply }, entry.id, this.#info, this.#round);
       for (const event of events) this.#emit(event);
       this.#streaming = undefined;
-      const calls = reply.content.flatMap((part) => (part.type === "toolCall" ? [part] : []));
+      const calls = reply.content.flatMap((part) =>
+        part.type === "toolCall" ? [{ ...part, id: uniqueCallId(this.#round, part.id) }] : [],
+      );
       this.#answering =
         calls.length > 0 && calls.every((call) => this.#info(call.name).answer)
           ? new Set(calls.map((call) => call.id))
@@ -741,19 +757,20 @@ export class Transcriber {
 
     if (ToolResultEntry.is(entry) && message?.role === "toolResult") {
       const result: ToolResultMessage = message;
-      if (this.#open.has(result.toolCallId)) this.#decision(result.toolCallId, decisions);
+      const toolCallId = uniqueCallId(this.#round, result.toolCallId);
+      if (this.#open.has(toolCallId)) this.#decision(toolCallId, decisions);
       const { children, details } = shownDetails(result.details);
-      const end = toolEndOf(entry, result, details);
+      const end = toolEndOf(entry, toolCallId, result, details);
       if (end.status === "aborted") this.#pending = { type: "run:end", reason: "aborted", code: "aborted" };
-      this.#open.delete(result.toolCallId);
-      this.#awaiting.delete(result.toolCallId);
+      this.#open.delete(toolCallId);
+      this.#awaiting.delete(toolCallId);
       // A reader that comes after the call ended learns its child sessions here, as a history's `delegate` entry shows
       // them.
-      if (children !== undefined) this.#emit({ type: "tool:update", toolCallId: result.toolCallId, children });
+      if (children !== undefined) this.#emit({ type: "tool:update", toolCallId, children });
       this.#emit(end);
       // pi-durable ends a run whose round's every call asks it to, which only the agent's `answer` does when `ok`. The
       // run then ends where a run without a final reply ends, so a resumed stream ends it in the same place.
-      if (this.#answering?.delete(result.toolCallId) === true) {
+      if (this.#answering?.delete(toolCallId) === true) {
         if (end.status !== "ok") this.#answering = undefined;
         else if (this.#answering.size === 0) this.#pending = { type: "run:end", reason: "done" };
       }
@@ -912,7 +929,7 @@ export class Transcriber {
     for (const part of partial.content) {
       if (part.type !== "toolCall" || !part.id || !part.name || streaming.drafted.has(part.id)) continue;
       streaming.drafted.add(part.id);
-      this.#emit({ type: "tool:draft", toolCallId: part.id, toolName: part.name });
+      this.#emit({ type: "tool:draft", toolCallId: uniqueCallId(run ?? 0, part.id), toolName: part.name });
     }
   }
 }

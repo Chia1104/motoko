@@ -9,6 +9,7 @@ import {
   defineState,
   defineTool,
   InstanceClosedError,
+  modelCallId,
 } from "@chia1104/motoko-core";
 
 import { memoryLiveChannel, memorySessionStore } from "../src/index.ts";
@@ -51,14 +52,15 @@ describe("the durable runtime's tool calls", () => {
     const cancel = async () => {
       throw new Error("Bob cannot be told.");
     };
-    await withAsker({ cancel, onReport: (report) => reports.push(report) }, async ({ session, events }) => {
+    await withAsker({ cancel, onReport: (report) => reports.push(report) }, async ({ session, started, events }) => {
       await session.submit({ text: "Ask Bob why", requestId: "m1" });
       await events((read) => read.at(-1)?.type === "reply:wait");
       await session.abort();
       const read = await events((all) => all.at(-1)?.type === "run:end");
       expect(read.at(-1)).toMatchObject({ reason: "aborted" });
+      const { toolCallId } = started[0]!.replyTo;
       expect(reports).toEqual([
-        expect.objectContaining({ kind: "cancel_failed", toolCallId: "q-1", error: new Error("Bob cannot be told.") }),
+        expect.objectContaining({ kind: "cancel_failed", toolCallId, error: new Error("Bob cannot be told.") }),
       ]);
     });
   });
@@ -121,9 +123,7 @@ describe("the durable runtime's tool calls", () => {
       await Promise.all([runtime.advance(ref), runtime.advance(ref)]);
       await Promise.all([runtime.advance(ref), runtime.advance(ref)]);
       const children = (await store.list(instance.scope)).filter(({ doc }) => doc.parent !== undefined);
-      expect(children.map(({ doc }) => [doc.agent, doc.parent])).toEqual([
-        ["researcher", { sessionId: id, toolCallId: "d-1" }],
-      ]);
+      expect(children.map(({ doc }) => [doc.agent, doc.parent])).toEqual([["researcher", { sessionId: id }]]);
       const inputs = (await store.entries(instance.scope, children[0]!.id, 0)).filter(
         ({ entry }) => entry.type === "user",
       );
@@ -670,7 +670,9 @@ describe("an unsafe call's claim", () => {
   const logOf = async (store: SessionStore, ref: SessionRef) =>
     (await store.entries(ref.scope, ref.sessionId, 0)).map(({ entry }) => entry);
   const resultsOf = async (store: SessionStore, ref: SessionRef) =>
-    (await logOf(store, ref)).flatMap((entry) => (entry.type === "result" ? [[entry.toolCallId, entry.status]] : []));
+    (await logOf(store, ref)).flatMap((entry) =>
+      entry.type === "result" ? [[modelCallId(entry.toolCallId), entry.status]] : [],
+    );
   const claimsOf = async (store: SessionStore, ref: SessionRef) =>
     (await logOf(store, ref)).filter((entry) => entry.type === "claim");
 

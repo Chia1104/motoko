@@ -14,7 +14,7 @@ The same commit configures the child to run `researcher` alone, with the sub-age
 model when it names one. A sub-agent that names no model runs on the parent session's model. The call then submits the task to the child and parks.
 
 A rerun after a crash finds the same child and the same submission, so no crash makes a second of either. Each call
-makes children of its own. This holds too for a call of a later round that the model gave an earlier call's id.
+makes children of its own.
 
 The call's result is the sub-agent's answer. A child whose run ends without an answer, because it was aborted or it
 failed, gives an error result that says why, such as `The sub-agent ended without an answer (aborted).` The parent's
@@ -109,8 +109,8 @@ An app follows a child session, decides in it and aborts it like any session, un
 
 ## What the runtime records
 
-motoko-pi's sessions record names a child's sub-agent, `agent`, and its parent, `parent`, which is the parent session,
-the call and the task's key. What `start` returned is a memo of the call's task in pi-durable. A conversation document,
+motoko-pi's sessions record names a child's sub-agent, `agent`, and its parent, `parent`, which is the parent session
+and the task's key. What `start` returned is a memo of the call's task in pi-durable. A conversation document,
 `runtime.calls`, records each delegate's call in the commit that makes its children. A call listed there has started.
 So when it sleeps, it waits on its children, not at the gate.
 

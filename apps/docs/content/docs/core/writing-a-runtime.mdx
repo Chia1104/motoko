@@ -249,15 +249,24 @@ Every runtime reads an agent's answer the same way:
 - `overBudget(budget, spent)` says why a session with that budget takes no more input, or gives `undefined` while it
   has budget left. Its reason goes into `BudgetExceededError`.
 
+### Call IDs
+
+A `toolCallId` is unique in its session wherever a runtime shows or takes one: in events, `approve`, `reply`, reply
+addresses, reports and the context of a tool. A model may give calls of two replies one id, so the runtime makes the id:
+
+- `uniqueCallId(round, modelCallId)` gives a call's `toolCallId`. `round` is a number that no other reply of the session
+  has. A runtime that sends `tool:draft` needs it before the reply is stored. motoko-durable takes the reply's place in
+  the log, and motoko-pi the id of the task that asks the model.
+- `modelCallId(toolCallId)` gives the model's own id back, which the messages the model reads keep.
+- `withCallId(entry, convert)` gives a history entry whose call goes by another id. A snapshot names a call by the
+  model's id, as a runtime that imports it numbers its replies anew.
+
 ### Request IDs
 
-`callRequestId(kind, scope, session, toolCallId, call)` is the `requestId` a call gets, of a tool of any `kind`:
-
-- `session` tells the session from every other. It must differ between two stores that serve one scope, and between a
-  session and the one an import copies from it. A runtime whose session ids are random passes the id. motoko-pi's ids
-  count from the start in each store, so it adds a random key that each session gets as it is made.
-- `call` is a number that tells the session's calls apart, as a model may give a later round's call an earlier call's
-  id. The runtime keeps it for the call, so it is the same in every run of it.
+`callRequestId(kind, scope, session, toolCallId)` is the `requestId` a call gets, of a tool of any `kind`. `toolCallId` is
+the call's [unique id](#call-ids). `session` tells the session from every other. It must differ between two stores that serve one scope, and between a
+session and the one an import copies from it. A runtime whose session ids are random passes the id. motoko-pi's ids
+count from the start in each store, so it adds a random key that each session gets as it is made.
 
 ### Session state
 

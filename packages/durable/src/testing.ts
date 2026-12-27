@@ -3,7 +3,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
 
-import { defineAgent, defineTool, scopeKey } from "@chia1104/motoko-core";
+import { defineAgent, defineTool, modelCallId, scopeKey } from "@chia1104/motoko-core";
 import type { MotokoInstance } from "@chia1104/motoko-core";
 import type { ConformanceRunner, RecoveringRuntime, RuntimeConformanceSetup } from "@chia1104/motoko-core/testing";
 import { foldEvents } from "@chia1104/motoko-wire";
@@ -151,8 +151,8 @@ async function scenario(withDriver: DriverProvider, fault: Fault): Promise<Motok
         const { id } = await instance.createSession({ requestId: "s1" });
         const session = instance.session(id);
         await retrying(() => session.submit({ text: "Erase a", requestId: "m1" }));
-        await foldUntil(instance, id, (event) => event.type === "approval:request");
-        await retrying(() => session.approve([{ toolCallId: "erase-1", approved: true }]));
+        const { pendingApprovals } = await foldUntil(instance, id, (event) => event.type === "approval:request");
+        await retrying(() => session.approve(pendingApprovals.map((toolCallId) => ({ toolCallId, approved: true }))));
         view = await foldUntil(instance, id, (event) => event.type === "run:end");
       },
     );
@@ -174,15 +174,20 @@ const cases: Record<string, (withDriver: DriverProvider) => Promise<void>> = {
     const view = await scenario(withDriver, "none");
     const items = view.items.map((item) =>
       item.kind === "tool"
-        ? { kind: item.kind, toolCallId: item.toolCallId, status: item.status, approved: item.approval?.approved }
+        ? {
+            kind: item.kind,
+            callId: modelCallId(item.toolCallId),
+            status: item.status,
+            approved: item.approval?.approved,
+          }
         : { kind: item.kind, text: "text" in item ? item.text : undefined },
     );
     const expected = [
       { kind: "user", text: "Erase a" },
       { kind: "assistant", text: "" },
-      { kind: "tool", toolCallId: "note-1", status: "ok" },
+      { kind: "tool", callId: "note-1", status: "ok" },
       { kind: "assistant", text: "" },
-      { kind: "tool", toolCallId: "erase-1", status: "ok", approved: true },
+      { kind: "tool", callId: "erase-1", status: "ok", approved: true },
       { kind: "assistant", text: "Erased a." },
     ];
     if (viewKey(items) !== viewKey(expected) || view.status !== "idle") {

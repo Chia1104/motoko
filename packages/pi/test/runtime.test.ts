@@ -12,13 +12,14 @@ import type { MotokoEvent } from "@chia1104/motoko-wire";
 import type { PiRuntimeOptions } from "../src/index.ts";
 
 import {
+  callId,
   committedOnly,
   eventually,
   expectEveryResumeFolds,
   fauxModels,
   fold,
-  heldStreams,
   follow,
+  heldStreams,
   isRunEnd,
   memoryHost,
   openRuntime,
@@ -126,17 +127,15 @@ describe("tool calls", () => {
       session,
       (_event, items) => items.filter((item) => item.event.type === "approval:request").length === 3,
     );
+    const ids = await Promise.all(["rm-1", "rm-2", "rm-3"].map((given) => callId(session, given)));
+    const [a, b, c] = ids as [string, string, string];
     expect(
       await session.approve([
-        { toolCallId: "rm-1", approved: true },
-        { toolCallId: "rm-2", approved: false },
-        { toolCallId: "rm-3", approved: true },
+        { toolCallId: a, approved: true },
+        { toolCallId: b, approved: false },
+        { toolCallId: c, approved: true },
       ]),
-    ).toEqual([
-      { toolCallId: "rm-1", outcome: "applied" },
-      { toolCallId: "rm-2", outcome: "applied" },
-      { toolCallId: "rm-3", outcome: "applied" },
-    ]);
+    ).toEqual(ids.map((toolCallId) => ({ toolCallId, outcome: "applied" })));
     const { items } = foldEvents((await readUntil(session, isRunEnd)).map((item) => item.event));
     expect(items.flatMap((item) => (item.kind === "tool" ? [item.approval?.approved] : []))).toEqual([
       true,
@@ -165,7 +164,7 @@ describe("reconnecting with a cursor", () => {
     await dropping.stop();
     const cursor = dropping.items.at(-1)!.cursor;
 
-    await session.approve([{ toolCallId: "rm-3", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "rm-3"), approved: true }]);
     const back = follow(session, cursor);
     await back.until((items) => runEnds(items) === 1);
     await session.submit({ text: "Again", requestId: "c2" });
@@ -196,7 +195,7 @@ describe("reconnecting with a cursor", () => {
     await dropping.until((items) => items.some((item) => item.event.type === "approval:request"));
     await dropping.stop();
     const cursor = dropping.items.at(-1)!.cursor;
-    await session.approve([{ toolCallId: "rm-4", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "rm-4"), approved: true }]);
     await always.until((items) => runEnds(items) === 1);
     await session.submit({ text: "Again", requestId: "c2" });
     await always.until((items) => runEnds(items) === 2);
@@ -283,7 +282,7 @@ describe("resuming at any cursor", () => {
     await resumes(session, live);
     const cursor = committedOnly(live.items.at(-1)!.cursor);
     const pending = await readUntil(session, (event) => event.type === "approval:request", { from: cursor });
-    expect(fold(pending).pendingApprovals).toEqual(["rm-1"]);
+    expect(fold(pending).pendingApprovals).toEqual([await callId(session, "rm-1")]);
   };
   it.each<{
     name: string;
@@ -309,7 +308,7 @@ describe("resuming at any cursor", () => {
       run: async (session, live) => {
         await session.submit({ text: "Delete a", requestId: "1" });
         await parked(session, live);
-        await session.approve([{ toolCallId: "rm-1", approved: true }]);
+        await session.approve([{ toolCallId: await callId(session, "rm-1"), approved: true }]);
       },
     },
     {
@@ -321,7 +320,9 @@ describe("resuming at any cursor", () => {
       run: async (session, live) => {
         await session.submit({ text: "Delete a", requestId: "1" });
         await parked(session, live);
-        await session.approve([{ toolCallId: "rm-1", approved: false, comment: "Keep the apples." }]);
+        await session.approve([
+          { toolCallId: await callId(session, "rm-1"), approved: false, comment: "Keep the apples." },
+        ]);
       },
     },
     {

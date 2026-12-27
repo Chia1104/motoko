@@ -227,7 +227,10 @@ describe("a socket client of an Agent with Motoko installed", () => {
       { kind: "assistant", text: "Saved it." },
     ]);
 
-    await expect(client.approve(sessionId, [{ toolCallId: toolCallId!, approved: false }])).rejects.toMatchObject({
+    expect(await client.approve(sessionId, [{ toolCallId: toolCallId!, approved: false }])).toEqual([
+      { toolCallId, outcome: "already_decided" },
+    ]);
+    await expect(client.approve(sessionId, [{ toolCallId: "nobody", approved: true }])).rejects.toMatchObject({
       code: "approval_not_pending",
     });
     await expect(client.abort(sessionId)).resolves.toBeUndefined();

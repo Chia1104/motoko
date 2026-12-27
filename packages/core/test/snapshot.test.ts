@@ -76,7 +76,7 @@ describe("a snapshot an import takes", () => {
     const child = {
       ...root!,
       id: "s2",
-      parent: { sessionId: "s1", toolCallId: "d1" },
+      parent: { sessionId: "s1" },
       agent: "helper",
       history: turn("Look", 1),
     };
@@ -107,7 +107,7 @@ describe("a snapshot an import takes", () => {
   it("refuses sessions that do not fit together, and a compaction that keeps an entry after itself", () => {
     const value = snapshotOf(turn("Hi", 1));
     const root = value.sessions[0]!;
-    const child = { ...root, id: "s2", parent: { sessionId: "s1", toolCallId: "d1" }, agent: "helper" };
+    const child = { ...root, id: "s2", parent: { sessionId: "s1" }, agent: "helper" };
     const children = [{ key: "helper", sessionId: "s2", agent: "helper" }];
     const owner = {
       ...root,
@@ -122,8 +122,13 @@ describe("a snapshot an import takes", () => {
     expect(importing(root, root)).toThrow("The snapshot holds session s1 twice");
     expect(importing(root, { ...child, agent: undefined })).toThrow("Child session s2 names no agent");
     expect(importing(owner)).toThrow("Session s1 names child session s2, which it lacks");
-    const another = { ...child, parent: { sessionId: "s1", toolCallId: "d2" } };
-    expect(importing(owner, another)).toThrow("Child session s2 is not one its delegate's call made");
+    expect(importing({ ...owner, history: [owner.history[0], ...owner.history] }, child)).toThrow(
+      "Session s1 names child session s2 twice",
+    );
+    const anothers = { ...child, parent: { sessionId: "s3" } };
+    expect(importing({ ...root, id: "s3" }, owner, anothers)).toThrow(
+      "Child session s2 is not one its delegate's call made",
+    );
     expect(importing({ ...root, history: [compaction] })).toThrow("A compaction of session s1 keeps an entry after");
   });
 

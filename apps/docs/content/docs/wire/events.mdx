@@ -43,6 +43,12 @@ restart cut it off. A reply to a deferred call after its `until` is refused, and
 A call's `tier` is `UNKNOWN_TIER`, the string `"unknown"`, when the tier is not known. That happens when the agent has
 no such tool, or when the view shows the call before its `tool:start`.
 
+A `toolCallId` is unique in its session, and every event of a call carries the same one, `tool:draft` included. It is
+`<reply>:<model's id>`, where `<reply>` is a number that no other reply of the session has. A provider gives
+the calls of one reply different ids, but some give the calls of every reply the same ones, so the model's own id alone
+would name several calls. A client passes the id on as it is,
+to `approve` and `reply` too.
+
 An `approval:request` with `parentToolCallId` belongs to a nested call. A nested call is one that a tool call made
 through pi-durable's `executeTool()`, as a code mode script does. `parentToolCallId` names the model's call that the
 nested call was made under. A nested call has no `tool:start` or `tool:end` of its own. Its question ends with the call

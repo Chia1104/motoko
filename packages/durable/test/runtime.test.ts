@@ -12,6 +12,7 @@ import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, DurableUsage, SessionStore } from "../src/index.ts";
 
 import {
+  endsOf,
   fauxRuntime,
   hangingUntilAborted,
   long,
@@ -362,7 +363,8 @@ describe("the durable runtime", () => {
       expect(await outcomeOf("m1")).toEqual({ status: "answered", text: "I cannot say." });
       const { events, done } = read(session, runEnds(1));
       await done;
-      expect(events.find((event) => event.type === "tool:end")).toMatchObject({ toolCallId: "w-1", status: "error" });
+      expect(endsOf(events)).toEqual([["w-1", "error"]]);
+      const end = events.find((event) => event.type === "tool:end");
       keysDown = true;
       const { message } = new ModelsUnavailableError(instance.scope, noModels);
       expect(await outcomeOf("m2")).toEqual({
@@ -373,7 +375,7 @@ describe("the durable runtime", () => {
       });
       const ref = { scope: instance.scope, sessionId: session.id };
       expect(reports).toEqual([
-        { ...ref, kind: "ports_failed", toolCallId: "w-1", error: noPorts },
+        { ...ref, kind: "ports_failed", toolCallId: end?.toolCallId, error: noPorts },
         { ...ref, kind: "models_failed", error: noModels },
       ]);
       keysDown = false;

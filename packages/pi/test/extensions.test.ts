@@ -6,7 +6,7 @@ import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-searc
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { ApprovalNotPendingError, defineAgent, defineDelegate, defineTool } from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, defineAgent, defineDelegate, defineTool, modelCallId } from "@chia1104/motoko-core";
 import type { ApprovedBy, AutoApprove } from "@chia1104/motoko-core";
 
 import { approvedBy } from "../src/index.ts";
@@ -16,6 +16,7 @@ import {
   appTool,
   asked,
   call,
+  callId,
   durableMemoryHost,
   fauxModels,
   fold,
@@ -94,13 +95,15 @@ describe("app extensions", () => {
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Weather?", requestId: "1" });
 
-    expect(asked(await readUntil(session, isAsked))).toEqual([
-      { type: "approval:request", toolCallId: "w-1", toolName: "weather", tier: "network", args: { city: "Taipei" } },
+    const questions = asked(await readUntil(session, isAsked));
+    const toolCallId = await callId(session, "w-1");
+    expect(questions).toEqual([
+      { type: "approval:request", toolCallId, toolName: "weather", tier: "network", args: { city: "Taipei" } },
     ]);
     expect(offered(requests[0]!)).toEqual(["help", "remove", "shell", "tool_search"]);
     expect(offered(requests[1]!)).toEqual(["help", "remove", "shell", "tool_search", "weather"]);
 
-    await session.approve([{ toolCallId: "w-1", approved: true }]);
+    await session.approve([{ toolCallId, approved: true }]);
     const items = await readUntil(session, isRunEnd);
     const view = fold(items);
     expect(toolItem(view, "ts-1")).toMatchObject({ toolName: "tool_search", tier: "read", status: "ok" });
@@ -124,7 +127,7 @@ describe("app extensions", () => {
     const stamps = defineExtension({ name: "stamps", tools: [stamping("stamp"), stamping("peek")] });
     const { faux, instance } = start({
       extensions: [{ extension: stamps, tier: (name) => (name === "stamp" ? "network" : "read") }],
-      autoApprove: ({ toolCallId }) => toolCallId === "auto-1",
+      autoApprove: ({ toolCallId }) => modelCallId(toolCallId) === "auto-1",
     });
     faux.setResponses([
       call("stamp", {}, "op-1"),
@@ -134,8 +137,8 @@ describe("app extensions", () => {
     ]);
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Stamp it", requestId: "1" });
-    await readUntil(session, isAsked);
-    await session.approve([{ toolCallId: "op-1", approved: true }]);
+    const [question] = asked(await readUntil(session, isAsked));
+    await session.approve([{ toolCallId: question!.toolCallId, approved: true }]);
     await readUntil(session, isRunEnd);
     expect(seen).toEqual([
       ["op-1", "operator"],
@@ -202,8 +205,8 @@ describe("app extensions", () => {
     const session = instance.session((await instance.createSession()).id);
     const { submissionId } = await session.submit({ text: "Save it three times", requestId: "1" });
     expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Done." });
-    // Without the model's id and its task's, a requestId names the conversation by its id and its key.
-    const conversations = requestIds.map((each) => each.replace(/:call-0:\d+$/, ""));
+    // Without its round's number and the model's id, a requestId names the conversation by its id and its key.
+    const conversations = requestIds.map((each) => each.replace(/:\d+:call-0$/, ""));
     for (const each of conversations) expect(each).toMatch(/:\d+:[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/);
     expect(new Set(conversations).size).toBe(3);
   });
@@ -216,8 +219,9 @@ describe("app extensions", () => {
     faux.setResponses([call("shell", {}, "sh-1"), fauxAssistantMessage("Done.")]);
     const session = instance.session((await instance.createSession({ requiresApproval: [] })).id);
     await session.submit({ text: "Run it", requestId: "1" });
-    expect(asked(await readUntil(session, isAsked))).toMatchObject([{ toolName: "shell", tier: "unknown" }]);
-    await session.approve([{ toolCallId: "sh-1", approved: true }]);
+    const questions = asked(await readUntil(session, isAsked));
+    expect(questions).toMatchObject([{ toolName: "shell", tier: "unknown" }]);
+    await session.approve([{ toolCallId: questions[0]!.toolCallId, approved: true }]);
     expect(toolItem(fold(await readUntil(session, isRunEnd)), "sh-1")).toMatchObject({ status: "ok" });
   });
 
@@ -306,18 +310,17 @@ describe("app extensions", () => {
     faux.setResponses([call("shell", {}, "sh-1"), fauxAssistantMessage("Done.")]);
     const { id } = await instance.createSession();
     await instance.session(id).submit({ text: "Run it", requestId: "1" });
-    await readUntil(instance.session(id), isAsked);
+    const [question] = asked(await readUntil(instance.session(id), isAsked));
+    const { toolCallId } = question!;
     await instance.close();
 
     down = true;
     ({ instance } = start({ host: durableMemoryHost(place), extensions: extensionsFor, models }));
-    await expect(instance.session(id).approve([{ toolCallId: "sh-1", approved: true }])).rejects.toThrow(
-      "The MCP hub is down",
-    );
+    await expect(instance.session(id).approve([{ toolCallId, approved: true }])).rejects.toThrow("The MCP hub is down");
 
     down = false;
-    expect(await instance.session(id).approve([{ toolCallId: "sh-1", approved: true }])).toEqual([
-      { toolCallId: "sh-1", outcome: "applied" },
+    expect(await instance.session(id).approve([{ toolCallId, approved: true }])).toEqual([
+      { toolCallId, outcome: "applied" },
     ]);
     expect(toolItem(fold(await readUntil(instance.session(id), isRunEnd)), "sh-1")).toMatchObject({ status: "ok" });
   });
@@ -363,13 +366,12 @@ describe("app extensions", () => {
     await session.submit({ text: "Rest", requestId: "1" });
     await isParked;
 
+    const toolCallId = await callId(session, "n-1");
     const reading = readUntil(session, isRunEnd);
     let ended = false;
     void reading.then(() => (ended = true));
     while (!ended) {
-      await expect(session.approve([{ toolCallId: "n-1", approved: true }])).rejects.toBeInstanceOf(
-        ApprovalNotPendingError,
-      );
+      await expect(session.approve([{ toolCallId, approved: true }])).rejects.toBeInstanceOf(ApprovalNotPendingError);
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     const items = await reading;
