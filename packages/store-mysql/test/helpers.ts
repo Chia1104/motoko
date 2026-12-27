@@ -34,7 +34,6 @@ const textOf = (first: unknown): string =>
 export class Recording {
   readonly statements: string[] = [];
   before: ((sql: string) => void | Promise<void>) | undefined;
-  after: ((sql: string) => void | Promise<void>) | undefined;
   readonly client: Pool;
   constructor(inner: Pool) {
     this.client = this.#wrap(inner);
@@ -55,9 +54,7 @@ export class Recording {
           const text = textOf(args[0]);
           this.statements.push(text);
           await this.before?.(text);
-          const result: unknown = await value.apply(target, args);
-          await this.after?.(text);
-          return result;
+          return value.apply(target, args) as unknown;
         };
       },
     });
@@ -67,7 +64,6 @@ export class Recording {
 export type AppDatabase = MySql2Database;
 
 export interface Backend {
-  readonly name: "MySQL";
   readonly store: MysqlStore;
   storeWith(options: MysqlStoreOptions): MysqlStore;
   recording(options?: MysqlStoreOptions): { store: MysqlStore; recording: Recording };
@@ -120,7 +116,6 @@ export async function mysqlBackend(url: string): Promise<Backend> {
     throw error;
   }
   return {
-    name: "MySQL",
     store: createMysqlStore(pool),
     storeWith: (options) => createMysqlStore(pool, options),
     recording(options) {
@@ -231,11 +226,3 @@ export class FreezableProxy {
 }
 
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-export async function until(condition: () => boolean, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("Timed out waiting for condition");
-    await sleep(10);
-  }
-}

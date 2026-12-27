@@ -1,4 +1,3 @@
-// pi and the Agents SDK are the app's own dependencies: its models come from them directly.
 import { createModels } from "@earendil-works/pi-ai/models";
 import { Agent, routeAgentRequest } from "agents";
 import { createAI } from "agents/models/pi-ai";

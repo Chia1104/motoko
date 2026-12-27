@@ -6,13 +6,20 @@ import { defineExtension, defineTask, GenerationTask, hook, hookTask } from "@ea
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { defineAgent, SessionBusyError } from "@chia1104/motoko-core";
-import { foldEvents } from "@chia1104/motoko-wire";
-import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { PiRuntime, AppExtension, InstanceReport } from "../src/index.ts";
+import type { AppExtension, InstanceReport } from "../src/index.ts";
 
-import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryPlace, readUntil, runEnds } from "./helpers.ts";
+import {
+  durableMemoryHost,
+  eventually,
+  fauxModels,
+  fold,
+  isRunEnd,
+  memoryPlace,
+  openRuntime,
+  readUntil,
+  runEnds,
+} from "./helpers.ts";
 import type { MemoryPlace } from "./helpers.ts";
 
 const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [] });
@@ -22,8 +29,7 @@ const NAP_MS = 150;
 type TitleState = { phase: "nap" } | { phase: "name" };
 const done = { status: "terminal" as const, outcome: { status: "completed" as const, result: null } };
 
-let slept!: () => void;
-let napping = new Promise<void>((resolve) => (slept = resolve));
+let nap = Promise.withResolvers<void>();
 
 const titleTask = (version: number, migrate?: () => never) =>
   defineTask<null, TitleState, null>({
@@ -37,7 +43,7 @@ const titleTask = (version: number, migrate?: () => never) =>
           async () => ({ status: "sleeping", checkpoint: { phase: "name" }, until: runtime.now() + NAP_MS }),
           context,
         );
-        slept();
+        nap.resolve();
       },
       async name(_task, runtime, context) {
         await runtime.commit(async () => done, context);
@@ -60,15 +66,13 @@ const titlesWith = (task: typeof title): AppExtension => ({
 
 const titles = titlesWith(title);
 
-const runtimes: PiRuntime[] = [];
 afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
-  napping = new Promise<void>((resolve) => (slept = resolve));
+  nap = Promise.withResolvers<void>();
 });
 
 function start(place: MemoryPlace, models: ReturnType<typeof fauxModels>, extensions: readonly AppExtension[]) {
   const reports: InstanceReport[] = [];
-  const runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [desk],
     host: durableMemoryHost(place),
     models: models.models,
@@ -77,14 +81,11 @@ function start(place: MemoryPlace, models: ReturnType<typeof fauxModels>, extens
     extensionsFor: () => extensions,
     onReport: (report) => reports.push(report),
   });
-  runtimes.push(runtime);
   return { runtime, instance: runtime.get(desk, "alice"), reports };
 }
 
 const blockedOf = (reports: readonly InstanceReport[]) =>
   reports.filter((report) => report.source === "runtime" && report.kind === "task_blocked");
-const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
-
 async function sleepingTitle() {
   const place = memoryPlace();
   const models = fauxModels();
@@ -94,7 +95,7 @@ async function sleepingTitle() {
   const session = first.instance.session(sessionId);
   await session.submit({ text: "Hi", requestId: "1" });
   await readUntil(session, isRunEnd);
-  await napping;
+  await nap.promise;
   await first.runtime.close();
   const blocked = (reason: string) => ({
     source: "runtime",

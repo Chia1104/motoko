@@ -1,4 +1,3 @@
-import { isJsonValue } from "@earendil-works/chord/json";
 import { defineDoc } from "@earendil-works/pi-durable";
 import type { ConversationId, JsonObject, Tx } from "@earendil-works/pi-durable";
 
@@ -13,9 +12,6 @@ import type { RunStatus } from "@chia1104/motoko-wire";
 
 import type { EpochMs } from "./calls.ts";
 
-// These are type aliases, not interfaces, because the document must be a pi `JsonObject`, and only an alias has the
-// implicit index signature that `JsonObject` takes.
-// oxlint-disable-next-line typescript/consistent-type-definitions
 export type SessionRecord = {
   createdAt: EpochMs;
   updatedAt: EpochMs;
@@ -53,7 +49,6 @@ export type SessionRecord = {
   imported?: { from: string; snapshot: string };
 };
 
-// oxlint-disable-next-line typescript/consistent-type-definitions
 type Sessions = {
   sessions: Record<string, SessionRecord>;
   /**
@@ -137,9 +132,6 @@ export function withChildren(sessions: Readonly<Record<string, SessionRecord>>, 
   }
   return breadthFirst;
 }
-
-export const isJsonObject = (value: unknown): value is MetadataObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value) && isJsonValue(value);
 
 export function infoOf(
   id: string,

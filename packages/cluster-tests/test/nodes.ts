@@ -8,7 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import * as z from "zod";
 
-import { httpTransport, motokoClient, MotokoError } from "@chia1104/motoko-client";
+import { httpTransport, motokoClient } from "@chia1104/motoko-client";
 import { defineAgent, defineDeferredTool, defineTool, scopeKey } from "@chia1104/motoko-core";
 import type { DeferredContext, DeliverReply, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { nodeCluster, nodeListener } from "@chia1104/motoko-node";
@@ -85,7 +85,6 @@ export interface LeaseRow {
 }
 
 export interface Database {
-  readonly name: string;
   store(options: PostgresStoreOptions): { store: PostgresStore; cut(): void; lastAt(): number };
   lease(scope: StorageScope): Promise<LeaseRow | undefined>;
   close(): Promise<void>;
@@ -117,7 +116,6 @@ export async function pgliteDatabase(): Promise<Database> {
   const pglite = await PGlite.create();
   await migratePGlite(pglite);
   return {
-    name: "PGlite",
     store(options) {
       const { client, ...connection } = cuttable(pglite);
       return { store: createPGliteStore(client, options), ...connection };
@@ -151,7 +149,6 @@ export async function postgresDatabase(url: string): Promise<Database> {
   const main = pool();
   await migrate(main);
   return {
-    name: "Postgres",
     store(options) {
       const { client, ...connection } = cuttable(pool());
       return { store: createPostgresStore(client, options), ...connection };
@@ -254,13 +251,7 @@ export function cluster(database: Database) {
 
     const deliverReply: DeliverReply = async ({ to, text, isError }) => {
       const reply = { toolCallId: to.toolCallId, token: to.token, text, isError };
-      try {
-        replied.push({ node: url, ...(await clientAt(url, to.scope.name).reply(to.sessionId, reply)) });
-      } catch (error) {
-        const refused = error instanceof MotokoError && ["reply_not_pending", "session_not_found"].includes(error.code);
-        if (!refused) throw error;
-        replied.push({ node: url, outcome: "refused" });
-      }
+      replied.push({ node: url, ...(await clientAt(url, to.scope.name).reply(to.sessionId, reply)) });
     };
     const { store, cut, lastAt } = database.store({
       holder: url,
@@ -269,13 +260,11 @@ export function cluster(database: Database) {
     const runtime = createPiRuntime({
       agents: [agent],
       host: processHost({
-        lease: (scope) => store.lease(scope),
+        ...store,
         storage: (scope, lease) => {
           opened.push(scopeKey(scope));
           return store.storage(scope, lease);
         },
-        unfinished: () => store.unfinished(),
-        erase: (scope, lease, conversations) => store.erase(scope, lease, conversations),
       }),
       models,
       ports: { node: url, sent } satisfies Ports,
@@ -294,7 +283,6 @@ export function cluster(database: Database) {
       }),
     });
 
-    let closing: Promise<void> | undefined;
     const node: ClusterNode = {
       url,
       runtime,
@@ -307,11 +295,10 @@ export function cluster(database: Database) {
         cut();
         await closeServer();
       },
-      close: () =>
-        (closing ??= (async () => {
-          await closeServer();
-          await runtime.close();
-        })()),
+      async close() {
+        await closeServer();
+        await runtime.close();
+      },
     };
     nodes.push(node);
     return node;
@@ -323,8 +310,6 @@ export function cluster(database: Database) {
     start,
     async close(): Promise<void> {
       await Promise.all(nodes.splice(0).map((node) => node.close()));
-      sent.length = 0;
-      replied.length = 0;
     },
   };
 }

@@ -25,32 +25,17 @@ npm i -E @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 @earendi
 
 ## 用法 [#usage]
 
-範例把 host 完整寫出來，讓你看到 host 裡有什麼。在 app 裡，`processHost({ storage })` 會從 store 做出同一種 host，並使用行程裡每個 `processHost` 共用的 lease。
-
 <include meta='title="examples/notes-agent.ts"'>../../../../../packages/pi/examples/notes-agent.ts</include>
 
-## Motoko 擁有什麼，什麼屬於 pi [#what-motoko-owns-and-what-is-pis]
+## app 從 pi 匯入什麼 [#what-the-app-imports-from-pi]
 
-Motoko 匯出它加上的東西：
+Motoko 不重新匯出 pi 的任何東西。app 從 `@earendil-works/*` 匯入這些：
 
-- `defineTool`，它接受 [schema](/docs/core/definitions#schemas) 參數、ports 和 tier，以及 `defineDelegate`、`defineDeferredTool` 和 `defineAgent`，還有用 pi-durable 自己的選項定義工具的 `definePiTool`；
-- host 契約，包括 `assertScope`、`scopeKey`、`inProcessLeases`、`processHost` 和 `@chia1104/motoko-pi/testing` 的 suite；
-- `createPiRuntime`，以及 session、核准、回覆和復原的 API；
-- `defineContext`，它把 app 的 context 放進 session 的請求，以及給 app 的 hook 使用的 `runInputs` 和 `locateInputs`；
-- 錯誤類別，它們把 pi 自己的錯誤藏起來，例如 `ConversationBusy`；
-- wire event；
-- `@chia1104/motoko-pi/sqlite` 的 `eraseConversations`。
-
-其他東西都屬於 pi，app 從 `@earendil-works/*` 匯入：
-
-| 來源                                             | 內容                                                                                  |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `@earendil-works/pi-ai`                          | `createModels` 和各個 provider                                                        |
-| `@earendil-works/pi-durable`                     | `MemoryStorage`、`SqliteStorage`，以及 `Storage`、`Wake`、`ModelRef` 和 `Report` 型別 |
-| `@earendil-works/pi-durable/storage/sqlite/node` | `openNodeSqliteStorage`                                                               |
-| `@earendil-works/chord/json`                     | `JsonValue`                                                                           |
-
-下面的頁面依照側邊欄的順序排列。最後一頁寫給 host 和 store 的作者。在長時間執行的行程裡運作的 app，也要讀那一頁關於 `processHost` 的段落。
+| 來源                                             | 內容                                                                      |
+| ------------------------------------------------ | ------------------------------------------------------------------------- |
+| `@earendil-works/pi-ai`                          | `createModels` 和各個 provider                                            |
+| `@earendil-works/pi-durable`                     | `MemoryStorage`、`SqliteStorage`，以及 `Storage`、`Wake` 和 `Report` 型別 |
+| `@earendil-works/pi-durable/storage/sqlite/node` | `openNodeSqliteStorage`                                                   |
 
 <Cards>
   <Card title="Runtime" href="/docs/pi/the-runtime">

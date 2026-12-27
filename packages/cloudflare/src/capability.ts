@@ -22,14 +22,13 @@ import { WakeLoop, wakeTimingOption } from "./wake.ts";
 import type { WakeTiming } from "./wake.ts";
 
 /**
- * What `MotokoCapability` takes: the one agent the object runs, the runtime options of `createPiRuntime` for it,
- * optionally its store, and the connections to serve its socket protocol on. The runtime options are model access and
- * ports, `closeIdleAfterMs`, `defaultModel`, `onReport`, `settings`, `deliverReply`, `replyRetry` and `images`, whose
- * `cacheBytes` defaults to `OBJECT_IMAGE_CACHE_BYTES` here.
+ * What `MotokoCapability` takes: the one agent the object runs, the other options of `createPiRuntime`, optionally its
+ * store, and the connections to serve its socket protocol on. `images.cacheBytes` defaults to
+ * `OBJECT_IMAGE_CACHE_BYTES` here.
  */
-export type MotokoCapabilityOptions<Ports> = Pick<
+export type MotokoCapabilityOptions<Ports> = Omit<
   PiRuntimeOptions<Ports>,
-  "closeIdleAfterMs" | "defaultModel" | "onReport" | "settings" | "deliverReply" | "replyRetry" | "images"
+  "agents" | "host" | keyof PiModelsOption | keyof PiPortsOption<Ports>
 > &
   PiModelsOption &
   PiPortsOption<Ports> & {
@@ -211,7 +210,7 @@ export class MotokoCapability<Ports = unknown> extends LifecycleCapability {
     this.#sockets?.dispose();
     const runtime = this.#runtime;
     this.#runtime = undefined;
-    this.#wakeLoop.runtimeClosed();
+    this.#wakeLoop.endSleep();
     await runtime?.close();
   }
 

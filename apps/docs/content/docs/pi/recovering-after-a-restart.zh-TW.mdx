@@ -21,4 +21,4 @@ const { opened, held, unknown, failed } = await runtime.recover({ concurrency: 4
 
 `recover()` 要和 `closeIdleAfterMs` 一起使用。這樣沒事可做的復原 instance 會在閒置後再次關閉。有睡眠較晚到期的 instance 會關閉，並在那時重新開啟，和任何[閒置的 instance](/docs/pi/closing-idle-instances) 一樣。沒有 `closeIdleAfterMs` 時，每個復原的 instance 都會一直開著，直到 `close()`。
 
-在啟動時執行 `recover()`。多個行程共用一個 storage 時，也要定期再執行，例如每個 lease TTL 一次。當機行程的 scope 在 lease 到期之前都是 `held`，下一次 `recover()` 會接手它們。host 沒有 `unfinished()` 時，`recover()` 會丟出 `TypeError`。
+在啟動時執行 `recover()`。多個行程共用一個 storage 時，也要定期再執行，例如每個 lease TTL 一次。當機行程的 scope 在 lease 到期之前都是 `held`，下一次 `recover()` 會接手它們。host 沒有 `unfinished()` 時，`recover()` 會丟出 `TypeError`。host 列不出 scope 時它會 reject，例如資料庫連不上的時候，所以用計時器呼叫它的 app 要接住這個錯誤。

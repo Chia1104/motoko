@@ -23,32 +23,32 @@ await instance.session(id).configure({
     model: {
       type: "ModelRef",
       description: "pi 的模型參照，絕不是金鑰。",
-      default: "the agent's model, else the runtime's defaultModel",
+      default: "agent 的模型，沒有的話是 runtime 的 defaultModel",
     },
     thinkingLevel: {
       type: "ModelThinkingLevel",
       description: "模型思考的深度，使用 pi-ai 的層級。",
-      default: "the runtime's",
+      default: "runtime 的層級",
     },
     maxTurns: {
       type: "number",
       description: "一次 run 最多跑幾個工具回合，是 1 以上的整數。",
-      default: "no limit",
+      default: "沒有上限",
     },
     tools: {
       type: "string[] | { remove: string[] }",
       description: "session 可以用的 agent 工具，寫成「正好這些」或「除了這些以外全部」。",
-      default: "all of the agent's tools",
+      default: "agent 的所有工具",
     },
     requiresApproval: {
       type: "string[] | { add?: string[]; remove?: string[] }",
       description: "呼叫要等核准的 tier，或在 agent 的 policy 上加入和移除 tier。",
-      default: "the agent's policy",
+      default: "agent 的 policy",
     },
     budget: {
       type: "{ maxCost?: number; maxTokens?: number }",
       description: "session 在不再接受 input 之前可以花多少。",
-      default: "no limit",
+      default: "沒有上限",
     },
     metadata: {
       type: "JsonObject",
@@ -62,7 +62,7 @@ await instance.session(id).configure({
 - `model` 是 pi 的 `ModelRef`。設為 `null` 時，session 換回新 session 會拿到的模型，也就是 agent 的模型，沒有的話就是 runtime 的 `defaultModel`。兩者都沒有時，`null` 會以 `TypeError` reject，沒有指定模型的 `createSession` 也一樣。
 - `thinkingLevel` 是 pi-ai 的 `ModelThinkingLevel`。`null` 換回 runtime 的層級。沒有設定層級的 session，每次請求都以 runtime 當下的層級執行。在 motoko-durable 上，這個層級是 runtime 的 `thinkingLevel` 選項，預設值是 `"off"`，所以改變這個選項的部署會影響這個 session。在 motoko-pi 上，它是 pi-durable 的預設值。
 - 修改 `model` 或 `thinkingLevel`，會從 run 的下一次模型請求開始生效。
-- `maxTurns` 限制一次 run 的工具回合數。到達上限的那個回合仍會執行它的工具。接著 run 沒有回答就結束，產生一個 `run:end`，帶有 `reason: "error"`、`code: "turn_limit"` 和 `error: "1 turn"` 或 `"N turns"`。[`continue`](/docs/core/continuing-a-run) 可以接續這次 run。`maxTurns` 是 1 以上的整數。其他值都會以 `RangeError` reject，而且什麼都不改，連同這次呼叫的其他欄位。在 motoko-pi 上，`RangeError` 來自 pi-durable。`null` 會拿掉上限。
+- `maxTurns` 限制一次 run 的工具回合數。到達上限的那個回合仍會執行它的工具。接著 run 沒有回答就結束，產生一個 `run:end`，帶有 `reason: "error"`、`code: "turn_limit"` 和 `error: "1 turn"` 或 `"N turns"`。[`continue`](/docs/core/continuing-a-run) 可以接續這次 run。`maxTurns` 是 1 以上的整數。其他值都會以 `RangeError` reject，而且什麼都不改，連同這次呼叫的其他欄位。`null` 會拿掉上限。
 - `tools` 可以是 agent 工具名稱的清單，選擇正好這些工具；也可以是 `{ remove }`，選擇除了這些以外的所有工具。模型只會看到 session 的工具。呼叫其他工具時，呼叫會以錯誤結果結束，不會執行。模型在修改之前發出的呼叫也一樣。
 - `tools` 只在 agent 自己的工具之間選擇。不論 `tools` 怎麼設，motoko-pi [app extension](/docs/pi/app-extensions) 的工具都仍然可用，而 `settings().tools` 從不列出它們。所以 `settings().tools` 並不是 session 能呼叫的全部工具。
 - session 以 app 給的形式保存它的選擇，所以部署改變 agent 的工具後，選擇的意思不變。清單不會包含 agent 新增的工具，`{ remove }` 則會提供它。agent 已經沒有的名稱什麼都選不到。提供給模型的工具從 run 的下一次模型請求開始改變。
@@ -77,9 +77,9 @@ await instance.session(id).configure({
 app 在 `submit` 帶上 `requiresApproval: { add }`，替單一則訊息把關更多呼叫，例如來自操作者沒在看的裝置的訊息。`add` 裡各 tier 的呼叫，在接手這則訊息的 run 裡都要等待決定，不論 session 的規則和 agent 的 policy 怎麼說。這個 run 是訊息開始的 run，或是它以 steer 加入的 run，從它的下一輪工具呼叫開始。接續這個 run 的 `continue` 也同樣把關。之後的 run 不會，排隊中的訊息在等的那個 run 也不會。
 
 ```ts
-// A message from a paired phone: every write and trade call of its run waits for the operator.
+// 來自已配對手機的訊息：它的 run 裡每個 write 和 trade 呼叫都等操作者決定。
 await session.submit({ text, requestId, requiresApproval: { add: ["write", "trade"] } });
-// A continue from the phone gates the run it starts the same way.
+// 從手機送出的 continue，同樣替它開始的 run 把關。
 await session.continue({ requestId, requiresApproval: { add: ["write", "trade"] } });
 ```
 
@@ -92,7 +92,7 @@ await session.continue({ requestId, requiresApproval: { add: ["write", "trade"] 
 app 在 `submit` 帶上 `configure`，從接手這則訊息的 run 開始改變 session 的執行設定，例如使用者送出前選的模型。它接受 `configure` 的 `model`、`thinkingLevel`、`maxTurns` 和 `tools`，接受方式和 `configure` 相同。沒寫的欄位保留原值，`null` 換回預設值。
 
 ```ts
-// The user picked a stronger model while a run goes on: that run keeps its model, and the message's run takes it.
+// 使用者在 run 進行時選了更強的模型：那個 run 保留原本的模型，這則訊息的 run 才使用新模型。
 await session.submit({
   text,
   requestId,
@@ -113,7 +113,7 @@ await session.submit({
 runtime 的 `autoApprove` 選項，在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。它收到的呼叫是一個 `ApprovalCall`，包含 instance 的 `scope`、`sessionId` 和 session 的 `metadata`、呼叫的 `toolCallId`、`toolName` 和 `tier`、呼叫執行時使用的 `args`、巢狀呼叫的 `parentToolCallId`、讀取 [session 狀態](/docs/core/session-state)的 `state`，以及 run 停止或 instance 關閉時會中止的 `signal`。它回傳 `true` 讓呼叫執行，回傳 `false` 則去問操作者，也可以是 async。
 
 ```ts
-// An auto mode that the session's metadata turns on, with a check of each tool's own.
+// 由 session 的 metadata 開啟的自動模式，每個工具各有自己的檢查。
 const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
   metadata?.approvals === "auto" && checks[toolName]?.(args) === true;
 ```

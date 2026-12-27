@@ -91,32 +91,22 @@ export async function readUntil(
   until: (event: MotokoEvent) => boolean,
   from?: string,
 ): Promise<StreamItem[]> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   const items: StreamItem[] = [];
-  try {
-    for await (const item of session.events({ ...(from !== undefined && { from }), signal: controller.signal })) {
-      items.push(item);
-      if (until(item.event)) return items;
-    }
-  } finally {
-    clearTimeout(timer);
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  for await (const item of session.events({ ...(from !== undefined && { from }), signal })) {
+    items.push(item);
+    if (until(item.event)) return items;
   }
   return fail(`The stream ended first; read ${show(items.map((item) => item.event.type))}`);
 }
 
 /** The session's events after `from` up to its newest commit, as `live: false` reads them, and fails if they never end. */
 export async function readToNow(session: MotokoSession, from?: string): Promise<StreamItem[]> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   const items: StreamItem[] = [];
-  try {
-    const options = { ...(from !== undefined && { from }), live: false, signal: controller.signal };
-    for await (const item of session.events(options)) items.push(item);
-  } finally {
-    clearTimeout(timer);
-  }
-  if (controller.signal.aborted) fail(`the stream never ended; it read ${show(items.map((item) => item.event.type))}`);
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const options = { ...(from !== undefined && { from }), live: false, signal };
+  for await (const item of session.events(options)) items.push(item);
+  if (signal.aborted) fail(`the stream never ended; it read ${show(items.map((item) => item.event.type))}`);
   return items;
 }
 
@@ -154,6 +144,8 @@ export const runEndsOf = (items: readonly StreamItem[]) => replayedEvents(items)
 export const inputsOf = (items: readonly StreamItem[]) =>
   replayedEvents(items).flatMap((event) => (event.type === "user" ? [{ text: event.text, steer: event.steer }] : []));
 
+export const foldItems = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
+
 export const eventOf = <T extends MotokoEvent["type"]>(items: readonly StreamItem[], type: T) =>
   items.map((item) => item.event).find((event): event is Extract<MotokoEvent, { type: T }> => event.type === type);
 
@@ -176,7 +168,7 @@ export const showsChild = (event: MotokoEvent) => event.type === "tool:update" &
 
 /** The child sessions the call `toolCallId` shows once `items` are folded, in the order of its tasks. */
 export function childrenOf(items: readonly StreamItem[], toolCallId: string): readonly ChildSession[] {
-  const view = foldEvents(items.map((item) => item.event));
+  const view = foldItems(items);
   const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === toolCallId);
   return (call?.kind === "tool" ? call.children : undefined) ?? fail(`call ${toolCallId} names no child session`);
 }
@@ -197,6 +189,8 @@ interface Case {
   readonly ran: string[];
   script(steps: readonly FauxResponseStep[]): void;
   readonly lastMessages: string[];
+  /** What each model request read, but its system prompt and tools, without any message's time. */
+  readonly requests: readonly (readonly Message[])[];
   /** Each model request's model and thinking level, in order. */
   readonly requested: Requested[];
   release(): void;
@@ -299,7 +293,7 @@ interface Asked {
   readonly replyTo: ReplyAddress;
 }
 
-export interface Asking {
+interface Asking {
   readonly asked: Asked[];
   readonly cancelled: Asked[];
   onStart?: (asked: Asked) => Promise<void>;
@@ -328,8 +322,6 @@ export interface Council {
   finish?: (answers: readonly DelegateAnswer[]) => Promise<ToolResult>;
 }
 
-export const newCouncil = (): Council => ({ started: [], finished: [] });
-
 /** A model request's model, and the thinking level a request to a model that reasons carries. */
 export interface Requested {
   readonly modelId: string;
@@ -337,7 +329,7 @@ export interface Requested {
 }
 
 /** A run of a call, with who approved it, which is absent for a call that waited for no decision. */
-export interface Approval {
+interface Approval {
   readonly toolCallId: string;
   readonly approvedBy?: ApprovedBy;
 }
@@ -345,13 +337,28 @@ export interface Approval {
 /** The tickets the session's calls of `ticket` opened. */
 const Tickets = defineState({ name: "tickets", schema: z.array(z.string()), initial: [] });
 
+/** What the tools of a case's agent record, and what a case changes of how they run. */
+interface CaseLog {
+  readonly ran: string[];
+  readonly approvals: Approval[];
+  readonly requestIds: string[];
+  readonly asking: Asking;
+  readonly council: Council;
+  /** Resolved by a case to let `erase` and `hold` return. */
+  readonly released: PromiseWithResolvers<void>;
+}
+
+export const newLog = (): CaseLog => ({
+  ran: [],
+  approvals: [],
+  requestIds: [],
+  asking: { asked: [], cancelled: [] },
+  council: { started: [], finished: [] },
+  released: Promise.withResolvers<void>(),
+});
+
 export function caseAgent(
-  ran: string[],
-  released: Promise<void>,
-  asking: Asking,
-  approvals: Approval[],
-  requestIds: string[],
-  council: Council,
+  { ran, approvals, requestIds, asking, council, released }: CaseLog,
   change: AgentChange = {},
 ): AgentDefinition {
   const called = ({ toolCallId, approvedBy, requestId }: ToolContext) => {
@@ -361,6 +368,7 @@ export function caseAgent(
   const lookup = defineTool({
     name: "lookup",
     description: "Look up a note",
+    label: "Look up",
     tier: "read",
     parameters: z.object({ key: z.string() }),
     async execute({ key }, context) {
@@ -390,7 +398,7 @@ export function caseAgent(
     async execute({ key }, context) {
       ran.push(`erase ${key}`);
       called(context);
-      await released;
+      await released.promise;
       return { text: `erased ${key}` };
     },
   });
@@ -412,7 +420,7 @@ export function caseAgent(
     parameters: z.object({}),
     async execute() {
       ran.push("hold");
-      await released;
+      await released.promise;
       return { text: "released" };
     },
   });
@@ -569,7 +577,7 @@ export function extractorAgent(ran: string[]): AgentDefinition {
   });
 }
 
-export const callTool = (name: string, args: Record<string, string>, id: string): FauxResponseStep =>
+export const callTool = (name: string, args: Parameters<typeof fauxToolCall>[1], id: string) =>
   fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
 
 export type RuntimeCase = (test: Case) => Promise<void>;

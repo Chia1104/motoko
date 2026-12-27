@@ -6,15 +6,13 @@ description: "How an app creates and upgrades the Postgres store's tables at dep
 The app creates and upgrades the store's tables with the SQL files this package ships in `migrations/`. drizzle-kit
 generates them from `src/schema.ts`, and Drizzle's migrator applies them. The migrator keeps its journal in a schema of
 its own, `motoko_drizzle`, apart from the app's. The root entry exports that schema's name as `MIGRATIONS_SCHEMA` and
-the journal table's name as `MIGRATIONS_TABLE`. This release ships two migrations, `20261204061929_init` and
-`20261215141824_durable_import_claim`.
+the journal table's name as `MIGRATIONS_TABLE`.
 
 ## Migrating
 
 At deploy time, the app runs the CLI:
 
 ```bash
-# reads MOTOKO_DATABASE_URL or DATABASE_URL
 pnpm exec motoko-store-postgres migrate
 pnpm exec motoko-store-postgres check
 ```

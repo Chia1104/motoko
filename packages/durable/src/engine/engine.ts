@@ -5,6 +5,7 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import {
   agentsOf,
   backoffMs,
+  countOption,
   enabledTools,
   holdsImageRefs,
   runtimeImages,
@@ -16,11 +17,11 @@ import {
   replyRetryOption,
   resolveImages,
   SessionNotFoundError,
+  totalsOf,
   untilAborted,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
-  ApprovalCall,
   StateRefused,
   RuntimeImages,
   ModelRef,
@@ -34,14 +35,13 @@ import { compactionOption } from "../compaction.ts";
 import type { CompactionPolicy } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
 import type { LoggedEntry } from "../log.ts";
-import { current, usageOf } from "../log.ts";
+import { current } from "../log.ts";
 import type { DurableReport, DurableRuntimeOptions, DurableUsage } from "../options.ts";
 import { memoryLiveChannel, topicOf } from "../store.ts";
 import type { LiveChannel, LiveNotice, SessionDoc, SessionStore, StoredSession } from "../store.ts";
 
 import { applied } from "./doc.ts";
 import type { Build, Change } from "./doc.ts";
-import { providerSessions } from "./provider-sessions.ts";
 
 export const CONTINUE: AdvanceResult = { kind: "continue" };
 export const PARK: AdvanceResult = { kind: "park" };
@@ -53,6 +53,8 @@ export const TIMING = {
   watchRetry: { firstMs: 100, maxMs: 5_000 },
   /** What the `waitRecheckMs` option defaults to. */
   recheckMs: 10_000,
+  /** A call's running output is published at most this often, as each update holds all of it. */
+  outputMs: 100,
   /** What the `retry` option defaults to. */
   retry: { maxRetries: 3, baseDelayMs: 2000 },
 } as const;
@@ -119,13 +121,15 @@ export class Engine {
   readonly images: RuntimeImages | undefined;
   /** How an ask's answer that failed to be delivered is tried again. */
   readonly replyRetry: ReplyRetry;
+  /** How often, and after which wait, a model request that failed for a passing reason is sent again. */
+  readonly retry: { readonly maxRetries: number; readonly baseDelayMs: number };
   /** When a run compacts its context, and how much of it a summary keeps. */
   readonly compaction: CompactionPolicy;
   /** How long a `wait` goes without reading the session when no notice comes. */
   readonly waitRecheckMs: number;
   /** Aborts once the runtime closes. */
   readonly closing = new AbortController();
-  readonly #start: (ref: SessionRef) => void | Promise<void>;
+  readonly start: (ref: SessionRef) => void | Promise<void>;
 
   constructor(options: DurableRuntimeOptions<unknown>, start: (ref: SessionRef) => void | Promise<void>) {
     this.options = options;
@@ -134,16 +138,19 @@ export class Engine {
     this.live = options.live ?? memoryLiveChannel();
     this.images = options.images === undefined ? undefined : runtimeImages(options.images);
     this.replyRetry = replyRetryOption(options.replyRetry);
+    const { retry } = options;
+    this.retry = {
+      maxRetries: countOption("retry.maxRetries", retry?.maxRetries, TIMING.retry.maxRetries, 0),
+      baseDelayMs: msOption("retry.baseDelayMs", retry?.baseDelayMs, TIMING.retry.baseDelayMs),
+    };
     this.compaction = compactionOption(options.compaction);
     this.waitRecheckMs = msOption("waitRecheckMs", options.waitRecheckMs, TIMING.recheckMs, 1);
-    this.#start = start;
+    this.start = start;
   }
 
   /**
-   * `messages` for one model request, each image held by reference read from the image store. One the store no longer
-   * holds, or any when the runtime has no image store, is read as text and reported as `image_missing`; one the store
-   * fails to give after its retries is read as text too, and reported as `image_read_failed`, so the request is made.
-   * Rejects with `signal`'s reason once it aborts.
+   * Core's `resolveImages` from the image store, which reports each image it could not read as `image_missing` or
+   * `image_read_failed`. Without an image store every image is missing.
    */
   async resolveImages(ref: SessionRef, messages: Message[], signal: AbortSignal): Promise<Message[]> {
     const { images } = this;
@@ -158,11 +165,6 @@ export class Engine {
 
   checkOpen(scope: StorageScope): void {
     if (this.closing.signal.aborted) throw new InstanceClosedError(scope, "closed");
-  }
-
-  /** Starts the session's driver. */
-  async start(ref: SessionRef): Promise<void> {
-    await this.#start(ref);
   }
 
   agentOf(scope: StorageScope, doc: SessionDoc): AgentDefinition {
@@ -206,7 +208,7 @@ export class Engine {
 
   /**
    * The session's model, or why no request can be made of it: its provider and id when the models have none such, or
-   * the message of a `modelsFor` that failed, which is reported as `models_failed`.
+   * the message of a `modelsFor` that failed or gave no `Models`, which is reported as `models_failed`.
    */
   async modelFor(
     ref: SessionRef,
@@ -217,28 +219,25 @@ export class Engine {
     | { readonly unavailable: string }
   > {
     const { options } = this;
-    let models: Models;
     try {
       const source = options.modelsFor === undefined ? options.models : await options.modelsFor(ref.scope);
-      models = typeof source === "function" ? source() : source;
+      const models = typeof source === "function" ? source() : source;
+      const model = models.getModel(doc.model.provider, doc.model.modelId);
+      return model === undefined ? { missing: doc.model } : { models, model };
     } catch (error) {
       this.report({ ...ref, kind: "models_failed", error });
       return { unavailable: new ModelsUnavailableError(ref.scope, error).message };
     }
-    const model = models.getModel(doc.model.provider, doc.model.modelId);
-    return model === undefined ? { missing: doc.model } : { models, model };
   }
 
   /** The wait before a failed model request's resend number `attempt`, or `undefined` once it is not sent again. */
   retryDelay(attempt: number): number | undefined {
-    const { retry } = this.options;
-    if (attempt > (retry?.maxRetries ?? TIMING.retry.maxRetries)) return undefined;
-    return retryDelayMs({ baseDelayMs: retry?.baseDelayMs ?? TIMING.retry.baseDelayMs }, attempt);
+    return attempt > this.retry.maxRetries ? undefined : retryDelayMs(this.retry, attempt);
   }
 
   /**
-   * The ports of a tool call, or the `PortsUnavailableError` its call ends with when `portsFor` fails, which is
-   * reported as `ports_failed`.
+   * The ports of a tool call. When `portsFor` fails, which is reported as `ports_failed`, it throws the
+   * `PortsUnavailableError` that ends the call.
    */
   async portsOf(ref: SessionRef, call: ToolCall, signal: AbortSignal): Promise<unknown> {
     const target: PortsTarget = { ...ref, toolCallId: call.id, toolName: call.name, signal };
@@ -248,29 +247,13 @@ export class Engine {
     } catch (error) {
       if (signal.aborted) throw error;
       this.report({ ...ref, kind: "ports_failed", toolCallId: call.id, error });
-      return new PortsUnavailableError(call.name, error);
+      throw new PortsUnavailableError(call.name, error);
     }
   }
 
   /** Reports a state of the session whose stored value its schema refuses. */
   stateRefused(ref: SessionRef): StateRefused {
     return (state, error) => this.report({ ...ref, kind: "state_invalid", state, error });
-  }
-
-  /**
-   * Whether the app's `autoApprove` lets a call run without an operator: `false` without one, and for one that throws
-   * or rejects, which is reported as `auto_approve_failed`.
-   */
-  async autoApproved(call: Omit<ApprovalCall, "signal">, ref: SessionRef, signal: AbortSignal): Promise<boolean> {
-    const { autoApprove } = this.options;
-    if (autoApprove === undefined) return false;
-    try {
-      return (await autoApprove({ ...call, signal })) === true;
-    } catch (error) {
-      if (signal.aborted) throw error;
-      this.report({ ...ref, kind: "auto_approve_failed", toolCallId: call.toolCallId, error });
-      return false;
-    }
   }
 
   /** Starts a piece of work for the session's run `run`, or for the session whatever it runs. */
@@ -337,27 +320,6 @@ export class Engine {
         this.closing.signal.removeEventListener("abort", closed);
       },
     };
-  }
-
-  /**
-   * Counts a model request that gives pi-ai the session's provider session id `id` as in flight, until the function it
-   * returns is called once the request returns (`ProviderSessions`).
-   */
-  sending(ref: SessionRef, id: string): () => void {
-    return providerSessions.sending(this, ref, id);
-  }
-
-  /**
-   * Frees what pi-ai keeps for a deleted session, by its provider session id `id`, once no request for it is in flight.
-   * Without `id`, it frees the one the runtime sent the session's requests under, if any.
-   */
-  deleted(ref: SessionRef, id?: string): void {
-    providerSessions.deleted(this, ref, id);
-  }
-
-  /** Lets go of every provider session the runtime holds, as it closes, freeing those no other runtime holds. */
-  releaseAll(): void {
-    providerSessions.closed(this);
   }
 
   /** Commits what `build` makes of the session, if the session is still at `head`. Resolves whether it committed. */
@@ -427,21 +389,20 @@ export class Engine {
       throw error;
     }
     return () => {
-      if (watch.stop()) this.#onLive(ref, unsubscribe);
+      if (watch.stop()) void this.#onLive(ref, unsubscribe);
     };
   }
 
   publish(ref: SessionRef, notice: LiveNotice): void {
-    this.#onLive(ref, () => this.live.publish(topicOf(ref.scope, ref.sessionId), notice));
+    void this.#onLive(ref, () => this.live.publish(topicOf(ref.scope, ref.sessionId), notice));
   }
 
   /** Calls the live channel through `call`, reporting a throw or a rejection as `live_failed` instead of failing. */
-  #onLive(ref: SessionRef, call: () => void | Promise<void>): void {
-    const failed = (error: unknown) => this.report({ ...ref, kind: "live_failed", error });
+  async #onLive(ref: SessionRef, call: () => void | Promise<void>): Promise<void> {
     try {
-      void Promise.resolve(call()).catch(failed);
+      await call();
     } catch (error) {
-      failed(error);
+      this.report({ ...ref, kind: "live_failed", error });
     }
   }
 
@@ -455,14 +416,12 @@ export class Engine {
 
   /** Reports the usage of a model request to the app, which meters it. */
   meter(ref: SessionRef, purpose: DurableUsage["purpose"], message: AssistantMessage): void {
-    const usage = usageOf(message);
-    if (usage === undefined) return;
     try {
       this.options.onUsage?.({
         ...ref,
         purpose,
         model: { provider: message.provider, modelId: message.model },
-        usage,
+        usage: totalsOf(message.usage),
       });
     } catch (error) {
       this.report({ ...ref, kind: "usage_failed", error });

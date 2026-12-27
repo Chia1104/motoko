@@ -267,11 +267,14 @@ export function takeInputs(
   };
 }
 
+/** A field after a change: the one it names, none for `null`, or the one kept. */
+export const pick = <T>(value: T | null | undefined, kept: T | undefined) =>
+  value === null ? undefined : (value ?? kept);
+
 /** The document with what an input's `configure` changes, as `configure` changes it. */
 export function withChange(doc: SessionDoc, change: StoredInputChange | undefined): SessionDoc {
   if (change === undefined) return doc;
   const { thinkingLevel, maxTurns, tools, ...rest } = doc;
-  const pick = <T>(value: T | null | undefined, kept: T | undefined) => (value === null ? undefined : (value ?? kept));
   const next = {
     thinkingLevel: pick(change.thinkingLevel, thinkingLevel),
     maxTurns: pick(change.maxTurns, maxTurns),

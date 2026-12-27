@@ -1,24 +1,23 @@
-import type { DocumentCopySource, DocumentRecord, StoredDocument } from "@earendil-works/pi-durable";
+import type { DocumentCopySource, StoredDocument } from "@earendil-works/pi-durable";
 import { eq, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 
-import { addressParts, encodeIndexedString, encodeJson, parseJson, toNumber } from "@chia1104/motoko-pi/store";
+import { addressParts, checkStateOf, encodeIndexedString, encodeJson, toNumber } from "@chia1104/motoko-pi/store";
 import type {
-  AddressParts,
   CheckQuery,
+  CheckRow,
   CheckState,
   CommitGuard,
   CommitPlan,
   CommitPort,
-  RecordTable,
-  ScopeKind,
   WriteOutcome,
 } from "@chia1104/motoko-pi/store";
 
 import { isTransientError, rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";
+import { name } from "./expressions.ts";
 import {
   conversations,
   documentRevisions,
@@ -50,15 +49,7 @@ async function readCheckState(db: Database, scopeId: number, query: CheckQuery):
   const d = alias(documents, "d");
   const v = alias(documentRevisions, "v");
   const id = sql`${scopeId}::bigint`;
-  const rows = await rowsOf<{
-    next_id: unknown;
-    next_seq: unknown;
-    lease_token: unknown;
-    ids: [number, RecordTable][];
-    documents: string[];
-    versions: [number, number | null][];
-    current: [number, string, ScopeKind, number, number, string][];
-  }>(
+  const [row] = await rowsOf<Record<string, unknown> & CheckRow>(
     db,
     sql`SELECT ${s.nextId}, ${s.nextSeq}, ${s.leaseToken},
       (SELECT coalesce(json_agg(json_build_array(${r.id}, ${r.recordType})), '[]'::json)
@@ -82,33 +73,8 @@ async function readCheckState(db: Database, scopeId: number, query: CheckQuery):
         WHERE ${d.retiredAt} IS NULL) AS current
     FROM ${scopes} AS ${s} WHERE ${s.scopeId} = ${id}`,
   );
-  const row = rows[0];
-  if (row === undefined) return undefined;
-  const versions: (readonly [number, number])[] = [];
-  for (const [document, version] of row.versions) {
-    if (version !== null) versions.push([toNumber(document), toNumber(version)]);
-  }
-  return {
-    nextId: toNumber(row.next_id),
-    nextSeq: toNumber(row.next_seq),
-    leaseToken: toNumber(row.lease_token),
-    claims: row.ids.map(([claimed, table]) => [toNumber(claimed), table] as const),
-    documents: row.documents.map((text) => parseJson<DocumentRecord>(text)),
-    versions,
-    current: row.current.map(([document, kind, scopeKind, ownerId, family, keyValue]) => {
-      const parts: AddressParts = {
-        kind,
-        scopeKind,
-        ownerId: toNumber(ownerId),
-        family: toNumber(family) === 0 ? 0 : 1,
-        keyValue,
-      };
-      return [toNumber(document), parts] as const;
-    }),
-  };
+  return row === undefined ? undefined : checkStateOf(row);
 }
-
-const name = (column: PgColumn): SQL => sql`${sql.identifier(column.name)}`;
 
 type PgTableWithScope = PgTable & { scopeId: PgColumn };
 
@@ -152,15 +118,10 @@ function planStatement(scopeId: number, guard: CommitGuard, plan: CommitPlan): S
     )}`;
 
   const claims = plan.claims;
-  insert(
-    "w_record_ids",
-    recordIds,
-    [
-      [recordIds.id, "bigint", claims.map(([id]) => id)],
-      [recordIds.recordType, "text", claims.map(([, table]) => table)],
-    ],
-    sql` ON CONFLICT (${name(recordIds.scopeId)}, ${name(recordIds.id)}) DO NOTHING`,
-  );
+  insert("w_record_ids", recordIds, [
+    [recordIds.id, "bigint", claims.map(([id]) => id)],
+    [recordIds.recordType, "text", claims.map(([, table]) => table)],
+  ]);
   const conversationRows = plan.conversations;
   insert("w_conversations", conversations, [
     [conversations.id, "bigint", conversationRows.map((record) => record.id)],

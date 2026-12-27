@@ -79,9 +79,8 @@ prefixes and a shared connection, and this package does not set that up.
 
 ## The lease
 
-`sqliteStore`'s default lease is motoko-pi's `processLeases`. It allows one writer per scope across every
-`processHost` in the process, so two runtimes in one process never both write a scope. `processLeases` is motoko-pi's
-`inProcessLeases()`, made once for the process. A store that needs a lease table of its own passes
+`sqliteStore`'s default lease is motoko-pi's [`processLeases`](/docs/pi/the-host-contract#a-long-lived-process), which
+allows one writer per scope in the process. A store that needs a lease table of its own passes
 `lease: inProcessLeases()`.
 
 <Callout type="warn">
@@ -94,12 +93,8 @@ prefixes and a shared connection, and this package does not set that up.
 ## Idle instances
 
 Set the runtime's [`closeIdleAfterMs`](/docs/pi/closing-idle-instances), and an instance that went idle closes its
-SQLite connection and releases its lease. A runtime in another process can then take the scope, if its lease reaches
-across processes. The app's handles reopen the instance at their next call.
-
-This host's wake style is `process`. When an instance closed with a sleep due later, such as a retry backoff, the
-runtime itself reopens the instance when the sleep is due. That timer keeps the Node.js process alive, as pi-durable's
-own timer would.
+SQLite connection and releases its lease. This host's wake style is `process`, so the runtime reopens the instance when
+a sleep it closed with is due.
 
 <Callout type="warn">
   A `MemoryStorage` factory starts empty at every open, so it loses an idle instance's sessions. Pair idle closing
@@ -117,21 +112,16 @@ instances in one directory pays one open per instance at every `recover()`.
 
 ## Erasing
 
-`sqliteStore` erases each deleted conversation, the conversations its tasks made, and their entries, tasks, submissions
-and documents, in one transaction. It leaves a conversation that still has unfinished work, or that another conversation
-forks from, for the next close.
+`sqliteStore` erases with [`eraseConversations`](/docs/core/deleting-a-session#erasing-on-sqlite) of
+`@chia1104/motoko-pi/sqlite`. A session's `delete` asks it to erase while the instance's storage holds the scope's file
+open. So it erases through the storage's own connection, which runs the erase between the storage's transactions. A
+second connection would wait for SQLite's write lock, and `node:sqlite` waits by blocking the event loop. At a close,
+the storage is closed, and it erases with `eraseSqliteConversations(file, conversations)`, on a connection of its own.
+A file that does not exist holds nothing to erase.
 
-A session's `delete` asks it to erase while the instance's storage holds the scope's file open. So it erases through the
-storage's own connection, which runs the erase between the storage's transactions. A second connection would wait for
-SQLite's write lock, and `node:sqlite` waits by blocking the event loop. At a close, the storage is closed, and it
-erases with `eraseSqliteConversations(file, conversations)`, on a connection of its own. A file that does not exist
-holds nothing to erase.
-
-The statements are [`eraseConversations`](/docs/core/deleting-a-session) of `@chia1104/motoko-pi/sqlite`. They write
-pi-durable's tables directly, against its SQLite schema version 3, which pi-durable 1.8 and later use. They refuse a
-file in any other version and change nothing. The storage's connection has SQLite's `secure_delete` on, and
-`eraseSqliteConversations` turns it on for its own. Either way, the store truncates the write-ahead log after the erase.
-The erased text is therefore overwritten in the file, not only unlinked.
+The storage's connection has SQLite's `secure_delete` on, and `eraseSqliteConversations` turns it on for its own.
+Either way, the store truncates the write-ahead log after the erase. The erased text is therefore overwritten in the
+file, not only unlinked.
 
 The sessions record held the deleted session's title, first message and metadata. Those went when the session was
 deleted. That commit drops the record's earlier revisions, and the open file overwrites them.

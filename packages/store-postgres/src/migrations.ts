@@ -78,13 +78,13 @@ export class SchemaVersionError extends Error {
   }
 }
 
-async function readJournal(db: Database): Promise<string[] | undefined> {
+async function readJournal(db: Database): Promise<string[]> {
   try {
     const rows = await db.select({ name: journal.name }).from(journal).orderBy(journal.id);
     return rows.map((row) => row.name ?? "<unnamed>");
   } catch (error) {
     const code = errorCode(error);
-    if (code === UNDEFINED_TABLE || code === INVALID_SCHEMA_NAME) return undefined;
+    if (code === UNDEFINED_TABLE || code === INVALID_SCHEMA_NAME) return [];
     throw error;
   }
 }
@@ -99,7 +99,7 @@ function stateOf(applied: readonly string[], supported: readonly string[]): Jour
 }
 
 export async function checkSchemaOf(db: Database): Promise<void> {
-  assertApplied((await readJournal(db)) ?? []);
+  assertApplied(await readJournal(db));
 }
 
 function assertApplied(applied: readonly string[]): void {
@@ -141,7 +141,7 @@ export async function migrateOn(db: ConnectionDatabase): Promise<MigrateResult> 
   let failed = false;
   try {
     const supported = supportedMigrations();
-    const applied = (await readJournal(db)) ?? [];
+    const applied = await readJournal(db);
     if (stateOf(applied, supported) === "newer") throw new SchemaVersionError("newer", applied, supported);
     const pending = supported.filter((name) => !applied.includes(name));
     if (pending.length === 0) return { applied: [] };

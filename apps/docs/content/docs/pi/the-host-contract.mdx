@@ -199,7 +199,7 @@ scope's rows. The suite checks these rules:
 - Scopes in one database are apart.
 - `erase()` and `deleteScope()` follow their rules.
 - Two storages under one lease cannot both commit.
-- The store rejects scopes that a text column cannot store.
+- Records keep any text they hold, indexed strings compare byte for byte, and IDs up to 2^53 survive a reopen.
 
 A target without `otherProcess`, such as a database of one connection, passes the case that needs another process
 without running it.

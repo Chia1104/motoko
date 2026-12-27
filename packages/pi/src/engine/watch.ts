@@ -18,7 +18,8 @@ import type { MotokoEvent, Cursor, CursorPosition, RunStatus, StreamItem } from 
 
 import { decisionsOf, gateOfTask } from "./approvals.ts";
 import { callsOf } from "./calls.ts";
-import { isInput, joinsRun } from "./inputs.ts";
+import { isInput, joinsRun, pagesOf } from "./inputs.ts";
+import type { Opened } from "./opened.ts";
 import { ContinueEntry, inboxOf, liveOf, stoppedOr, Transcriber } from "./transcriber.ts";
 import type { Endings, History, Position, RunEnding, ToolInfo, Transcribed } from "./transcriber.ts";
 import { BudgetStopsDoc, budgetStopOf } from "./usage.ts";
@@ -41,17 +42,12 @@ async function* pages(
   max: number,
 ): AsyncGenerator<readonly EntryRecord[]> {
   if (max < 1 || (min !== undefined && min > max)) return;
-  let cursor: PiCursor | undefined;
-  do {
-    const page = await conversation.entries(
-      { ...(min !== undefined && { minEntryId: entryId(min) }), maxEntryId: entryId(max), order: "ascending" },
-      PAGE,
-      cursor,
-      context,
-    );
-    if (page.items.length > 0) yield page.items;
-    cursor = page.next;
-  } while (cursor !== undefined);
+  const query = {
+    ...(min !== undefined && { minEntryId: entryId(min) }),
+    maxEntryId: entryId(max),
+    order: "ascending",
+  } as const;
+  yield* pagesOf((cursor) => conversation.entries(query, PAGE, cursor, context));
 }
 
 export async function entryAt(conversation: Conversation, id: number): Promise<EntryRecord | undefined> {
@@ -86,36 +82,29 @@ async function runStartBefore(conversation: Conversation, at: number): Promise<n
 /** pi-durable settles an orphaned run's inputs with why it was orphaned; `pi.live` says `orphaned`. */
 const ORPHANED = new Set(["missing_task", "task_too_old", "migration_failed"]);
 
-/**
- * pi-durable commits each run's settlement with the run's end and keeps it, whereas `pi.live` keeps only the newest
- * run's. pi-durable scans submissions only on the Storage, so this reads the instance's Storage.
- */
 /** Why the run that took an unanswered submission ended. An orphaned run's inputs carry why it was orphaned. */
 export function runEndingOf({ reason, detail }: { readonly reason: string; readonly detail?: unknown }): RunEnding {
   if (ORPHANED.has(reason)) return { reason: "orphaned", detail: reason };
   return { reason, ...(typeof detail === "string" && { detail }) };
 }
 
+/**
+ * pi-durable commits each run's settlement with the run's end and keeps it, whereas `pi.live` keeps only the newest
+ * run's. pi-durable scans submissions only on the Storage, so this reads the instance's Storage.
+ */
 async function endingsOf(harness: Harness, storage: Storage, conversation: Conversation): Promise<Endings> {
   const stopped = (await harness.snapshot(BudgetStopsDoc, conversation.id, context))?.stopped ?? {};
   const inputs = new Map<number, RunEnding>();
   const continues = new Map<number, RunEnding>();
-  let cursor: PiCursor | undefined;
-  do {
-    const page = await storage.scanSubmissions(
-      { conversationId: conversation.id, status: "unanswered" },
-      PAGE,
-      cursor,
-      context,
-    );
-    for (const record of page.items) {
+  const query = { conversationId: conversation.id, status: "unanswered" } as const;
+  for await (const records of pagesOf((cursor) => storage.scanSubmissions(query, PAGE, cursor, context))) {
+    for (const record of records) {
       if (record.status !== "unanswered") continue;
       const ending = stoppedOr(runEndingOf(record), stopped[String(record.id)]);
       if (record.type === "input" && record.entry !== undefined) inputs.set(record.entry, ending);
       else if (record.type === "continue") continues.set(record.id, ending);
     }
-    cursor = page.next;
-  } while (cursor !== undefined);
+  }
   return { inputs, continues };
 }
 
@@ -155,7 +144,7 @@ export interface SessionWatchOptions {
   readonly report: (error: unknown) => void;
   /** Hears each event of a commit as it joins the log, whether or not the session has a reader. It must not throw. */
   readonly heard: (event: MotokoEvent) => void;
-  readonly onClose: (watch: SessionWatch) => void;
+  readonly onClose: () => void;
 }
 
 export class SessionWatch {
@@ -187,10 +176,6 @@ export class SessionWatch {
     this.ready = this.#start();
   }
 
-  get closed(): boolean {
-    return this.#closed;
-  }
-
   get held(): { readonly events: number; readonly readers: number } {
     return { events: this.#log.length, readers: this.#readers.size };
   }
@@ -205,10 +190,7 @@ export class SessionWatch {
 
   hold(): () => void {
     this.#holds += 1;
-    let released = false;
     return () => {
-      if (released) return;
-      released = true;
       this.#holds -= 1;
       this.#settle();
     };
@@ -222,7 +204,7 @@ export class SessionWatch {
     this.#log = [];
     this.#readers.clear();
     this.#wake();
-    this.#options.onClose(this);
+    this.#options.onClose();
   }
 
   #settle() {
@@ -403,25 +385,28 @@ export class SessionWatch {
     }
   }
 
-  /** The session's status as its view folds the commits the watch has seen, which it reads in turn after them. */
-  async status(): Promise<RunStatus> {
+  /** Runs `work` with the session's events followed, so what it commits reaches the session's readers. */
+  async during<T>(work: () => Promise<T>): Promise<T> {
     const release = this.hold();
     try {
       await this.ready;
-      return await this.#inChain(async () => this.#transcriber.status);
+      return await work();
     } finally {
       release();
     }
+  }
+
+  /** The session's status as its view folds the commits the watch has seen, which it reads in turn after them. */
+  status(): Promise<RunStatus> {
+    return this.during(() => this.#inChain(async () => this.#transcriber.status));
   }
 
   /**
    * The events a reader from the session's start reads up to its newest commit, without following it on, each with the
    * committed entry it came from.
    */
-  async transcript(): Promise<Transcribed[]> {
-    const release = this.hold();
-    try {
-      await this.ready;
+  transcript(): Promise<Transcribed[]> {
+    return this.during(async () => {
       const transcriber = new Transcriber(this.#history, this.#options.info);
       const out: Transcribed[] = [];
       for await (const page of transcriber.replay(this.#newest)) out.push(...page);
@@ -430,9 +415,7 @@ export class SessionWatch {
         return view === undefined ? [] : transcriber.catchUp(this.#newest, view);
       });
       return [...out, ...rest];
-    } finally {
-      release();
-    }
+    });
   }
 
   async *#catchUp(from: Position | undefined): AsyncGenerator<StreamItem, Reader | undefined, undefined> {
@@ -478,23 +461,19 @@ export class SessionWatch {
   }
 }
 
-type WatchSource = Pick<SessionWatchOptions, "harness" | "storage">;
+interface SessionWatchesOptions {
+  info(opened: Opened, conversation: Conversation): SessionWatchOptions["info"];
+  readonly report: SessionWatchOptions["report"];
+  heard(sessionId: string, event: MotokoEvent): void;
+}
 
 /** An instance's watches, one for each of its sessions that has a reader, a call under way or work. */
-export class SessionWatches<Source extends WatchSource> {
+export class SessionWatches {
   readonly #watches = new Map<Conversation["id"], SessionWatch>();
-  readonly #info: (source: Source, conversation: Conversation) => SessionWatchOptions["info"];
-  readonly #report: SessionWatchOptions["report"];
-  readonly #heard: (sessionId: string, event: MotokoEvent) => void;
+  readonly #options: SessionWatchesOptions;
 
-  constructor(options: {
-    info(source: Source, conversation: Conversation): SessionWatchOptions["info"];
-    report: SessionWatchOptions["report"];
-    heard(sessionId: string, event: MotokoEvent): void;
-  }) {
-    this.#info = (source, conversation) => options.info(source, conversation);
-    this.#report = options.report;
-    this.#heard = (sessionId, event) => options.heard(sessionId, event);
+  constructor(options: SessionWatchesOptions) {
+    this.#options = options;
   }
 
   /** How much the watches hold in memory. */
@@ -509,45 +488,21 @@ export class SessionWatches<Source extends WatchSource> {
   }
 
   /** The session's watch, which starts at its first use and is forgotten once it closes. */
-  of(source: Source, conversation: Conversation): SessionWatch {
+  of(opened: Opened, conversation: Conversation): SessionWatch {
     const existing = this.#watches.get(conversation.id);
     if (existing) return existing;
     const watch = new SessionWatch({
-      harness: source.harness,
-      storage: source.storage,
+      harness: opened.harness,
+      storage: opened.storage,
       conversation,
-      info: this.#info(source, conversation),
-      report: this.#report,
-      heard: (event) => this.#heard(String(conversation.id), event),
-      onClose: (closed) => {
-        if (this.#watches.get(conversation.id) === closed) this.#watches.delete(conversation.id);
-      },
+      info: this.#options.info(opened, conversation),
+      report: this.#options.report,
+      heard: (event) => this.#options.heard(String(conversation.id), event),
+      onClose: () => void this.#watches.delete(conversation.id),
     });
     this.#watches.set(conversation.id, watch);
     watch.ready.catch(() => undefined);
     return watch;
-  }
-
-  /** The events a reader from the session's start reads up to its newest commit, each with the entry it came from. */
-  transcript(source: Source, conversation: Conversation): Promise<Transcribed[]> {
-    return this.of(source, conversation).transcript();
-  }
-
-  /** The session's status as its view folds its newest commit. */
-  status(source: Source, conversation: Conversation): Promise<RunStatus> {
-    return this.of(source, conversation).status();
-  }
-
-  /** Runs `work` with the session's events followed, so what it commits reaches the session's readers. */
-  async during<T>(source: Source, conversation: Conversation, work: () => Promise<T>): Promise<T> {
-    const watch = this.of(source, conversation);
-    const release = watch.hold();
-    try {
-      await watch.ready;
-      return await work();
-    } finally {
-      release();
-    }
   }
 
   close(id: Conversation["id"]): void {
@@ -556,6 +511,5 @@ export class SessionWatches<Source extends WatchSource> {
 
   closeAll(): void {
     for (const watch of [...this.#watches.values()]) watch.close();
-    this.#watches.clear();
   }
 }

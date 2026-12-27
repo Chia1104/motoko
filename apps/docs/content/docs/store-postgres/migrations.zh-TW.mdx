@@ -3,14 +3,13 @@ title: "Migration"
 description: "app 如何在部署時建立和升級 Postgres store 的資料表，以及每次取得 lease、開啟 storage 和刪除時做的 schema 檢查。"
 ---
 
-app 用這個套件在 `migrations/` 裡附帶的 SQL 檔案，建立和升級 store 的資料表。drizzle-kit 從 `src/schema.ts` 產生這些檔案，Drizzle 的 migrator 負責套用。migrator 把它的日誌放在自己的 schema `motoko_drizzle` 裡，和 app 的分開。根 entry 把這個 schema 的名稱匯出為 `MIGRATIONS_SCHEMA`，把日誌資料表的名稱匯出為 `MIGRATIONS_TABLE`。這個版本附帶兩個 migration，`20261204061929_init` 和 `20261215141824_durable_import_claim`。
+app 用這個套件在 `migrations/` 裡附帶的 SQL 檔案，建立和升級 store 的資料表。drizzle-kit 從 `src/schema.ts` 產生這些檔案，Drizzle 的 migrator 負責套用。migrator 把它的日誌放在自己的 schema `motoko_drizzle` 裡，和 app 的分開。根 entry 把這個 schema 的名稱匯出為 `MIGRATIONS_SCHEMA`，把日誌資料表的名稱匯出為 `MIGRATIONS_TABLE`。
 
 ## 執行 migration [#migrating]
 
 部署時，app 執行 CLI：
 
 ```bash
-# reads MOTOKO_DATABASE_URL or DATABASE_URL
 pnpm exec motoko-store-postgres migrate
 pnpm exec motoko-store-postgres check
 ```

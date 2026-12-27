@@ -78,7 +78,7 @@ useMotokoSessions(client: MotokoClient): MotokoSessionsState & {
     },
     fetch: {
       type: "(input: string, init: RequestInit) => Promise<Response>",
-      default: "the global fetch",
+      default: "全域的 fetch",
       description: "負責送出每個請求的函式。",
     },
     headers: {
@@ -87,12 +87,12 @@ useMotokoSessions(client: MotokoClient): MotokoSessionsState & {
     },
     paths: {
       type: "{ call?(call: { method, params }): string; events?(sessionId: string): string }",
-      default: '"/call" and "/sessions/:sessionId/events"',
+      default: '"/call" 和 "/sessions/:sessionId/events"',
       description: <>每個請求在 <code>baseUrl</code> 底下的路徑，供 app 自己的路由使用。</>,
     },
     reconnect: {
       type: "{ firstMs?, maxMs? }",
-      default: "HTTP_RECONNECT, which is 500 ms up to 30 s",
+      default: "HTTP_RECONNECT，也就是從 500 ms 到最多 30 s",
       description: "follow 重新連線之前要等多久，從 firstMs 開始加倍，最多到 maxMs。",
     },
   }}
@@ -137,7 +137,7 @@ const session = await create().catch((error: unknown) => {
 
 ## Ask 和回覆 [#asks-and-replies]
 
-帶 `replyTo` 的 `submit` 會讓這次 submission 成為 ask，而 `reply` 回答一個 deferred 呼叫，如 core 的 [Deferred tools](/docs/core/deferred-tools) 所述。兩者都是給 app 的伺服器程式碼用的，由它把一個 instance 的回答送給另一個 instance。瀏覽器沒有可以提供的回覆位址，也沒有可以拿來回覆的 token。
+帶 `replyTo` 的 `submit` 會讓這次 submission 成為 ask，而 `reply` 回答一個 deferred 呼叫，如 core 的 [Deferred tool](/docs/core/deferred-tools) 所述。兩者都是給 app 的伺服器程式碼用的，由它把一個 instance 的回答送給另一個 instance。瀏覽器沒有可以提供的回覆位址，也沒有可以拿來回覆的 token。
 
 ## 每個 transport 一個 client [#one-client-per-transport]
 

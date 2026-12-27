@@ -6,7 +6,7 @@ import { readMigrationFiles } from "drizzle-orm/migrator";
 import type { MigrationMeta } from "drizzle-orm/migrator";
 import { migrate as drizzleMigrate, mysqlTable, serial, text } from "drizzle-orm/mysql-core";
 
-import { ER_BAD_FIELD_ERROR, ER_NO_SUCH_TABLE, errorNumber, rowsOf } from "./database.ts";
+import { ER_BAD_FIELD_ERROR, ER_NO_SUCH_TABLE, errorNumber, jsonValue, rowsOf } from "./database.ts";
 import type { ConnectionDatabase, Database } from "./database.ts";
 import { SHIPPED_MIGRATIONS } from "./shipped.ts";
 
@@ -76,12 +76,12 @@ export class SchemaVersionError extends Error {
   }
 }
 
-async function readJournal(db: Database): Promise<string[] | undefined> {
+async function readJournal(db: Database): Promise<string[]> {
   try {
     const rows = await db.select({ name: journal.name }).from(journal).orderBy(journal.id);
     return rows.map((row) => row.name ?? "<unnamed>");
   } catch (error) {
-    if (errorNumber(error) === ER_NO_SUCH_TABLE) return undefined;
+    if (errorNumber(error) === ER_NO_SUCH_TABLE) return [];
     throw error;
   }
 }
@@ -96,7 +96,7 @@ function stateOf(applied: readonly string[], supported: readonly string[]): Jour
 }
 
 export async function checkSchemaOf(db: Database): Promise<void> {
-  assertApplied((await readJournal(db)) ?? []);
+  assertApplied(await readJournal(db));
 }
 
 function assertApplied(applied: readonly string[]): void {
@@ -115,8 +115,7 @@ export const journalCheck = {
       AND COUNT(DISTINCT ${nameBytes}) = ${SHIPPED_MIGRATIONS.length}
     FROM ${journal})`,
   assertCurrent(applied: unknown): void {
-    const names = typeof applied === "string" ? (JSON.parse(applied) as unknown) : applied;
-    const inTimestampOrder = Array.isArray(names) ? names.map(String).sort() : [];
+    const inTimestampOrder = [...jsonValue<string[]>(applied, [])].sort();
     assertApplied(inTimestampOrder);
   },
 };
@@ -145,7 +144,7 @@ export async function migrateOn(db: ConnectionDatabase): Promise<MigrateResult> 
   let failed = false;
   try {
     const supported = supportedMigrations();
-    const applied = (await readJournal(db)) ?? [];
+    const applied = await readJournal(db);
     if (stateOf(applied, supported) === "newer") throw new SchemaVersionError("newer", applied, supported);
     const pending = supported.filter((name) => !applied.includes(name));
     if (pending.length === 0) return { applied: [] };

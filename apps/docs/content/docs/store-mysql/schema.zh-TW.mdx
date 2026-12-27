@@ -41,5 +41,3 @@ description: "MySQL store 如何存放紀錄、有索引的字串、scope、時�
 | 遞迴 CTE，用於 fork 鏈和 erase                                                  | 8.0.1    |
 
 在 8.0.24 之前，資料表若有帶運算式預設值的 `NOT NULL` 欄位，MySQL 會拒絕對它執行任何 `ALTER TABLE` 或 `CREATE INDEX`。錯誤訊息是 `Invalid default value for 'created_at'`。init migration 以 `created_at DEFAULT (UTC_TIMESTAMP(3))` 建立 scopes 資料表，之後才建立索引，所以在較舊的伺服器上，migration 會停在那裡。
-
-MySQL 8.4 規劃 `chain JOIN LATERAL (... LIMIT 1) ORDER BY ord LIMIT 1` 時，會在 join 之前只保留 chain 的一列。這個執行計畫在第一個 fork 區段之後什麼都找不到。storage 從不送出這種形狀的查詢，程式碼也在原本會送出它的地方做了標記。

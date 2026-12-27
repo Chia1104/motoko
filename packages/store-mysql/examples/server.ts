@@ -34,7 +34,13 @@ const runtime = createPiRuntime({
 });
 
 await runtime.recover();
-const recovering = setInterval(() => void runtime.recover(), leaseTtlMs);
+// It rejects while the database cannot be reached; the next one tries again.
+const recovering = setInterval(() => void runtime.recover().catch((error) => console.error(error)), leaseTtlMs);
+
+process.on("SIGTERM", () => {
+  clearInterval(recovering);
+  void runtime.close().then(() => pool.end());
+});
 
 const instance = runtime.get(assistant, "user-42");
 try {
@@ -52,8 +58,3 @@ for await (const { event } of session.events()) {
   if (event.type === "assistant:delta") process.stdout.write(event.delta);
   if (event.type === "run:end") break;
 }
-
-process.on("SIGTERM", () => {
-  clearInterval(recovering);
-  void runtime.close().then(() => pool.end());
-});

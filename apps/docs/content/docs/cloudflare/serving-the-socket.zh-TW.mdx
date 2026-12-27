@@ -3,11 +3,7 @@ title: "提供 socket 服務"
 description: "MotokoCapability 如何在 Durable Object 的 WebSocket 上提供 Motoko 的 socket 協定，如何跨越重新連線和休眠持續 follow session，以及如何不干擾 SDK 和 app 的 frame。"
 ---
 
-設定 `connections` 後，capability 會在 object 的 WebSocket 上提供 Motoko 的呼叫協定。這個協定就是 [`@chia1104/motoko-wire`](/docs/wire/the-call-protocol) 的呼叫和錯誤，包括 `createSession`、`listSessions`、`submit`、`continue`、`approve`、`reply`、`abort`、`usage`、`image`、`withdraw`、`compact`、`renameSession` 和 `deleteSession`。每個呼叫都保留呼叫協定給它的 params、結果和錯誤碼。`@chia1104/motoko-core` 的 `runCall` 在 instance 上執行每個呼叫。socket 加上自己的 framing。它還另外加了兩個呼叫和一個錯誤，因為一個 socket 要 follow 好幾個 session。
-
-每個 frame 都是 JSON 文字 frame，它的 `type` 以 `motoko:` 開頭。`@chia1104/motoko-wire/socket` 用 zod 把這些 frame 定義一次，伺服器和 `@chia1104/motoko-client` 的 `webSocketTransport` 都匯入它們。client 送出呼叫。伺服器回答每個呼叫，並持續送出連線所 follow 的 session 的 event。[socket 協定](/docs/wire/the-socket-protocol)列出這些 frame、socket 自己的 `subscribe` 和 `unsubscribe` 呼叫，以及它自己的錯誤碼 `too_many_subscriptions`。
-
-Motoko frame 無法解析時，伺服器回答 `invalid_request`，例如呼叫未知的方法，或呼叫的 params 無法解析。它只回答帶有字串 `id` 的 frame。呼叫因為協定不認識的錯誤而失敗時，capability 會在 Lifecycle 的 `events` 上以 `motoko:socket_error` 發出這個錯誤，附上錯誤的訊息，並以 `internal` 回答這個呼叫。唯讀連線就是唯讀的呼叫方，如[授權](/docs/cloudflare/authorization)所述。
+設定 `connections` 後，capability 會在 object 的 WebSocket 上提供 Motoko 的 [socket 協定](/docs/wire/the-socket-protocol)。呼叫因為協定不認識的錯誤而失敗時，capability 會在 Lifecycle 的 `events` 上以 `motoko:socket_error` 發出這個錯誤，附上錯誤的訊息，並以 `internal` 回答這個呼叫。唯讀連線就是唯讀的呼叫方，如[授權](/docs/cloudflare/authorization)所述。
 
 ## Follow [#following]
 
@@ -17,7 +13,7 @@ Motoko frame 無法解析時，伺服器回答 `invalid_request`，例如呼叫�
 
 休眠時，以伺服器那份 cursor 為準。capability 每送出一個 event，就把 session 的 cursor 寫進連線的 state，這份 state 跟著 socket 的休眠 attachment 保存。object 會因為訊息、RPC 呼叫或它的 alarm 醒來。這時 capability 的 `onStart` 會讀取每個開啟中連線的 state，從各自的 cursor 繼續 follow 每個 session。所以一直保持連線的 socket 不必詢問，就能接著聽到後續發生的事，沒有缺漏也沒有重複。run 進行時，object 無法休眠。當機或部署這類重設會關閉 object 的 socket，client 再重新連線。
 
-一個連線最多 follow `MAX_SUBSCRIPTIONS` 個 session，也就是 8 個。這讓它的 state 遠小於 attachment 的 2 KiB 上限。對第九個 session 發出的 `subscribe` 會得到 `too_many_subscriptions` 的回答。對連線已經 follow 的 session 發出 `subscribe`，會取代那個 follow，只算一次。讀取器會讓 instance 保持開啟。所以設定 `closeIdleAfterMs` 時，一旦沒有任何 socket follow session，instance 就會關閉。
+一個連線最多 follow `MAX_SUBSCRIPTIONS` 個 session，也就是 8 個。這讓它的 state 遠小於 attachment 的 16 KiB 上限。對第九個 session 發出的 `subscribe` 會得到 `too_many_subscriptions` 的回答。對連線已經 follow 的 session 發出 `subscribe`，會取代那個 follow，只算一次。讀取器會讓 instance 保持開啟。所以設定 `closeIdleAfterMs` 時，一旦沒有任何 socket follow session，instance 就會關閉。
 
 ## 和 app 的 frame 並存 [#beside-the-apps-frames]
 

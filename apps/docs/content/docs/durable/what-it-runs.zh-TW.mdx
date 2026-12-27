@@ -3,15 +3,7 @@ title: "它執行的工作"
 description: "durable runtime 如何執行一個 session，涵蓋 input、工具呼叫、核准、重試、每次請求告訴模型的內容、它指定的 provider session 和時間上限，以及 deferred tool、delegate、ask 和 compaction，每一步都記錄在 session 的日誌裡。"
 ---
 
-app 用 `submit`、`continue`、核准、回覆和 `abort` 交給 session 工作。durable runtime 把這些工作化為一個個步驟，並把每一步記錄在 session 的日誌裡。本頁依序說明它做的事：
-
-- [Input 與 run](#inputs-and-runs)：input 如何開始、加入和結束一次 run。
-- [工具呼叫](#tool-calls)：一輪呼叫的順序、關卡、圖片，以及 agent 的 `answer`。
-- [告訴模型的內容](#what-the-model-is-told)：每次請求送出的指示和工具。
-- [Provider session](#the-provider-session)：每次請求交給 pi-ai 的 id，以及 runtime 何時釋放它。
-- [時間上限](#time-limit)：`maxRunMs` 計算什麼，以及 run 如何在上限時結束。
-- [Deferred tool](#deferred-tools)、[delegate](#delegates) 和 [ask](#asks)。
-- [Compaction](#compaction)：runtime 何時摘要 session 的 context。
+app 用 `submit`、`continue`、核准、回覆和 `abort` 交給 session 工作。durable runtime 把這些工作化為一個個步驟，並把每一步記錄在 session 的日誌裡。
 
 session 的 stream 送出 [wire 的 event](/docs/wire/events)。不論讀取端即時 follow、重播還是接續這些 event，它們都會歸併成同一個 view。
 
@@ -29,9 +21,9 @@ app 用 `submit` 交給 session 一個 input。它的 `whenBusy` 決定把 input
 
 ## 工具呼叫 [#tool-calls]
 
-runtime 一次執行一輪中的一個工具呼叫。要過關卡的呼叫，runtime 會把它擱著，直到操作者做出決定。呼叫要不要過關卡，依 session 的規則，沒有規則時依 agent 的 policy，再加上 run 的 input 加上的 tier。每個 input 把它的規則存在自己的 log entry 裡。`continue` entry 記著它自己的規則，以及它接續的那個 run 的 tier，後者是它從 log 讀一次得到的，所以每一步仍然只從 run 的開頭讀 log。有 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 時，原本要暫停 session 的規則或 agent 的 policy 把關的呼叫的那一步，會先問它。它放行的呼叫會得到一個帶 `auto: true` 的 `decision` entry，沒有 `ask` entry；它不放行的呼叫則暫停。問到一半被打斷的那一步兩者都不寫，下一步會再問。工具的 `approvedBy` 來自它的呼叫的 `decision` entry：帶 `auto: true` 是 `auto`，否則是 `operator`。一輪的呼叫全是平行呼叫時，runtime 先執行不需要決定的呼叫。一輪中有[循序](/docs/core/definitions#tools)呼叫時，runtime 依呼叫順序執行，和 pi-durable 一樣，所以一個呼叫會等前面呼叫的決定。這一輪的 reply entry 記錄了順序，所以之後變更 session 的 `tools` 不會影響它。
+runtime 一次執行一輪中的一個工具呼叫。要過關卡的呼叫，runtime 會暫停它，直到操作者做出決定。呼叫要不要過關卡，依 session 的規則，沒有規則時依 agent 的 policy，再加上 run 的 input 加上的 tier。每個 input 把它的規則存在自己的日誌 entry 裡。`continue` entry 記著它自己的規則，以及它接續的那個 run 的 tier，後者是它從日誌讀一次得到的，所以每一步仍然只從 run 的開頭讀日誌。有 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 時，session 的規則或 agent 的 policy 要把關一個呼叫，那一步會先問它，再決定要不要暫停這個呼叫。它放行的呼叫會得到一個帶 `auto: true` 的 `decision` entry，沒有 `ask` entry；它不放行的呼叫則暫停。問到一半被打斷的那一步兩者都不寫，下一步會再問。工具的 `approvedBy` 來自它的呼叫的 `decision` entry：帶 `auto: true` 是 `auto`，否則是 `operator`。一輪的呼叫全是平行呼叫時，runtime 先執行不需要決定的呼叫。一輪中有[循序](/docs/core/definitions#tools)呼叫時，runtime 依呼叫順序執行，和 pi-durable 一樣，所以一個呼叫會等前面呼叫的決定。這一輪的 reply entry 記錄了順序，所以之後變更 session 的 `tools` 不會影響它。
 
-工具的 [`check`](/docs/core/definitions#checking-a-call) 在自己的一步裡執行，在 `autoApprove` 之前。它拒絕或回答的呼叫在那一步結束。它放行的呼叫，那一步會 commit 一個 `check` entry，並計入檢查花掉的時間，所以之後的步驟不會再檢查這個呼叫。在這次 commit 之前被打斷的那一步，會把呼叫留給下一步，由下一步再檢查一次。部署之後才有檢查、所以詢問時沒有 `check` entry 的呼叫，會在核准之後檢查。
+工具的 [`check`](/docs/core/definitions#checking-a-call) 在自己的一步裡執行，在 `autoApprove` 之前。它拒絕或回答的呼叫在那一步結束。它放行的呼叫，那一步會 commit 一個 `check` entry，並計入檢查花掉的時間，所以之後的步驟不會再檢查這個呼叫。在這次 commit 之前被打斷的那一步，會把呼叫留給下一步，由下一步再檢查一次。如果檢查是之後的部署才加上的，已經在詢問操作者的呼叫就沒有 `check` entry，它會在核准之後檢查。
 
 訊息的[圖片](/docs/core/images)和工具結果的圖片都存在各自的日誌 entry 裡。有[圖片 store](/docs/core/images#an-image-store) 時，entry 以參照保存它們。之後每次請求都會讀取它們，compaction 也會計入它們的估計 token 數。結果依模型讀取的順序保留它的文字和圖片。
 
@@ -109,7 +101,7 @@ app 傳入 `maxRunMs`，限制 run 工作的時間。run 在模型請求和 app 
 
 ## Delegate [#delegates]
 
-[delegate](/docs/core/delegates) 的呼叫會在呼叫端 session 的 child session 裡執行它的每個任務，scope 相同。child 的 `agent` 和 `parent` 欄位分別指名它的 sub-agent，以及擁有它的 session 和呼叫。child 使用任務的模型；沒有時使用 sub-agent 的模型；再沒有時使用父 session 的模型。它使用任務的 `thinkingLevel` 和 `maxTurns`；沒有時使用父 session 的。`get` 只服務 runtime 收到的 agent，所以 sub-agent 沒有自己的 instance。
+[delegate](/docs/core/delegates) 的呼叫會在呼叫端 session 的 child session 裡執行它的每個任務，scope 相同。child 的 `agent` 和 `parent` 欄位分別指名它的 sub-agent，以及擁有它的 session 和呼叫。
 
 通過關卡後，呼叫會經歷四種步驟：
 
@@ -120,11 +112,7 @@ app 傳入 `maxRunMs`，限制 run 工作的時間。run 在模型請求和 app 
 
 `start` 和 `finish` 花的時間會計入 run 的[時間上限](#time-limit)，和工具呼叫一樣。
 
-已經通過關卡的呼叫不會再過一次關卡，不論 session 的規則屆時怎麼說。
-
 中止父 session 時，abort 的那一步會中止它進行中呼叫的 child。那一步再次執行時，會再中止它們一次。刪除父 session 時，會先刪除它的 child 和 child 的 child，最後才刪除父 session。途中當機會留下父 session，所以再刪除一次就會刪除其餘的部分。
-
-child session 的 `submit`、`continue`、`withdraw`、`configure`、`compact`、`rename` 和 `delete` 都會以 `SessionOwnedError` reject。`listSessions` 不列出 child。
 
 ## Ask [#asks]
 
@@ -132,9 +120,7 @@ child session 的 `submit`、`continue`、`withdraw`、`configure`、`compact`�
 
 日誌顯示持有 ask input 的 run 已經結束後，下一步會帶著回答呼叫 `deliverReply`。回答是 run 的最後一則回覆，或它沒有回覆的原因，例如 `The asked agent ended without an answer (aborted).`。abort 或 budget 的停止，可能在 run 接下 ask 的 input 之前就丟棄它。這時那次 commit 會把回答定為錯誤 `The asked agent never answered.`，並啟動 driver 送出它。
 
-resolve 的送出會把回答從待送清單移除。reject 的送出會把回答留在 ask 上，所以之後每次送出都送同一個回答，不必再往回讀日誌到它的 run。runtime 把 reject 的送出回報為 `reply_failed`，帶有從 1 起算的嘗試次數。它依 runtime 的 `replyRetry` 選項再次嘗試。預設下一次嘗試在 1 秒後，之後每次等待都是前一次的兩倍，最多 5 分鐘。
-
-一次送出的下一次嘗試，如果會晚於第一次嘗試之後的 `giveUpMs`（預設一天），這次送出就是最後一次。它的報告這時會標示 `gaveUp`。比這更晚才執行的步驟，例如 driver 很慢或重啟之後，不再嘗試，直接放棄。它的報告錯誤是 `REPLY_DEADLINE_PASSED`。
+resolve 的送出會把回答從待送清單移除。reject 的送出會把回答留在 ask 上，所以之後每次送出都送同一個回答，不必再往回讀日誌到它的 run。runtime 把 reject 的送出回報為 `reply_failed`，帶有從 1 起算的嘗試次數。它依 runtime 的 [`replyRetry`](/docs/core/deferred-tools#the-courier) 選項再次嘗試，也依它放棄。
 
 在下一次送出到期之前，`advance` 回傳 `sleep`，時間最多是剩下的時間。session 的 run 停在核准上或 sleep 得更久時，它也這樣做。閒置的 session 在這段期間保持活躍，所以 driver 仍然要負責它。這段期間開始 run 的 input，或 `continue`，照樣會啟動 driver，所以 run 不會等這次送出。
 

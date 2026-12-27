@@ -29,4 +29,5 @@ Without `closeIdleAfterMs`, every recovered instance stays open until `close()`.
 Run `recover()` at startup. Where several processes share a storage, also run it again from time to time, such as
 once every lease TTL. A crashed process's scopes are `held` until their leases expire, and the next `recover()` takes
 them over.
-`recover()` throws a `TypeError` for a host without `unfinished()`.
+`recover()` throws a `TypeError` for a host without `unfinished()`. It rejects when the host fails to list its scopes,
+such as while the database cannot be reached, so an app that calls it on a timer catches that.

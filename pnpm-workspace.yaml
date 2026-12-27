@@ -46,15 +46,11 @@ catalogs:
     fumadocs-core: 17.0.2
     fumadocs-mdx: 16.1.6
     fumadocs-ui: 17.0.2
-    i18next: 27.2.15
     lucide-react: 1.94.0
-    react-i18next: 18.0.3
-    takumi-js: 2.23.2
     tailwindcss: 4.3.5
     vgpu: 0.6.0
     void: 1.18.1
-  # @chia1104/motoko-client/react's. pi and the Agents SDK take React as an optional peer, so the root installs it
-  # too: every package then resolves the one instance of them that resolved it, not a second one beside it.
+  # For @chia1104/motoko-client/react, and the docs site.
   react:
     "@types/react": 19.3.4
     "@types/react-dom": 19.3.0
@@ -80,12 +76,6 @@ allowBuilds:
   esbuild: true
   webgpu: false
   workerd: true
-
-# Newer than pnpm's release-age policy allows by default; pinned on purpose.
-minimumReleaseAgeExclude:
-  - drizzle-kit@1.0.0-rc.6
-  - drizzle-orm@1.0.0-rc.6
-  - fumadocs-mdx@16.1.6
 
 # Every `vite` in the graph is the Vite+ core, so one copy of Vite+ runs the tests and builds.
 overrides:

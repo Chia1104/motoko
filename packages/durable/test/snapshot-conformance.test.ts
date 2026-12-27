@@ -1,5 +1,4 @@
-import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 
 import { defineAgent } from "@chia1104/motoko-core";
@@ -8,6 +7,8 @@ import type { RuntimeConformanceProvider } from "@chia1104/motoko-core/testing";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { SessionStore } from "../src/index.ts";
+
+import { fauxRuntime } from "./helpers.ts";
 
 const inMemory: RuntimeConformanceProvider = async (use) => {
   const store = memorySessionStore();
@@ -44,17 +45,8 @@ async function exportReads(turns: number): Promise<{ calls: number; fields: numb
     },
   };
   const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
-  const faux = fauxProvider();
-  faux.setResponses(Array.from({ length: turns }, (_, index) => fauxAssistantMessage(`Noted ${index}.`)));
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const runtime = createDurableRuntime({
-    agents: [agent],
-    store: counting,
-    models,
-    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    ports: {},
-  });
+  const replies = Array.from({ length: turns }, (_, index) => fauxAssistantMessage(`Noted ${index}.`));
+  const { runtime } = fauxRuntime(agent, replies, { store: counting });
   try {
     const instance = runtime.get(agent, "a");
     const session = instance.session((await instance.createSession()).id);

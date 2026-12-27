@@ -40,7 +40,7 @@ class Capability implements WakeTarget {
   /** What `dispose()` does to the loop. */
   dispose(loop: WakeLoop): void {
     this.#runtime = undefined;
-    loop.runtimeClosed();
+    loop.endSleep();
   }
 
   finishResume(): void {

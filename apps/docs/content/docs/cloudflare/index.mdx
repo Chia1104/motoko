@@ -13,9 +13,7 @@ capabilities. The scheduler, state and WebSockets share the one alarm with it, a
 
 Browsers reach the instance over the object's WebSockets, on the socket the Agents SDK's client already opens. The
 capability serves Motoko's socket protocol on that socket, beside the app's own frames.
-[`@chia1104/motoko-client`](/docs/client)'s `webSocketTransport` speaks the protocol. Its client follows a session's
-wire events by cursor, folds them into a session view and makes the calls an app needs. Its `/react` entry adds a hook
-on top. The same client runs over HTTP to a Node server, so the browser code stays the same when the host changes.
+[`@chia1104/motoko-client`](/docs/client)'s `webSocketTransport` speaks the protocol.
 
 ## Install
 
@@ -43,8 +41,7 @@ The object, and the Worker that routes each user to their own object:
 
 <include meta='title="examples/notes-agent.ts"'>../../../../../packages/cloudflare/examples/notes-agent.ts</include>
 
-The browser, with React or without, over the SDK's `AgentClient`. The browser examples have their own
-`tsconfig.json`, which typechecks them with the DOM's globals.
+The browser, with React or without, over the SDK's `AgentClient`:
 
 <Tabs items={["With React", "Without React"]}>
 <Tab value="With React">

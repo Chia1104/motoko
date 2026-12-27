@@ -9,7 +9,6 @@
   "devDependencies": {
     "@chiastack/oxlint": "catalog:lint",
     "@types/node": "catalog:",
-    "react": "catalog:react",
     "typescript": "catalog:",
     "vite-plus": "catalog:"
   },

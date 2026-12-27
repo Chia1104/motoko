@@ -134,10 +134,8 @@ export function canContinue(view: MotokoSessionView): boolean {
   return !isBusy(view) && newest?.kind === "notice" && newest.code !== "nothing_to_answer";
 }
 
-const isTool = (item: SessionViewItem | undefined, toolCallId: string): item is ToolItem =>
-  item?.kind === "tool" && item.toolCallId === toolCallId;
-
-const ABORTED_BY_RUN_END: ReadonlySet<ToolStatus> = new Set(["running", "awaiting_approval", "awaiting_reply"]);
+const isTool = (item: SessionViewItem, toolCallId: string): item is ToolItem =>
+  item.kind === "tool" && item.toolCallId === toolCallId;
 
 const hasEnded = (item: ToolItem) => item.status === "ok" || item.status === "error" || item.status === "aborted";
 
@@ -189,7 +187,7 @@ function streamedReplyIndex(items: readonly SessionViewItem[], messageId: string
 }
 
 function assistantEnd(view: MotokoSessionView, event: MotokoEventOf<"assistant:end">) {
-  const items = withoutDrafts(view.items).slice();
+  const items = withoutDrafts(view.items);
   const message: MessageItem = {
     kind: "assistant",
     messageId: event.messageId,
@@ -257,7 +255,7 @@ function runEnd(view: MotokoSessionView, event: MotokoEventOf<"run:end">): Motok
   for (const item of view.items) {
     if (item.kind === "tool" && item.status === "drafting") continue;
     if (isStreaming(item)) continue;
-    if (item.kind === "tool" && ABORTED_BY_RUN_END.has(item.status)) {
+    if (item.kind === "tool" && !hasEnded(item)) {
       const { progress: _progress, replyBy: _replyBy, nestedApprovals: _nested, ...rest } = item;
       items.push({ ...rest, status: "aborted" });
       continue;
@@ -485,10 +483,9 @@ export function applyEvent(view: MotokoSessionView, event: MotokoEvent): MotokoS
       return rest;
     }
 
-    default: {
-      const exhaustive: never = event;
-      return exhaustive;
-    }
+    default:
+      event satisfies never;
+      return view;
   }
 }
 

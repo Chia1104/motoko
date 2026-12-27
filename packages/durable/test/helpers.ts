@@ -1,16 +1,11 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
+import { vi } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineDeferredTool, defineTool } from "@chia1104/motoko-core";
-import type {
-  AgentDefinition,
-  DeferredContext,
-  DeliverReply,
-  ImageStoreOptions,
-  PortsResolver,
-} from "@chia1104/motoko-core";
+import type { AgentDefinition, DeferredContext, PortsResolver } from "@chia1104/motoko-core";
 import type { MotokoEvent, ReplyAddress } from "@chia1104/motoko-wire";
 
 import { COMPACTION_POLICY, createDurableRuntime, memorySessionStore } from "../src/index.ts";
@@ -21,6 +16,7 @@ import type {
   DurableRuntimeOptions,
   LiveChannel,
   LiveNotice,
+  LoggedEntry,
   SessionDoc,
   SessionRef,
   SessionStore,
@@ -36,49 +32,46 @@ export const noted = fauxAssistantMessage("Noted.");
 export const OVERFLOW = "prompt is too long: 213462 tokens > 200000 maximum";
 export const overflowed = fauxAssistantMessage("", { stopReason: "error", errorMessage: OVERFLOW });
 
-type Session = ReturnType<ReturnType<DurableRuntime["get"]>["session"]>;
+/** What a test sets of its `fauxRuntime`, and the context window of its model. */
+export type FauxOptions = Partial<
+  Omit<DurableRuntimeOptions<object>, "agents" | "models" | "modelsFor" | "ports" | "portsFor">
+> & { contextWindow?: number };
 
-export async function withNotes(
+/** A runtime of `agent` whose model is pi-ai's faux provider, answering with `replies`. */
+export function fauxRuntime(
+  agent: AgentDefinition,
   replies: readonly FauxResponseStep[],
-  {
-    contextWindow = 128_000,
-    retry,
-    onUsage,
-    onReport,
-    compaction,
-    store = memorySessionStore(),
-  }: {
-    contextWindow?: number;
-    store?: SessionStore;
-    compaction?: DurableRuntimeOptions<object>["compaction"];
-    retry?: DurableRuntimeOptions<object>["retry"];
-    onUsage?: DurableRuntimeOptions<object>["onUsage"];
-    onReport?: DurableRuntimeOptions<object>["onReport"];
-  },
-  body: (notes: { session: Session; requests: string[] }) => Promise<void>,
-): Promise<void> {
-  const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
-  const faux = fauxProvider({ models: [{ id: "notes", contextWindow }] });
-  const requests: string[] = [];
-  faux.setResponses(
-    replies.map((reply): FauxResponseStep => (context, options, state, model) => {
-      requests.push(JSON.stringify(context.messages));
-      return typeof reply === "function" ? reply(context, options, state, model) : reply;
-    }),
-  );
+  { contextWindow = 128_000, ...options }: FauxOptions = {},
+) {
+  const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow }] });
+  faux.setResponses([...replies]);
   const models = createModels();
   models.setProvider(faux.provider);
   const runtime = createDurableRuntime({
     agents: [agent],
-    store,
+    store: memorySessionStore(),
     models,
-    defaultModel: { provider: faux.provider.id, modelId: "notes" },
+    defaultModel: { provider: faux.provider.id, modelId: "faux-1" },
     ports: {},
-    ...(retry !== undefined && { retry }),
-    ...(onUsage !== undefined && { onUsage }),
-    ...(onReport !== undefined && { onReport }),
-    ...(compaction !== undefined && { compaction }),
+    ...options,
   });
+  return { runtime, faux };
+}
+
+export type Session = ReturnType<ReturnType<DurableRuntime["get"]>["session"]>;
+
+export async function withNotes(
+  replies: readonly FauxResponseStep[],
+  options: FauxOptions,
+  body: (notes: { session: Session; requests: string[] }) => Promise<void>,
+): Promise<void> {
+  const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
+  const requests: string[] = [];
+  const recorded = replies.map((reply): FauxResponseStep => (context, options, state, model) => {
+    requests.push(JSON.stringify(context.messages));
+    return typeof reply === "function" ? reply(context, options, state, model) : reply;
+  });
+  const { runtime } = fauxRuntime(agent, recorded, options);
   try {
     const instance = runtime.get(agent, "a");
     const { id } = await instance.createSession();
@@ -105,30 +98,57 @@ export const runEnds = (count: number) => (events: readonly MotokoEvent[]) =>
 export const compactionOf = (events: readonly MotokoEvent[]) =>
   events.filter((event) => event.type.startsWith("compaction:") || event.type === "session:compacted");
 
-export function hangingUntilAborted(): { reply: FauxResponseStep; requested: Promise<void> } {
-  let requested!: () => void;
+/** A reply that waits until its request is stopped, calling `stopped` then. */
+export function hangingUntilAborted(stopped: () => void = () => undefined) {
+  const { promise: requested, resolve: request } = Promise.withResolvers<void>();
+  const reply: FauxResponseStep = (_context, options) =>
+    new Promise((resolve) => {
+      request();
+      const stop = () => {
+        stopped();
+        resolve(fauxAssistantMessage("", { stopReason: "aborted", errorMessage: "aborted" }));
+      };
+      if (options?.signal?.aborted === true) stop();
+      else options?.signal?.addEventListener("abort", stop, { once: true });
+    });
+  return { reply, requested };
+}
+
+/** `store`, and what each `entries` call on it returned. */
+export function recordingEntries(store: SessionStore) {
+  const reads: LoggedEntry[][] = [];
+  const recorded: SessionStore = {
+    ...store,
+    entries: async (scope, id, after) => {
+      const entries = await store.entries(scope, id, after);
+      reads.push(entries);
+      return entries;
+    },
+  };
+  return { recorded, reads };
+}
+
+/** `store`, whose first commit of an entry of `type` goes through `hook`, which may make that commit with `commit`. */
+export function onFirst(
+  store: SessionStore,
+  type: LoggedEntry["entry"]["type"],
+  hook: (commit: () => Promise<boolean>) => Promise<boolean>,
+): SessionStore {
+  let hooked = false;
   return {
-    requested: new Promise((resolve) => {
-      requested = resolve;
-    }),
-    reply: (_context, options) =>
-      new Promise((resolve) => {
-        requested();
-        const stop = () => resolve(fauxAssistantMessage("", { stopReason: "aborted", errorMessage: "aborted" }));
-        if (options?.signal?.aborted === true) stop();
-        else options?.signal?.addEventListener("abort", stop, { once: true });
-      }),
+    ...store,
+    commit: async (scope, id, change) => {
+      if (hooked || !change.entries.some(({ entry }) => entry.type === type)) return store.commit(scope, id, change);
+      hooked = true;
+      return hook(() => store.commit(scope, id, change));
+    },
   };
 }
 
 type Started = Pick<DeferredContext, "requestId" | "replyTo">;
 
 export async function withAsker(
-  options: {
-    store?: SessionStore;
-    cancel?: () => Promise<void>;
-    onReport?: (report: DurableReport) => void;
-  },
+  { cancel, ...options }: FauxOptions & { cancel?: () => Promise<void> },
   body: (asker: {
     session: Session;
     started: Started[];
@@ -144,24 +164,14 @@ export async function withAsker(
     async start(_args, { requestId, replyTo }) {
       started.push({ requestId, replyTo });
     },
-    ...(options.cancel !== undefined && { cancel: options.cancel }),
+    ...(cancel !== undefined && { cancel }),
   });
   const agent = defineAgent({ kind: "asker", instructions: "You ask others.", tools: [ask] });
-  const faux = fauxProvider();
-  faux.setResponses([
+  const replies = [
     fauxAssistantMessage(fauxToolCall("ask", { question: "Why?" }, { id: "q-1" }), { stopReason: "toolUse" }),
     fauxAssistantMessage("Bob says: because."),
-  ]);
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const runtime = createDurableRuntime({
-    agents: [agent],
-    store: options.store ?? memorySessionStore(),
-    models,
-    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    ports: {},
-    ...(options.onReport !== undefined && { onReport: options.onReport }),
-  });
+  ];
+  const { runtime } = fauxRuntime(agent, replies, options);
   try {
     const instance = runtime.get(agent, "a");
     const session = instance.session((await instance.createSession()).id);
@@ -175,6 +185,14 @@ export async function withAsker(
     await runtime.close();
   }
 }
+
+const remove = defineTool({
+  name: "remove",
+  description: "Delete a note",
+  tier: "write",
+  parameters: z.object({ key: z.string() }),
+  execute: async ({ key }) => ({ text: `deleted ${key}` }),
+});
 
 export async function withLimit(
   maxRunMs: number,
@@ -209,13 +227,6 @@ export async function withLimit(
         const timer = setTimeout(() => resolve({ text: "done" }), 150);
         signal.addEventListener("abort", () => (clearTimeout(timer), reject(new Error("stopped"))), { once: true });
       }),
-  });
-  const remove = defineTool({
-    name: "remove",
-    description: "Delete a note",
-    tier: "write",
-    parameters: z.object({ key: z.string() }),
-    execute: async ({ key }) => ({ text: `deleted ${key}` }),
   });
   const agent = defineAgent({
     kind: "limited",
@@ -261,60 +272,30 @@ export const ALICE: ReplyAddress = {
   token: "t",
 };
 
-export async function pollUntil(check: () => boolean | Promise<boolean>): Promise<void> {
-  for (let checks = 0; checks < 1_000; checks++) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error("It never held");
-}
+export const pollUntil = (check: () => boolean | Promise<boolean>) =>
+  vi.waitUntil(check, { timeout: 5_000, interval: 5 });
 
 export async function withAsked(
   {
-    deliverReply,
     replies = [fauxAssistantMessage("Because.")],
     store = memorySessionStore(),
-    replyRetry,
-  }: {
-    deliverReply?: DeliverReply;
-    replies?: FauxResponseStep[];
-    store?: SessionStore;
-    replyRetry?: DurableRuntimeOptions<unknown>["replyRetry"];
-  },
+    ...options
+  }: Omit<FauxOptions, "onReport"> & { replies?: readonly FauxResponseStep[] },
   body: (asked: {
     session: Session;
     reports: DurableReport[];
     pending: () => Promise<SessionDoc["replies"]>;
   }) => Promise<void>,
 ): Promise<void> {
-  const remove = defineTool({
-    name: "remove",
-    description: "Delete a note",
-    tier: "write",
-    parameters: z.object({ key: z.string() }),
-    execute: async ({ key }) => ({ text: `deleted ${key}` }),
-  });
   const agent = defineAgent({
     kind: "answers",
     instructions: "You answer.",
     tools: [remove],
     policy: { requiresApproval: ["write"] },
   });
-  const faux = fauxProvider();
-  faux.setResponses(replies);
-  const models = createModels();
-  models.setProvider(faux.provider);
   const reports: DurableReport[] = [];
-  const runtime = createDurableRuntime({
-    agents: [agent],
-    store,
-    models,
-    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    ports: {},
-    ...(deliverReply !== undefined && { deliverReply }),
-    ...(replyRetry !== undefined && { replyRetry }),
-    onReport: (report) => reports.push(report),
-  });
+  const onReport = (report: DurableReport) => reports.push(report);
+  const { runtime } = fauxRuntime(agent, replies, { ...options, store, onReport });
   try {
     const instance = runtime.get(agent, "bob");
     const session = instance.session((await instance.createSession()).id);
@@ -332,12 +313,8 @@ export async function withAsked(
 export function drivenRuntime(
   agent: AgentDefinition,
   replies: readonly FauxResponseStep[],
-  { contextWindow = 128_000, images }: { contextWindow?: number; images?: ImageStoreOptions } = {},
+  { store = memorySessionStore(), ...options }: FauxOptions = {},
 ): { runtime: DurableRuntime; store: SessionStore; deliver: () => void } {
-  const faux = fauxProvider({ models: [{ id: "driven", contextWindow }] });
-  faux.setResponses([...replies]);
-  const models = createModels();
-  models.setProvider(faux.provider);
   const listeners = new Map<string, Set<(notice: LiveNotice) => void>>();
   const held: (readonly [string, LiveNotice])[] = [];
   const live: LiveChannel = {
@@ -349,17 +326,12 @@ export function drivenRuntime(
       return () => void subscribed.delete(listener);
     },
   };
-  const store = memorySessionStore();
-  const runtime = createDurableRuntime({
-    agents: [agent],
+  const { runtime } = fauxRuntime(agent, replies, {
     store,
     live,
-    models,
-    defaultModel: { provider: faux.provider.id, modelId: "driven" },
-    ports: {},
     waitRecheckMs: 10,
     start: () => undefined,
-    ...(images !== undefined && { images }),
+    ...options,
   });
   const deliver = () => {
     for (const [topic, notice] of held.splice(0)) for (const listener of listeners.get(topic) ?? []) listener(notice);

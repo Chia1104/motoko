@@ -1,7 +1,5 @@
 import type { DocumentAddress, DocumentRecord, Seq } from "@earendil-works/pi-durable";
 
-export { idFromNumber } from "../ids.ts";
-
 export const parseJson = <T>(value: string): T => JSON.parse(value) as T;
 // Records are stored as JSON text. `JSON.stringify` escapes lone surrogates, so the text is well-formed UTF-8 that any
 // text column accepts and returns byte for byte.

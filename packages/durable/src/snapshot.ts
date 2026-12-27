@@ -37,11 +37,10 @@ function waitingOf(doc: SessionDoc, log: readonly LoggedEntry[]): string | undef
   return undefined;
 }
 
-// A log's entries of the conversation are history entries already, with what the runtime ran them by besides: an
-// input's and a continue's submission, an ask's mark, the order a round runs its calls in. Its other entries are how
-// the runtime worked, which a history leaves out.
-
-/** The log's entries as a history: what the model read and the stream showed, without how the runtime worked. */
+/**
+ * The log's entries of the conversation as a history, without what the runtime ran them by. Its other entries are how
+ * the runtime worked, which a history leaves out.
+ */
 function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
   const history: HistoryEntry<StoredImage>[] = [];
   const seqs: number[] = [];
@@ -125,7 +124,7 @@ function logOf(history: readonly HistoryEntry<StoredImage>[]): LoggedEntry[] {
 
 async function sessionOf(engine: Engine, scope: StorageScope, stored: StoredSession): Promise<SessionSnapshot> {
   const { id, doc } = stored;
-  const log = (await engine.log({ scope, sessionId: id }, 0)).filter(({ seq }) => seq <= doc.head);
+  const log = await engine.entries({ scope, sessionId: id }, doc, 1);
   const waiting = waitingOf(doc, log);
   if (waiting !== undefined) throw new SessionUnsettledError(id, waiting);
   const outcomes = outcomesIn(engine.agentOf(scope, doc), doc.submissions, log);
@@ -240,9 +239,7 @@ const heldOf = (scope: StorageScope, prepared: PreparedSnapshot, stored: readonl
 /**
  * Makes the sessions of a snapshot in the instance of `scope`, an instance of `agent` that holds no session, with one
  * `import` of the store, so they land together or not at all. Each gets a new id, so none is one a deleted session had,
- * and their images go in the image store first, under those ids. An instance that holds the snapshot's sessions
- * already, as an import run again or one that raced this one made them, resolves their ids, and one that holds another
- * session is refused, before anything is written or as the store refuses the write.
+ * and their images go in the image store first, under those ids.
  */
 export async function importInstance(
   engine: Engine,

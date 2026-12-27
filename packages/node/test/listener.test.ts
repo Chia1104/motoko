@@ -1,27 +1,6 @@
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { describe, expect, it } from "vite-plus/test";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
-
-import { nodeListener } from "../src/index.ts";
-import type { FetchHandler } from "../src/index.ts";
-
-import { eventually } from "./helpers.ts";
-
-const servers: (() => Promise<void>)[] = [];
-afterEach(async () => {
-  await Promise.all(servers.splice(0).map((close) => close()));
-});
-
-async function listen(handler: FetchHandler, onError?: (error: unknown) => void): Promise<string> {
-  const server = createServer(nodeListener(handler, { ...(onError !== undefined && { onError }) }));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  servers.push(() => {
-    server.closeAllConnections();
-    return new Promise((resolve) => server.close(() => resolve()));
-  });
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-}
+import { eventually, listen } from "./helpers.ts";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

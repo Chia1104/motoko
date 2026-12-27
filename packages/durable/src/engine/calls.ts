@@ -9,9 +9,9 @@ import {
   sessionModel,
   SessionOwnedError,
   storedBudget,
+  storedInputChange,
+  storedMetadata,
   storedRule,
-  storedTools,
-  submittedImages,
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
@@ -36,17 +36,11 @@ import { carriedRule } from "../log.ts";
 import type { Entry } from "../log.ts";
 import type { CompactionState, PendingReply, QueuedInput, SessionDoc, StoredSession } from "../store.ts";
 
-import { compacting, ownSubmission, takeInputs, withChange, withCompaction, withoutQueue } from "./doc.ts";
+import { compacting, ownSubmission, pick, takeInputs, withChange, withCompaction, withoutQueue } from "./doc.ts";
 import type { Build } from "./doc.ts";
 
 function refuseOwned({ id, doc }: StoredSession): void {
   if (doc.parent !== undefined) throw new SessionOwnedError(id);
-}
-
-function checkMaxTurns(value: unknown): asserts value is number {
-  if (!(Number.isInteger(value) && (value as number) >= 1)) {
-    throw new RangeError(`\`maxTurns\` must be an integer of 1 or more, got ${String(value)}`);
-  }
 }
 
 /** The document of a new session of `agent`. Throws for options `createSession` refuses. */
@@ -55,26 +49,24 @@ export function created(
   options: SessionOptions,
   defaultModel: ModelRef | undefined,
 ): SessionDoc {
-  if (options.maxTurns !== undefined) checkMaxTurns(options.maxTurns);
+  const change = storedInputChange(agent, options, defaultModel);
   const at = Date.now();
-  return {
+  const doc: SessionDoc = {
     createdAt: at,
     updatedAt: at,
     model: sessionModel(agent, options.model, defaultModel),
     providerSessionId: crypto.randomUUID(),
-    ...(options.thinkingLevel !== undefined && { thinkingLevel: options.thinkingLevel }),
-    ...(options.maxTurns !== undefined && { maxTurns: options.maxTurns }),
-    ...(options.tools !== undefined && { tools: storedTools(agent, options.tools) }),
     ...(options.requiresApproval !== undefined && {
       requiresApproval: storedRule(agent.kind, agent.tiers, options.requiresApproval),
     }),
-    ...(options.metadata !== undefined && { metadata: options.metadata }),
+    ...(options.metadata !== undefined && { metadata: storedMetadata(options.metadata) }),
     ...(options.budget !== undefined && { budget: storedBudget(options.budget) }),
     head: 0,
     active: false,
     queue: [],
     submissions: {},
   };
+  return withChange(doc, change);
 }
 
 /**
@@ -84,7 +76,7 @@ export function created(
 export function submitted(
   input: SubmitInput,
   delegated = false,
-  images: readonly StoredImage[] = submittedImages(input),
+  images: readonly StoredImage[] = [],
   change?: StoredInputChange,
 ): Build<SubmitResult> {
   const { replyTo } = input;
@@ -186,27 +178,24 @@ export function withdrawn(submissionId: string): Build<WithdrawResult> {
   return async ({ stored, log }) => {
     const { doc } = stored;
     refuseOwned(stored);
-    const asked = (input: { readonly submissionId: string; readonly ask?: true }) =>
-      input.submissionId === submissionId && input.ask === true;
-    const known = Object.values(doc.submissions).find((each) => each.submissionId === submissionId);
-    // An ask admitted before its submission kept that it is one is known by its input.
-    if (
-      (known !== undefined && asked(known)) ||
-      doc.queue.some(asked) ||
-      (await log()).some(({ entry }) => entry.type === "user" && asked(entry))
-    ) {
+    const refuseAsk = () => {
       throw new InvalidRequestError(`Input ${submissionId} is an ask: its asker waits for its answer`);
-    }
-    if (doc.queue.some((input) => input.submissionId === submissionId)) {
+    };
+    const known = Object.values(doc.submissions).find((each) => each.submissionId === submissionId);
+    const queued = doc.queue.find((input) => input.submissionId === submissionId);
+    if (known?.ask === true || queued?.ask === true) refuseAsk();
+    if (queued !== undefined) {
       return {
         result: { outcome: "withdrawn" },
-        change: { doc: { ...doc, queue: doc.queue.filter((input) => input.submissionId !== submissionId) } },
+        change: { doc: { ...doc, queue: doc.queue.filter((input) => input !== queued) } },
       };
     }
     const placed = (await log()).find(
       ({ entry }) => (entry.type === "user" || entry.type === "continue") && entry.submissionId === submissionId,
     );
     if (placed !== undefined) {
+      // An ask admitted before its submission kept that it is one is known by its input.
+      if (placed.entry.type === "user" && placed.entry.ask === true) refuseAsk();
       return {
         result: { outcome: doc.run !== undefined && placed.seq >= doc.run ? "already_placed" : "settled" },
       };
@@ -307,25 +296,20 @@ export function configured(
   change: SessionChange,
   defaultModel: ModelRef | undefined,
 ): Build<void> {
-  if (change.maxTurns !== undefined && change.maxTurns !== null) checkMaxTurns(change.maxTurns);
-  const tools = change.tools === undefined || change.tools === null ? change.tools : storedTools(agent, change.tools);
+  const stored = storedInputChange(agent, change, defaultModel);
   const rule =
     change.requiresApproval === undefined || change.requiresApproval === null
       ? change.requiresApproval
       : storedRule(agent.kind, agent.tiers, change.requiresApproval);
-  const model = change.model === undefined ? undefined : sessionModel(agent, change.model, defaultModel);
   const budget = change.budget === undefined || change.budget === null ? change.budget : storedBudget(change.budget);
-  return ({ stored }) => {
-    refuseOwned(stored);
-    const { thinkingLevel, maxTurns, tools: current, requiresApproval, metadata, budget: kept, ...rest } = stored.doc;
-    const pick = <T>(value: T | null | undefined, kept: T | undefined) =>
-      value === null ? undefined : (value ?? kept);
+  const metadata =
+    change.metadata === undefined || change.metadata === null ? change.metadata : storedMetadata(change.metadata);
+  return ({ stored: session }) => {
+    refuseOwned(session);
+    const { requiresApproval, metadata: held, budget: kept, ...rest } = withChange(session.doc, stored);
     const next = {
-      thinkingLevel: pick(change.thinkingLevel, thinkingLevel),
-      maxTurns: pick(change.maxTurns, maxTurns),
-      tools: pick(tools, current),
       requiresApproval: pick(rule, requiresApproval),
-      metadata: pick(change.metadata, metadata),
+      metadata: pick(metadata, held),
       budget: pick(budget, kept),
     };
     return {
@@ -333,10 +317,6 @@ export function configured(
       change: {
         doc: {
           ...rest,
-          ...(model !== undefined && { model }),
-          ...(next.thinkingLevel !== undefined && { thinkingLevel: next.thinkingLevel }),
-          ...(next.maxTurns !== undefined && { maxTurns: next.maxTurns }),
-          ...(next.tools !== undefined && { tools: next.tools }),
           ...(next.requiresApproval !== undefined && { requiresApproval: next.requiresApproval }),
           ...(next.metadata !== undefined && { metadata: next.metadata }),
           ...(next.budget !== undefined && { budget: next.budget }),

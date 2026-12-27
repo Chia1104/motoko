@@ -5,9 +5,9 @@ import { InvalidRequestError, REPLY_DEADLINE_PASSED } from "@chia1104/motoko-cor
 import type { DeliverReply, OutgoingReply } from "@chia1104/motoko-core";
 
 import { memorySessionStore } from "../src/index.ts";
-import type { DurableReport, LoggedEntry, SessionStore } from "../src/index.ts";
+import type { DurableReport } from "../src/index.ts";
 
-import { long, noted, read, runEnds, ALICE, pollUntil, withAsked } from "./helpers.ts";
+import { long, noted, read, runEnds, ALICE, pollUntil, recordingEntries, withAsked } from "./helpers.ts";
 
 describe("the durable runtime's asks", () => {
   it("delivers an ask's answer after a compaction kept nothing of the run that answered it", async () => {
@@ -18,7 +18,7 @@ describe("the durable runtime's asks", () => {
       if (!reachable) throw new Error("Alice's home cannot be reached");
     };
     const replies = [fauxAssistantMessage("Because."), noted, noted, fauxAssistantMessage("SUMMARY: two notes.")];
-    await withAsked({ deliverReply, replies }, async ({ session, pending }) => {
+    await withAsked({ deliverReply, replies, replyRetry: { firstMs: 20, maxMs: 20 } }, async ({ session, pending }) => {
       await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
       await session.submit({ text: long("FIRST-NOTE"), requestId: "m2" });
       await session.submit({ text: long("SECOND-NOTE"), requestId: "m3" });
@@ -33,16 +33,7 @@ describe("the durable runtime's asks", () => {
 
   it("keeps a failed delivery's answer, so the next run reads no further back than its model request needs", async () => {
     const store = memorySessionStore();
-    const reads: LoggedEntry[][] = [];
-    let counting = false;
-    const counted: SessionStore = {
-      ...store,
-      entries: async (scope, id, after) => {
-        const entries = await store.entries(scope, id, after);
-        if (counting) reads.push(entries);
-        return entries;
-      },
-    };
+    const { recorded, reads } = recordingEntries(store);
     const deliverReply: DeliverReply = async () => {
       throw new Error("Alice's home cannot be reached");
     };
@@ -50,18 +41,17 @@ describe("the durable runtime's asks", () => {
       fauxAssistantMessage("Because."),
       fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "remove-1" }), { stopReason: "toolUse" }),
     ];
-    await withAsked({ deliverReply, replies, store: counted }, async ({ session, pending }) => {
+    await withAsked({ deliverReply, replies, store: recorded }, async ({ session, pending }) => {
       const scope = { kind: "answers", name: "bob" };
       await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
       await pollUntil(async () => (await pending())?.[0]?.failed !== undefined);
       expect((await pending())?.[0]?.answer).toEqual({ text: "Because.", isError: false });
       const start = (await store.read(scope, session.id))!.doc.head + 1;
-      counting = true;
+      reads.length = 0;
       await session.submit({ text: "Remove a", requestId: "m2" });
       await pollUntil(async () =>
         (await store.entries(scope, session.id, 0)).some(({ entry }) => entry.type === "ask"),
       );
-      counting = false;
       const reachingBack = reads.filter((read) => read.length > 0 && read[0]!.seq < start);
       expect(reachingBack).toHaveLength(1);
     });
@@ -197,7 +187,7 @@ describe("the durable runtime's asks", () => {
       fauxAssistantMessage("Because."),
       fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "remove-1" }), { stopReason: "toolUse" }),
     ];
-    await withAsked({ deliverReply, replies }, async ({ session, pending }) => {
+    await withAsked({ deliverReply, replies, replyRetry: { firstMs: 100 } }, async ({ session, pending }) => {
       await session.submit({ text: "Why?", requestId: "r-1", replyTo: ALICE });
       await session.submit({ text: "Remove a", requestId: "m2" });
       await read(session, (events) => events.some((event) => event.type === "approval:request")).done;

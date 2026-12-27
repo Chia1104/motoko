@@ -1,12 +1,4 @@
 {
   "title": "Wire",
-  "pages": [
-    "index",
-    "events",
-    "the-session-view",
-    "the-call-protocol",
-    "the-socket-protocol",
-    "---背景---",
-    "how-the-vocabulary-was-unified"
-  ]
+  "pages": ["index", "events", "the-session-view", "the-call-protocol", "the-socket-protocol"]
 }

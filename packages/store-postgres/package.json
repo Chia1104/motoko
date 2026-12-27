@@ -42,7 +42,6 @@
   "scripts": {
     "build": "vp pack",
     "db:generate": "drizzle-kit generate",
-    "db:check": "drizzle-kit check",
     "check:package": "node scripts/check-package.mjs",
     "bench": "node --conditions=@chia1104/motoko-source bench/run.ts"
   },

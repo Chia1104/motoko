@@ -1,6 +1,14 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
+import { onTestFinished, vi } from "vite-plus/test";
+
 import type { MotokoSession } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoSessionView, StreamItem } from "@chia1104/motoko-wire";
+
+import { nodeListener } from "../src/index.ts";
+import type { FetchHandler } from "../src/index.ts";
 
 export function follow(session: MotokoSession, from?: string) {
   const controller = new AbortController();
@@ -19,13 +27,19 @@ export function follow(session: MotokoSession, from?: string) {
   };
 }
 
-export async function eventually(condition: () => boolean, timeoutMs = 10_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("Condition never held");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+/** Serves `handler` until the test finishes, and gives its base URL. */
+export async function listen(handler: FetchHandler, onError?: (error: unknown) => void): Promise<string> {
+  const server = createServer(nodeListener(handler, { onError }));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(() => resolve()));
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
+
+export const eventually = (condition: () => boolean, timeout = 10_000) =>
+  vi.waitUntil(condition, { timeout, interval: 5 });
 
 export const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 

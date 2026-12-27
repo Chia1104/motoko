@@ -1,8 +1,7 @@
 {
   "meta": {
     "title": "Motoko",
-    "description": "Motoko is a portable, durable runtime for interactive AI agents. Run the same agent in Electron, on Node.js, or in a Cloudflare Durable Object.",
-    "page-title": "{{title}} · Motoko"
+    "description": "Motoko is a portable, durable runtime for interactive AI agents. Run the same agent in Electron, on Node.js, or in a Cloudflare Durable Object."
   },
   "nav": {
     "docs": "Docs",

@@ -41,8 +41,8 @@ These tables keep no row in `motoko_scopes`, so the lease store's `unfinished()`
 ## Writes
 
 Every write is one transaction in one round trip that also checks the migrations journal. The write rejects with
-`SchemaVersionError` when the tables are missing, older, or migrated by a newer release. A read of a database that was
-never migrated rejects with it too.
+`SchemaVersionError` when the tables are missing, older, or migrated by a newer release. A read is one round trip too.
+It rejects with the same error when the database was never migrated.
 
 - `create` inserts the row, unless the scope already has a session created with its `requestId`. In the same round trip
   it reads back the session the `requestId` names. When creates with one `requestId` race, the later ones wait for the
@@ -56,18 +56,6 @@ never migrated rejects with it too.
   rejects and writes nothing.
 - `commit` updates the row at the version it read, and stamps a nonce of its own on the row. MySQL reads the row's
   latest version under its lock. So when commits race at one version, one of them updates the row. The entries, and
-  the row of the session's child if it has one, go in only where the row holds the commit's nonce. The commit has landed
+  the rows of the child sessions the commit makes, go in only where the row holds the commit's nonce. The commit has landed
   exactly when the row holds that nonce.
 - `delete` removes the session's row, and its log with it.
-
-| Operation                 | Round trips |
-| ------------------------- | ----------- |
-| `create`                  | 1           |
-| `import`                  | 1           |
-| `read`, `list`, `entries` | 1           |
-| `commit`                  | 1           |
-| `delete`                  | 1           |
-
-The package's tests run the [store conformance suite](/docs/durable/writing-a-session-store#testing-a-store) on this store.
-They also run three of core's suites on the durable runtime over the store. Those suites check
-[the session contract](/docs/core/writing-a-runtime#testing-a-runtime), recovery across a crash, and snapshots.

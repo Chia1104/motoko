@@ -37,14 +37,6 @@ async function failureOf(operation: () => Promise<unknown>): Promise<unknown> {
   return undefined;
 }
 
-async function listed(host: MotokoHost): Promise<StorageScope[]> {
-  const scopes: StorageScope[] = [];
-  for await (const scope of host.unfinished!()) scopes.push(scope);
-  return scopes;
-}
-
-const sameScope = (a: StorageScope) => (b: StorageScope) => a.kind === b.kind && a.name === b.name;
-
 type HostCase = (host: MotokoHost, fresh: () => StorageScope) => Promise<void>;
 
 function hostCases(runner: StorageConformanceRunner, single: boolean): Record<string, HostCase> {
@@ -61,16 +53,7 @@ function hostCases(runner: StorageConformanceRunner, single: boolean): Record<st
       await holder.release();
     },
 
-    async "frees the scope on release, so the next lease succeeds"(host, fresh) {
-      const scope = fresh();
-      const first = await host.lease(scope);
-      await first.release();
-      const second = await host.lease(scope);
-      assert.strictEqual(second.signal.aborted, false);
-      await second.release();
-    },
-
-    async "releases once: a stale second release does not free the scope's next holder"(host, fresh) {
+    async "frees the scope on release, once: a stale second release does not free the next holder"(host, fresh) {
       const scope = fresh();
       const stale = await host.lease(scope);
       await stale.release();
@@ -179,9 +162,10 @@ function hostCases(runner: StorageConformanceRunner, single: boolean): Record<st
         }
         await lease.release(wake);
       }
-      const scopes = await listed(host);
-      assert.ok(scopes.some(sameScope(running)), "Expected the scope left with work that can run");
-      assert.ok(scopes.some(sameScope(sleeping)), "Expected the scope left with a sleep");
+      const listed = new Set<string>();
+      for await (const scope of host.unfinished()) listed.add(scopeKey(scope));
+      assert.ok(listed.has(scopeKey(running)), "Expected the scope left with work that can run");
+      assert.ok(listed.has(scopeKey(sleeping)), "Expected the scope left with a sleep");
     },
 
     async "erases, with `erase`, a deleted session and what it owns while the instance stays open, and keeps the others"(
@@ -326,7 +310,7 @@ export function crashablePi(
       },
       async storage(scope, lease) {
         if (!alive) throw crashed();
-        const storage = await base.storage(scope, own.get(lease) ?? lease);
+        const storage = await base.storage(scope, own.get(lease)!);
         connections.add(storage);
         return new Proxy(storage, {
           get(object, property) {
@@ -344,7 +328,7 @@ export function crashablePi(
       ...(base.erase !== undefined && {
         erase: (scope, lease, conversations) => {
           if (!alive) throw crashed();
-          return base.erase!(scope, own.get(lease) ?? lease, conversations);
+          return base.erase!(scope, own.get(lease)!, conversations);
         },
       }),
     };
@@ -353,8 +337,7 @@ export function crashablePi(
       runtime,
       async crash() {
         alive = false;
-        const cut = new Map(leases.filter(({ released }) => !released).map(({ scope }) => [scopeKey(scope), scope]));
-        cutOff = [...cut.values()];
+        cutOff = leases.filter(({ released }) => !released).map(({ scope }) => scope);
         // A dead process's connections close with it, and its leases run out.
         for (const storage of connections) await storage.close(context);
         connections.clear();
@@ -367,7 +350,6 @@ export function crashablePi(
         const { opened, held, unknown, failed } = await runtime.recover();
         const found = new Set(opened.map(scopeKey));
         const missed = cutOff.filter((scope) => !found.has(scopeKey(scope)));
-        cutOff = [];
         if (missed.length > 0 || held.length > 0 || unknown.length > 0 || failed.length > 0) {
           throw new Error(`recover() left ${JSON.stringify({ missed, held, unknown, failed })}`);
         }

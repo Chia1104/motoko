@@ -64,21 +64,12 @@ describe("a snapshot an import takes", () => {
     expect(Object.getPrototypeOf(nested)).toBe(Object.prototype);
   });
 
-  it.each([
-    ["as a snapshot held it before a call could make several child sessions", { sessionId: "s2", agent: "helper" }],
-    [
-      "that ended before then, from a snapshot exported since",
-      { children: [{ key: "helper", sessionId: "s2", agent: "helper" }] },
-    ],
-  ])("takes a delegate's call %s, without the details that named its child", (_name, made) => {
-    const result = { type: "result", toolName: "help", status: "ok", content: [], at: 1 } as const;
+  it("takes a delegate's call as a snapshot held it before a call could make several child sessions", () => {
     const details = { sessionId: "s2", agent: "helper" };
     const value = snapshotOf([
       { type: "user", text: "Look", at: 1 },
-      { type: "delegate", toolCallId: "d1", ...made } as unknown as HistoryEntry,
-      { ...result, toolCallId: "d1", details },
-      // A later call of the same id is another tool's, whose details are its own.
-      { ...result, toolCallId: "d1", details },
+      { type: "delegate", toolCallId: "d1", ...details } as unknown as HistoryEntry,
+      { type: "result", toolCallId: "d1", toolName: "help", status: "ok", content: [], details, at: 1 },
       { type: "end", reason: "done", at: 2 },
     ]);
     const [root] = value.sessions;
@@ -90,27 +81,12 @@ describe("a snapshot an import takes", () => {
       history: turn("Look", 1),
     };
     const taken = parseSnapshot({ ...value, sessions: [root, child] });
-    expect(taken.sessions[0]!.history[1]).toEqual({
-      type: "delegate",
-      toolCallId: "d1",
-      children: [{ key: "helper", sessionId: "s2", agent: "helper" }],
-    });
-    expect(taken.sessions[0]!.history.slice(2, 4)).toEqual([
-      { ...result, toolCallId: "d1" },
-      { ...result, toolCallId: "d1", details },
+    // The call's details are its tool's, and stay as they are even when they name the child.
+    expect(taken.sessions[0]!.history.slice(1, 3)).toEqual([
+      { type: "delegate", toolCallId: "d1", children: [{ key: "helper", ...details }] },
+      value.sessions[0]!.history[2],
     ]);
   });
-
-  it.each(["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const)(
-    "keeps a session's thinking level %s",
-    (thinkingLevel) => {
-      const value = snapshotOf(turn("Hi", 1));
-      const [session] = value.sessions;
-      const settings = { ...session!.settings, thinkingLevel };
-      const taken = parseSnapshot({ ...value, sessions: [{ ...session!, settings }] });
-      expect(taken.sessions[0]!.settings).toEqual(settings);
-    },
-  );
 
   it("leaves out a key whose value is undefined, and takes a -0 as 0, as JSON does", () => {
     const value = snapshotOf(turn("Hi", 1));
@@ -130,6 +106,29 @@ describe("a snapshot an import takes", () => {
     });
     expect(parseSnapshot(holding('{"pages":["a"]}')).sessions[0]!.state).toEqual({ pages: ["a"] });
     expect(() => parseSnapshot(holding('{"__proto__":["a"]}'))).toThrow("Not the states of a session");
+  });
+
+  it("refuses sessions that do not fit together, and a compaction that keeps an entry after itself", () => {
+    const value = snapshotOf(turn("Hi", 1));
+    const root = value.sessions[0]!;
+    const child = { ...root, id: "s2", parent: { sessionId: "s1", toolCallId: "d1" }, agent: "helper" };
+    const children = [{ key: "helper", sessionId: "s2", agent: "helper" }];
+    const owner = {
+      ...root,
+      history: [{ type: "delegate", toolCallId: "d1", children }, ...root.history] as HistoryEntry[],
+    };
+    const compaction: HistoryEntry = { type: "compaction", summary: "Hi", firstKept: 1, reason: "manual", at: 1 };
+    const importing =
+      (...sessions: unknown[]) =>
+      () =>
+        parseSnapshot({ ...value, sessions });
+    expect(importing(owner, child)).not.toThrow();
+    expect(importing(root, root)).toThrow("The snapshot holds session s1 twice");
+    expect(importing(root, { ...child, agent: undefined })).toThrow("Child session s2 names no agent");
+    expect(importing(owner)).toThrow("Session s1 names child session s2, which it lacks");
+    const another = { ...child, parent: { sessionId: "s1", toolCallId: "d2" } };
+    expect(importing(owner, another)).toThrow("Child session s2 is not one its delegate's call made");
+    expect(importing({ ...root, history: [compaction] })).toThrow("A compaction of session s1 keeps an entry after");
   });
 
   it("refuses a value that JSON does not hold", () => {

@@ -3,8 +3,9 @@
 import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
-import { changedState, defineState, readState, toolState } from "../src/index.ts";
+import { changedState, defineState, toolState } from "../src/index.ts";
 import type { StoredState } from "../src/index.ts";
+import { readState } from "../src/state.ts";
 
 const pages = defineState({ name: "pages", schema: z.object({ urls: z.array(z.string()) }), initial: { urls: [] } });
 

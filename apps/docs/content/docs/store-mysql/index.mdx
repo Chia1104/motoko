@@ -39,8 +39,8 @@ error classes are motoko-pi's, so `instanceof` holds across every such store. Th
 writes these tables. An app that writes them bypasses the storage's checks and its lease.
 [Schema](/docs/store-mysql/schema) says how the tables' columns hold the runtime's data.
 
-The root entry also exports `isTransientError`. It is true for a failure of the connection rather than of the
-statement, after which an idempotent statement may be sent again.
+The root entry also exports `isTransientError`. It is true for a failure of the connection, a deadlock or an
+interrupted query, after which an idempotent statement may be sent again.
 
 ## Use
 
@@ -110,9 +110,6 @@ A group of batches costs two round trips, however many batches and tables it hol
 document delta and the task's checkpoint, costs the read and then one write of the guard, two inserts and the outcome.
 A document copy adds two round trips, because the store reads the copy's source after it writes the batches before it.
 One question and answer through pi-durable's Harness takes 5 commits and 10 round trips here, as on Postgres.
-
-A renewal reads the leases' rows only when it extended fewer than all of them. Reading them in every renewal would add
-that read at every interval, to save a round trip only when a lease is lost.
 
 ## What it assumes of the server
 

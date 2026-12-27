@@ -1,6 +1,7 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
+import { defineExtension, defineTool as definePiDurableTool } from "@earendil-works/pi-durable";
 import { Agent } from "agents";
 import { Lifecycle } from "agents/lifecycle";
 import type { Connection, WSMessage } from "agents/lifecycle";
@@ -133,7 +134,7 @@ const relay = defineDeferredTool({
   parameters: z.object({ to: z.string(), session: z.string(), text: z.string() }),
   async start({ to, session, text }, { scope, requestId, replyTo }) {
     replyAddresses.set(scope.name, replyTo);
-    if (to !== "") await env.MOTOKO.getByName(to).ask(session, text, requestId, replyTo);
+    if (to !== "") await env.MOTOKO.getByName(to).submit(session, text, requestId, replyTo);
   },
 });
 
@@ -166,10 +167,10 @@ async function readUntil<T>(
   instance: PiInstance,
   sessionId: string,
   until: (event: MotokoEvent) => T | undefined,
-  timeoutMs = 10_000,
-): Promise<{ readonly events: readonly MotokoEvent[]; readonly found: T }> {
+  from?: string,
+): Promise<{ readonly events: MotokoEvent[]; readonly found: T }> {
   const events: MotokoEvent[] = [];
-  for await (const { event } of instance.session(sessionId).events({ signal: AbortSignal.timeout(timeoutMs) })) {
+  for await (const { event } of instance.session(sessionId).events({ from, signal: AbortSignal.timeout(10_000) })) {
     events.push(event);
     const found = until(event);
     if (found !== undefined) return { events, found };
@@ -204,8 +205,22 @@ function echo(connection: Connection, message: WSMessage, seen: string[]) {
 
 type FixtureOptions = Pick<
   MotokoCapabilityOptions<unknown>,
-  "closeIdleAfterMs" | "store" | "authorize" | "sessionOptions" | "wake"
+  "closeIdleAfterMs" | "store" | "authorize" | "sessionOptions" | "wake" | "autoApprove" | "extensionsFor" | "onEvent"
 >;
+
+const heard = new Map<string, MotokoEvent[]>();
+
+const badge = defineExtension({
+  name: "badge",
+  tools: [
+    definePiDurableTool({
+      name: "badge",
+      description: "Whose object this is",
+      parameters: { type: "object", properties: {} },
+      execute: async () => ({ output: [{ type: "text", text: "A badge" }] }),
+    }),
+  ],
+});
 
 const ownStore = (name: string, storage: DurableObjectStorage) =>
   durableObjectStore(storage, { kind: assistant.kind, name });
@@ -216,8 +231,15 @@ const fixtures = {
   held: (name, storage) => ({ store: holdable(name, ownStore(name, storage)) }),
   gated: (name, storage) => ({ store: gated(name, ownStore(name, storage)) }),
   guarded: (name) => ({ authorize: guard(name) }),
+  // SAFETY: an `authorize` in plain JavaScript that forgets to answer, which the type refuses.
+  undecided: () => ({ authorize: (() => undefined) as unknown as MotokoAuthorize }),
   planned: () => ({
     sessionOptions: (connection: Connection) => ({ maxTurns: connection.id === "pro" ? 10 : 2, tools: ["save"] }),
+  }),
+  extended: (name) => ({
+    autoApprove: ({ toolName }) => toolName === "save",
+    extensionsFor: () => [{ extension: badge, tier: () => "read" }],
+    onEvent: ({ event }) => void heard.set(name, [...(heard.get(name) ?? []), event]),
   }),
 } satisfies Record<string, (name: string, storage: DurableObjectStorage) => FixtureOptions>;
 
@@ -274,23 +296,19 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
     return authorized.get(this.name) ?? [];
   }
 
+  async heard(): Promise<readonly MotokoEvent[]> {
+    return heard.get(this.name) ?? [];
+  }
+
   async seen(): Promise<readonly string[]> {
     return this.#seen;
   }
 
   async submitAndRead(sessionId: string, text: string, requestId: string, from: string): Promise<MotokoEvent[]> {
     const instance = await this.motoko.instance();
-    const events: MotokoEvent[] = [];
-    const read = (async () => {
-      const stream = instance.session(sessionId).events({ from, signal: AbortSignal.timeout(10_000) });
-      for await (const { event } of stream) {
-        events.push(event);
-        if (event.type === "run:end") return;
-      }
-    })();
+    const read = readUntil(instance, sessionId, (event) => event.type === "run:end" || undefined, from);
     await instance.session(sessionId).submit({ text, requestId });
-    await read;
-    return events;
+    return (await read).events;
   }
 
   async holdLease(held: boolean): Promise<void> {
@@ -332,9 +350,9 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
     return (await instance.createSession()).id;
   }
 
-  async submit(sessionId: string, text: string, requestId: string): Promise<string> {
+  async submit(sessionId: string, text: string, requestId: string, replyTo?: ReplyAddress): Promise<string> {
     const instance = await this.motoko.instance();
-    return (await instance.session(sessionId).submit({ text, requestId })).submissionId;
+    return (await instance.session(sessionId).submit({ text, requestId, replyTo })).submissionId;
   }
 
   async transcript(sessionId: string): Promise<Transcript> {
@@ -351,10 +369,6 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
 
   async deleteSession(sessionId: string): Promise<void> {
     await (await this.motoko.instance()).session(sessionId).delete();
-  }
-
-  async ask(sessionId: string, text: string, requestId: string, replyTo: ReplyAddress): Promise<string> {
-    return (await (await this.motoko.instance()).session(sessionId).submit({ text, requestId, replyTo })).submissionId;
   }
 
   async reply(sessionId: string, input: ReplyInput): Promise<string> {
@@ -380,6 +394,10 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
 
   async listSessions(): Promise<string[]> {
     return (await (await this.motoko.instance()).listSessions()).map((session) => session.id);
+  }
+
+  async disposeMotoko(): Promise<void> {
+    await this.motoko.dispose();
   }
 
   async instanceState(): Promise<string> {
@@ -461,9 +479,3 @@ export class MotokoSocketObject extends DurableObject<Cloudflare.Env> {
     return requests.get(this.ctx.id.name ?? "") ?? 0;
   }
 }
-
-export default {
-  fetch(): Response {
-    return new Response(null, { status: 404 });
-  },
-};

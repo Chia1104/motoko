@@ -5,22 +5,10 @@ import type { Frame, FrameLoopHandle, Gpu, Target, Texture } from "vgpu";
 import { GLYPH_CELL, GLYPH_FONT, glyphMasks } from "../../lib/glyphs.ts";
 
 import cellsShader from "./ascii-cells.wgsl";
+import type { AsciiFieldProps } from "./ascii-field.tsx";
 import fieldShader from "./ascii-field.wgsl";
 
-export interface AsciiFieldLayerProps {
-  /** The picture the glyphs resolve into, its density in red and its own red in green; `null` leaves the noise. */
-  picture: ImageData | null;
-  /** `#rrggbb` the glyphs are inked in. */
-  color: string;
-  /** `#rrggbb` the picture's own red and the glyphs under the pointer are lit in. */
-  lit: string;
-  /**
-   * Inks every glyph in full, whatever its cell's brightness, and leaves the darkest cells blank: for a picture, which
-   * the field's own shading, each glyph as bright as its cell, would fade.
-   */
-  solid: boolean;
-  /** Most canvas pixels drawn per CSS pixel, however dense the screen. */
-  maxDensity: number;
+export interface AsciiFieldLayerProps extends Required<Pick<AsciiFieldProps, "picture" | "color" | "lit" | "solid">> {
   animating: boolean;
   onReady: () => void;
   onUnavailable: () => void;
@@ -29,8 +17,8 @@ export interface AsciiFieldLayerProps {
 const IMAGE_FADE_MS = 450;
 /** The field stops redrawing this long after the reader last moved, scrolled or typed. */
 const IDLE_MS = 3000;
-/** The face's size against a cell's side: its glyphs stand inside their em, so neighbours keep a gap between them. */
-const GLYPH_FONT_SCALE = 1;
+/** Most canvas pixels drawn per CSS pixel, however dense the screen. */
+const MAX_DENSITY = 1.5;
 /** How far the pointer's trail reaches from its path, in cells. */
 const TRAIL_RADIUS = 8;
 /** Seconds the pointer's trail takes to fade to about a third. */
@@ -134,6 +122,7 @@ function createField(gpu: Gpu, canvas: HTMLCanvasElement, solid: boolean) {
       if (cells) {
         for (const half of cells) half.resize(across);
       } else {
+        // Not `pingPong()`, whose halves the device keeps until it is disposed; nothing but the field holds these.
         cells = [
           target(gpu, { size: across, format: "rgba16float", label: "ascii-cells" }),
           target(gpu, { size: across, format: "rgba16float", label: "ascii-cells" }),
@@ -142,7 +131,7 @@ function createField(gpu: Gpu, canvas: HTMLCanvasElement, solid: boolean) {
 
       if (cellPixels === cell) return;
 
-      const masks = glyphMasks(cellPixels, GLYPH_FONT_SCALE);
+      const masks = glyphMasks(cellPixels);
 
       if (!masks) return;
 
@@ -208,13 +197,12 @@ function createField(gpu: Gpu, canvas: HTMLCanvasElement, solid: boolean) {
 
 type Field = ReturnType<typeof createField>;
 
-/** The field itself, loaded after the page: a static import would put vgpu and the shaders in its first scripts. */
+/** The field itself, in a chunk of its own. */
 export default function AsciiFieldLayer({
   picture,
   color,
   lit,
   solid,
-  maxDensity,
   animating,
   onReady,
   onUnavailable,
@@ -266,13 +254,13 @@ export default function AsciiFieldLayer({
     loop.current ??= frameLoop(gpu.current, (current) => render(current));
   });
 
-  /** Sizes the canvas from the box around it, at no more than `maxDensity` canvas pixels a CSS pixel. */
+  /** Sizes the canvas from the box around it, at no more than `MAX_DENSITY` canvas pixels a CSS pixel. */
   const fit = useEffectEvent(() => {
     const box = canvas.current?.parentElement;
 
     if (!box || !field.current) return;
 
-    const density = Math.min(window.devicePixelRatio || 1, maxDensity);
+    const density = Math.min(window.devicePixelRatio || 1, MAX_DENSITY);
 
     field.current.fit(box.clientWidth, box.clientHeight, Math.max(2, Math.round(GLYPH_CELL * density)));
     drawOnce();

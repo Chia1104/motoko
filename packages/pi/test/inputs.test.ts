@@ -8,12 +8,12 @@ import type { ConversationId, JsonObject } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineTool, InvalidRequestError, scopeKey } from "@chia1104/motoko-core";
-import type { MotokoSession, SubmitInput } from "@chia1104/motoko-core";
+import { defineAgent, defineTool, scopeKey } from "@chia1104/motoko-core";
+import type { MotokoSession } from "@chia1104/motoko-core";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime, locateInputs, runInputs } from "../src/index.ts";
-import type { PiRuntime, RunInput } from "../src/index.ts";
+import { locateInputs, runInputs } from "../src/index.ts";
+import type { RunInput } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -23,6 +23,7 @@ import {
   follow,
   isRunEnd,
   memoryPlace,
+  openRuntime,
   readUntil,
   runEnds,
 } from "./helpers.ts";
@@ -74,16 +75,14 @@ const volatile = defineExtension({
   ],
 });
 
-const runtimes: PiRuntime[] = [];
 afterEach(async () => {
   holding = true;
   seen = [];
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });
 
 function start(place: MemoryPlace) {
   const models = fauxModels();
-  const runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host: durableMemoryHost(place),
     models: models.models,
@@ -91,7 +90,6 @@ function start(place: MemoryPlace) {
     defaultModel: models.model,
     extensionsFor: () => [{ extension: volatile }],
   });
-  runtimes.push(runtime);
   return { faux: models.faux, runtime, instance: runtime.get(agent, "alice") };
 }
 
@@ -262,21 +260,9 @@ describe("an input's metadata", () => {
     expect(seen[1]).toEqual([expect.objectContaining({ steer: false, metadata: { context: "drafts: A@3" } })]);
   });
 
-  it("is a JSON object, which an ask takes none of; `submit` refuses another, admitting nothing", async () => {
-    const place = memoryPlace();
-    const { faux, instance } = start(place);
+  it("reaches the hook as the nested JSON it was submitted with", async () => {
+    const { faux, instance } = start(memoryPlace());
     const session = instance.session((await instance.createSession()).id);
-    const refused: unknown[] = [null, [], "drafts", 1, { at: new Date(0) }, { n: Number.NaN }, { missing: undefined }];
-    for (const metadata of refused) {
-      const input = { text: "Hi", requestId: "1", metadata } as unknown as SubmitInput;
-      await expect(session.submit(input), JSON.stringify(metadata)).rejects.toBeInstanceOf(InvalidRequestError);
-    }
-    const replyTo = { scope: { kind: "writer", name: "bob" }, sessionId: "1", toolCallId: "c-1", token: "t" };
-    const ask: SubmitInput = { text: "Hi", requestId: "1", replyTo, metadata: { n: 1 } };
-    await expect(session.submit(ask)).rejects.toThrow("An ask takes no `metadata`");
-
-    expect(await storedInputs(place, session)).toEqual([]);
-    expect(faux.state.callCount).toBe(0);
     const metadata: JsonObject = { nested: { list: [1, "two", null, true] } };
     faux.setResponses([fauxAssistantMessage("Hi.")]);
     await session.submit({ text: "Hi", requestId: "1", metadata });

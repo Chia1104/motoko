@@ -37,7 +37,6 @@ export function durableObjectStore(
   }
   const own = scopeKey(scope);
   const served = (asked: StorageScope) => {
-    assertScope(asked);
     if (scopeKey(asked) !== own) {
       throw new TypeError(`This Durable Object's store serves its own scope ${own} alone, not ${scopeKey(asked)}`);
     }

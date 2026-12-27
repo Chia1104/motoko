@@ -4,15 +4,14 @@
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { Wake } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime } from "../src/index.ts";
+import type { MotokoHost } from "../src/index.ts";
 
-import { durableMemoryHost, eventually, fauxModels, isRunEnd, readUntil } from "./helpers.ts";
+import { durableMemoryHost, eventually, fauxModels, isRunEnd, openRuntime, readUntil } from "./helpers.ts";
 
 let release: () => void = () => undefined;
 let holding: () => void = () => undefined;
@@ -31,11 +30,6 @@ const hold = defineTool({
 });
 
 const agent = defineAgent({ kind: "alarm", instructions: "You answer.", tools: [hold] });
-
-const runtimes: PiRuntime[] = [];
-afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
-});
 
 function setup() {
   const arms: Wake[] = [];
@@ -69,8 +63,7 @@ function setup() {
     },
   };
   const { faux, models, model } = fauxModels();
-  const runtime = createPiRuntime({ agents: [agent], host, models, ports: {}, defaultModel: model });
-  runtimes.push(runtime);
+  const runtime = openRuntime({ agents: [agent], host, models, ports: {}, defaultModel: model });
   const pauseNextActive = () => {
     const { promise: resumed, resolve: resume } = Promise.withResolvers<void>();
     const { promise: armed, resolve: reached } = Promise.withResolvers<void>();

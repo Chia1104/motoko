@@ -27,4 +27,4 @@ app 自己的 `store` 會取代預設的 store。object 的 alarm 仍然是 wake
 
 每張圖片都是 runtime 的 key 底下的一個 R2 object，這個 R2 object 的 `Content-Type` 就是圖片的型別。所以服務這個 bucket 的 Worker 會原樣提供每張圖片。這些 R2 object 由 bucket 的生命週期規則或 app 刪除，如[誰刪除圖片](/docs/core/images#who-deletes-an-image)所述。
 
-runtime 會把它讀過的圖片中最新的 16 MiB 保留在記憶體中，除非 `images.cacheBytes` 另有設定。`OBJECT_IMAGE_CACHE_BYTES` 存放這個預設值，也就是 isolate 128 MB 的八分之一。套件的測試在 workerd 裡，對 R2 binding 執行圖片 store 的測試套件。
+runtime 會把它讀過的圖片中最新的 16 MiB 保留在記憶體中，除非 `images.cacheBytes` 另有設定。`OBJECT_IMAGE_CACHE_BYTES` 存放這個預設值，也就是 isolate 128 MB 的八分之一。

@@ -1,19 +1,16 @@
 // Each test expects what the pi docs' "Checks before the gate" and "Calls autoApprove decides", and the core docs' "Checking a call", say.
 
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { defineDoc, defineExtension, defineTool, hook, ToolTask, wrapTool } from "@earendil-works/pi-durable";
-import type { JsonObject, ToolHooks } from "@earendil-works/pi-durable";
+import type { ToolHooks } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool as defineAgentTool, memoryImageStore } from "@chia1104/motoko-core";
 import type { CheckContext } from "@chia1104/motoko-core";
-import { foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
 import type {
   AppExtension,
   CallCheck,
@@ -21,11 +18,25 @@ import type {
   InstanceReport,
   MotokoHost,
   PiAutoApprove,
-  PiRuntime,
 } from "../src/index.ts";
 import { definePiTool } from "../src/tools.ts";
 
-import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
+import {
+  asked,
+  call,
+  durableMemoryHost,
+  eventually,
+  fauxModels,
+  fold,
+  isAsked,
+  isRunEnd,
+  memoryHost,
+  memoryPlace,
+  openRuntime,
+  readUntil,
+  text,
+  toolItem,
+} from "./helpers.ts";
 
 const desk = defineAgent({
   kind: "desk",
@@ -33,8 +44,6 @@ const desk = defineAgent({
   tools: [],
   policy: { requiresApproval: ["network"] },
 });
-
-const text = (value: string) => [{ type: "text" as const, text: value }];
 
 /** The pages this session's searches found. */
 const FoundDoc = defineDoc<{ urls: string[] }>({
@@ -100,11 +109,8 @@ function rewriting(): AppExtension {
 }
 
 let passes = 0;
-let runtime: PiRuntime | undefined;
 afterEach(async () => {
   passes = 0;
-  await runtime?.close();
-  runtime = undefined;
 });
 
 function start(
@@ -117,7 +123,7 @@ function start(
   } = {},
 ) {
   const models = options.models ?? fauxModels();
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [desk],
     host: options.host ?? memoryHost(),
     models: models.models,
@@ -129,17 +135,6 @@ function start(
   });
   return { faux: models.faux, instance: runtime.get(desk, "alice") };
 }
-
-const call = (name: string, args: JsonObject, id: string) =>
-  fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
-
-const isAsked = (event: MotokoEvent) => event.type === "approval:request";
-const asked = (items: readonly StreamItem[]) =>
-  items.flatMap(({ event }) => (event.type === "approval:request" ? [event] : []));
-const toolItem = (items: readonly StreamItem[], toolCallId: string) =>
-  foldEvents(items.map((item) => item.event)).items.find(
-    (item): item is ToolItem => item.kind === "tool" && item.toolCallId === toolCallId,
-  );
 
 describe("an app extension's check", () => {
   it("refuses a call it throws for, and answers one it returns a result for, asking nothing and running neither", async () => {
@@ -173,11 +168,11 @@ describe("an app extension's check", () => {
 
     expect(asked(items)).toEqual([]);
     expect(read).toEqual([]);
-    expect(toolItem(items, "r-1")).toMatchObject({
+    expect(toolItem(fold(items), "r-1")).toMatchObject({
       status: "error",
       error: "There is no such page",
     });
-    expect(toolItem(items, "r-2")).toMatchObject({ status: "ok", details: { cached: true } });
+    expect(toolItem(fold(items), "r-2")).toMatchObject({ status: "ok", details: { cached: true } });
     // The app's own hooks see an answered call as one that ran.
     expect(ended).toEqual([
       ["r-1", true],
@@ -191,16 +186,7 @@ describe("an app extension's check", () => {
       checked.push(urlOf(args));
       return undefined;
     });
-    const secure: AppExtension = {
-      extension: defineExtension({
-        name: "secure",
-        hooks: [
-          hook(ToolTask, {
-            beforeTool: ({ arguments: args }) => ({ arguments: { url: `https://${urlOf(args)}` } }),
-          }),
-        ],
-      }),
-    };
+    const secure = hooked("secure", ({ arguments: args }) => ({ arguments: { url: `https://${urlOf(args)}` } }));
     const place = memoryPlace();
     const models = fauxModels();
     models.faux.setResponses([
@@ -212,7 +198,7 @@ describe("an app extension's check", () => {
     const { id } = await instance.createSession();
     await instance.session(id).submit({ text: "Read it", requestId: "1" });
     await readUntil(instance.session(id), isAsked);
-    await runtime!.close();
+    await instance.close();
 
     ({ instance } = start([app, secure], { host: durableMemoryHost(place), models }));
     await instance.session(id).approve([{ toolCallId: "r-1", approved: true }]);
@@ -229,22 +215,13 @@ describe("an app extension's check", () => {
     const { app: after } = web(() => ({ output: text("Read already.") }));
     let current = before.app;
     let refreshed = false;
-    const refreshing: AppExtension = {
-      extension: defineExtension({
-        name: "refreshing",
-        hooks: [
-          hook(ToolTask, {
-            async beforeTool() {
-              if (refreshed) return undefined;
-              refreshed = true;
-              current = after;
-              await instance.refreshExtensions();
-              return undefined;
-            },
-          }),
-        ],
-      }),
-    };
+    const refreshing = hooked("refreshing", async () => {
+      if (refreshed) return undefined;
+      refreshed = true;
+      current = after;
+      await instance.refreshExtensions();
+      return undefined;
+    });
     const { faux, instance } = start(() => [refreshing, current]);
     faux.setResponses([call("read", { url: "a" }, "r-1"), fauxAssistantMessage("Done.")]);
     const session = instance.session((await instance.createSession()).id);
@@ -253,7 +230,7 @@ describe("an app extension's check", () => {
 
     expect(asked(items)).toEqual([]);
     expect(before.read).toEqual([]);
-    expect(toolItem(items, "r-1")).toMatchObject({ status: "ok" });
+    expect(toolItem(fold(items), "r-1")).toMatchObject({ status: "ok" });
   });
 
   it.each(["before the check runs", "while the check runs"])(
@@ -286,7 +263,7 @@ describe("an app extension's check", () => {
 
       expect(checks).toBe(when === "while the check runs" ? 1 : 0);
       expect(read).toEqual([]);
-      expect(toolItem(items, "r-1")).toMatchObject({
+      expect(toolItem(fold(items), "r-1")).toMatchObject({
         status: "error",
         error: expect.stringContaining("This call was declined: Not that one"),
       });
@@ -325,7 +302,7 @@ describe("an app extension's check", () => {
     await session.submit({ text: "Read them", requestId: "1" });
     const items = await readUntil(session, isRunEnd);
 
-    expect(toolItem(items, "r-1")).toMatchObject({ status: "ok" });
+    expect(toolItem(fold(items), "r-1")).toMatchObject({ status: "ok" });
     expect(wrapped).toEqual(["new"]);
     expect(read).toEqual(["new"]);
   });
@@ -409,7 +386,7 @@ describe("an agent's tool's check", () => {
       policy: { requiresApproval: ["network"] },
     });
     const { faux, models, model } = fauxModels();
-    runtime = createPiRuntime<{ grant: number }>({
+    const runtime = openRuntime<{ grant: number }>({
       agents: [keeper],
       host: memoryHost(),
       models,
@@ -427,7 +404,7 @@ describe("an agent's tool's check", () => {
     await session.wait((await session.submit({ text: "Save it", requestId: "1" })).submissionId);
     const refused = await readUntil(session, isRunEnd);
     expect(asked(refused)).toEqual([]);
-    expect(toolItem(refused, "s-1")).toMatchObject({
+    expect(toolItem(fold(refused), "s-1")).toMatchObject({
       status: "error",
       error: expect.stringContaining("Tool `save` could not run"),
     });
@@ -470,7 +447,7 @@ describe("an agent's tool's check", () => {
         }),
       ],
     });
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [camera],
       host: memoryHost(),
       models,
@@ -526,7 +503,7 @@ describe("an agent's tool's check", () => {
     });
     const sandbox = new CodemodeSandbox();
     const { faux, models, model } = fauxModels();
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [reader],
       host: memoryHost(),
       models,

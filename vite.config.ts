@@ -6,13 +6,8 @@ export default defineConfig({
     printWidth: 120,
     sortPackageJson: false,
     ignorePatterns: [
-      "pnpm-lock.yaml",
-      "coverage",
-      ".vscode",
-      ".idea",
-      // drizzle-kit writes the migrations, and the bench writes its results.
+      // drizzle-kit writes the migrations.
       "packages/store-postgres/migrations/**",
-      "packages/store-postgres/bench/results/**",
       "packages/store-mysql/migrations/**",
       // TanStack Router writes the docs site's route tree.
       "apps/docs/src/routeTree.gen.ts",
@@ -32,14 +27,7 @@ export default defineConfig({
   lint: {
     extends: [baseConfig],
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
-    ignorePatterns: [
-      "**/*.d.ts",
-      "dist/**",
-      "node_modules/**",
-      "packages/store-postgres/migrations/**",
-      "packages/store-mysql/migrations/**",
-      "apps/docs/src/routeTree.gen.ts",
-    ],
+    ignorePatterns: ["**/*.d.ts", "apps/docs/src/routeTree.gen.ts"],
     options: { typeAware: true, typeCheck: true },
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
@@ -61,7 +49,13 @@ export default defineConfig({
         },
       },
       {
-        files: ["packages/wire/src/**", "packages/core/src/**", "packages/pi/src/**", "packages/durable/src/**"],
+        // What pi-durable stores must be a `JsonObject`, and Drizzle's rows a `Record<string, unknown>`: only a type
+        // alias has the implicit index signature these take.
+        files: ["packages/pi/src/engine/**", "packages/store-postgres/src/**", "packages/store-mysql/src/**"],
+        rules: { "typescript/consistent-type-definitions": "off" },
+      },
+      {
+        files: ["packages/{wire,core,pi,durable,client}/src/**"],
         rules: {
           "no-restricted-imports": [
             "error",
@@ -69,22 +63,13 @@ export default defineConfig({
               patterns: [
                 {
                   group: ["node:*", "**/node"],
-                  message:
-                    "@chia1104/motoko-wire, -core, -pi and -durable are runtime-agnostic: reach Node through a host or the app.",
+                  message: "This package also runs outside Node: reach Node through a host or the app.",
                 },
               ],
             },
           ],
-        },
-      },
-      {
-        // The client runs in a browser.
-        files: ["packages/client/src/**"],
-        rules: {
-          "no-restricted-imports": [
-            "error",
-            { patterns: [{ group: ["node:*"], message: "@chia1104/motoko-client runs in a browser." }] },
-          ],
+          // The type checker lets these through where pi-ai's types load Node's.
+          "no-restricted-globals": ["error", "process", "Buffer", "global", "setImmediate", "__dirname", "__filename"],
         },
       },
       {
@@ -101,7 +86,7 @@ export default defineConfig({
     ],
   },
   staged: {
-    "*.{js,jsx,cjs,mjs,ts,mts,tsx,json,md}": "vp fmt --no-error-on-unmatched-pattern",
+    "*": "vp fmt --no-error-on-unmatched-pattern",
   },
   run: {
     cache: true,

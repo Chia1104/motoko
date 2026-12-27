@@ -16,7 +16,7 @@ skill leaves them out.
 
 Run from the root with Vite+ (`vp`):
 
-- `vp check`: format, lint and type-aware lint. `vp check --fix` formats and applies safe fixes.
+- `vp check`: format, lint, type-aware lint and type check. `vp check --fix` formats and applies safe fixes.
 - `vp run -r typecheck`, `vp run -r test`, `vp run -r build`.
 - `vp run ready`: the four above, in order.
 
@@ -57,7 +57,8 @@ TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:5432/postgres TEST_MYSQL_URL=
 - A library reports through the app's `onReport`. `console` is for CLIs, examples, benches and scripts only.
 - Two places enforce the import rules above: `packages/node/test/workspace.test.ts` (pi's exact peer version, no
   re-export of pi, and what `wire`, `core`, `client` and `durable` may import) and the `no-restricted-imports` rules in
-  the root `vite.config.ts` (no `node:*` import in `wire`, `core`, `pi`, `durable` and `client`).
+  the root `vite.config.ts` (no `node:*` import in `wire`, `core`, `pi`, `durable` and `client`), whose
+  `no-restricted-globals` rule keeps Node's globals out of the same five.
 - Behaviour asserted by `packages/core/src/testing/*` or `registerStoreConformance` stays there rather than being
   duplicated in package-local tests; graduating a contract into a shared conformance suite removes its superseded local
   tests in the same change. Test shared helpers, option validation, retry state machines and `InstanceLifecycle`

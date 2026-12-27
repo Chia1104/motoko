@@ -10,8 +10,8 @@ import type { ImageStoreOptions } from "./images.ts";
 import type { ApprovalCall, AutoApprove, MotokoRuntime, DeliverReply, OutgoingReply } from "./session.ts";
 import { answersCases } from "./testing/answers.ts";
 import { delegatesCases } from "./testing/delegates.ts";
-import { fail, show, caseAgent, extractorAgent, newCouncil, testImageStore } from "./testing/harness.ts";
-import type { AgentChange, Approval, Asking, Requested, RuntimeCase } from "./testing/harness.ts";
+import { fail, show, caseAgent, extractorAgent, newLog, testImageStore } from "./testing/harness.ts";
+import type { AgentChange, Requested, RuntimeCase } from "./testing/harness.ts";
 import { imagesCases } from "./testing/images.ts";
 import { inputsCases } from "./testing/inputs.ts";
 import { persistenceCases } from "./testing/persistence.ts";
@@ -26,7 +26,10 @@ import { usageCases } from "./testing/usage.ts";
 export { registerImageStoreConformance } from "./testing/image-store.ts";
 export type { ImageStoreProvider } from "./testing/image-store.ts";
 
-/** The test runner's `describe` and `it`, such as Vitest's. */
+/**
+ * The test runner's `describe` and `it`, such as Vitest's. A case waits 10 s for an event before it fails with what it
+ * read instead, so give the runner a longer timeout: Vitest's `testTimeout` is 5 s unless it is set.
+ */
 export interface ConformanceRunner {
   readonly describe: (name: string, body: () => void) => void;
   readonly it: (name: string, body: () => Promise<void>) => void;
@@ -44,12 +47,11 @@ export interface RuntimeConformanceSetup {
   readonly deliverReply: DeliverReply;
   /**
    * Decides the calls that the session's rule or the agent's policy gates, as the runtime's `autoApprove` option says.
-   * The session contract's cases give one that asks the operator until a case decides otherwise.
    */
-  readonly autoApprove?: AutoApprove;
+  readonly autoApprove: AutoApprove;
   /**
-   * Given in the cases of the image store alone: the runtime keeps the images of messages and tool results in its
-   * store, as its `images` option says.
+   * Given in the cases of the image store and of a snapshot: the runtime keeps the images of messages and tool results
+   * in its store, as its `images` option says.
    */
   readonly images?: ImageStoreOptions;
 }
@@ -154,12 +156,9 @@ export function registerSnapshotConformance(
     for (const [title, run] of Object.entries(snapshotCases)) {
       runner.it(title, async () => {
         const { models, defaultModel, script, requests } = scripted();
-        const ran: string[] = [];
-        const asking: Asking = { asked: [], cancelled: [] };
-        const approvals: Approval[] = [];
-        const requestIds: string[] = [];
-        const council = newCouncil();
-        const agent = caseAgent(ran, Promise.withResolvers<void>().promise, asking, approvals, requestIds, council);
+        const log = newLog();
+        const { ran } = log;
+        const agent = caseAgent(log);
         const images = testImageStore();
         const setup: RuntimeConformanceSetup = {
           agents: [agent, extractorAgent(ran)],
@@ -180,16 +179,7 @@ export function registerSnapshotConformance(
               const instance = source.get(agent, crypto.randomUUID());
               const redeploy = async (change?: AgentChange) => {
                 await target.close();
-                const deployed = caseAgent(
-                  ran,
-                  Promise.withResolvers<void>().promise,
-                  asking,
-                  approvals,
-                  requestIds,
-                  council,
-                  change,
-                );
-                target = givingBack(openTarget({ ...setup, agents: [deployed, extractorAgent(ran)] }));
+                target = givingBack(openTarget({ ...setup, agents: [caseAgent(log, change), extractorAgent(ran)] }));
                 return target;
               };
               const imported = target.get(agent, crypto.randomUUID());
@@ -253,14 +243,10 @@ async function runCase(
   withRuntime: (use: (open: (setup: RuntimeConformanceSetup) => Opened) => Promise<void>) => Promise<void>,
   run: RuntimeCase,
 ): Promise<void> {
-  const { models, defaultModel, reasoningModel, script, lastMessages, requested } = scripted();
-  const ran: string[] = [];
-  const { promise: released, resolve: release } = Promise.withResolvers<void>();
-  const asking: Asking = { asked: [], cancelled: [] };
-  const approvals: Approval[] = [];
-  const requestIds: string[] = [];
-  const council = newCouncil();
-  const agent = caseAgent(ran, released, asking, approvals, requestIds, council);
+  const { models, defaultModel, reasoningModel, script, lastMessages, requested, requests } = scripted();
+  const log = newLog();
+  const { ran, approvals, requestIds, asking, council } = log;
+  const agent = caseAgent(log);
   const extractor = extractorAgent(ran);
   let current: Opened | undefined;
   const opened: Opened[] = [];
@@ -312,9 +298,10 @@ async function runCase(
         script,
         lastMessages,
         requested,
+        requests,
         defaultModel,
         reasoningModel,
-        release,
+        release: log.released.resolve,
         asked: asking.asked,
         cancelled: asking.cancelled,
         whenAsked: (onStart) => {
@@ -329,7 +316,7 @@ async function runCase(
         },
         delivered,
         images,
-        deployed: (change) => caseAgent(ran, released, asking, approvals, requestIds, council, change),
+        deployed: (change) => caseAgent(log, change),
         async reopen(agents = setup.agents) {
           await current?.runtime.close();
           return start(agents);

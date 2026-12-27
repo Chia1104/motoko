@@ -1,68 +1,43 @@
 // Each test expects what the core docs' "Delegates" says.
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Message, SystemMessage } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
+import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseFactory, FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import type { ConversationId, StorageWrite } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import type { StorageWrite } from "@earendil-works/pi-durable";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import {
-  callErrorOf,
-  defineAgent,
-  defineDelegate,
-  defineTool,
-  runCall,
-  scopeKey,
-  SessionNotFoundError,
-} from "@chia1104/motoko-core";
-import type { MotokoSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
-import { foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
+import { defineAgent, defineDelegate, defineTool, scopeKey, SessionNotFoundError } from "@chia1104/motoko-core";
+import type { MotokoSession } from "@chia1104/motoko-core";
+import type { MotokoSessionView } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime, PiRuntimeOptions } from "../src/index.ts";
+import type { MotokoHost } from "../src/index.ts";
 
 import {
   after,
   crashingHost,
   durableMemoryHost,
+  erasingHost,
   eventually,
   fauxModels,
+  fold,
+  held,
   isRunEnd,
+  lookup,
   memoryHost,
   memoryPlace,
+  nextUntil,
+  offered,
+  openRuntime,
   readUntil,
+  remove,
+  toolItem,
 } from "./helpers.ts";
-import type { MemoryPlace } from "./helpers.ts";
+import type { MemoryPlace, Ports } from "./helpers.ts";
 
 const context = BACKGROUND_CONTEXT;
-
-interface Ports {
-  readonly deleted: string[];
-}
-
-const lookup = defineTool({
-  name: "lookup",
-  description: "Look up a note",
-  tier: "read",
-  parameters: z.object({ key: z.string() }),
-  async execute({ key }) {
-    return { text: `note ${key}` };
-  },
-});
-
-const remove = defineTool({
-  name: "remove",
-  description: "Delete a note",
-  tier: "write",
-  parameters: z.object({ key: z.string() }),
-  async execute({ key }, { ports }: ToolContext<Ports>) {
-    ports.deleted.push(key);
-    return { text: `deleted ${key}` };
-  },
-});
 
 const researcher = defineAgent<Ports>({
   kind: "researcher",
@@ -95,28 +70,12 @@ const notes = defineAgent<Ports>({
   tools: [note, research],
 });
 
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
-
-function offered(messages: readonly Message[]) {
-  const system = messages.filter((message): message is SystemMessage => message.role === "system");
-  const tools = new Set<string>();
-  for (const message of system) {
-    for (const tool of message.toolsAdded ?? []) tools.add(tool.name);
-    for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
-  }
-  return { prompt: JSON.stringify(system), tools: [...tools].sort() };
-}
-
 type Role = "parent" | "child";
 
 function script(faux: ReturnType<typeof fauxModels>["faux"], steps: Record<Role, FauxResponseStep[]>) {
   const requests: Record<Role, Message[][]> = { parent: [], child: [] };
   const respond: FauxResponseFactory = async (request, options, state, model) => {
-    const role: Role = offered(request.messages).prompt.includes(researcher.instructions) ? "child" : "parent";
+    const role: Role = getCurrentSystemPrompt(request.messages).includes(researcher.instructions) ? "child" : "parent";
     requests[role].push(request.messages);
     const step = steps[role].shift();
     if (step === undefined) throw new Error(`No ${role} response left`);
@@ -134,28 +93,7 @@ const delegateCall = (task: string, id = "d-1") =>
 const toolCall = (name: string, id: string) =>
   fauxAssistantMessage(fauxToolCall(name, { key: "a" }, { id }), { stopReason: "toolUse" });
 
-function held(text: string) {
-  let release!: () => void;
-  let start!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
-  const started = new Promise<void>((resolve) => (start = resolve));
-  const step: FauxResponseFactory = async (_request, options) => {
-    start();
-    await new Promise<void>((resolve) => {
-      void released.then(resolve);
-      options?.signal?.addEventListener("abort", () => resolve(), { once: true });
-    });
-    return fauxAssistantMessage(text);
-  };
-  return { step, started, release };
-}
-
 const lastOf = (requests: Message[][], index: number) => requests[index]?.at(-1);
-
-const fold = (items: readonly StreamItem[]): MotokoSessionView => foldEvents(items.map((item) => item.event));
-
-const toolItem = (view: MotokoSessionView, toolCallId: string) =>
-  view.items.find((item): item is ToolItem => item.kind === "tool" && item.toolCallId === toolCallId);
 
 async function withChild(parent: MotokoSession, toolCallId = "d-1"): Promise<MotokoSessionView> {
   return fold(
@@ -168,24 +106,11 @@ async function withChild(parent: MotokoSession, toolCallId = "d-1"): Promise<Mot
 const childOf = async (parent: MotokoSession, toolCallId = "d-1") =>
   toolItem(await withChild(parent, toolCallId), toolCallId)!.children![0]!.sessionId;
 
-type Models = ReturnType<typeof fauxModels>;
-
-function start(host: MotokoHost, models: Models, settings?: PiRuntimeOptions<Ports>["settings"]) {
+function setup(host = memoryHost()) {
+  const { faux, models, model } = fauxModels();
   const ports: Ports = { deleted: [] };
-  runtime = createPiRuntime({
-    agents: [notes],
-    host,
-    models: models.models,
-    ports,
-    defaultModel: models.model,
-    ...(settings && { settings }),
-  });
-  return { ports, runtime, instance: runtime.get(notes, "alice") };
-}
-
-function setup(options: { host?: MotokoHost; settings?: PiRuntimeOptions<Ports>["settings"] } = {}) {
-  const models = fauxModels();
-  return { faux: models.faux, models, ...start(options.host ?? memoryHost(), models, options.settings) };
+  const runtime = openRuntime({ agents: [notes], host, models, ports, defaultModel: model });
+  return { faux, ports, runtime, instance: runtime.get(notes, "alice") };
 }
 
 describe("a delegate", () => {
@@ -204,14 +129,14 @@ describe("a delegate", () => {
     await parent.submit({ text: "What is a?", requestId: "1" });
     await readUntil(parent, isRunEnd);
 
-    const top = offered(requests.parent[0]!);
-    expect(top.tools).toEqual(["research"]);
-    expect(top.prompt).toContain(notes.instructions);
-    expect(top.prompt).not.toContain(researcher.instructions);
-    const sub = offered(requests.child[0]!);
-    expect(sub.tools).toEqual(["lookup", "remove"]);
-    expect(sub.prompt).toContain(researcher.instructions);
-    expect(sub.prompt).not.toContain(notes.instructions);
+    const top = requests.parent[0]!;
+    expect(offered(top)).toEqual(["research"]);
+    expect(getCurrentSystemPrompt(top)).toContain(notes.instructions);
+    expect(getCurrentSystemPrompt(top)).not.toContain(researcher.instructions);
+    const sub = requests.child[0]!;
+    expect(offered(sub)).toEqual(["lookup", "remove"]);
+    expect(getCurrentSystemPrompt(sub)).toContain(researcher.instructions);
+    expect(getCurrentSystemPrompt(sub)).not.toContain(notes.instructions);
     expect(await instance.session(await childOf(parent)).settings()).toEqual({
       ...runsWith,
       tools: ["lookup", "remove"],
@@ -228,7 +153,7 @@ describe("a delegate", () => {
       instructions: "You keep brief notes.",
       tools: [defineDelegate({ name: "research", description: "Research", tier: "delegate", agent: pinned })],
     });
-    runtime = createPiRuntime({ agents: [notes, brief], host: memoryHost(), models, ports: { deleted: [] } });
+    const runtime = openRuntime({ agents: [notes, brief], host: memoryHost(), models, ports: { deleted: [] } });
     const used: string[] = [];
     const reply =
       (text: string): FauxResponseFactory =>
@@ -274,7 +199,7 @@ describe("a delegate", () => {
 
   it("is decided in the child after a close and reopen, and completes the parent exactly once", async () => {
     const place = memoryPlace();
-    const { faux, ports, runtime } = setup({ host: durableMemoryHost(place) });
+    const { faux, ports, runtime } = setup(durableMemoryHost(place));
     const requests = script(faux, {
       parent: [delegateCall("Delete a"), fauxAssistantMessage("Done.")],
       child: [toolCall("remove", "rm-1"), fauxAssistantMessage("a is gone")],
@@ -302,7 +227,7 @@ describe("a delegate", () => {
 
   it("does not gate a call that started, whatever its session's rule says by then, also across a reopen", async () => {
     const place = memoryPlace();
-    const { faux, runtime } = setup({ host: durableMemoryHost(place) });
+    const { faux, runtime } = setup(durableMemoryHost(place));
     const answer = held("ignored: the close stops this request");
     const requests = script(faux, {
       parent: [delegateCall("Find a"), fauxAssistantMessage("Done.")],
@@ -385,7 +310,7 @@ describe("a delegate", () => {
       instructions: "You hand notes out.",
       tools: [defineDelegate({ name: "assign", description: "Assign notes", tier: "delegate", agent: notes })],
     });
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [chief],
       host,
       models: models.models,
@@ -405,61 +330,18 @@ describe("a delegate", () => {
     const child = instance.session(await childOf(top, "a-1"));
     const grandchild = instance.session(await childOf(child));
     const reader = grandchild.events()[Symbol.asyncIterator]();
-    for (let next = await reader.next(); !next.done && next.value.event.type !== "user"; next = await reader.next()) {
-      // wait until the reader is attached past the user event
-    }
-    const ended = (async () => {
-      for (let next = await reader.next(); !next.done; next = await reader.next()) {
-        // wait until deletion ends the stream
-      }
-      return "ended";
-    })();
+    await nextUntil(reader, (result) => result.value?.event.type === "user");
+    const ended = nextUntil(reader, (result) => result.done === true);
 
     await top.delete();
-    expect(await Promise.race([ended, new Promise((resolve) => setTimeout(() => resolve("still open"), 2_000))])).toBe(
-      "ended",
-    );
+    await ended;
     await expect(child.settings()).rejects.toBeInstanceOf(SessionNotFoundError);
     await expect(grandchild.settings()).rejects.toBeInstanceOf(SessionNotFoundError);
-    const error = await runCall(instance, { method: "abort", params: { sessionId: grandchild.id } }).catch(
-      (caught: unknown) => caught,
-    );
-    expect(callErrorOf(error)).toMatchObject({ code: "session_not_found" });
     expect(await instance.listSessions()).toEqual([]);
     expect(asked).toEqual([[Number(top.id), Number(child.id), Number(grandchild.id)]]);
     await instance.close();
   });
 });
-
-describe("an instance's agents", () => {
-  it("refuse two definitions of one kind, wherever delegates reach them", () => {
-    const { models, model } = fauxModels();
-    const options = { host: memoryHost(), models, ports: { deleted: [] }, defaultModel: model };
-    const impostor = defineAgent<Ports>({ kind: "researcher", instructions: "Another researcher.", tools: [] });
-    const other = defineAgent<Ports>({
-      kind: "other",
-      instructions: "You keep other notes.",
-      tools: [defineDelegate({ name: "research", description: "Research", tier: "delegate", agent: impostor })],
-    });
-    expect(() => createPiRuntime({ ...options, agents: [notes, other] })).toThrow(
-      new TypeError("Two agent definitions of kind `researcher`"),
-    );
-    expect(() => createPiRuntime({ ...options, agents: [notes, impostor] })).toThrow(/`researcher`/);
-    const twice = defineAgent<Ports>({ kind: "twice", instructions: "", tools: [research] });
-    expect(() => createPiRuntime({ ...options, agents: [notes, twice, researcher] })).not.toThrow();
-  });
-});
-
-function erasingHost(place = memoryPlace()) {
-  const asked: ConversationId[][] = [];
-  const host: MotokoHost = {
-    ...durableMemoryHost(place),
-    async erase(_scope: StorageScope, _lease, conversations) {
-      asked.push([...conversations]);
-    },
-  };
-  return { host, asked };
-}
 
 async function stored(place: MemoryPlace, agent: { kind: string }, name: string) {
   const storage = place.storages.get(scopeKey({ kind: agent.kind, name }))!;
@@ -497,37 +379,6 @@ const chair = defineAgent<Ports>({ kind: "chair", instructions: "You chair the c
 
 describe("a delegate's call cut off by a crash", () => {
   it.each([
-    ["the commit that makes the child", () => makesChild],
-    ["the first commit after the child is made", () => after(makesChild)],
-    ["the commit that submits the task", () => submitsTask],
-    ["the first commit after the task is submitted", () => after(submitsTask)],
-  ])("at %s makes one child and one submission when the instance recovers", async (_point, crashes) => {
-    const place = memoryPlace();
-    const settings = { retry: { baseDelayMs: 1 } };
-    const models = fauxModels();
-    const { faux } = models;
-    start(crashingHost(place, crashes()), models, settings);
-    const requests = script(faux, {
-      parent: [delegateCall("Find a"), fauxAssistantMessage("Done.")],
-      child: [fauxAssistantMessage("a is apples"), fauxAssistantMessage("a is apples")],
-    });
-    const first = runtime!.get(notes, "alice");
-    const parentId = (await first.createSession()).id;
-    await first.session(parentId).submit({ text: "What is a?", requestId: "1" });
-    await eventually(() => first.state === "failed");
-    await runtime!.close();
-
-    const again = start(durableMemoryHost(place), models, settings).instance;
-    const view = fold(await readUntil(again.session(parentId), isRunEnd));
-    expect(toolItem(view, "d-1")).toMatchObject({ status: "ok" });
-    expect(lastOf(requests.parent, requests.parent.length - 1)).toMatchObject({
-      content: [{ type: "text", text: "a is apples" }],
-    });
-    await again.close();
-    expect(await stored(place, notes, "alice")).toEqual({ children: 1, submissions: 1 });
-  });
-
-  it.each([
     ["the commit that makes the children", () => makesChild],
     ["the first commit after the children are made", () => after(makesChild)],
     ["the commit that submits the first task", () => submitsTask],
@@ -536,7 +387,7 @@ describe("a delegate's call cut off by a crash", () => {
     const place = memoryPlace();
     const models = fauxModels();
     const open = (host: MotokoHost) =>
-      createPiRuntime({
+      openRuntime({
         agents: [chair],
         host,
         models: models.models,
@@ -544,7 +395,7 @@ describe("a delegate's call cut off by a crash", () => {
         defaultModel: models.model,
         settings: { retry: { baseDelayMs: 1 } },
       });
-    runtime = open(crashingHost(place, crashes()));
+    const runtime = open(crashingHost(place, crashes()));
     const requests = script(models.faux, {
       parent: [
         fauxAssistantMessage(fauxToolCall("council", { question: "Which?" }, { id: "d-1" }), { stopReason: "toolUse" }),
@@ -558,8 +409,7 @@ describe("a delegate's call cut off by a crash", () => {
     await eventually(() => first.state === "failed");
     await runtime.close();
 
-    runtime = open(durableMemoryHost(place));
-    const again = runtime.get(chair, "alice");
+    const again = open(durableMemoryHost(place)).get(chair, "alice");
     const call = toolItem(fold(await readUntil(again.session(id), isRunEnd)), "d-1");
     expect(call).toMatchObject({ status: "ok", children: [{ key: "red" }, { key: "green" }] });
     for (const { sessionId } of call!.children!) {

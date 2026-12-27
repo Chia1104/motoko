@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
@@ -72,50 +72,18 @@ export function scopeFile(directory: string, scope: StorageScope): string {
   return join(directory, scopeFileSegment(scope.kind), `${scopeFileSegment(scope.name)}${SQLITE}`);
 }
 
-function segmentValue(segment: string): string | undefined {
-  const bytes: number[] = [];
-  for (let index = 0; index < segment.length; index += 1) {
-    const char = segment[index]!;
-    if (char === "%") {
-      const hex = segment.slice(index + 1, index + 3);
-      if (!/^[0-9A-F]{2}$/.test(hex)) return undefined;
-      bytes.push(Number.parseInt(hex, 16));
-      index += 2;
-    } else if (SAFE.test(char)) {
-      bytes.push(char.charCodeAt(0));
-    } else {
-      return undefined;
-    }
-  }
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
-  } catch {
-    return undefined;
-  }
-}
+const sideFileOf = (file: string) => `${file.slice(0, -SQLITE.length)}${DIGEST_SCOPE_SIDE_FILE}`;
 
-function holdsDigest(file: string): boolean {
-  return segmentValue(basename(dirname(file))) === undefined || segmentValue(basename(file, SQLITE)) === undefined;
-}
+/** Only a segment cut to a digest holds a `~`. `scopeFileSegment` writes a value's own as `%7E`. */
+const holdsDigest = (file: string) => basename(dirname(file)).includes("~") || basename(file).includes("~");
 
 async function scopeOfFile(directory: string, file: string): Promise<StorageScope | undefined> {
-  const kind = segmentValue(basename(dirname(file)));
-  const name = segmentValue(basename(file, SQLITE));
-  let scope: StorageScope | undefined = kind !== undefined && name !== undefined ? { kind, name } : undefined;
-  if (scope === undefined) {
-    try {
-      const noted = JSON.parse(
-        await readFile(`${file.slice(0, -SQLITE.length)}${DIGEST_SCOPE_SIDE_FILE}`, "utf8"),
-      ) as unknown;
-      if (typeof noted === "object" && noted !== null && "kind" in noted && "name" in noted) {
-        scope = { kind: noted.kind as string, name: noted.name as string };
-      }
-    } catch {
-      return undefined;
-    }
-  }
   try {
-    return scope !== undefined && scopeFile(directory, scope) === file ? scope : undefined;
+    const { kind, name } = holdsDigest(file)
+      ? (JSON.parse(await readFile(sideFileOf(file), "utf8")) as StorageScope)
+      : { kind: decodeURIComponent(basename(dirname(file))), name: decodeURIComponent(basename(file, SQLITE)) };
+    // A file `sqliteStorage` did not write fails the decoding or `assertScope`, or has another name than its scope's.
+    return scopeFile(directory, { kind, name }) === file ? { kind, name } : undefined;
   } catch {
     return undefined;
   }
@@ -155,24 +123,20 @@ function fileOf(options: SqliteStorageOptions): (scope: StorageScope) => string 
  * is overwritten. SQLite's file locks do not make two writers safe. The lease does, within its reach.
  */
 export function sqliteStorage(options: SqliteStorageOptions): StorageFactory {
-  return openSqliteStorage(options, undefined);
+  return openSqliteStorage(options, new Map());
 }
 
-/** `sqliteStorage`, which keeps each file's database in `held` while a storage holds it open, when it is given. */
-function openSqliteStorage(
-  options: SqliteStorageOptions,
-  held: Map<string, SqliteDatabase> | undefined,
-): StorageFactory {
+/** `sqliteStorage`, which keeps each file's database in `held` while a storage holds it open. */
+function openSqliteStorage(options: SqliteStorageOptions, held: Map<string, SqliteDatabase>): StorageFactory {
   const fileFor = fileOf(options);
   return async (scope) => {
     const file = fileFor(scope);
     await mkdir(dirname(file), { recursive: true });
     if ("directory" in options && holdsDigest(file)) {
-      await writeFile(`${file.slice(0, -SQLITE.length)}${DIGEST_SCOPE_SIDE_FILE}`, JSON.stringify(scope), {
-        flag: "wx",
-      }).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "EEXIST") throw error;
-      });
+      // Renamed into place, so a crash leaves no half-written side file, which would hide the scope from `sqliteScopes`.
+      const side = sideFileOf(file);
+      await writeFile(`${side}.tmp`, JSON.stringify(scope));
+      await rename(`${side}.tmp`, side);
     }
     const { prefix, ...connection } = options.sqlite ?? {};
     if (prefix !== undefined) validateSqliteSchemaPrefix(prefix);
@@ -187,29 +151,20 @@ function openSqliteStorage(
       await database.close().catch(() => undefined);
       throw error;
     }
+    holdWhileOpen(held, file, database);
     // `SqliteStorage.open` closes the database itself when it fails.
-    return SqliteStorage.open(held === undefined ? database : heldWhileOpen(held, file, database), {
-      ...(prefix !== undefined && { prefix }),
-    });
+    return SqliteStorage.open(database, { ...(prefix !== undefined && { prefix }) });
   };
 }
 
-/** `database`, kept in `held` under `file` until it closes, so an erase reaches a file a storage holds through it. */
-function heldWhileOpen(held: Map<string, SqliteDatabase>, file: string, database: SqliteDatabase): SqliteDatabase {
-  const own: SqliteDatabase = {
-    exec: (sql) => database.exec(sql),
-    run: (sql, ...params) => database.run(sql, ...params),
-    runCounted: (sql, ...params) => database.runCounted(sql, ...params),
-    get: (sql, ...params) => database.get(sql, ...params),
-    all: (sql, ...params) => database.all(sql, ...params),
-    transaction: (callback) => database.transaction(callback),
-    close: async () => {
-      if (held.get(file) === own) held.delete(file);
-      await database.close();
-    },
+/** Keeps `database` in `held` under `file` until it closes, so an erase reaches a file a storage holds through it. */
+function holdWhileOpen(held: Map<string, SqliteDatabase>, file: string, database: SqliteDatabase): void {
+  const close = database.close.bind(database);
+  database.close = async () => {
+    if (held.get(file) === database) held.delete(file);
+    await close();
   };
-  held.set(file, own);
-  return own;
+  held.set(file, database);
 }
 
 /**

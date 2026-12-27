@@ -26,7 +26,7 @@ describe("an Agent with Motoko installed", () => {
 
   it("keeps the Agents SDK's scheduler and state working beside it, on the object's one alarm", async () => {
     const stub = fresh();
-    await stub.scheduleNote("scheduled", 1);
+    await stub.scheduleNote("scheduled", 2);
     await stub.script([{ text: "Done." }]);
     const session = await stub.createSession();
     await stub.submit(session, "Hello", "r-1");
@@ -35,6 +35,22 @@ describe("an Agent with Motoko installed", () => {
     expect(await stub.notes()).toEqual([]);
     await eventually(async () => (await stub.notes()).length > 0, 5_000);
     expect(await stub.notes()).toEqual(["scheduled"]);
+  });
+});
+
+describe("createPiRuntime's other options", () => {
+  it("reach the runtime: autoApprove decides a call, extensionsFor gives a tool, and onEvent hears both", async () => {
+    const stub = fresh(objectName("extended"));
+    await stub.script([{ tool: "save", args: { text: "milk" } }, { tool: "badge", args: {} }, { text: "Done." }]);
+    const session = await stub.createSession();
+    await stub.submit(session, "Save milk", "r-1");
+    expect((await stub.transcript(session)).end).toEqual({ reason: "done" });
+    const heard = await stub.heard();
+    expect(heard.filter((event) => event.type === "approval:resolved")).toMatchObject([{ approved: true, auto: true }]);
+    expect(heard.filter((event) => event.type === "tool:end")).toMatchObject([
+      { toolName: "save", status: "ok" },
+      { toolName: "badge", status: "ok" },
+    ]);
   });
 });
 

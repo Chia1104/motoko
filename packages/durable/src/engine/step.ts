@@ -1,5 +1,5 @@
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
-import type { AssistantMessage, ThinkingLevel, Tool } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Tool } from "@earendil-works/pi-ai";
 
 import {
   backoffMs,
@@ -14,7 +14,7 @@ import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { contextTokens, planCompaction, summaryOf, summaryPrompt } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
-import { answeredRound, callsOf, clip, endOf, messagesOf, nextStep, systemChange } from "../log.ts";
+import { callsOf, clip, endOf, messagesOf, nextStep, systemChange } from "../log.ts";
 import type { AssistantEntry, Entry, LoggedEntry, Step } from "../log.ts";
 import type { CompactionState, PendingReply, SessionDoc } from "../store.ts";
 
@@ -37,6 +37,7 @@ import {
 import type { Ending, RunningCompaction } from "./doc.ts";
 import { CONTINUE, DONE } from "./engine.ts";
 import type { Engine } from "./engine.ts";
+import { providerSessions } from "./provider-sessions.ts";
 import { callTools, cancel } from "./tools.ts";
 
 /** Takes the session's next step and commits it. See `DurableRuntime.advance`. */
@@ -59,7 +60,7 @@ async function takeStep(
   const stored = await engine.store.read(ref.scope, ref.sessionId);
   if (stored === undefined) {
     // A session deleted on another worker frees what pi-ai keeps for it here at its next step.
-    engine.deleted(ref);
+    providerSessions.deleted(engine, ref);
     return { next: DONE };
   }
   const { doc } = stored;
@@ -181,7 +182,7 @@ async function ask(
     await engine.commitAt(ref, doc.head, (fresh) => ended(fresh, ending));
     return CONTINUE;
   };
-  if (step.afterTools && answeredRound(agent, log, step.run)) return end({ reason: "done" });
+  if (step.afterTools && endsAnswered(agent, messagesOf(log))) return end({ reason: "done" });
   if (step.afterTools && doc.maxTurns !== undefined && step.rounds >= doc.maxTurns) {
     return end({ reason: "error", code: "turn_limit", error: turns(doc.maxTurns) });
   }
@@ -244,7 +245,7 @@ async function ask(
   const level = engine.thinkingLevel(doc);
   const work = engine.work(ref, step.run);
   work.limit(time);
-  const returned = engine.sending(ref, providerSessionId);
+  const returned = providerSessions.sending(engine, ref, providerSessionId);
   let message: AssistantMessage | undefined;
   try {
     // The images are read within the work, so an abort, a delete, the runtime's close or the time limit stops a read
@@ -263,7 +264,7 @@ async function ask(
       {
         signal: work.signal,
         sessionId: providerSessionId,
-        ...(level !== "off" && { reasoning: level as ThinkingLevel }),
+        ...(level !== "off" && { reasoning: level }),
       },
     );
     const messageId = `stream-${doc.head + 1}`;
@@ -403,7 +404,7 @@ async function compact(
   if (providerSessionId === undefined) return keepProviderSession(engine, ref);
   const level = engine.thinkingLevel(doc);
   const work = engine.work(ref, doc.run);
-  const returned = engine.sending(ref, providerSessionId);
+  const returned = providerSessions.sending(engine, ref, providerSessionId);
   let message: AssistantMessage;
   try {
     message = await models.completeSimple(
@@ -420,7 +421,7 @@ async function compact(
         // nothing of the summary in place of the session's conversation.
         sessionId: providerSessionId,
         cacheRetention: "none",
-        ...(level !== "off" && { reasoning: level as ThinkingLevel }),
+        ...(level !== "off" && { reasoning: level }),
       },
     );
   } finally {

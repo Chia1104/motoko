@@ -1,6 +1,5 @@
-import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { describe, expect, it } from "vite-plus/test";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
 import {
@@ -11,31 +10,31 @@ import {
   defineTool,
   InstanceClosedError,
 } from "@chia1104/motoko-core";
-import type { AutoApprove } from "@chia1104/motoko-core";
 
-import { createDurableRuntime, memoryLiveChannel, memorySessionStore } from "../src/index.ts";
+import { memoryLiveChannel, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, LiveChannel, SessionRef, SessionStore } from "../src/index.ts";
 
-import { advanceAll, drivenRuntime, read, runEnds, withAsker, pollUntil } from "./helpers.ts";
+import { advanceAll, drivenRuntime, fauxRuntime, onFirst, read, runEnds, withAsker, pollUntil } from "./helpers.ts";
+import type { FauxOptions } from "./helpers.ts";
+
+/** What stops the process before a commit, as an `onFirst` hook. */
+const processStops = async () => {
+  throw new Error("the process stopped");
+};
+
+const researcher = defineAgent({ kind: "researcher", instructions: "You research.", tools: [] });
+const research = defineDelegate({ name: "research", description: "Research", tier: "read", agent: researcher });
+const delegator = defineAgent({ kind: "answers", instructions: "You answer.", tools: [research] });
+const delegates = fauxAssistantMessage(fauxToolCall("research", { task: "Look" }, { id: "d-1" }), {
+  stopReason: "toolUse",
+});
 
 describe("the durable runtime's tool calls", () => {
   it("starts a deferred call's work again with the same address after a crash before the call waits", async () => {
-    const memory = memorySessionStore();
-    let cut = false;
-    const store: SessionStore = {
-      ...memory,
-      async commit(scope, id, change) {
-        if (!cut && change.entries.some(({ entry }) => entry.type === "wait")) {
-          cut = true;
-          throw new Error("the process stopped");
-        }
-        return memory.commit(scope, id, change);
-      },
-    };
+    const store = onFirst(memorySessionStore(), "wait", processStops);
     await withAsker({ store }, async ({ session, started, events }) => {
       await session.submit({ text: "Ask Bob why", requestId: "m1" });
       await events((read) => read.at(-1)?.type === "reply:wait");
-      expect(cut).toBe(true);
       expect(started).toHaveLength(2);
       expect(started[1]).toEqual(started[0]);
       const { replyTo } = started[0]!;
@@ -64,28 +63,57 @@ describe("the durable runtime's tool calls", () => {
     });
   });
 
-  it("makes one child session for a delegate's call, and submits its task once, when two workers take each step at once", async () => {
-    const researcher = defineAgent({ kind: "researcher", instructions: "You research.", tools: [] });
-    const research = defineDelegate({ name: "research", description: "Research", tier: "read", agent: researcher });
-    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [research] });
-    const faux = fauxProvider();
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("research", { task: "Look" }, { id: "d-1" }), { stopReason: "toolUse" }),
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const store = memorySessionStore();
-    const started: SessionRef[] = [];
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-      start: (ref) => void started.push(ref),
+  it("streams a call's running output at a pace, each update holding all of it, however often the tool adds to it", async () => {
+    let updates = 0;
+    const { promise: shown, resolve: show } = Promise.withResolvers<void>();
+    const memory = memoryLiveChannel();
+    const live: LiveChannel = {
+      subscribe: memory.subscribe,
+      publish(topic, notice) {
+        if (notice.type === "live" && notice.event.type === "tool:update") {
+          updates += 1;
+          if (notice.event.output === "line\n".repeat(1_000)) show();
+        }
+        return memory.publish(topic, notice);
+      },
+    };
+    const build = defineTool({
+      name: "build",
+      description: "Build the app",
+      tier: "read",
+      parameters: z.object({}),
+      async execute(_args, { output }) {
+        for (let line = 0; line < 1_000; line++) output("line\n");
+        await shown;
+        return { text: "built" };
+      },
     });
+    const agent = defineAgent({ kind: "builder", instructions: "You build.", tools: [build] });
+    const { runtime } = fauxRuntime(
+      agent,
+      [
+        fauxAssistantMessage(fauxToolCall("build", {}, { id: "b-1" }), { stopReason: "toolUse" }),
+        fauxAssistantMessage("Built."),
+      ],
+      { live },
+    );
     try {
       const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "Build it", requestId: "m1" });
+      expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Built." });
+      expect(updates).toBe(1);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("makes one child session for a delegate's call, and submits its task once, when two workers take each step at once", async () => {
+    const store = memorySessionStore();
+    const started: SessionRef[] = [];
+    const { runtime } = fauxRuntime(delegator, [delegates], { store, start: (ref) => void started.push(ref) });
+    try {
+      const instance = runtime.get(delegator, "a");
       const { id } = await instance.createSession();
       await instance.session(id).submit({ text: "Research", requestId: "m1" });
       const ref = { scope: instance.scope, sessionId: id };
@@ -107,16 +135,53 @@ describe("the durable runtime's tool calls", () => {
     }
   });
 
-  it("makes no child session for a delegate's call whose run an abort ended as the call made it", async () => {
+  it("reads the logs of a delegate's child sessions once, when the last of them has answered", async () => {
     const researcher = defineAgent({ kind: "researcher", instructions: "You research.", tools: [] });
-    const research = defineDelegate({ name: "research", description: "Research", tier: "read", agent: researcher });
-    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [research] });
-    const faux = fauxProvider();
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("research", { task: "Look" }, { id: "d-1" }), { stopReason: "toolUse" }),
+    const survey = defineDelegate({
+      name: "survey",
+      description: "Survey sources",
+      tier: "read",
+      parameters: z.object({ sources: z.array(z.string()) }),
+      agents: [researcher],
+      start: async ({ sources }) => ({
+        tasks: sources.map((source) => ({ key: source, agent: researcher, task: source })),
+      }),
+      finish: async (_args, { answers }) => ({ text: answers.map(({ key, text }) => `${key}: ${text}`).join(", ") }),
+    });
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [survey] });
+    const { runtime, store } = drivenRuntime(agent, [
+      fauxAssistantMessage(fauxToolCall("survey", { sources: ["a", "b", "c"] }, { id: "d-1" }), {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("Apples."),
+      fauxAssistantMessage("Bread."),
+      fauxAssistantMessage("Corn."),
+      fauxAssistantMessage("All read."),
     ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
+    const entries = vi.spyOn(store, "entries");
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      const ref = { scope: instance.scope, sessionId: session.id };
+      await session.submit({ text: "Survey them", requestId: "m1" });
+      expect(await advanceAll(runtime, ref)).toEqual({ kind: "park" });
+      const children = (await store.list(instance.scope)).flatMap(({ id, doc }) => (doc.parent ? [id] : []));
+      expect(children).toHaveLength(3);
+      const readByParent: string[] = [];
+      for (const child of children) {
+        await advanceAll(runtime, { scope: instance.scope, sessionId: child });
+        entries.mockClear();
+        await advanceAll(runtime, ref);
+        readByParent.push(...entries.mock.calls.map(([, id]) => id).filter((id) => id !== session.id));
+      }
+      expect(readByParent).toEqual(children);
+      expect((await store.read(instance.scope, session.id))?.doc.run).toBeUndefined();
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("makes no child session for a delegate's call whose run an abort ended as the call made it", async () => {
     const memory = memorySessionStore();
     const { promise: making, resolve: makes } = Promise.withResolvers<void>();
     const { promise: released, resolve: release } = Promise.withResolvers<void>();
@@ -131,17 +196,10 @@ describe("the durable runtime's tool calls", () => {
         return memory.commit(scope, id, change);
       },
     };
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-      // The test takes each step itself.
-      start: () => undefined,
-    });
+    // The test takes each step itself.
+    const { runtime } = fauxRuntime(delegator, [delegates], { store, start: () => undefined });
     try {
-      const instance = runtime.get(agent, "a");
+      const instance = runtime.get(delegator, "a");
       const { id } = await instance.createSession();
       await instance.session(id).submit({ text: "Research", requestId: "m1" });
       const ref = { scope: instance.scope, sessionId: id };
@@ -162,25 +220,12 @@ describe("the durable runtime's tool calls", () => {
   });
 
   it("starts a delegate's child session again when its start failed after the task's submission landed", async () => {
-    const researcher = defineAgent({ kind: "researcher", instructions: "You research.", tools: [] });
-    const research = defineDelegate({ name: "research", description: "Research", tier: "read", agent: researcher });
-    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [research] });
-    const faux = fauxProvider();
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("research", { task: "Look" }, { id: "d-1" }), { stopReason: "toolUse" }),
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
     const store = memorySessionStore();
     let parent: string | undefined;
     let refused = false;
     const started: SessionRef[] = [];
-    const runtime = createDurableRuntime({
-      agents: [agent],
+    const { runtime } = fauxRuntime(delegator, [delegates], {
       store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
       start: (ref) => {
         started.push(ref);
         if (ref.sessionId === parent || refused) return;
@@ -189,7 +234,7 @@ describe("the durable runtime's tool calls", () => {
       },
     });
     try {
-      const instance = runtime.get(agent, "a");
+      const instance = runtime.get(delegator, "a");
       parent = (await instance.createSession()).id;
       await instance.session(parent).submit({ text: "Research", requestId: "m1" });
       const ref = { scope: instance.scope, sessionId: parent };
@@ -225,10 +270,6 @@ describe("the durable runtime's tool calls", () => {
         }),
     });
     const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [slow] });
-    const faux = fauxProvider();
-    faux.setResponses([fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" })]);
-    const models = createModels();
-    models.setProvider(faux.provider);
     const memory = memorySessionStore();
     let abortCommitted = false;
     let failNextRead = false;
@@ -250,13 +291,8 @@ describe("the durable runtime's tool calls", () => {
         return committed;
       },
     };
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-    });
+    const replies = [fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" })];
+    const { runtime } = fauxRuntime(agent, replies, { store });
     try {
       const instance = runtime.get(agent, "a");
       const session = instance.session((await instance.createSession()).id);
@@ -274,7 +310,7 @@ describe("the durable runtime's tool calls", () => {
     }
   });
 
-  it("commits nothing of a call that returns after the runtime closed, so the next worker takes it up again", async () => {
+  it("commits nothing of a call that returns after the runtime closed", async () => {
     const { promise: entering, resolve: entered } = Promise.withResolvers<void>();
     const { promise: returning, resolve: returned } = Promise.withResolvers<void>();
     const stubborn = defineTool({
@@ -290,18 +326,9 @@ describe("the durable runtime's tool calls", () => {
       },
     });
     const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [stubborn] });
-    const faux = fauxProvider();
-    faux.setResponses([fauxAssistantMessage(fauxToolCall("stubborn", {}, { id: "t-1" }), { stopReason: "toolUse" })]);
-    const models = createModels();
-    models.setProvider(faux.provider);
     const store = memorySessionStore();
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-    });
+    const replies = [fauxAssistantMessage(fauxToolCall("stubborn", {}, { id: "t-1" }), { stopReason: "toolUse" })];
+    const { runtime } = fauxRuntime(agent, replies, { store });
     const instance = runtime.get(agent, "a");
     const { id } = await instance.createSession();
     await instance.session(id).submit({ text: "Go", requestId: "m1" });
@@ -318,17 +345,7 @@ describe("the durable runtime's step that checks a call", () => {
   /** A runtime the test advances itself, with a safe tool whose `check` and `execute` tell `ran` of their runs. */
   const keeper = (
     ran: string[],
-    {
-      check,
-      store,
-      maxRunMs,
-      autoApprove,
-    }: {
-      check: (signal: AbortSignal) => Promise<void>;
-      store: SessionStore;
-      maxRunMs?: number;
-      autoApprove?: AutoApprove;
-    },
+    { check, ...options }: FauxOptions & { check: (signal: AbortSignal) => Promise<void> },
   ) => {
     const save = defineTool({
       name: "save",
@@ -352,23 +369,11 @@ describe("the durable runtime's step that checks a call", () => {
       tools: [save],
       policy: { requiresApproval: ["write"] },
     });
-    const faux = fauxProvider();
-    faux.setResponses([
+    const replies = [
       fauxAssistantMessage(fauxToolCall("save", {}, { id: "s-1" }), { stopReason: "toolUse" }),
       fauxAssistantMessage("Saved."),
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-      start: () => undefined,
-      ...(maxRunMs !== undefined && { maxRunMs: () => maxRunMs }),
-      ...(autoApprove !== undefined && { autoApprove }),
-    });
+    ];
+    const { runtime } = fauxRuntime(agent, replies, { ...options, start: () => undefined });
     const begin = async (requiresApproval?: string[]) => {
       const instance = runtime.get(agent, "a");
       const { id } = await instance.createSession(requiresApproval && { requiresApproval });
@@ -379,25 +384,14 @@ describe("the durable runtime's step that checks a call", () => {
   };
 
   it("runs a safe call that was cut off again without another check", async () => {
-    const memory = memorySessionStore();
-    let cut = false;
-    const store: SessionStore = {
-      ...memory,
-      async commit(scope, id, change) {
-        if (!cut && change.entries.some(({ entry }) => entry.type === "result")) {
-          cut = true;
-          throw new Error("the process stopped");
-        }
-        return memory.commit(scope, id, change);
-      },
-    };
+    const store = onFirst(memorySessionStore(), "result", processStops);
     const ran: string[] = [];
     const { runtime, begin } = keeper(ran, { check: async () => undefined, store });
     const ref = await begin([]);
     await expect(advanceAll(runtime, ref)).rejects.toThrow("the process stopped");
     await advanceAll(runtime, ref);
     expect(ran).toEqual(["check", "save", "save"]);
-    const log = await memory.entries(ref.scope, ref.sessionId, 0);
+    const log = await store.entries(ref.scope, ref.sessionId, 0);
     expect(log.at(-1)?.entry).toMatchObject({ type: "end", reason: "done" });
     await runtime.close();
   });
@@ -452,7 +446,7 @@ describe("the durable runtime's step that checks a call", () => {
     const { runtime, begin } = keeper(ran, {
       check: () => new Promise((resolve) => setTimeout(resolve, 30)),
       store,
-      maxRunMs: 500,
+      maxRunMs: () => 500,
     });
     const parked = await begin();
     expect(await advanceAll(runtime, parked)).toEqual({ kind: "park" });
@@ -460,7 +454,7 @@ describe("the durable runtime's step that checks a call", () => {
     expect((await store.read(parked.scope, parked.sessionId))?.doc.worked).toBeGreaterThanOrEqual(29);
     await runtime.close();
 
-    const next = keeper(ran, { check: abortOf, store, maxRunMs: 60 });
+    const next = keeper(ran, { check: abortOf, store, maxRunMs: () => 60 });
     const stopped = await next.begin();
     await advanceAll(next.runtime, stopped);
     const log = await store.entries(stopped.scope, stopped.sessionId, 0);
@@ -473,18 +467,7 @@ describe("the durable runtime's step that checks a call", () => {
 
 describe("the durable runtime's step that ends a call", () => {
   it("commits what the call changed of the session's state with its result, and reports a stored state its schema refuses", async () => {
-    const memory = memorySessionStore();
-    let cut = false;
-    const store: SessionStore = {
-      ...memory,
-      async commit(scope, id, change) {
-        if (!cut && change.entries.some(({ entry }) => entry.type === "result")) {
-          cut = true;
-          throw new Error("the process stopped");
-        }
-        return memory.commit(scope, id, change);
-      },
-    };
+    const store = onFirst(memorySessionStore(), "result", processStops);
     const Count = defineState({ name: "count", schema: z.number().max(1), initial: 0 });
     const Flag = defineState({ name: "count", schema: z.boolean(), initial: false });
     const seen: unknown[] = [];
@@ -512,21 +495,14 @@ describe("the durable runtime's step that ends a call", () => {
       },
     });
     const agent = defineAgent({ kind: "counter", instructions: "You count.", tools: [count, flag] });
-    const faux = fauxProvider();
-    faux.setResponses([
+    const replies = [
       fauxAssistantMessage(fauxToolCall("count", {}, { id: "c-1" }), { stopReason: "toolUse" }),
       fauxAssistantMessage(fauxToolCall("flag", {}, { id: "f-1" }), { stopReason: "toolUse" }),
       fauxAssistantMessage("Done."),
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
+    ];
     const reports: DurableReport[] = [];
-    const runtime = createDurableRuntime({
-      agents: [agent],
+    const { runtime } = fauxRuntime(agent, replies, {
       store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
       start: () => undefined,
       onReport: (report) => reports.push(report),
     });
@@ -586,67 +562,38 @@ const abortOf = (signal: AbortSignal) =>
   new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
 
 describe("the work of a run another worker ended after its abort", () => {
-  it("stops a tool call going on, though no notice reached it before the run ended", async () => {
-    const state = { started: false, stopped: false };
-    const wait = defineTool({
-      name: "wait",
-      description: "Wait until stopped",
-      tier: "read",
-      parameters: z.object({}),
-      execute: async (_args, { signal }) => {
-        state.started = true;
-        await abortOf(signal);
-        state.stopped = true;
-        return { text: "stopped" };
-      },
-    });
-    const agent = defineAgent({ kind: "waiter", instructions: "You wait.", tools: [wait] });
-    const { runtime, deliver } = drivenRuntime(agent, [
-      fauxAssistantMessage(fauxToolCall("wait", {}, { id: "w-1" }), { stopReason: "toolUse" }),
-    ]);
-    try {
-      const instance = runtime.get(agent, "a");
-      const session = instance.session((await instance.createSession()).id);
-      const { submissionId } = await session.submit({ text: "Wait", requestId: "m" });
-      const ref = { scope: instance.scope, sessionId: session.id };
-      await runtime.advance(ref);
-      const first = runtime.advance(ref);
-      await pollUntil(() => state.started);
-      await session.abort();
-      await runtime.advance(ref);
-      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
-      deliver();
-      await first;
-      expect(state.stopped).toBe(true);
-    } finally {
-      await runtime.close();
-    }
-  });
+  const state = { started: false, stopped: false };
+  const work = async (signal: AbortSignal) => {
+    state.started = true;
+    await abortOf(signal);
+    state.stopped = true;
+  };
+  const base = { name: "work", description: "Work until stopped", tier: "read", parameters: z.object({}) } as const;
 
-  it("stops a deferred call's start going on, though no notice reached it before the run ended", async () => {
-    const state = { started: false, stopped: false };
-    const ask = defineDeferredTool({
-      name: "ask",
-      description: "Ask someone; the answer comes later",
-      tier: "read",
-      parameters: z.object({}),
-      async start(_args, { signal }) {
-        state.started = true;
-        await abortOf(signal);
-        state.stopped = true;
-      },
-    });
-    const agent = defineAgent({ kind: "asker", instructions: "You ask others.", tools: [ask] });
+  it.each([
+    {
+      what: "a tool call",
+      steps: 1,
+      tool: defineTool({ ...base, execute: (_args, { signal }) => work(signal).then(() => ({ text: "stopped" })) }),
+    },
+    {
+      what: "a deferred call's start",
+      // The call's reply address commits in a step of its own.
+      steps: 2,
+      tool: defineDeferredTool({ ...base, start: (_args, { signal }) => work(signal) }),
+    },
+  ])("stops $what going on, though no notice reached it before the run ended", async ({ tool, steps }) => {
+    Object.assign(state, { started: false, stopped: false });
+    const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [tool] });
     const { runtime, deliver } = drivenRuntime(agent, [
-      fauxAssistantMessage(fauxToolCall("ask", {}, { id: "q-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxToolCall("work", {}, { id: "w-1" }), { stopReason: "toolUse" }),
     ]);
     try {
       const instance = runtime.get(agent, "a");
       const session = instance.session((await instance.createSession()).id);
-      const { submissionId } = await session.submit({ text: "Ask", requestId: "m" });
+      const { submissionId } = await session.submit({ text: "Work", requestId: "m" });
       const ref = { scope: instance.scope, sessionId: session.id };
-      await runtime.advance(ref);
-      await runtime.advance(ref);
+      for (let step = 0; step < steps; step++) await runtime.advance(ref);
       const first = runtime.advance(ref);
       await pollUntil(() => state.started);
       await session.abort();
@@ -668,20 +615,6 @@ describe("the work of a run another worker ended after its abort", () => {
 describe("an unsafe call's claim", () => {
   const WRITE_FAILED = new Error("The store failed to write");
 
-  /** `store`, whose first commit of a claim goes through `hook`, which may make that commit with `commit`. */
-  const claiming = (store: SessionStore, hook: (commit: () => Promise<boolean>) => Promise<boolean>): SessionStore => {
-    let hooked = false;
-    return {
-      ...store,
-      commit: async (scope, id, change) => {
-        if (hooked || !change.entries.some(({ entry }) => entry.type === "claim"))
-          return store.commit(scope, id, change);
-        hooked = true;
-        return hook(() => store.commit(scope, id, change));
-      },
-    };
-  };
-
   /** A live channel that counts its open subscriptions, and drops every notice while `dropping` holds. */
   const counted = () => {
     const channel = memoryLiveChannel();
@@ -702,7 +635,7 @@ describe("an unsafe call's claim", () => {
   };
 
   /** A runtime whose steps the test takes itself, with an agent whose model calls its unsafe `send` once. */
-  const mailer = (store: SessionStore, live: LiveChannel, maxRunMs?: number) => {
+  const mailer = (store: SessionStore, live: LiveChannel, options: FauxOptions = {}) => {
     const ran: string[] = [];
     const agent = defineAgent({
       kind: "mailer",
@@ -720,23 +653,11 @@ describe("an unsafe call's claim", () => {
         }),
       ],
     });
-    const faux = fauxProvider();
-    faux.setResponses([
+    const replies = [
       fauxAssistantMessage(fauxToolCall("send", { to: "ada" }, { id: "send-1" }), { stopReason: "toolUse" }),
       fauxAssistantMessage("Sent."),
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store,
-      live,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-      start: () => undefined,
-      ...(maxRunMs !== undefined && { maxRunMs: () => maxRunMs }),
-    });
+    ];
+    const { runtime } = fauxRuntime(agent, replies, { ...options, store, live, start: () => undefined });
     const begin = async () => {
       const instance = runtime.get(agent, "a");
       const session = instance.session((await instance.createSession()).id);
@@ -758,7 +679,7 @@ describe("an unsafe call's claim", () => {
     const { live, state } = counted();
     let abort: (() => Promise<void>) | undefined;
     const { runtime, ran, begin } = mailer(
-      claiming(store, async (commit) => {
+      onFirst(store, "claim", async (commit) => {
         state.dropping = true;
         await abort?.();
         state.dropping = false;
@@ -789,7 +710,7 @@ describe("an unsafe call's claim", () => {
       const { live, state } = counted();
       let stopping: (() => Promise<void>) | undefined;
       const { runtime, ran, begin } = mailer(
-        claiming(store, async (commit) => {
+        onFirst(store, "claim", async (commit) => {
           const committed = await commit();
           // The channel loses every notice from here on, the claim's own too, which would have the watch read again.
           state.dropping = true;
@@ -821,7 +742,7 @@ describe("an unsafe call's claim", () => {
     const { live } = counted();
     let other: (() => Promise<unknown>) | undefined;
     const { runtime, ran, begin } = mailer(
-      claiming(store, async (commit) => {
+      onFirst(store, "claim", async (commit) => {
         const committed = await commit();
         // Another worker steps the session at once: it finds the claim with no result, and ends the call.
         await other?.();
@@ -844,7 +765,7 @@ describe("an unsafe call's claim", () => {
     const store = memorySessionStore();
     const { live, open } = counted();
     const { runtime, ran, begin } = mailer(
-      claiming(store, async (commit) => {
+      onFirst(store, "claim", async (commit) => {
         await commit();
         return commit();
       }),
@@ -867,7 +788,7 @@ describe("an unsafe call's claim", () => {
     const store = memorySessionStore();
     const { live, open } = counted();
     const { runtime, ran, begin } = mailer(
-      claiming(store, async () => {
+      onFirst(store, "claim", async () => {
         throw WRITE_FAILED;
       }),
       live,
@@ -891,7 +812,7 @@ describe("an unsafe call's claim", () => {
     const store = memorySessionStore();
     const { live } = counted();
     const { runtime, ran, begin } = mailer(
-      claiming(store, async (commit) => {
+      onFirst(store, "claim", async (commit) => {
         await commit();
         throw WRITE_FAILED;
       }),
@@ -914,7 +835,7 @@ describe("an unsafe call's claim", () => {
     // The claim's first commit loses to a commit that came first, so the claim reads the session again, after the
     // close.
     const { runtime, ran, begin } = mailer(
-      claiming(store, async () => {
+      onFirst(store, "claim", async () => {
         void runtime.close();
         return false;
       }),
@@ -931,12 +852,12 @@ describe("an unsafe call's claim", () => {
     const store = memorySessionStore();
     const { live } = counted();
     const { runtime, ran, begin } = mailer(
-      claiming(store, async (commit) => {
+      onFirst(store, "claim", async (commit) => {
         await new Promise((resolve) => setTimeout(resolve, 180));
         return commit();
       }),
       live,
-      100,
+      { maxRunMs: () => 100 },
     );
     try {
       const { ref } = await begin();

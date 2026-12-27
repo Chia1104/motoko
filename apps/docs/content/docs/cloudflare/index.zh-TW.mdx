@@ -7,7 +7,7 @@ app 在 Durable Object 上安裝 `MotokoCapability`，讓 Motoko 以 Agents SDK 
 
 capability 可以安裝在 `Agent` 上，也可以搭配 `Lifecycle` 安裝在一般的 Durable Object 上。它和 SDK 自己的 capability 並列。scheduler、state 和 WebSockets 和它共用同一個 alarm，彼此都不會覆寫別人的設定。
 
-瀏覽器透過 object 的 WebSocket 連到 instance，用的就是 Agents SDK 的 client 原本會開啟的 socket。capability 在這個 socket 上提供 Motoko 的 socket 協定，和 app 自己的 frame 並存。[`@chia1104/motoko-client`](/docs/client) 的 `webSocketTransport` 使用這個協定。它的 client 依 cursor follow 一個 session 的 wire event，把它們折疊成 session view，並發出 app 需要的呼叫。它的 `/react` entry 在上面再加一個 hook。同一個 client 也能透過 HTTP 連到 Node 伺服器，所以換 host 時，瀏覽器的程式碼不必改。
+瀏覽器透過 object 的 WebSocket 連到 instance，用的就是 Agents SDK 的 client 原本會開啟的 socket。capability 在這個 socket 上提供 Motoko 的 socket 協定，和 app 自己的 frame 並存。[`@chia1104/motoko-client`](/docs/client) 的 `webSocketTransport` 使用這個協定。
 
 ## 安裝 [#install]
 
@@ -32,7 +32,7 @@ object，以及把每個使用者導向他自己 object 的 Worker：
 
 <include meta='title="examples/notes-agent.ts"'>../../../../../packages/cloudflare/examples/notes-agent.ts</include>
 
-瀏覽器端，使用或不使用 React，都透過 SDK 的 `AgentClient`。瀏覽器範例有自己的 `tsconfig.json`，型別檢查時會帶入 DOM 的全域變數。
+瀏覽器端，使用或不使用 React，都透過 SDK 的 `AgentClient`：
 
 <Tabs items={["使用 React", "不使用 React"]}>
 <Tab value="使用 React">
@@ -61,7 +61,7 @@ object，以及把每個使用者導向他自己 object 的 Worker：
     一個 object 裡的 deferred tool 透過 RPC 向另一個 object 的 agent 發出 ask。
   </Card>
   <Card title="Wake" href="/docs/cloudflare/the-wake">
-    在逐出的 object 裡讓工作繼續進行的 Lifecycle job。
+    在被逐出的 object 裡讓工作繼續進行的 Lifecycle job。
   </Card>
   <Card title="Store" href="/docs/cloudflare/the-store">
     建在 object 自己資料庫上的 pi-durable SQLite 儲存層。

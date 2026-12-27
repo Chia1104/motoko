@@ -1,7 +1,6 @@
+import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
-
-import { foldEvents } from "@chia1104/motoko-wire";
 
 import { ApprovalNotPendingError, InvalidRequestError } from "../errors.ts";
 import type { JsonValue } from "../json.ts";
@@ -19,6 +18,7 @@ import {
   typesOf,
   runEndsOf,
   inputsOf,
+  foldItems,
   eventOf,
   callTool,
   PIXEL,
@@ -55,7 +55,18 @@ export const toolsCases: Record<string, RuntimeCase> = {
       ["run:start", "user", "assistant:end", "tool:start", "tool:end", "assistant:end", "run:end"],
       "the run's events",
     );
-    assertEqual(eventOf(items, "tool:start")?.args, { key: "a" }, "the call's arguments");
+    assertEqual(
+      eventOf(items, "tool:start"),
+      {
+        type: "tool:start",
+        toolCallId: "call-1",
+        toolName: "lookup",
+        label: "Look up",
+        tier: "read",
+        args: { key: "a" },
+      },
+      "the call's start",
+    );
     assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
     assertEqual(ran, ["lookup a"], "what the tools ran");
     if (!lastMessages.at(-1)?.includes("note a: apples"))
@@ -66,17 +77,15 @@ export const toolsCases: Record<string, RuntimeCase> = {
     instance,
     script,
     ran,
-    lastMessages,
+    requests,
   }) {
     script([callTool("snapshot", {}, "s-1"), fauxAssistantMessage("I see a dot.")]);
     const { id } = await instance.createSession();
     await instance.session(id).submit({ text: "Look at the screen", requestId: "m1" });
     const items = await readUntil(instance.session(id), isRunEnd);
     assertEqual(ran, ["snapshot"], "what the tools ran");
-    const result = JSON.parse(lastMessages.at(-1) ?? "null") as { role?: string; content?: unknown } | null;
-    assertEqual(result?.role, "toolResult", "the last message the model read");
     assertEqual(
-      result?.content,
+      resultRead(requests).content,
       [
         { type: "text", text: "snapshot taken" },
         { type: "image", ...PIXEL },
@@ -93,7 +102,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
 
   async "ends a call whose tool gives isError with an error the model reads, and keeps its images and details"({
     script,
-    lastMessages,
+    requests,
     deployed,
     reopen,
   }) {
@@ -121,10 +130,8 @@ export const toolsCases: Record<string, RuntimeCase> = {
       },
       "the call's end",
     );
-    // SAFETY: the harness keeps each request's last message as its JSON.
-    const read = JSON.parse(lastMessages.at(-1) ?? "null") as { isError?: unknown; content?: unknown } | null;
     assertEqual(
-      { isError: read?.isError, content: read?.content },
+      resultRead(requests),
       {
         isError: true,
         content: [
@@ -257,6 +264,26 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(ran, [], "what the tools ran");
   },
 
+  async "ends a call whose arguments the model wrote were no JSON object with an error, without running it"({
+    instance,
+    script,
+    ran,
+    lastMessages,
+  }) {
+    // What pi-ai gives for such a call: `{}`, which a tool of no required parameter would take, and why.
+    const cutOff = {
+      ...fauxToolCall("snapshot", {}, { id: "s-1" }),
+      argumentsError: 'Unterminated string: {"of":"scr',
+    };
+    script([fauxAssistantMessage(cutOff, { stopReason: "toolUse" }), fauxAssistantMessage("I could not look.")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Look at the screen", requestId: "m1" });
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
+    assertEqual(ran, [], "what the tools ran");
+    if (!lastMessages.at(-1)?.includes("Unterminated string")) fail("the model never read what was wrong");
+  },
+
   async "gives each call a requestId of its own, also a later call the model gave an earlier call's id"({
     instance,
     script,
@@ -304,6 +331,50 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
     assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
     assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "keeps asking about a call that waits once configure takes its tier out of the rule"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Removed.")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await session.configure({ requiresApproval: [] });
+    assertEqual((await instance.listSessions())[0]?.status, "awaiting_approval", "the session's status");
+    assertEqual(ran, [], "what ran before the decision");
+    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    await readUntil(session, isRunEnd);
+    assertEqual(ran, ["remove a"], "what the tools ran");
+  },
+
+  async "ends a call that waits for a decision with the abort of its run, and takes no decision after"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([callTool("remove", { key: "a" }, "rm-1")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Remove a", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "approval:request");
+    await Promise.all([session.abort(), session.abort()]);
+    const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "run:end")?.reason, "aborted", "the run's end");
+    const view = foldItems(items);
+    const call = view.items.find((item) => item.kind === "tool");
+    assertEqual(
+      { pendingApprovals: view.pendingApprovals, status: call?.status, approval: call?.approval },
+      { pendingApprovals: [], status: "aborted" },
+      "the view after the abort",
+    );
+    await assertRejects(
+      () => session.approve([{ toolCallId: "rm-1", approved: true }]),
+      ApprovalNotPendingError,
+      "a decision after the abort",
+    );
+    assertEqual(ran, [], "what the tools ran");
   },
 
   async "runs a round with a sequential call in call order, so no call passes one that waits for a decision"({
@@ -361,7 +432,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     instance,
     script,
     ran,
-    lastMessages,
+    requests,
   }) {
     script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Kept it.")]);
     const { id } = await instance.createSession();
@@ -377,14 +448,14 @@ export const toolsCases: Record<string, RuntimeCase> = {
     );
     assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
     assertEqual(ran, [], "what the tools ran");
-    assertDeclined(lastMessages, "This call was declined: Keep the apples.");
+    assertDeclined(requests, "This call was declined: Keep the apples.");
   },
 
   async "hands the model the bare decline for a call declined with a blank comment"({
     instance,
     script,
     ran,
-    lastMessages,
+    requests,
   }) {
     script([callTool("remove", { key: "a" }, "rm-1"), fauxAssistantMessage("Kept it.")]);
     const { id } = await instance.createSession();
@@ -394,7 +465,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await session.approve([{ toolCallId: "rm-1", approved: false, comment: "  " }]);
     await readUntil(session, isRunEnd);
     assertEqual(ran, [], "what the tools ran");
-    assertDeclined(lastMessages, "This call was declined.");
+    assertDeclined(requests, "This call was declined.");
   },
 
   async "refuses a batch with a call that is not waiting with ApprovalNotPendingError, and decides none of it"({
@@ -606,29 +677,6 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(ran, ["hold", "lookup a"], "what the tools ran");
   },
 
-  async "refuses a requiresApproval that is not { add } of the agent's tiers, admitting nothing"({ instance }) {
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    const refused: unknown[] = [
-      ["read"],
-      { add: ["read"], remove: ["write"] },
-      { add: "read" },
-      { add: [1] },
-      { add: ["admin"] },
-      {},
-      null,
-    ];
-    for (const rule of refused) {
-      await assertRejects(
-        // SAFETY: what a caller that does not typecheck may send.
-        () => session.submit({ text: "Look", requestId: "m1", requiresApproval: rule as never }),
-        InvalidRequestError,
-        `submit with requiresApproval ${show(rule)}`,
-      );
-    }
-    assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
-  },
-
   async "takes a rule naming a tier the agent declares and none of its tools has, for a session, a submit and a continue"({
     instance,
     script,
@@ -646,7 +694,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
     await session.wait((await session.continue({ requestId: "c1", requiresApproval: rule })).submissionId);
   },
 
-  async "refuses a continue's requiresApproval that is not { add } of the agent's tiers, admitting nothing"({
+  async "refuses a requiresApproval that is not { add } of the agent's tiers, for a submit and a continue, admitting nothing"({
     instance,
     script,
   }) {
@@ -654,15 +702,26 @@ export const toolsCases: Record<string, RuntimeCase> = {
     const { id } = await instance.createSession();
     const session = instance.session(id);
     await session.wait((await session.submit({ text: "Hi", requestId: "m1" })).submissionId);
-    for (const rule of [["read"], { add: ["read"], remove: ["write"] }, { add: [1] }, { add: ["admin"] }, null]) {
+    const refused: unknown[] = [
+      ["read"],
+      { add: ["read"], remove: ["write"] },
+      { add: "read" },
+      { add: [1] },
+      { add: ["admin"] },
+      {},
+      null,
+    ];
+    for (const rule of refused) {
+      // SAFETY: what a caller that does not typecheck may send.
+      const input = { requestId: "c1", requiresApproval: rule as never };
       await assertRejects(
-        // SAFETY: what a caller that does not typecheck may send.
-        () => session.continue({ requestId: "c1", requiresApproval: rule as never }),
+        () => session.submit({ text: "Look", ...input }),
         InvalidRequestError,
-        `continue with requiresApproval ${show(rule)}`,
+        `submit ${show(rule)}`,
       );
+      await assertRejects(() => session.continue(input), InvalidRequestError, `continue ${show(rule)}`);
     }
-    // None of them took the continue's requestId, so this one starts a run.
+    // None of them took the requestId, so this continue starts a run.
     await session.wait((await session.continue({ requestId: "c1" })).submissionId);
     assertEqual(
       runEndsOf(await readUntil(session, runEnds(2))).map((event) => event.code),
@@ -754,7 +813,7 @@ export const toolsCases: Record<string, RuntimeCase> = {
         `the decision, ${what}`,
       );
     }
-    const view = foldEvents(replayed.map((item) => item.event));
+    const view = foldItems(replayed);
     const call = view.items.find((item) => item.kind === "tool");
     assertEqual(call?.kind === "tool" ? call.approval : undefined, { approved: true, auto: true }, "the view's call");
     assertEqual(ran, ["remove a"], "what the tools ran");
@@ -857,17 +916,14 @@ const checkedTool = (ran: string[], check: NonNullable<ToolSpec<unknown, typeof 
     },
   });
 
-/** Asserts that the model's last request ended with the declined call's error result, reading `text`. */
-function assertDeclined(lastMessages: readonly string[], text: string): void {
-  // SAFETY: the harness keeps each request's last message as its JSON.
-  const message = JSON.parse(lastMessages.at(-1) ?? "null") as {
-    readonly role?: string;
-    readonly isError?: boolean;
-    readonly content?: unknown;
-  } | null;
-  assertEqual(
-    { role: message?.role, isError: message?.isError, content: message?.content },
-    { role: "toolResult", isError: true, content: [{ type: "text", text }] },
-    "what the model read of the declined call",
-  );
+/** What the model read of the tool's result that its last request ended with. */
+function resultRead(requests: readonly (readonly Message[])[]) {
+  const message = requests.at(-1)?.at(-1);
+  if (message?.role !== "toolResult") return fail(`the last request ended with ${show(message)}`);
+  return { isError: message.isError, content: message.content };
+}
+
+function assertDeclined(requests: readonly (readonly Message[])[], text: string): void {
+  const read = { isError: true, content: [{ type: "text", text }] };
+  assertEqual(resultRead(requests), read, "what the model read of the declined call");
 }

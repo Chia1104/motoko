@@ -78,13 +78,13 @@ export class WakeLoop {
 
   async arm(wake: Wake): Promise<void> {
     this.#wake = wake;
-    this.#endSleep();
+    this.endSleep();
     if (this.#phase.kind === "idle") await this.#target.schedule(wake);
   }
 
   /** Ends the wait's sleep, so a wait whose runtime closed ends too. */
-  runtimeClosed(): void {
-    this.#endSleep();
+  endSleep(): void {
+    if (this.#phase.kind === "waiting") this.#phase.endSleep?.();
   }
 
   async step(): Promise<LifecycleJobOutcome> {
@@ -143,9 +143,5 @@ export class WakeLoop {
       // With an alarm host, pi-durable arms no timer for a sleep of its own.
       if (sameRuntime() && at !== undefined && Date.now() >= at) await instance.resume();
     }
-  }
-
-  #endSleep(): void {
-    if (this.#phase.kind === "waiting") this.#phase.endSleep?.();
   }
 }

@@ -46,7 +46,7 @@ const runtime = createDurableRuntime({
   agents: [notesAgent],
   store: memorySessionStore(),
   models,
-  defaultModel: { provider: "anthropic", modelId: "claude-sonnet-4-5" },
+  defaultModel: { provider: "anthropic", modelId: "claude-sonnet-5" },
   ports: { notes: new Map<string, string>() },
 });
 

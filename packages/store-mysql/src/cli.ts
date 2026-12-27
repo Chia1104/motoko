@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
+import { DrizzleQueryError } from "drizzle-orm";
 import mysql from "mysql2/promise";
+import type { Pool } from "mysql2/promise";
 
 import { checkSchema, migrate } from "./pool.ts";
 
@@ -29,8 +31,10 @@ async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
     console.error(`No database: set MOTOKO_DATABASE_URL or DATABASE_URL.\n${USAGE}`);
     return 2;
   }
-  const pool = mysql.createPool({ uri: url, connectionLimit: 1 });
+  let pool: Pool | undefined;
   try {
+    // It throws at once for a URL that does not parse, with an error that holds the password beside its message.
+    pool = mysql.createPool({ uri: url, connectionLimit: 1 });
     if (command === "check") {
       await checkSchema(pool);
       console.log(`Motoko tables at ${redact(url)} are up to date`);
@@ -44,10 +48,12 @@ async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
     }
     return 0;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
+    // Drizzle's own message is the statement's text. A refused `localhost` has no message, so the error prints whole.
+    const failure = error instanceof DrizzleQueryError ? error.cause : error;
+    console.error((failure instanceof Error && failure.message) || failure);
     return 1;
   } finally {
-    await pool.end();
+    await pool?.end();
   }
 }
 

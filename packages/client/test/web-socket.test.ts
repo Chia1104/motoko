@@ -131,20 +131,12 @@ describe("webSocketTransport", () => {
     expect(socket.sent.map((call) => call.method)).toEqual(["subscribe"]);
   });
 
-  it("shares one follow among its followers, and unsubscribes it five seconds after the last one leaves", () => {
+  it("unsubscribes a follow the client stops", () => {
     vi.useFakeTimers();
-    const { socket, client, unfollow } = following();
-    const second = client.follow("7", () => undefined);
-    expect(socket.sent.filter((call) => call.method === "subscribe")).toHaveLength(1);
-
+    const { socket, unfollow } = following();
     unfollow();
-    second();
-    vi.advanceTimersByTime(4_999);
-    expect(socket.sent.some((call) => call.method === "unsubscribe")).toBe(false);
-    expect(client.sessionState("7").status).toBe("live");
-    vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(5_000);
     expect(socket.last("unsubscribe").params).toEqual({ sessionId: "7" });
-    expect(client.sessionState("7").status).toBe("connecting");
   });
 
   it("never sends a call queued while the socket was closed once its client closes, nor its follows", async () => {

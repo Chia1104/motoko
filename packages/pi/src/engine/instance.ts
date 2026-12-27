@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { configure, createRegistry, Harness } from "@earendil-works/pi-durable";
+import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import type {
   ConversationId,
   Extension,
@@ -21,9 +21,9 @@ import {
   listedStatus,
   MotokoRuntimeError,
   SessionNotFoundError,
-  sessionModel,
   storedBudget,
-  storedTools,
+  storedInputChange,
+  storedMetadata,
   untilAborted,
 } from "@chia1104/motoko-core";
 import type {
@@ -42,7 +42,7 @@ import type {
   SessionOptions,
   Spent,
   StorageScope,
-  StoredToolSelection,
+  StoredInputChange,
 } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 import type { MotokoEvent, RunStatus, StreamItem } from "@chia1104/motoko-wire";
@@ -58,7 +58,7 @@ import { askCourier } from "./asks.ts";
 import type { Courier } from "./asks.ts";
 import { agentExtensions } from "./bind.ts";
 import { applyChangeOf, inputChanges, placedChanges } from "./changes.ts";
-import type { InputChanges } from "./changes.ts";
+import type { ApplyChange, InputChanges } from "./changes.ts";
 import { appExtensions } from "./extensions.ts";
 import type { AppExtensions } from "./extensions.ts";
 import { imageHooks } from "./images.ts";
@@ -68,7 +68,7 @@ import { ModelAccess } from "./models.ts";
 import { Opened } from "./opened.ts";
 import { Session } from "./session.ts";
 import type { Serving, SessionHome } from "./session.ts";
-import { infoOf, isJsonObject, keySession, SessionsDoc, withChildren } from "./sessions.ts";
+import { infoOf, keySession, SessionsDoc, withChildren } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { exportSessions, importSessions } from "./snapshot.ts";
 import type { SnapshotHome } from "./snapshot.ts";
@@ -118,8 +118,6 @@ export interface RuntimeCore {
   letGo(instance: Instance): void;
 }
 
-const ignore = (_error: unknown): void => undefined;
-
 /** The session that owns each child session of `sessions`. */
 const parentIn =
   (sessions: Readonly<Record<string, SessionRecord>>) =>
@@ -136,7 +134,7 @@ export class Instance implements PiInstance, SessionHome {
   readonly #options: PiRuntimeOptions<unknown>;
   readonly #replyRetry: ReplyRetry;
   readonly #lifecycle: InstanceLifecycle<Opened>;
-  readonly #watches = new SessionWatches<Opened>({
+  readonly #watches = new SessionWatches({
     info: (opened, conversation) => this.#toolInfo(opened, conversation.id),
     report: (error) => this.#runtimeReport("listener_error", error),
     heard: (sessionId, event) => void this.#heard(sessionId, event),
@@ -146,6 +144,8 @@ export class Instance implements PiInstance, SessionHome {
   #starting = 0;
   /** The agent's own tool registrations, which its extension holds once it is made. */
   #ownTools: ReadonlyMap<string, ToolRegistration> = new Map();
+  /** Applies a change to a session of the instance's own agent. */
+  readonly #apply: ApplyChange;
   /** Applies a queued input's `configure` at the end of the run going on. */
   readonly #changes: InputChanges;
 
@@ -170,14 +170,11 @@ export class Instance implements PiInstance, SessionHome {
       hold: () => runtime.hold(this),
       letGo: () => runtime.letGo(this),
     });
-    this.#changes = inputChanges(
-      agent,
-      applyChangeOf(agent, () => this.#ownTools),
-      () => {
-        const { settings } = runtime.options;
-        return (typeof settings === "function" ? settings() : settings)?.followUpMode ?? "one-at-a-time";
-      },
-    );
+    this.#apply = applyChangeOf(agent, () => this.#ownTools);
+    this.#changes = inputChanges(agent, this.#apply, () => {
+      const { settings } = runtime.options;
+      return (typeof settings === "function" ? settings() : settings)?.followUpMode ?? "one-at-a-time";
+    });
   }
 
   get closed(): boolean {
@@ -195,8 +192,8 @@ export class Instance implements PiInstance, SessionHome {
   #report(report: InstanceReport) {
     try {
       this.#options.onReport?.(report);
-    } catch (appError) {
-      ignore(appError);
+    } catch {
+      // The app's reporter failing reports nothing more.
     }
   }
 
@@ -320,7 +317,8 @@ export class Instance implements PiInstance, SessionHome {
         lease,
         models: models.access,
         detach,
-        tools: new Map((own.tools ?? []).map((tool) => [tool.name, tool])),
+        tools: this.#ownTools,
+        apply: this.#apply,
         registry,
         app,
         courier,
@@ -364,7 +362,7 @@ export class Instance implements PiInstance, SessionHome {
     harness.catch(() => undefined);
     const whileFollowing = async <T>(id: ConversationId, work: () => Promise<T>): Promise<T> => {
       const opened = await opening;
-      return this.#watches.during(opened, await opened.conversation(String(id)), work);
+      return this.#watches.of(opened, await opened.conversation(String(id))).during(work);
     };
     const registry = createRegistry();
     const { own, subAgents } = agentExtensions(this.agent, {
@@ -397,12 +395,7 @@ export class Instance implements PiInstance, SessionHome {
       deliver: this.#options.deliverReply,
       retry: this.#replyRetry,
       failed: (failure) => this.#report({ source: "runtime", scope: this.scope, kind: "reply_failed", ...failure }),
-      placed: (tx, conversationId) =>
-        placedChanges(
-          tx,
-          conversationId,
-          applyChangeOf(this.agent, () => this.#ownTools),
-        ),
+      placed: (tx, conversationId) => placedChanges(tx, conversationId, this.#apply),
       whileFollowing,
     });
     registry.install(asks);
@@ -523,9 +516,8 @@ export class Instance implements PiInstance, SessionHome {
     const { harness, lease, detach } = opened;
     detach.abort();
     this.#watches.closeAll();
-    const erase = this.#options.host.erase;
-    const usable = !opened.failed && !lease.signal.aborted;
-    const doomed = erase === undefined || !usable ? [] : await this.#toErase(harness);
+    const mayErase = this.#options.host.erase !== undefined && !opened.failed && !lease.signal.aborted;
+    const doomed = mayErase ? await this.#toErase(harness) : [];
     let wake: Wake | undefined;
     try {
       wake = harness.wake();
@@ -533,11 +525,7 @@ export class Instance implements PiInstance, SessionHome {
       // A failed Harness throws `SessionFailed`. Released without a wake, the scope counts as unfinished.
     }
     await harness.close(context).catch((error: unknown) => this.#runtimeReport("close_failed", error));
-    if (doomed.length > 0 && erase !== undefined && !lease.signal.aborted) {
-      await erase
-        .call(this.#options.host, this.scope, lease, doomed)
-        .catch((error: unknown) => this.#runtimeReport("erase_failed", error));
-    }
+    if (doomed.length > 0) await this.#erase(lease, doomed);
     await lease.release(wake).catch((error: unknown) => this.#runtimeReport("lease_release_failed", error));
   }
 
@@ -617,7 +605,7 @@ export class Instance implements PiInstance, SessionHome {
   async serving(opened: Opened, sessionId: string, own: boolean): Promise<Serving> {
     const conversation = await opened.conversation(sessionId);
     if (own) opened.refuseOwned(sessionId);
-    const watched = <T>(work: () => Promise<T>) => this.#watches.during(opened, conversation, work);
+    const watched = <T>(work: () => Promise<T>) => this.#watches.of(opened, conversation).during(work);
     return {
       opened,
       conversation,
@@ -681,26 +669,25 @@ export class Instance implements PiInstance, SessionHome {
         for (const id of deleting) this.#deleting.delete(id);
       }
       for (const id of deleted) this.#watches.close(idFromNumber<ConversationId>(id));
-      await this.#eraseDeleted(opened, deleted);
+      if (!opened.failed) await this.#erase(opened.lease, deleted.map(idFromNumber<ConversationId>));
     });
   }
 
   /**
-   * Asks the host to erase the conversations of the sessions `delete` just removed, from the instance's open storage
-   * with its lease held. They stay in the record of what to erase, which each close goes through again, so a
-   * conversation the host skips, or fails to erase, is erased at a later close. pi-durable's Harness keeps the records
-   * it read in memory, so it may read a conversation erased beside it as still there, until the instance reopens.
+   * Asks the host to erase the conversations of deleted sessions, with the instance's lease held. They stay in the
+   * record of what to erase, which each close goes through again, so a conversation the host skips, or fails to erase,
+   * is erased at a later close. pi-durable's Harness keeps the records it read in memory, so after a delete it may read
+   * a conversation erased beside it as still there, until the instance reopens.
    */
-  async #eraseDeleted(opened: Opened, deleted: readonly number[]): Promise<void> {
-    const erase = this.#options.host.erase;
-    if (erase === undefined || opened.failed || opened.lease.signal.aborted) return;
-    const conversations = deleted.map((id) => idFromNumber<ConversationId>(id));
-    await erase
-      .call(this.#options.host, this.scope, opened.lease, conversations)
+  async #erase(lease: Lease, conversations: readonly ConversationId[]): Promise<void> {
+    const { host } = this.#options;
+    if (host.erase === undefined || lease.signal.aborted) return;
+    await host
+      .erase(this.scope, lease, conversations)
       .catch((error: unknown) => this.#runtimeReport("erase_failed", error));
   }
 
-  heldStreams(): SessionWatches<Opened>["held"] {
+  heldStreams(): SessionWatches["held"] {
     return this.#watches.held;
   }
 
@@ -708,13 +695,8 @@ export class Instance implements PiInstance, SessionHome {
     return this.#lifecycle.run(async () => undefined);
   }
 
-  modelOf(requested: ModelRef | undefined): ModelRef {
-    return sessionModel(this.agent, requested, this.#options.defaultModel);
-  }
-
   createSession(options?: SessionOptions): Promise<SessionInfo> {
-    let model: ModelRef;
-    let tools: StoredToolSelection | undefined;
+    let settings: StoredInputChange | undefined;
     let budget: SessionRecord["budget"];
     const metadata = options?.metadata;
     const requestId = options?.requestId;
@@ -722,10 +704,9 @@ export class Instance implements PiInstance, SessionHome {
     // since, so a refusal waits for the lookup.
     let refused: { readonly error: unknown } | undefined;
     try {
-      model = this.modelOf(options?.model);
-      if (options?.tools !== undefined) tools = storedTools(this.agent, options.tools);
+      settings = storedInputChange(this.agent, { ...options, model: options?.model ?? null }, this.defaultModel);
       if (options?.budget !== undefined) budget = storedBudget(options.budget);
-      if (metadata !== undefined && !isJsonObject(metadata)) throw new TypeError("`metadata` is not a JSON object");
+      if (metadata !== undefined) storedMetadata(metadata);
     } catch (error) {
       if (requestId === undefined) return Promise.reject(error);
       refused = { error };
@@ -743,25 +724,17 @@ export class Instance implements PiInstance, SessionHome {
         const rule = requiresApproval === undefined ? undefined : opened.storedRule(this.agent, requiresApproval);
         const createdAt = Date.now();
         const { id } = await tx.createConversation({ ownership: { kind: "ownerless" } });
-        // pi-durable refuses a `maxTurns` that is not an integer of 1 or more with a `RangeError` and fails the commit.
-        await configure(tx, id, {
-          model,
-          ...(options?.thinkingLevel !== undefined && { thinkingLevel: options.thinkingLevel }),
-          ...(options?.maxTurns !== undefined && { maxTurns: options.maxTurns }),
-          ...(tools !== undefined && opened.toolsChange(this.agent, tools)),
-        });
         await keySession(tx, id);
         const record: SessionRecord = {
           createdAt,
           updatedAt: createdAt,
           ...(rule !== undefined && { requiresApproval: rule }),
-          ...(tools !== undefined && { tools }),
           ...(budget !== undefined && { budget }),
           ...(requestId !== undefined && { requestId }),
           ...(metadata !== undefined && { metadata }),
         };
         doc.sessions[String(id)] = record;
-        if (tools !== undefined) doc.agentTools = opened.toolNames();
+        if (settings !== undefined) await this.#apply(tx, id, settings);
         return { id: String(id), created: true };
       }, context);
       const sessions = (await opened.readSessions())?.sessions ?? {};
@@ -804,7 +777,7 @@ export class Instance implements PiInstance, SessionHome {
         if (!wanted.has(String(id))) return;
         const conversation = await harness.conversation(id, context);
         if (conversation === undefined) return;
-        const status = await this.#watches.status(opened, conversation);
+        const status = await this.#watches.of(opened, conversation).status();
         if (status !== "idle") statuses.set(String(id), status);
       }),
     );
@@ -821,9 +794,8 @@ export class Instance implements PiInstance, SessionHome {
     return {
       scope: this.scope,
       agent: this.agent,
-      agents: this.#agents,
       images: this.images,
-      transcript: (opened, conversation) => this.#watches.transcript(opened, conversation),
+      transcript: (opened, conversation) => this.#watches.of(opened, conversation).transcript(),
     };
   }
 
@@ -854,7 +826,7 @@ export class Instance implements PiInstance, SessionHome {
     const { state } = this;
     if (state !== "open" && state !== "opening") return;
     await this.#lifecycle.run(async (opened) => {
-      const refresh = opened.refreshing.then(() => this.#refreshExtensions(opened));
+      const refresh = opened.refreshing.then(async () => opened.install(await this.#appExtensions()));
       opened.refreshing = refresh.catch(() => undefined);
       await refresh;
     });
@@ -863,11 +835,6 @@ export class Instance implements PiInstance, SessionHome {
   async #appExtensions(): Promise<AppExtensions> {
     const app = (await this.#options.extensionsFor?.(this.scope)) ?? [];
     return appExtensions(this.scope, this.#agents, app, this.#changes.wrapOnYield, this.images);
-  }
-
-  async #refreshExtensions(opened: Opened): Promise<void> {
-    const app = await this.#appExtensions();
-    opened.install(app);
   }
 
   async close(): Promise<void> {

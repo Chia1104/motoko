@@ -44,11 +44,6 @@ class TestClock implements Clock {
   }
 }
 
-function deferred() {
-  const { promise: promise, resolve: resolve } = Promise.withResolvers<void>();
-  return { promise, resolve };
-}
-
 interface Opened {
   readonly n: number;
 }
@@ -164,7 +159,7 @@ describe("an idle close", () => {
 
   it("waits while a call is under way or a reader is attached, and comes a whole idle time after either ends", async () => {
     const { lifecycle, clock } = world();
-    const call = deferred();
+    const call = Promise.withResolvers<void>();
     const running = lifecycle.run(() => call.promise);
     await clock.advance(IDLE * 5);
     expect(lifecycle.inspection()).toMatchObject({ state: "open", operations: 1, readers: 0 });
@@ -212,7 +207,7 @@ describe("an idle close", () => {
   it("holds a call that comes meanwhile until the release is done, then opens anew", async () => {
     const { lifecycle, clock, log, script, held } = world();
     await lifecycle.run(async () => undefined);
-    const releasing = deferred();
+    const releasing = Promise.withResolvers<void>();
     script.release = () => releasing.promise;
     await clock.advance(IDLE);
     expect(lifecycle.state).toBe("closing");
@@ -340,7 +335,7 @@ describe("with an alarm host", () => {
   it("calls the close off for a call that comes while the host arms, until a whole quiet period after it", async () => {
     const { lifecycle, clock, log, script } = world({ alarm: true });
     await lifecycle.run(async () => undefined);
-    const arming = deferred();
+    const arming = Promise.withResolvers<void>();
     script.arm = () => arming.promise;
     await clock.advance(IDLE);
     expect(log).toEqual(["open 1", "arm -"]);
@@ -359,7 +354,7 @@ describe("with an alarm host", () => {
   it("calls the close off for a reader that attaches, or work that comes due, while the host arms", async () => {
     const { lifecycle, clock, script } = world({ alarm: true });
     await lifecycle.run(async () => undefined);
-    let arming = deferred();
+    let arming = Promise.withResolvers<void>();
     script.arm = () => arming.promise;
     await clock.advance(IDLE);
     const reader = lifecycle.read(async function* ({ n }) {
@@ -371,7 +366,7 @@ describe("with an alarm host", () => {
     await clock.advance(IDLE * 3);
     expect(lifecycle.state).toBe("open");
 
-    arming = deferred();
+    arming = Promise.withResolvers<void>();
     await reader.return(undefined);
     await clock.advance(IDLE);
     script.wake = { active: true };
@@ -387,7 +382,7 @@ describe("with an alarm host", () => {
   it("lets an end that comes while the host arms release the open, once", async () => {
     const { lifecycle, clock, log, script } = world({ alarm: true });
     await lifecycle.run(async () => undefined);
-    const arming = deferred();
+    const arming = Promise.withResolvers<void>();
     script.arm = () => arming.promise;
     await clock.advance(IDLE);
     await lifecycle.end("closed");
@@ -422,6 +417,23 @@ describe("an end", () => {
     expect(clock.pending()).toEqual([]);
   });
 
+  it("holds a second end until the first has released the open", async () => {
+    const { lifecycle, script } = world();
+    await lifecycle.run(async () => undefined);
+    const releasing = Promise.withResolvers<void>();
+    script.release = () => releasing.promise;
+    const first = lifecycle.end("lease_lost");
+    let done = false;
+    const second = lifecycle.end("closed").then(() => {
+      done = true;
+    });
+    await settle();
+    expect(done).toBe(false);
+    releasing.resolve();
+    await Promise.all([first, second]);
+    expect(lifecycle.ended).toBe("lease_lost");
+  });
+
   it("cancels a dormant instance's reopen for its sleep and lets it go", async () => {
     const env = world();
     const { lifecycle, clock, log, held } = env;
@@ -434,7 +446,7 @@ describe("an end", () => {
 
   it("comes at once while the instance opens, and the instance is let go once the open has finished", async () => {
     const { lifecycle, log, script, held } = world();
-    const opening = deferred();
+    const opening = Promise.withResolvers<void>();
     script.open = async () => {
       await opening.promise;
       if (lifecycle.ended !== undefined) throw new InstanceClosedError(scope, lifecycle.ended);
@@ -452,7 +464,7 @@ describe("an end", () => {
 
   it("releases what an open past its check made, once that open finishes, and runs no call on it", async () => {
     const { lifecycle, log, script } = world();
-    const opening = deferred();
+    const opening = Promise.withResolvers<void>();
     script.open = () => opening.promise;
     const call = lifecycle.run(async ({ n }) => void log.push(`call ${n}`));
     const ending = lifecycle.end("closed");
@@ -465,7 +477,7 @@ describe("an end", () => {
   it("waits for an idle close under way, and stays ended: no reopen for its sleep", async () => {
     const { lifecycle, clock, script, held } = world();
     await lifecycle.run(async () => undefined);
-    const releasing = deferred();
+    const releasing = Promise.withResolvers<void>();
     script.release = () => releasing.promise;
     script.wake = { active: false, at: clock.now() + IDLE * 10 };
     await clock.advance(IDLE);

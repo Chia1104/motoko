@@ -458,8 +458,7 @@ export interface MotokoInstance {
    * Makes the sessions of `snapshot`, as `export` gave them, in this instance, which must hold no session, and
    * resolves the id each session has now. The snapshot is of an instance of this agent, in any runtime and under any
    * name. Nothing runs as it imports: no model request, no tool and no delivery. Each session gets a new id, never one
-   * a deleted session had, and keeps its settings as it stored them, so a selection may name a tool the agent no
-   * longer has, which stays unselected if the agent gains it again.
+   * a deleted session had, and keeps its settings as it stored them.
    *
    * The sessions land together or not at all. An import whose sessions landed already, run again or racing the one
    * that landed them, makes nothing and resolves the ids the instance holds, so an import that rejected without saying

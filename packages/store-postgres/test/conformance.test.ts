@@ -12,21 +12,8 @@ import { createPostgresStore } from "../src/index.ts";
 import type { PostgresLease, PostgresStorage } from "../src/index.ts";
 import * as schema from "../src/schema.ts";
 
-import {
-  connectionReset,
-  DATABASE_URL,
-  forceExpire,
-  newPool,
-  pgliteBackend,
-  postgresBackend,
-  statements,
-} from "./helpers.ts";
+import { backendFactories, connectionReset, forceExpire, newPool, statements } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
-
-const targets: { name: string; open: () => Promise<Backend>; skip: boolean }[] = [
-  { name: "PGlite", open: () => pgliteBackend(), skip: false },
-  { name: "Postgres", open: () => postgresBackend(DATABASE_URL as string), skip: DATABASE_URL === undefined },
-];
 
 const tables = [
   schema.scopes,
@@ -88,11 +75,11 @@ function storeTarget(backend: Backend): StoreConformanceTarget<PostgresStorage> 
   };
 }
 
-for (const target of targets) {
-  describe.skipIf(target.skip)(`conformance on ${target.name}`, () => {
+for (const factory of backendFactories) {
+  describe(`conformance on ${factory.name}`, () => {
     let backend: Backend;
     beforeAll(async () => {
-      backend = await target.open();
+      backend = await factory.open();
     });
     afterAll(async () => {
       await backend?.close();

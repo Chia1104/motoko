@@ -1,15 +1,18 @@
 import type { Wake } from "@earendil-works/pi-durable";
 
+import { MAX_TIMEOUT_MS } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
 import type { Lease } from "../host.ts";
 
-import { LeaseHeldError, LeaseLostError } from "./errors.ts";
+import { describeScope, LeaseHeldError, LeaseLostError } from "./errors.ts";
 import type { LeaseLossReason } from "./errors.ts";
-import { describeScope } from "./scope.ts";
 
 export interface LeaseOptions {
-  /** How long a lease lasts without renewal, so how long a crashed holder blocks its scope. It defaults to 30 s. */
+  /**
+   * How long a lease lasts without renewal, so how long a crashed holder blocks its scope: from 100 to 2 147 483 647
+   * ms. It defaults to 30 s.
+   */
   readonly ttlMs?: number;
   /** How often a holder renews. It defaults to `ttlMs / 3`. */
   readonly renewIntervalMs?: number;
@@ -20,17 +23,13 @@ export interface LeaseOptions {
   readonly holder?: string;
 }
 
-export interface ResolvedLeaseOptions {
-  readonly ttlMs: number;
-  readonly renewIntervalMs: number;
-  readonly holder: string;
-}
-
 const DEFAULT_TTL_MS = 30_000;
 
-export function resolveLeaseOptions(options: LeaseOptions, defaultHolder: string): ResolvedLeaseOptions {
+export function resolveLeaseOptions(options: LeaseOptions, defaultHolder: string): Required<LeaseOptions> {
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
-  if (!Number.isFinite(ttlMs) || ttlMs < 100) throw new RangeError("ttlMs must be at least 100");
+  if (!Number.isFinite(ttlMs) || ttlMs < 100 || ttlMs > MAX_TIMEOUT_MS) {
+    throw new RangeError(`ttlMs must be from 100 to ${MAX_TIMEOUT_MS}`);
+  }
   const renewIntervalMs = options.renewIntervalMs ?? Math.floor(ttlMs / 3);
   if (!Number.isFinite(renewIntervalMs) || renewIntervalMs <= 0 || renewIntervalMs >= ttlMs) {
     throw new RangeError("renewIntervalMs must be positive and shorter than ttlMs");
@@ -88,7 +87,8 @@ export class LeaseRenewer {
   readonly #renewIntervalMs: number;
   readonly #leases = new Set<FencedLease>();
   #timer: ReturnType<typeof setInterval> | undefined;
-  #renewing = false;
+  /** Why the last renewal to come back failed, or `undefined` once one succeeded. */
+  failure: unknown;
 
   constructor(dialect: string, statements: LeaseStatements, ttlMs: number, renewIntervalMs: number) {
     this.dialect = dialect;
@@ -114,47 +114,36 @@ export class LeaseRenewer {
     }
   }
 
+  /** Never waits for the renewal before it, which on a connection that hangs may not come back for minutes. */
   async renew(): Promise<void> {
-    if (this.#renewing || this.#leases.size === 0) return;
-    this.#renewing = true;
-    const leases = [...this.#leases].filter((lease) => !lease.signal.aborted);
+    const leases = [...this.#leases];
     const sentAt = performance.now();
     try {
-      if (leases.length === 0) return;
       const outcomes = new Map<string, Renewal>();
-      for (const renewal of await this.#confirmedRenewals(leases)) {
+      for (const renewal of await this.statements.renew(leases, this.ttlMs)) {
         outcomes.set(`${renewal.scopeId}:${renewal.token}`, renewal);
       }
+      this.failure = undefined;
       for (const lease of leases) {
         const outcome = outcomes.get(`${lease.scopeId}:${lease.token}`);
         if (outcome !== undefined) lease.renewed(sentAt, outcome.leaseToken, outcome.held);
       }
-    } finally {
-      this.#renewing = false;
-    }
-  }
-
-  async #confirmedRenewals(leases: readonly FencedLease[]): Promise<readonly Renewal[]> {
-    try {
-      return await this.statements.renew(leases, this.ttlMs);
-    } catch {
-      return NO_RENEWALS_CONFIRMED;
+    } catch (error) {
+      // No renewal was confirmed. Each lease ends at its own deadline unless a later renewal is.
+      this.failure = error;
     }
   }
 }
-
-const NO_RENEWALS_CONFIRMED: readonly Renewal[] = [];
 
 /** A scope's lease as `store.lease()` returns it. `store.storage()` fences every commit with its token. */
 export class FencedLease implements Lease, LeaseRow {
   readonly scope: StorageScope;
   readonly scopeId: number;
-  /** The fencing token, which increases with every acquisition of the scope's lease. */
   readonly token: number;
-  readonly ttlMs: number;
   readonly #renewer: LeaseRenewer;
   readonly #controller = new AbortController();
   #deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  #heldFrom = Number.NEGATIVE_INFINITY;
   #releasing: Promise<void> | undefined;
 
   /** @internal Use `store.lease()`. */
@@ -163,7 +152,6 @@ export class FencedLease implements Lease, LeaseRow {
     this.scope = scope;
     this.scopeId = row.scopeId;
     this.token = row.token;
-    this.ttlMs = renewer.ttlMs;
     this.#armLocalDeadlineFrom(acquiredAt);
     renewer.add(this);
   }
@@ -186,15 +174,11 @@ export class FencedLease implements Lease, LeaseRow {
     return this.#controller.signal;
   }
 
-  /**
-   * Gives the lease up. It stops renewing, aborts `signal` with the reason `released`, and frees the scope for the next
-   * holder. The statement that frees it also records `wake`, which is what the instance left, for `unfinished()`.
-   * Without `wake` nothing says the scope is done, so it is recorded as having work that can run.
-   */
+  /** `Lease.release`, which also stops renewing and aborts `signal` with the reason `released`. */
   release(wake?: Wake): Promise<void> {
     this.#releasing ??= (async () => {
       const held = !this.signal.aborted;
-      this.#lose("released");
+      this.lose("released");
       if (!held) return;
       await this.#renewer.statements.release(this, wake);
     })();
@@ -203,7 +187,10 @@ export class FencedLease implements Lease, LeaseRow {
 
   /** @internal Marks the lease lost without touching the database. */
   lose(reason: LeaseLossReason, cause?: unknown): void {
-    this.#lose(reason, cause);
+    this.#renewer.delete(this);
+    clearTimeout(this.#deadlineTimer);
+    if (this.signal.aborted) return;
+    this.#controller.abort(new LeaseLostError(this.scope, reason, cause === undefined ? undefined : { cause }));
   }
 
   /**
@@ -212,23 +199,19 @@ export class FencedLease implements Lease, LeaseRow {
    */
   renewed(sentAt: number, leaseToken: number | undefined, held: boolean): void {
     if (this.signal.aborted) return;
-    if (leaseToken === undefined) this.#lose("deleted");
+    if (leaseToken === undefined) this.lose("deleted");
     else if (held) this.#armLocalDeadlineFrom(sentAt);
-    else this.#lose(leaseToken === this.token ? "expired" : "taken");
-  }
-
-  #lose(reason: LeaseLossReason, cause?: unknown): void {
-    this.#renewer.delete(this);
-    clearTimeout(this.#deadlineTimer);
-    if (this.signal.aborted) return;
-    this.#controller.abort(new LeaseLostError(this.scope, reason, cause === undefined ? undefined : { cause }));
+    else this.lose(leaseToken === this.token ? "expired" : "taken");
   }
 
   #armLocalDeadlineFrom(sentAt: number): void {
+    // A renewal may come back after one sent later.
+    if (sentAt < this.#heldFrom) return;
+    this.#heldFrom = sentAt;
     clearTimeout(this.#deadlineTimer);
     this.#deadlineTimer = setTimeout(
-      () => this.#lose("unreachable"),
-      Math.max(0, sentAt + this.ttlMs - performance.now()),
+      () => this.lose("unreachable", this.#renewer.failure),
+      Math.max(0, sentAt + this.#renewer.ttlMs - performance.now()),
     );
     // SAFETY: Node.js timers have `unref`; other runtimes have nothing to unreference.
     (this.#deadlineTimer as { unref?: () => void }).unref?.();
@@ -238,7 +221,7 @@ export class FencedLease implements Lease, LeaseRow {
 export async function acquireLease(
   renewer: LeaseRenewer,
   scope: StorageScope,
-  options: ResolvedLeaseOptions,
+  options: Required<LeaseOptions>,
 ): Promise<FencedLease> {
   const sentAt = performance.now();
   const row = await renewer.statements.acquire(scope, options.holder, options.ttlMs);

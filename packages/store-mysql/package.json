@@ -37,7 +37,6 @@
   "scripts": {
     "build": "vp pack",
     "db:generate": "drizzle-kit generate",
-    "db:check": "drizzle-kit check",
     "check:package": "node scripts/check-package.mjs"
   },
   "dependencies": {
@@ -52,7 +51,6 @@
     "mysql2": "^3"
   },
   "devDependencies": {
-    "@chia1104/motoko-wire": "workspace:*",
     "@earendil-works/chord": "catalog:pi",
     "@earendil-works/pi-ai": "catalog:pi",
     "@earendil-works/pi-durable": "catalog:pi",
@@ -60,7 +58,6 @@
     "drizzle-kit": "catalog:drizzle",
     "mysql2": "catalog:",
     "typescript": "catalog:",
-    "vite-plus": "catalog:",
-    "zod": "catalog:"
+    "vite-plus": "catalog:"
   }
 }

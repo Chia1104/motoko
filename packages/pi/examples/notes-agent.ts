@@ -1,4 +1,3 @@
-// pi is the app's own dependency: its models, providers and storages come from it directly.
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { MemoryStorage } from "@earendil-works/pi-durable";
@@ -6,8 +5,7 @@ import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { ToolContext } from "@chia1104/motoko-core";
-import { createPiRuntime, inProcessLeases } from "@chia1104/motoko-pi";
-import type { MotokoHost } from "@chia1104/motoko-pi";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 
 // ─── Definitions: no ports, no credentials; a client may import them. ─────────
 
@@ -47,18 +45,9 @@ export const notesAgent = defineAgent<NotesPorts>({
   model: { provider: "anthropic", modelId: "claude-sonnet-5" },
 });
 
-// ─── A host: storage, a single writer, wake-ups. ──────────────────────────────
-
-const host: MotokoHost = {
-  wake: { kind: "process" }, // a long-lived process: pi-durable's own timers wake sleeping work
-  lease: inProcessLeases(), // one writer per scope within this process
-  async storage() {
-    return new MemoryStorage();
-  },
-};
-
 // ─── The runtime: definitions bound to a host, models and ports. ────────────────
 
+const host = processHost({ storage: async () => new MemoryStorage() }); // a long-lived process, one writer per scope
 const models = createModels();
 models.setProvider(anthropicProvider()); // reads ANTHROPIC_API_KEY
 

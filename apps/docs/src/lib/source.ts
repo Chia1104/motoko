@@ -21,7 +21,7 @@ export const source = loader({
 });
 
 /** What the docs route shows of a page besides its content: its path in the collection and its frontmatter. */
-export interface DocsPage {
+interface DocsPage {
   readonly path: string;
   readonly title: string;
   readonly description?: string;

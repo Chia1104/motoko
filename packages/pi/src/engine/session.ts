@@ -1,16 +1,8 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { configure, ConversationBusy, LiveDoc } from "@earendil-works/pi-durable";
-import type {
-  AgentChange,
-  Conversation,
-  ConversationId,
-  Cursor,
-  Harness,
-  SubmissionId,
-  Tx,
-} from "@earendil-works/pi-durable";
+import { ConversationBusy, LiveDoc } from "@earendil-works/pi-durable";
+import type { Conversation, ConversationId, Harness, SubmissionId, Tx } from "@earendil-works/pi-durable";
 
 import {
   endsAnswered,
@@ -22,6 +14,7 @@ import {
   refusedDetails,
   refusedImages,
   refusedInputRule,
+  refusedMetadata,
   inputRule,
   refusedTitle,
   replyAnswer,
@@ -30,7 +23,7 @@ import {
   SessionNotFoundError,
   storedBudget,
   storedInputChange,
-  storedTools,
+  storedMetadata,
   storeImages,
   untilAborted,
 } from "@chia1104/motoko-core";
@@ -53,7 +46,6 @@ import type {
   StorageScope,
   StoredImage,
   StoredInputChange,
-  StoredToolSelection,
   SubmissionOutcome,
   SubmitInput,
   SubmitResult,
@@ -67,17 +59,18 @@ import { idFromString } from "../ids.ts";
 
 import { decide, ruleOf } from "./approvals.ts";
 import { ask } from "./asks.ts";
-import { applyChangeOf, keepChange, placedChanges } from "./changes.ts";
+import { keepChange, placedChanges } from "./changes.ts";
 import { ImportedDoc } from "./history.ts";
-import { contextSession, inputEntry, ownContent, resolveInput } from "./inputs.ts";
+import { contextSession, pagesOf, resolveInput } from "./inputs.ts";
 import type { ResolvedInput, UnresolvedInput } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { applyReply } from "./replies.ts";
-import { infoOf, isJsonObject, SessionsDoc, TitlesDoc, touch } from "./sessions.ts";
+import { infoOf, SessionsDoc, TitlesDoc, touch } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
 import { familySpent, refuseOverBudget } from "./usage.ts";
+import { entryAt } from "./watch.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -107,7 +100,6 @@ export interface SessionHome {
   readonly takesAsks: boolean;
   /** The model a session gets when neither it nor its agent names one. */
   readonly defaultModel: ModelRef | undefined;
-  modelOf(requested: ModelRef | undefined): ModelRef;
   /** Runs a call on the instance, which it opens first if it has to. */
   run<R>(call: (opened: Opened) => Promise<R>): Promise<R>;
   /**
@@ -125,6 +117,16 @@ export interface SessionHome {
   deleteSession(sessionId: string): Promise<void>;
 }
 
+/** Whether a session admitted `requestId` already, read once, by the first check of a submit or continue that asks. */
+function admittedBefore(harness: Harness, conversationId: ConversationId, requestId: string): () => Promise<boolean> {
+  let admitted: Promise<boolean> | undefined;
+  return () =>
+    (admitted ??= harness.commit(
+      async (tx) => (await tx.submissionByRequest(conversationId, requestId)) !== undefined,
+      context,
+    ));
+}
+
 /**
  * The input's `configure` as the session keeps it until a run takes it, or `undefined` for none, and for a retry of a
  * request admitted already, which returns the first submission whatever its `configure` says now, as after a deploy.
@@ -133,16 +135,14 @@ export interface SessionHome {
 async function checkedChange(
   home: SessionHome,
   agent: AgentDefinition,
-  harness: Opened["harness"],
-  conversationId: ConversationId,
   input: SubmitInput | ContinueInput,
+  wasAdmitted: () => Promise<boolean>,
 ): Promise<StoredInputChange | undefined> {
   if (input.configure === undefined) return undefined;
   try {
     return storedInputChange(agent, input.configure, home.defaultModel);
   } catch (error) {
-    const known = await harness.commit((tx) => tx.submissionByRequest(conversationId, input.requestId), context);
-    if (known === undefined) throw error;
+    if (!(await wasAdmitted())) throw error;
     return undefined;
   }
 }
@@ -158,23 +158,12 @@ const ANY = false;
  */
 async function resolvedInput(
   opened: Opened,
-  conversationId: ConversationId,
   agent: AgentDefinition,
-  requestId: string,
+  wasAdmitted: () => Promise<boolean>,
   input: UnresolvedInput,
 ): Promise<ResolvedInput> {
   const contexts = opened.app.current.contextsOf(agent.kind);
-  const plain = {
-    content: ownContent(input.text, input.images),
-    entry: inputEntry(input.steer, {
-      metadata: input.metadata,
-      details: input.details,
-      requiresApproval: input.requiresApproval,
-    }),
-  };
-  if (contexts.length === 0) return plain;
-  const known = await opened.harness.commit((tx) => tx.submissionByRequest(conversationId, requestId), context);
-  return known === undefined ? resolveInput(contexts, input) : plain;
+  return resolveInput(contexts.length === 0 || (await wasAdmitted()) ? [] : contexts, input);
 }
 
 const TAIL_PAGE = 64;
@@ -185,17 +174,15 @@ const TAIL_PAGE = 64;
  */
 async function contextTail(tx: Tx, conversationId: ConversationId): Promise<Message[]> {
   const messages: Message[] = [];
-  let cursor: Cursor | undefined;
-  do {
-    const { items, next } = await tx.scanEntries({ conversationId, order: "descending" }, TAIL_PAGE, cursor);
+  const query = { conversationId, order: "descending" } as const;
+  for await (const items of pagesOf((cursor) => tx.scanEntries(query, TAIL_PAGE, cursor))) {
     for (const entry of items) {
       for (const message of (entry.model ?? []).toReversed()) {
         messages.unshift(message);
         if (message.role !== "toolResult") return messages;
       }
     }
-    cursor = next;
-  } while (cursor !== undefined);
+  }
   return messages;
 }
 
@@ -229,14 +216,13 @@ async function answeredReply(
  */
 async function keptImages(
   home: { readonly scope: StorageScope; readonly images: RuntimeImages | undefined },
-  harness: Harness,
   conversationId: ConversationId,
   input: SubmitInput,
+  wasAdmitted: () => Promise<boolean>,
 ): Promise<readonly StoredImage[]> {
   const images = submittedImages(input);
   if (home.images === undefined || images.length === 0) return images;
-  const known = await harness.commit((tx) => tx.submissionByRequest(conversationId, input.requestId), context);
-  if (known !== undefined) return [];
+  if (await wasAdmitted()) return [];
   return storeImages(home.images, home.scope, String(conversationId), images);
 }
 
@@ -288,11 +274,6 @@ async function carriedSubmission(harness: Harness, conversationId: ConversationI
   return (await carriedOf(harness, conversationId)).find((submission) => submission.submissionId === submissionId);
 }
 
-function refusedMetadata({ metadata }: SubmitInput): string | undefined {
-  if (metadata === undefined) return undefined;
-  return isJsonObject(metadata) ? undefined : "`metadata` is not a JSON object";
-}
-
 export class Session implements MotokoSession {
   readonly #home: SessionHome;
   readonly id: string;
@@ -323,26 +304,22 @@ export class Session implements MotokoSession {
         if (refusedRule !== undefined) throw new InvalidRequestError(refusedRule);
         const carried = await carriedResult(harness, conversation.id, requestId);
         if (carried !== undefined) return carried;
-        const change = await checkedChange(home, agent, harness, conversation.id, input);
+        const wasAdmitted = admittedBefore(harness, conversation.id, requestId);
+        const change = await checkedChange(home, agent, input, wasAdmitted);
         const steer = input.whenBusy === "steer";
         const rule = inputRule(input);
-        await refuseOverBudget(harness, opened.sessions, conversation.id, requestId);
-        const resolved = await resolvedInput(opened, conversation.id, agent, requestId, {
+        await refuseOverBudget(harness, opened.sessions, sessionId, wasAdmitted);
+        const resolved = await resolvedInput(opened, agent, wasAdmitted, {
           session: contextSession(sessionId, opened.sessions?.sessions[sessionId]?.metadata),
           text,
-          images: await keptImages(this.#home, harness, conversation.id, input),
+          images: await keptImages(home, conversation.id, input, wasAdmitted),
           ...(input.metadata !== undefined && { metadata: input.metadata }),
           ...(input.details !== undefined && { details: input.details }),
           ...(rule !== undefined && { requiresApproval: rule }),
           steer,
         });
         if (replyTo !== undefined) {
-          const placed = (tx: Tx) =>
-            placedChanges(
-              tx,
-              conversation.id,
-              applyChangeOf(agent, () => opened.tools),
-            );
+          const placed = (tx: Tx) => placedChanges(tx, conversation.id, opened.apply);
           const asked = { text, requestId, replyTo };
           const submissionId = await ask(harness, conversation, opened.courier, asked, resolved, placed);
           return { submissionId: String(submissionId) };
@@ -351,11 +328,7 @@ export class Session implements MotokoSession {
           const id = await harness.commit(async (tx) => {
             // pi-durable throws `ReadAfterWrite` for a table read after the admission's writes.
             const known = await tx.submissionByRequest(conversation.id, requestId);
-            const applyPlaced = await placedChanges(
-              tx,
-              conversation.id,
-              applyChangeOf(agent, () => opened.tools),
-            );
+            const applyPlaced = await placedChanges(tx, conversation.id, opened.apply);
             // pi's `followUp`, its default, is what `queue` asks for. A steer to an idle session starts a run.
             const admitted = await conversation.admit(tx, {
               type: "input",
@@ -396,8 +369,9 @@ export class Session implements MotokoSession {
         if (refusedRule !== undefined) throw new InvalidRequestError(refusedRule);
         const carried = await carriedResult(opened.harness, conversation.id, input.requestId);
         if (carried !== undefined) return { submissionId: carried.submissionId };
-        const change = await checkedChange(home, agent, opened.harness, conversation.id, input);
-        await refuseOverBudget(opened.harness, opened.sessions, conversation.id, input.requestId);
+        const wasAdmitted = admittedBefore(opened.harness, conversation.id, input.requestId);
+        const change = await checkedChange(home, agent, input, wasAdmitted);
+        await refuseOverBudget(opened.harness, opened.sessions, sessionId, wasAdmitted);
         const rule = inputRule(input);
         try {
           const { requestId } = input;
@@ -407,11 +381,7 @@ export class Session implements MotokoSession {
             const answered = known === undefined ? await answeredReply(tx, conversation.id, agent) : undefined;
             // The admission ends pi-durable's record of the failed run, whose inputs name the run the continue carries on.
             const failed = (await tx.doc(LiveDoc, conversation.id)).runFailure?.inputs.map(Number);
-            const applyPlaced = await placedChanges(
-              tx,
-              conversation.id,
-              applyChangeOf(agent, () => opened.tools),
-            );
+            const applyPlaced = await placedChanges(tx, conversation.id, opened.apply);
             const admitted = await conversation.admit(tx, { type: "continue", requestId });
             if (known === undefined && change !== undefined) {
               await keepChange(tx, conversation.id, admitted, change);
@@ -517,7 +487,7 @@ export class Session implements MotokoSession {
       }
       const settled = await submission.wait(signal === undefined ? context : withAbortSignal(signal, context));
       if (home.isDeleting(sessionId)) throw new SessionNotFoundError(sessionId);
-      const outcome = await outcomeOf(opened.harness, conversation, agent, settled);
+      const outcome = await outcomeOf(opened.harness, agent, settled, (answer) => entryAt(conversation, answer));
       await opened.conversation(sessionId);
       return outcome;
     });
@@ -527,17 +497,13 @@ export class Session implements MotokoSession {
   configure(change: SessionChange): Promise<void> {
     const home = this.#home;
     const sessionId = this.id;
-    let model: ModelRef | undefined;
-    let tools: StoredToolSelection | null | undefined;
+    let stored: StoredInputChange | undefined;
     let budget: SessionRecord["budget"] | null | undefined;
     const { metadata } = change;
     try {
-      if (change.model !== undefined) model = home.modelOf(change.model ?? undefined);
-      if (change.tools !== undefined) tools = change.tools === null ? null : storedTools(home.agent, change.tools);
+      stored = storedInputChange(home.agent, change, home.defaultModel);
       if (change.budget !== undefined) budget = change.budget === null ? null : storedBudget(change.budget);
-      if (metadata !== undefined && metadata !== null && !isJsonObject(metadata)) {
-        throw new TypeError("`metadata` is not a JSON object");
-      }
+      if (metadata !== undefined && metadata !== null) storedMetadata(metadata);
     } catch (error) {
       return Promise.reject(error);
     }
@@ -548,26 +514,13 @@ export class Session implements MotokoSession {
           ? requiresApproval
           : opened.storedRule(home.agent, requiresApproval);
       const { conversation } = await home.serving(opened, sessionId, OWN);
-      const agentChange: AgentChange = {
-        ...(model !== undefined && { model }),
-        ...(change.thinkingLevel !== undefined && { thinkingLevel: change.thinkingLevel }),
-        ...(change.maxTurns !== undefined && { maxTurns: change.maxTurns }),
-        ...(tools !== undefined && opened.toolsChange(home.agent, tools)),
-      };
-      const agentChanges = Object.keys(agentChange).length > 0;
-      if (!agentChanges && rule === undefined && metadata === undefined && budget === undefined) return;
-      // One commit, so pi-durable's `RangeError` for a bad `maxTurns` discards the whole change.
+      if (stored === undefined && rule === undefined && metadata === undefined && budget === undefined) return;
       await opened.harness.commit(async (tx) => {
-        if (agentChanges) await configure(tx, conversation.id, agentChange);
-        if (rule === undefined && tools === undefined && metadata === undefined && budget === undefined) return;
-        const doc = await tx.doc(SessionsDoc);
-        const record = doc.sessions[sessionId];
+        const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
         if (record === undefined) throw new SessionNotFoundError(sessionId);
+        if (stored !== undefined) await opened.apply(tx, conversation.id, stored);
         if (rule === null) delete record.requiresApproval;
         else if (rule !== undefined) record.requiresApproval = rule;
-        if (tools === null) delete record.tools;
-        else if (tools !== undefined) record.tools = tools;
-        if (record.tools !== undefined) doc.agentTools = opened.toolNames();
         if (metadata === null) delete record.metadata;
         else if (metadata !== undefined) record.metadata = metadata;
         if (budget === null) delete record.budget;
@@ -587,14 +540,16 @@ export class Session implements MotokoSession {
       const enabled = new Set([...agent.tools, ...agent.callable, ...agent.deferred].map((tool) => tool.name));
       const rule = ruleOf(opened.sessions, conversation.id);
       const { metadata, budget } = opened.sessions?.sessions[sessionId] ?? {};
+      // Copies, because the session's record is pi-durable's own document: a caller that changed it would change the
+      // session, and a `configure` with that value would then find nothing to store.
       return {
         model: { provider: agent.model.provider, modelId: agent.model.modelId },
         thinkingLevel: agent.thinkingLevel,
         ...(agent.maxTurns !== undefined && { maxTurns: agent.maxTurns }),
         tools: definition.tools.map((tool) => tool.name).filter((name) => enabled.has(name)),
-        ...(rule !== undefined && { requiresApproval: rule }),
+        ...(rule !== undefined && { requiresApproval: structuredClone(rule) }),
         ...(budget !== undefined && { budget: { ...budget } }),
-        ...(metadata !== undefined && { metadata }),
+        ...(metadata !== undefined && { metadata: structuredClone(metadata) }),
       };
     });
   }

@@ -24,19 +24,15 @@
     "fumadocs-core": "catalog:docs",
     "fumadocs-mdx": "catalog:docs",
     "fumadocs-ui": "catalog:docs",
-    "i18next": "catalog:docs",
     "lucide-react": "catalog:docs",
     "react": "catalog:react",
     "react-dom": "catalog:react",
-    "react-i18next": "catalog:docs",
     "tailwindcss": "catalog:docs",
-    "takumi-js": "catalog:docs",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vgpu": "catalog:docs",
     "vite-plus": "catalog:",
-    "void": "catalog:docs",
-    "zod": "catalog:"
+    "void": "catalog:docs"
   },
   "engines": {
     "node": "^24.22.0 || >=26.12.0"

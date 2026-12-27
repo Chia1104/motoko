@@ -45,9 +45,6 @@ agent's tools. To give sessions other app tools, run those sessions as another a
 pi-durable's tool options too, such as loading on demand or being only for scripts
 ([Tools for pi](/docs/pi/tools-for-pi)).
 
-A session whose `tools` an earlier Motoko stored as pi-durable's list of exactly those tools runs none of the app's
-tools. It runs them again once `configure({ tools })` sets its tools again.
-
 An app tool's call can park on its own work, when the tool's `execute` returns `{ sleep }`. The runtime records such
 a call in `runtime.calls` before it parks. Its sleep raises no question, and `approve()` refuses it, as it refuses a
 deferred call.

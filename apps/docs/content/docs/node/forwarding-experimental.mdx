@@ -30,8 +30,8 @@ const handler = motokoHandler(runtime, { basePath: "/motoko", resolve, authorize
 The handler makes no connection itself. It hands each request whose instance a peer holds to its `cluster`, a
 `MotokoCluster`. The cluster answers the home's response, or `undefined`, which the handler answers with 503
 `lease_held`. `nodeCluster(options)` is that function on Node's `http` and `https`. It validates its options. It
-throws a `TypeError` for a `self` that is not an http or https URL, and for a `connectTimeoutMs` that is not a
-finite, positive number. The options are these:
+throws a `TypeError` for a `self` that is not an http or https URL, and for a `connectTimeoutMs` outside
+1 to 2 147 483 647. The options are these:
 
 - `self` is the base URL of this node's routes, `basePath` included, at an address its peers can reach. The store's
   `holder` must be the same string. `createPostgresStore` and `createMysqlStore` both take `holder` in their options.

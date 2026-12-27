@@ -30,7 +30,7 @@
     "zod": "catalog:"
   },
   "peerDependencies": {
-    "@earendil-works/pi-ai": "1.10.0"
+    "@earendil-works/pi-ai": "catalog:pi"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "catalog:pi",

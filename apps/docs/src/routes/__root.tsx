@@ -1,12 +1,16 @@
 import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
 import { i18nProvider } from "fumadocs-ui/i18n";
 import { RootProvider } from "fumadocs-ui/provider/tanstack";
-import { I18nextProvider } from "react-i18next";
+import { lazy } from "react";
 
-import { StaticSearchDialog } from "../components/search.tsx";
-import { translators, uiTranslationsByLocale, useLocale } from "../lib/i18n.ts";
+import { uiTranslationsByLocale, useLocale } from "../lib/i18n.ts";
 import { SITE_URL } from "../lib/links.ts";
 import appCss from "../styles/app.css?url";
+
+/** A static import would put the search engine in the first scripts of every page. */
+const StaticSearchDialog = lazy(() =>
+  import("../components/search.tsx").then((search) => ({ default: search.StaticSearchDialog })),
+);
 
 const SOCIAL_IMAGE = `${SITE_URL}/og.png`;
 const SOCIAL_IMAGE_ALT = "Motoko. A portable, durable runtime for interactive AI agents.";
@@ -16,6 +20,8 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
+      // Each page's own title replaces it; the not-found and error pages have none.
+      { title: "Motoko" },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: "Motoko" },
       { property: "og:image", content: SOCIAL_IMAGE },
@@ -45,9 +51,7 @@ function RootComponent() {
       </head>
       <body className="flex min-h-screen flex-col">
         <RootProvider search={{ SearchDialog: StaticSearchDialog }} i18n={i18nProvider(uiTranslationsByLocale, locale)}>
-          <I18nextProvider i18n={translators[locale]}>
-            <Outlet />
-          </I18nextProvider>
+          <Outlet />
         </RootProvider>
         <Scripts />
       </body>

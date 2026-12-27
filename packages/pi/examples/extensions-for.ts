@@ -6,7 +6,7 @@ import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-searc
 
 import { defineAgent, defineDelegate } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
-import { createPiRuntime, inProcessLeases } from "@chia1104/motoko-pi";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 
 /** The tools of the user's own MCP servers, as the app connects them. Not Motoko's. */
 declare function mcpTools(scope: StorageScope): Extension;
@@ -33,7 +33,7 @@ models.setProvider(anthropicProvider()); // reads ANTHROPIC_API_KEY
 
 export const runtime = createPiRuntime({
   agents: [notes],
-  host: { wake: { kind: "process" }, lease: inProcessLeases(), storage: async () => new MemoryStorage() },
+  host: processHost({ storage: async () => new MemoryStorage() }),
   models,
   ports: {},
   extensionsFor: (scope) => [

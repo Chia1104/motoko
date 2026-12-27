@@ -139,7 +139,7 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `advance_failed`      | a throw of `advance` that the runtime's own `memoryDriver` calls again, when the app gives no `start`                                    |
 | `live_failed`         | a notice the live channel refused, or an unsubscribe of it that threw or rejected                                                        |
-| `models_failed`       | a `modelsFor` that threw, which ends the run as `model_error`                                                                            |
+| `models_failed`       | a `modelsFor` that threw or gave no `Models`, which ends the run as `model_error`                                                        |
 | `ports_failed`        | a `portsFor` that threw, which ends that call with an error result                                                                       |
 | `auto_approve_failed` | an `autoApprove` that threw or rejected, whose call waits for an operator                                                                |
 | `cancel_failed`       | a deferred tool's `cancel` that threw, after which the call ends all the same                                                            |

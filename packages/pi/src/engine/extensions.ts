@@ -94,7 +94,7 @@ export interface GatedTool {
   readonly refusal?: (args: JsonObject) => string | undefined;
 }
 
-export interface ToolCatalog {
+interface ToolCatalog {
   tool(kind: string, name: string): GatedTool;
   tiers(kind: string): ReadonlySet<string>;
 }
@@ -125,8 +125,6 @@ async function parkedOnItsOwn(api: ToolExecutionApi, context: Context) {
 const CHECKED = "motoko.check";
 
 /** What a `check` said of a call. */
-// This is a type alias, not an interface, because a memo must be a pi `JsonValue`.
-// oxlint-disable-next-line typescript/consistent-type-definitions
 export type Checked = {
   /** The arguments it saw, which the call runs with, as an app hook may rewrite the call anew on each pass. */
   args: JsonObject;
@@ -167,10 +165,11 @@ export async function checkedCall(
 
 /**
  * A tool that hands back what a `check` answered a call with in place of running it. Every tool of the app's extensions
- * and of its agents is made so, also one without a `check`: a refresh may bring the check while a call of the tool is
- * under way, a deploy may take it away from a call it answered, and the gate lets an answered call pass. So is what each app extension's wrap makes of a tool, since a wrap runs outside
- * the tool, and its code would run for an answered call that no operator was asked about. The answer has its images
- * back, as the app's hooks and the program that made a nested call read them.
+ * and every app tool of its agents is made so, also one without a `check`: a refresh may bring the check while a call
+ * of the tool is under way, a deploy may take it away from a call it answered, and the gate lets an answered call pass.
+ * So is what each app extension's wrap makes of a tool, since a wrap runs outside the tool, and its code would run for
+ * an answered call that no operator was asked about. The answer has its images back, as the app's hooks and the program
+ * that made a nested call read them.
  */
 export const withChecksAnswered = (tool: ToolRegistration, { scope, images }: ImagesIn): ToolRegistration => ({
   ...tool,
@@ -258,7 +257,7 @@ export function appExtensions(
   scope: StorageScope,
   agents: ReadonlyMap<string, AgentDefinition>,
   app: readonly AppExtension[],
-  wrapOnYield: OnYieldWrapper = (handler) => handler,
+  wrapOnYield: OnYieldWrapper,
   images?: RuntimeImages,
 ): AppExtensions {
   if (!Array.isArray(app)) throw new TypeError("`extensionsFor` must return a list of app extensions");
@@ -350,7 +349,7 @@ export function appExtensions(
     contextsOf: (kind) =>
       app.flatMap((entry) =>
         entry.context !== undefined && selects(entry, kind)
-          ? [{ name: entry.extension.name, context: entry.context }]
+          ? [{ name: entry.extension.name, context: entry.context.bind(entry) }]
           : [],
       ),
   };

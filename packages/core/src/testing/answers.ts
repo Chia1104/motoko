@@ -1,11 +1,9 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 
-import { assertEqual, callTool, eventOf, isRunEnd, readUntil, runEnds, typesOf } from "./harness.ts";
+import { assertEqual, callTool, eventOf, isRunEnd, readUntil, runEnds, runEndsOf, typesOf } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
-const answerCall = (args: Parameters<typeof fauxToolCall>[1], id: string): FauxResponseStep =>
-  fauxAssistantMessage(fauxToolCall("answer", args, { id }), { stopReason: "toolUse" });
+const answerCall = (args: Parameters<typeof callTool>[1], id: string) => callTool("answer", args, id);
 
 /** The answer of an agent with an `output`. */
 export const answersCases: Record<string, RuntimeCase> = {
@@ -89,6 +87,23 @@ export const answersCases: Record<string, RuntimeCase> = {
     assertEqual(outcome.status === "answered" ? outcome.data : undefined, { vendor: "Acme", amount: 12 }, "the data");
   },
 
+  async "never ends a run with an answer call whose arguments give no answer, as a number written as text"({
+    runtime,
+    extractor,
+    script,
+  }) {
+    const instance = runtime.get(extractor, crypto.randomUUID());
+    script([answerCall({ vendor: "Acme", amount: "12" }, "a-1"), answerCall({ vendor: "Acme", amount: 12 }, "a-2")]);
+    const session = instance.session((await instance.createSession()).id);
+    const { submissionId } = await session.submit({ text: "Extract it", requestId: "m1" });
+    const data = { vendor: "Acme", amount: 12 };
+    assertEqual(
+      await session.wait(submissionId),
+      { status: "answered", text: JSON.stringify(data), data },
+      "the outcome",
+    );
+  },
+
   async "takes a reply of JSON text that the output takes as its answer, and gives other text no data"({
     runtime,
     extractor,
@@ -139,11 +154,7 @@ export const answersCases: Record<string, RuntimeCase> = {
       { status: "unanswered", reason: "error", code: "nothing_to_answer" },
       "the continue",
     );
-    assertEqual(
-      eventOf(items.slice(items.findIndex((item) => isRunEnd(item.event)) + 1), "run:end")?.code,
-      "nothing_to_answer",
-      "the continue's run:end",
-    );
+    assertEqual(runEndsOf(items)[1]?.code, "nothing_to_answer", "the continue's run:end");
     assertEqual(lastMessages.length, 1, "the model requests");
     assertEqual(ran, [], "what the tools ran");
   },

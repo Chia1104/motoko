@@ -13,7 +13,7 @@ compaction 會摘要 session 較舊的訊息，最新的訊息則原樣保留。
 
 `instructions` 說明摘要應該保留什麼。runtime 會把它加在摘要請求裡、摘要 prompt 之後，形式是 `Additional focus: <instructions>`。
 
-session 的 context 接近或超出模型的視窗時，runtime 也會自行壓縮 session。沒有任何夠舊、可以摘要的內容時，compaction 不送摘要請求，也不放置摘要。
+session 的 context 接近或超出模型的視窗時，runtime 也會自行壓縮 session。沒有任何夠舊、可以摘要的內容時，compaction 不送摘要請求，也不放置摘要。compaction 進行中再呼叫 `compact`，不會要求第二份摘要。
 
 ## 在 stream 裡 [#in-the-stream]
 

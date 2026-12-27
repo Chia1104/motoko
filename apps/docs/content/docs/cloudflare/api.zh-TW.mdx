@@ -50,7 +50,7 @@ MAX_SUBSCRIPTIONS                              // 8：一個連線最多可以 f
     closeIdleAfterMs: {
       type: "number",
       description: <>和 <code>createPiRuntime</code> 接受的相同。instance 閒置這麼久之後，runtime 會關閉它。</>,
-      default: "never",
+      default: "永不",
     },
     defaultModel: {
       type: "ModelRef",
@@ -60,23 +60,57 @@ MAX_SUBSCRIPTIONS                              // 8：一個連線最多可以 f
       type: "(report: InstanceReport) => void",
       description: <>和 <code>createPiRuntime</code> 接受的相同。有些失敗不會讓 app 的任何呼叫失敗，它負責接收這些失敗。</>,
     },
+    onEvent: {
+      type: "(event: InstanceEvent) => void | Promise<void>",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。每個 session 的 event 一 commit 就聽到，不論 session 有沒有讀取者。</>,
+      default: "none",
+      typeDescriptionLink: "/docs/pi/events-from-committed-state#every-sessions-events",
+    },
+    nestedApprovalTimeoutMs: {
+      type: "number",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。巢狀呼叫等待決定的時間，單位是 ms。</>,
+      default: "an hour",
+      typeDescriptionLink: "/docs/pi/durable-approval#how-long-a-nested-call-waits",
+    },
     settings: {
       type: 'HarnessOptions["settings"]',
       description: <>和 <code>createPiRuntime</code> 接受的相同。runtime 會自己設定 <code>extensions</code>。</>,
+    },
+    extensionsFor: {
+      type: "(scope) => AppExtension[]",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。app 給這個 instance 的 pi-durable extension。</>,
+      default: "none",
+      typeDescriptionLink: "/docs/pi/app-extensions",
+    },
+    telemetryFor: {
+      type: "(scope) => TelemetryContext",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。這個 instance 的 pi-telemetry。</>,
+      default: "pi's, which records nothing",
+    },
+    envFor: {
+      type: "(scope) => HarnessOptions['env']",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。用來建構這個 instance 的 <code>ExecutionEnv</code>。</>,
+      default: "none",
     },
     deliverReply: {
       type: "DeliverReply",
       description: <>和 <code>createPiRuntime</code> 接受的相同。它把 ask 的回答送回給發問方。</>,
     },
+    autoApprove: {
+      type: "(call, api, context) => boolean | Promise<boolean>",
+      description: <>和 <code>createPiRuntime</code> 接受的相同。在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。</>,
+      default: "無：每個要把關的呼叫都由操作者決定",
+      typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",
+    },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
       description: <>和 <code>createPiRuntime</code> 接受的相同。它決定 runtime 如何重試投遞沒有送達的 ask 回答。</>,
-      default: "from 1 s up to 5 min, for a day",
+      default: "從 1 s 到最多 5 分鐘，持續一天",
     },
     store: {
       type: "MotokoStore",
       description: "store。object 的 alarm 仍然是 wake-up。",
-      default: "durableObjectStore(the object's storage, scope)",
+      default: "durableObjectStore(object 的 storage, scope)",
     },
     images: {
       type: "ImageStoreOptions",
@@ -86,7 +120,7 @@ MAX_SUBSCRIPTIONS                              // 8：一個連線最多可以 f
           和 <code>createPiRuntime</code> 接受的相同。runtime 把訊息和工具結果裡圖片的位元組存在 <code>store</code>，放在 object 的資料庫之外。<code>cacheBytes</code> 在這裡預設為 16 MiB，也就是 isolate 128 MB 的八分之一。
         </>
       ),
-      default: "none, so the object's database holds the images",
+      default: "無，圖片存在 object 的資料庫裡",
       typeDescriptionLink: "/docs/cloudflare/the-store#images-in-r2",
     },
     connections: {
@@ -97,18 +131,18 @@ MAX_SUBSCRIPTIONS                              // 8：一個連線最多可以 f
       type: "MotokoAuthorize",
       typeDescription: "(connection, call: MotokoCall) => boolean | Promise<boolean>",
       description: <>決定連線上的每個呼叫。回傳 <code>false</code> 時，capability 以 <code>forbidden</code> 回答這個呼叫。</>,
-      default: "every call allowed",
+      default: "允許每個呼叫",
     },
     sessionOptions: {
       type: "MotokoSessionOptions",
-      typeDescription: '(connection) => Omit<SessionOptions, "requestId">, or a promise of it',
+      typeDescription: '(connection) => Omit<SessionOptions, "requestId">，或它的 promise',
       description: <>socket 上每個 <code>createSession</code> 建立的 session 所使用的選項。</>,
-      default: "the agent's and the runtime's defaults",
+      default: "agent 和 runtime 的預設值",
     },
     wake: {
       type: "{ waitBudgetMs?, heartbeatMs?, maxBackoffMs? }",
       description: "wake job 如何等待 instance 的工作，以及如何處理失敗。",
-      default: "WAKE_TIMING, which is 10 minutes, 30 s and 10 minutes",
+      default: "WAKE_TIMING，也就是 10 分鐘、30 s 和 10 分鐘",
       typeDescriptionLink: "/docs/cloudflare/the-wake#when-the-job-runs",
     },
   }}
@@ -116,7 +150,7 @@ MAX_SUBSCRIPTIONS                              // 8：一個連線最多可以 f
 
 這些選項就是 `createPiRuntime` 針對單一 agent 的選項。`@chia1104/motoko-pi` 把它們的型別定為 `PiModelsOption` 和 `PiPortsOption`。所以 `modelsFor(scope)` 和 `portsFor({ scope, sessionId, ... })` 的運作方式和 [runtime 頁面](/docs/pi/the-runtime)描述的相同，只是用的是這個 object 的 scope。[授權](/docs/cloudflare/authorization)說明 `authorize` 和 `sessionOptions`。
 
-`instance()` resolve 為 motoko-pi 的 `PiInstance`。它有 `createSession`、`listSessions`、`usage`、`export`、`import` 和 `session(id)`，如 [session 契約](/docs/core/the-session-contract)所述。session 有 `submit`、`continue`、`withdraw`、`wait`、`events`、`approve`、`reply`、`abort`、`compact`、`configure`、`settings`、`usage`、`image`、`rename` 和 `delete`。`PiInstance` 另外加上 motoko-pi 的 `state`、`open`、`resume`、`refreshModels`、`refreshExtensions` 和 `close`。
+`instance()` resolve 為 motoko-pi 的 `PiInstance`，也就是 [session 契約](/docs/core/the-session-contract)的 instance 再加上 [motoko-pi 的生命週期](/docs/pi/the-runtime#an-instances-lifecycle)。
 
 ## 安裝方式 [#installing-it]
 
@@ -133,7 +167,3 @@ readonly lifecycle = Lifecycle.install(this).use(this.motoko).use(this.webSocket
 capability 的 id 是 `motoko`，它的 job 是 SDK `cf_agents_jobs` 表格裡的 `motoko-wake`。這兩個名稱都不會改變，所以待處理的 wake-up 在部署之後仍然存在。
 
 `dispose()` 會關閉 runtime，一併關閉 instance 的 Harness 和 lease，並結束 wake job 對工作的等待。儲存的資料和 wake job 都會留下。之後的呼叫或 job 會開啟新的 runtime。
-
-## 瀏覽器端 [#the-browsers-side]
-
-client 和 hook 來自 [`@chia1104/motoko-client`](/docs/client)。瀏覽器在 SDK 的 socket 上用 `motokoClient(webSocketTransport(socket))` 建立 client，並用 `useMotokoSession(client, sessionId)` follow 一個 session。[client 的 API](/docs/client/api) 列出它們。[透過 WebSocket](/docs/client/the-client-and-its-transports#over-a-websocket) 說明 socket transport 如何把呼叫排入佇列、讓連線關閉時中斷的呼叫失敗，以及在每次 `open` 時重新 follow。

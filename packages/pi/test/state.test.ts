@@ -2,23 +2,25 @@
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTool as definePiDurableTool, hook, ToolTask } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineState, defineTool } from "@chia1104/motoko-core";
 import type { AgentDefinition } from "@chia1104/motoko-core";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { AppExtension, InstanceReport, MotokoHost, PiRuntime } from "../src/index.ts";
+import type { AppExtension, InstanceReport, MotokoHost } from "../src/index.ts";
 import { definePiTool } from "../src/tools.ts";
 
-import { after, crashingHost, durableMemoryHost, eventually, fauxModels, memoryHost, memoryPlace } from "./helpers.ts";
-
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
+import {
+  after,
+  crashingHost,
+  durableMemoryHost,
+  eventually,
+  fauxModels,
+  memoryHost,
+  memoryPlace,
+  openRuntime,
+} from "./helpers.ts";
 
 const count = defineState({ name: "count", schema: z.number(), initial: 0 });
 
@@ -54,7 +56,7 @@ function start(
   { models, model }: ReturnType<typeof fauxModels>,
   onReport?: (report: InstanceReport) => void,
 ) {
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host,
     models,
@@ -71,7 +73,7 @@ async function opened(
   extensions: readonly AppExtension[],
   { models, model }: ReturnType<typeof fauxModels>,
 ) {
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host: memoryHost(),
     models,
@@ -95,7 +97,7 @@ describe("a session's state on motoko-pi", () => {
     const { id } = await crashed.createSession();
     await crashed.session(id).submit({ text: "Count", requestId: "1" });
     await eventually(() => crashed.state === "failed");
-    await runtime!.close();
+    await crashed.close();
 
     const again = start(agent, durableMemoryHost(place), models).session(id);
     await again.wait((await again.submit({ text: "Count", requestId: "1" })).submissionId);
@@ -199,7 +201,7 @@ describe("a session's state on motoko-pi", () => {
     const before = start(counter(seen), durableMemoryHost(place), models);
     const { id } = await before.createSession();
     await before.session(id).wait((await before.session(id).submit({ text: "Count", requestId: "1" })).submissionId);
-    await runtime!.close();
+    await before.close();
 
     const reports: InstanceReport[] = [];
     const tens = defineState({ name: "count", schema: z.number().multipleOf(10), initial: 10 });

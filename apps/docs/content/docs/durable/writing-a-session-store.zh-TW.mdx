@@ -19,14 +19,14 @@ crashableDurable(store): (setup) => RecoveringRuntime        // 來自 @chia1104
 - 帶有 scope 已知 `requestId` 的 `create`，會回傳那個 session 目前的樣子。以同一個 `requestId` 競相 create 時，全部回傳同一個 session。任何一個 code unit 不同的兩個 `requestId` 就是兩個請求，包括 lone surrogate 或 NUL 的差異。`create`、`list` 和 `read` 都回傳 session 建立時的 `requestId`。
 - `import` 在沒有任何 session 的 scope 中建立它的 session，每個都是版本 1，帶著它的文件和日誌。那個 session 刪除之後，它會再建立一次。scope 已有 session 時，它什麼都不寫，連它指名的 ID 的 entry 也不寫。多個 import 競相寫入空的 scope 時，剛好一個會寫入。一次 import 可以建立許多帶著長日誌的 session。
 - `commit` 只在 session 仍處於它讀到的版本時生效，新版本也絕不重複先前的版本。在同一個版本競相 commit 時，剛好一個會生效。遭拒的 commit 既不寫入文件，也不寫入 entry。
-- 生效的 commit 會建立它的 `child`，版本為 1、日誌為空，排在 scope 的其他 session 之後。遭拒的 commit 不建立任何 child。在同一個版本競相 commit 時，只有生效的那個會建立 child。
+- 生效的 commit 會依序建立它的 `children`，每個都是版本 1、日誌為空，排在 scope 的其他 session 之後。遭拒的 commit 不建立任何 child。在同一個版本競相 commit 時，只有生效的那個會建立 child。
 - `list` 以最舊的在前回傳 scope 的 session。兩個 scope 彼此分開，即使 session id 相同也一樣。
 - kind 和 name 長度達到 scope 上限的 scope，仍能保存它的 session。它的 kind 和 name 各是 1,024 個隨機的表意文字，大約 6 KB 且無法壓縮，在某些資料庫上超過一個索引項目能容納的大小。
-- `delete` 會連同 session 的日誌一起刪除，store 會拒絕對已刪除 session 的 commit。
+- `delete` 會連同 session 的日誌一起刪除，store 會拒絕對已刪除 session 的 commit。用已刪除 session 的 `requestId` 再次 `create`，會建立新的 session。
 - store 從未建立的 session id，不論它的 code unit 是什麼，都讀成沒有 session，而不是錯誤。
 - 文件和 entry 以原本的 JSON 還回來。suite 會檢查含有 NUL、lone surrogate 和 astral 字元的字串、數字，以及長度 100,000 字元的字串。
 
-每個案例都建立自己的 scope，所以 store 裡可以有其他 session。`memorySessionStore` 在套件的測試中通過這個 suite。
+每個案例都建立自己的 scope，所以 store 裡可以有其他 session。
 
 ### 跨越當機 [#across-a-crash]
 

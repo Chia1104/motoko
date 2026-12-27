@@ -64,15 +64,9 @@ export default defineConfig({
     // MDX runtime reloads the server mid-render and splits React in two.
     ssr: { optimizeDeps: { include: ["fumadocs-mdx/runtime/macro"] } },
   },
-  resolve: {
-    // As Fumadocs' own Vite 8 examples do: tslib's ES module build, not its CommonJS entry.
-    alias: { tslib: "tslib/tslib.es6.js" },
-  },
   run: {
     tasks: {
-      // The TypeScript 7 compiler reads the sources from a native process the task runner does not trace, so a
-      // cached run would replay a pass after the sources changed.
-      typecheck: { command: "tsc -p tsconfig.json", cache: false },
+      typecheck: { command: "tsc -p tsconfig.json" },
       // The prerender runs on Miniflare, which keeps its local state under .void and caches request metadata under
       // node_modules/.mf, and the Cloudflare plugin points Wrangler at the build from .wrangler; none is a source.
       build: {

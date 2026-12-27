@@ -36,9 +36,9 @@ export type PiReportKind =
  * A failure about one instance that fails no call of the app's. `source: "pi"` carries pi-durable's report exactly as
  * `HarnessOptions.onReport` received it, and `source: "runtime"` is the runtime's own. `ports_failed` names the tool
  * call whose ports `portsFor` could not resolve, and that call ended with an error result. `auto_approve_failed` names a
- * call whose `autoApprove` threw or rejected, which then waits for an operator, or whose approval it could not commit. `reply_failed` names an ask
- * of the instance whose reply `deliverReply` failed to deliver, or whose request was first submitted without a reply
- * address. A failed delivery is tried again unless `gaveUp`. `task_blocked` names a task of a session that cannot run
+ * call whose `autoApprove` threw or rejected, which then waits for an operator, or whose approval it could not commit.
+ * `reply_failed` names an ask whose reply `deliverReply` failed to deliver, or whose request had no reply address when
+ * first submitted. A failed delivery is tried again unless `gaveUp`. `task_blocked` names a task that cannot run
  * on this open. Either no extension provides its definition, as `missing_task`, or the one that does cannot take over
  * its state, as `task_too_old` or `migration_failed`. The task keeps its session busy until an open provides the
  * definition again or the session is aborted. Each open reports a task once, whether it is blocked when the instance

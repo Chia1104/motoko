@@ -1,14 +1,13 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { Wake } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool, InstanceClosedError } from "@chia1104/motoko-core";
-import type { StorageScope, ToolContext } from "@chia1104/motoko-core";
+import type { StorageScope } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime } from "../src/index.ts";
+import type { MotokoHost } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -17,16 +16,15 @@ import {
   follow,
   isRunEnd,
   memoryPlace,
+  openRuntime,
   readUntil,
+  remove,
   runEnds,
 } from "./helpers.ts";
+import type { Ports } from "./helpers.ts";
 
 const IDLE = 40;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-interface Ports {
-  readonly deleted: string[];
-}
 
 let release: () => void = () => undefined;
 let holding: () => void = () => undefined;
@@ -44,17 +42,6 @@ const hold = defineTool({
   },
 });
 
-const remove = defineTool({
-  name: "remove",
-  description: "Delete a note",
-  tier: "write",
-  parameters: z.object({ key: z.string() }),
-  async execute({ key }, { ports }: ToolContext<Ports>) {
-    ports.deleted.push(key);
-    return { text: `deleted ${key}` };
-  },
-});
-
 const agent = defineAgent<Ports>({
   kind: "notes",
   instructions: "You keep notes.",
@@ -62,24 +49,20 @@ const agent = defineAgent<Ports>({
   policy: { requiresApproval: ["write"] },
 });
 
-const runtimes: PiRuntime[] = [];
-afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
-});
-
 function setup(options: { host?: MotokoHost; place?: ReturnType<typeof memoryPlace> } = {}) {
   const place = options.place ?? memoryPlace();
   const { faux, models, model } = fauxModels();
   const ports: Ports = { deleted: [] };
-  const runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host: options.host ?? durableMemoryHost(place),
     models,
     ports,
     defaultModel: model,
     closeIdleAfterMs: IDLE,
+    // How long a transient provider error makes the generation sleep: well past an idle close, and short for the tests.
+    settings: { retry: { baseDelayMs: IDLE * 10 } },
   });
-  runtimes.push(runtime);
   return { runtime, faux, models, model, ports, place };
 }
 
@@ -98,14 +81,13 @@ describe("an idle instance", () => {
     expect(runtime.inspect()).toEqual({ open: 0, instances: [] });
     expect(place.log).toEqual(["acquire notes/alice", "release notes/alice"]);
 
-    const other = createPiRuntime({
+    const other = openRuntime({
       agents: [agent],
       host: durableMemoryHost(place),
       models,
       ports: { deleted: [] },
       defaultModel: model,
     });
-    runtimes.push(other);
     expect(await other.get(agent, "alice").listSessions()).toMatchObject([{ id }]);
     await other.close();
 
@@ -192,7 +174,7 @@ describe("an idle instance", () => {
 
   it("reopens for a sleep due after it closed, so the sleeping work is not stranded", async () => {
     const { runtime, faux } = setup();
-    // A transient provider error makes pi-durable's generation sleep its retry backoff, 2 s by default.
+    // A transient provider error makes pi-durable's generation sleep its retry backoff.
     faux.setResponses([
       fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 service unavailable" }),
       fauxAssistantMessage("Recovered."),
@@ -207,12 +189,12 @@ describe("an idle instance", () => {
     expect(held?.wakeAt).toBeGreaterThan(submittedAt + IDLE);
     expect(runtime.inspect().open).toBe(0);
 
-    await eventually(() => faux.state.callCount === 2, 10_000);
+    await eventually(() => faux.state.callCount === 2);
     const items = await readUntil(instance.session(id), isRunEnd);
     expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
     expect(items.find((item) => item.event.type === "assistant:end" && item.event.text === "Recovered.")).toBeDefined();
     await eventually(() => runtime.inspect().instances.length === 0);
-  }, 15_000);
+  });
 });
 
 describe("a call that comes while an idle close releases the lease", () => {
@@ -315,5 +297,5 @@ describe("with an alarm host", () => {
     expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
     await eventually(() => instance.state === "dormant");
     expect(arms.at(-1)?.wake).toEqual({ active: false });
-  }, 15_000);
+  });
 });

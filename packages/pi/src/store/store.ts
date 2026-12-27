@@ -1,13 +1,13 @@
 import type { ConversationId, Storage } from "@earendil-works/pi-durable";
 
+import { assertScope } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
 import type { MotokoStore, Lease } from "../host.ts";
 
-import { LeaseHeldError, LeaseLostError } from "./errors.ts";
+import { LeaseHeldError } from "./errors.ts";
 import { acquireLease, FencedLease, LeaseRenewer, resolveLeaseOptions } from "./lease.ts";
 import type { LeaseHolder, LeaseOptions, LeaseRow, LeaseStatements } from "./lease.ts";
-import { validateScope } from "./scope.ts";
 
 export type SharedStoreOptions = LeaseOptions & {
   /** Attempts of an idempotent statement on a transient connection error. It defaults to 3. */
@@ -27,9 +27,7 @@ export interface StoreDialect<S extends Storage> extends LeaseStatements {
    */
   open(lease: FencedLease, attempts: number): Promise<S>;
   /**
-   * At most `limit` scopes with a `scope_id` after `after`, in `scope_id` order, that may have unfinished work. Those
-   * are the scopes whose last holder released the lease and left work that can run or a sleep, and those whose holder
-   * never released it, once it expired. A scope whose lease is held and unexpired is left out.
+   * A page of `SharedStore.unfinished`: at most `limit` scopes with a `scope_id` after `after`, in `scope_id` order.
    */
   unfinished(after: number, limit: number): Promise<readonly (StorageScope & { readonly scopeId: number })[]>;
   /**
@@ -90,7 +88,11 @@ export interface SharedStore<S extends Storage = Storage> extends MotokoStore {
 
 const UNFINISHED_PAGE_SIZE = 500;
 
-/** The store over `dialect`'s database. */
+function validateScope(scope: StorageScope): StorageScope {
+  assertScope(scope);
+  return { kind: scope.kind, name: scope.name };
+}
+
 export function createSharedStore<S extends Storage>(
   dialect: StoreDialect<S>,
   options: SharedStoreOptions = {},
@@ -105,7 +107,7 @@ export function createSharedStore<S extends Storage>(
       return acquireLease(renewer, validateScope(scope), leaseOptions);
     },
     async storage(scope, lease) {
-      return dialect.open(own(validateScope(scope), lease), attempts);
+      return dialect.open(own(scope, lease), attempts);
     },
     async *unfinished() {
       await dialect.checkSchema();
@@ -118,9 +120,11 @@ export function createSharedStore<S extends Storage>(
       }
     },
     async erase(scope, lease, conversations) {
-      const held = own(validateScope(scope), lease);
+      const held = own(scope, lease);
       for (const id of conversations) {
-        if (!(await dialect.erase(held, id))) throw new LeaseLostError(held.scope, "expired");
+        if (await dialect.erase(held, id)) continue;
+        held.lose("expired");
+        throw held.signal.reason;
       }
     },
     async deleteScope(scope, lease) {

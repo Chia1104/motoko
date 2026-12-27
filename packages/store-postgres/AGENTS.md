@@ -10,7 +10,7 @@ in its own dialect.
 
 - A write runs only while the migrations journal holds exactly this package's migrations (`journalCheck` in
   `src/migrations.ts`), checked inside the write with no round trip of its own.
-- `test/round-trips.test.ts` pins how many round trips each operation outside a commit costs.
+- `test/round-trips.test.ts` pins how many round trips a lease, an open, a renewal and a document load cost.
 
 ## Migrations
 

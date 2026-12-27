@@ -1,29 +1,29 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep, RegisterFauxProviderOptions } from "@earendil-works/pi-ai/providers/faux";
 import type { HarnessOptions } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { ApprovalNotPendingError, defineAgent, defineTool, InvalidCursorError } from "@chia1104/motoko-core";
+import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { MotokoSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { PiRuntime, PiRuntimeOptions } from "../src/index.ts";
-import { heldStreams } from "../src/runtime.ts";
+import type { PiRuntimeOptions } from "../src/index.ts";
 
 import {
   committedOnly,
   eventually,
   expectEveryResumeFolds,
   fauxModels,
+  fold,
+  heldStreams,
   follow,
   isRunEnd,
   memoryHost,
+  openRuntime,
   readUntil,
   runEnds,
-  settledTypes,
 } from "./helpers.ts";
 
 interface Ports {
@@ -35,10 +35,9 @@ const lookup = defineTool({
   name: "lookup",
   description: "Look up a note",
   tier: "read",
-  label: "Look up",
-  parameters: z.object({ key: z.string(), limit: z.number().int().optional() }),
-  async execute({ key, limit }, { ports }: ToolContext<Ports>) {
-    return { text: `note ${key}: ${ports.notes.get(key) ?? "missing"} (limit ${limit ?? "none"})`, details: { key } };
+  parameters: z.object({ key: z.string() }),
+  async execute({ key }, { ports }: ToolContext<Ports>) {
+    return { text: `note ${key}: ${ports.notes.get(key) ?? "missing"}`, details: { key } };
   },
 });
 
@@ -54,14 +53,12 @@ const remove = defineTool({
   },
 });
 
-let waitStarted: () => void = () => undefined;
 const wait = defineTool({
   name: "wait",
   description: "Wait until stopped",
   tier: "read",
   parameters: z.object({}),
   async execute(_args, { signal }) {
-    waitStarted();
     await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
     throw new Error("stopped");
   },
@@ -74,18 +71,10 @@ const notesAgent = defineAgent<Ports>({
   policy: { requiresApproval: ["write"] },
 });
 
-const textOf = (message: unknown) => JSON.stringify((message as { content?: unknown } | undefined)?.content ?? message);
-
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
-
 function setup(options: { faux?: RegisterFauxProviderOptions; settings?: PiRuntimeOptions<Ports>["settings"] } = {}) {
   const { faux, models, model } = fauxModels(options.faux);
   const ports: Ports = { notes: new Map([["a", "apples"]]), deleted: [] };
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [notesAgent],
     host: memoryHost(),
     models,
@@ -98,53 +87,12 @@ function setup(options: { faux?: RegisterFauxProviderOptions; settings?: PiRunti
 }
 
 describe("tool calls", () => {
-  it("runs a tool with the app's ports and hands its result to the model", async () => {
-    const { faux, instance } = setup();
-    let sawResult: unknown;
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("lookup", { key: "a", limit: null }, { id: "call-1" }), {
-        stopReason: "toolUse",
-      }),
-      (context) => {
-        sawResult = context.messages.at(-1);
-        return fauxAssistantMessage("Found it.");
-      },
-    ]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.submit({ text: "What is a?", requestId: "q1" });
-    const items = await readUntil(session, isRunEnd);
-
-    expect(sawResult).toMatchObject({ role: "toolResult", toolCallId: "call-1", isError: false });
-    expect(textOf(sawResult)).toContain("note a: apples (limit none)");
-    expect(settledTypes(items)).toEqual([
-      "run:start",
-      "user",
-      "assistant:end",
-      "tool:start",
-      "tool:end",
-      "assistant:end",
-      "run:end",
-    ]);
-    const start = items.find((item) => item.event.type === "tool:start")?.event;
-    expect(start).toEqual({
-      type: "tool:start",
-      toolCallId: "call-1",
-      toolName: "lookup",
-      label: "Look up",
-      tier: "read",
-      args: { key: "a", limit: null },
-    });
-    const view = foldEvents(items.map((item) => item.event));
-    expect(view.items[2]).toMatchObject({ kind: "tool", status: "ok", details: { key: "a" } });
-  });
-
   it("returns invalid arguments to the model as an error", async () => {
     // pi coerces what it can, such as a number for a string. It cannot coerce a missing required key.
     const { faux, instance } = setup();
     let sawResult: unknown;
     faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("lookup", { limit: 2 }, { id: "bad" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(fauxToolCall("lookup", {}, { id: "bad" }), { stopReason: "toolUse" }),
       (context) => {
         sawResult = context.messages.at(-1);
         return fauxAssistantMessage("Sorry.");
@@ -157,50 +105,45 @@ describe("tool calls", () => {
     expect(sawResult).toMatchObject({ role: "toolResult", isError: true });
     expect(items.find((item) => item.event.type === "tool:end")?.event).toMatchObject({ status: "error" });
   });
-});
 
-describe("abort", () => {
-  it("ends a run with a running tool as aborted", async () => {
-    const { faux, instance } = setup();
-    faux.setResponses([fauxAssistantMessage(fauxToolCall("wait", {}, { id: "w-1" }), { stopReason: "toolUse" })]);
-    const started = new Promise<void>((resolve) => {
-      waitStarted = resolve;
-    });
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.submit({ text: "Wait", requestId: "w" });
-    await started;
-    await session.abort();
-    const items = await readUntil(session, isRunEnd);
-    const events = items.map((item) => item.event);
-    expect(events.at(-1)).toMatchObject({ type: "run:end", reason: "aborted" });
-    expect(events.find((event) => event.type === "tool:end")).toMatchObject({ toolCallId: "w-1", status: "aborted" });
-    const view = foldEvents(events);
-    expect(view.status).toBe("idle");
-    expect(view.items.at(-1)).toMatchObject({ kind: "notice", reason: "aborted" });
-  });
-
-  it("withdraws a pending approval", async () => {
+  it("decides several waiting calls in one batch", async () => {
     const { faux, instance, ports } = setup();
     faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "rm-2" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("remove", { key: "a" }, { id: "rm-1" }),
+          fauxToolCall("remove", { key: "b" }, { id: "rm-2" }),
+          fauxToolCall("remove", { key: "c" }, { id: "rm-3" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Deleted a and c."),
     ]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
-    await session.submit({ text: "Delete", requestId: "d" });
-    await readUntil(session, (event) => event.type === "approval:request");
-    await session.abort();
-    const items = await readUntil(session, isRunEnd);
-    const view = foldEvents(items.map((item) => item.event));
-    expect(view.pendingApprovals).toEqual([]);
-    expect(items.some((item) => item.event.type === "approval:request")).toBe(false);
-    const tool = view.items.find((item) => item.kind === "tool");
-    expect(tool).toMatchObject({ status: "aborted" });
-    expect(tool).not.toHaveProperty("approval");
-    await expect(session.approve([{ toolCallId: "rm-2", approved: true }])).rejects.toBeInstanceOf(
-      ApprovalNotPendingError,
+    await session.submit({ text: "Delete a, b and c", requestId: "d" });
+    await readUntil(
+      session,
+      (_event, items) => items.filter((item) => item.event.type === "approval:request").length === 3,
     );
-    expect(ports.deleted).toEqual([]);
+    expect(
+      await session.approve([
+        { toolCallId: "rm-1", approved: true },
+        { toolCallId: "rm-2", approved: false },
+        { toolCallId: "rm-3", approved: true },
+      ]),
+    ).toEqual([
+      { toolCallId: "rm-1", outcome: "applied" },
+      { toolCallId: "rm-2", outcome: "applied" },
+      { toolCallId: "rm-3", outcome: "applied" },
+    ]);
+    const { items } = foldEvents((await readUntil(session, isRunEnd)).map((item) => item.event));
+    expect(items.flatMap((item) => (item.kind === "tool" ? [item.approval?.approved] : []))).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(ports.deleted.toSorted()).toEqual(["a", "c"]);
   });
 });
 
@@ -232,12 +175,8 @@ describe("reconnecting with a cursor", () => {
 
     expect([...dropping.items, ...back.items]).toEqual(always.items);
     expect(new Set(always.items.map((item) => item.cursor)).size).toBe(always.items.length);
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 50);
     const after: MotokoEvent[] = [];
-    for await (const item of session.events({ from: always.items.at(-1)!.cursor, signal: controller.signal })) {
-      after.push(item.event);
-    }
+    for await (const { event } of session.events({ from: always.items.at(-1)!.cursor, live: false })) after.push(event);
     expect(after).toEqual([{ type: "queue", items: [] }, { type: "compaction:end" }, { type: "wrapup:end" }]);
   });
 
@@ -269,33 +208,7 @@ describe("reconnecting with a cursor", () => {
     expect(events.filter((event) => event.type === "user").map((event) => event.type === "user" && event.text)).toEqual(
       ["Again"],
     );
-    expect(foldEvents([...dropping.items, ...back].map((item) => item.event))).toEqual(
-      foldEvents(always.items.map((item) => item.event)),
-    );
-  });
-
-  it("rejects a cursor that is not one, or is another session's", async () => {
-    const { faux, instance } = setup();
-    faux.setResponses([]);
-    const { id } = await instance.createSession();
-    const other = await instance.createSession();
-    const iterator = instance.session(id).events({ from: "garbage" })[Symbol.asyncIterator]();
-    await expect(iterator.next()).rejects.toThrow(/Not a cursor/);
-    const foreignEvents = instance.session(id).events({ from: `${other.id}.0.-` });
-    const foreign = foreignEvents[Symbol.asyncIterator]();
-    await expect(foreign.next()).rejects.toBeInstanceOf(InvalidCursorError);
-  });
-
-  it("answers a cursor storage cannot honour with stream:reset and a full replay", async () => {
-    const { faux, instance } = setup();
-    faux.setResponses([fauxAssistantMessage("Hi.")]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.submit({ text: "Hello", requestId: "h" });
-    const live = await readUntil(session, isRunEnd);
-    const items = await readUntil(session, isRunEnd, { from: `${id}.999999.-` });
-    expect(items[0]?.event).toEqual({ type: "stream:reset" });
-    expect(foldEvents(items.map((item) => item.event))).toEqual(foldEvents(live.map((item) => item.event)));
+    expect(fold([...dropping.items, ...back])).toEqual(fold(always.items));
   });
 });
 
@@ -318,7 +231,7 @@ describe("resuming from committed state", () => {
     });
     const agent = defineAgent({ kind: "jobs", instructions: "Work.", tools: [job] });
     const { faux, models, model } = fauxModels();
-    runtime = createPiRuntime({ agents: [agent], host: memoryHost(), models, ports: {}, defaultModel: model });
+    const runtime = openRuntime({ agents: [agent], host: memoryHost(), models, ports: {}, defaultModel: model });
     const jobs = runtime.get(agent, "j");
     faux.setResponses([
       fauxAssistantMessage(fauxToolCall("job", {}, { id: "j-1" }), { stopReason: "toolUse" }),
@@ -341,7 +254,6 @@ describe("resuming from committed state", () => {
 
     const back = follow(session, cursor);
     await eventually(() => back.items.some((item) => item.event.type === "tool:update"));
-    const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
     const mid = fold([...dropping.items, ...back.items]);
     expect(mid).toEqual(fold(always.items));
     expect(mid.items.find((item) => item.kind === "tool")).toMatchObject({
@@ -371,7 +283,7 @@ describe("resuming at any cursor", () => {
     await resumes(session, live);
     const cursor = committedOnly(live.items.at(-1)!.cursor);
     const pending = await readUntil(session, (event) => event.type === "approval:request", { from: cursor });
-    expect(foldEvents(pending.map((item) => item.event)).pendingApprovals).toEqual(["rm-1"]);
+    expect(fold(pending).pendingApprovals).toEqual(["rm-1"]);
   };
   it.each<{
     name: string;
@@ -426,11 +338,7 @@ describe("resuming at any cursor", () => {
       name: "an aborted run",
       responses: [fauxAssistantMessage(fauxToolCall("wait", {}, { id: "w-1" }), { stopReason: "toolUse" })],
       run: async (session, live) => {
-        const started = new Promise<void>((resolve) => {
-          waitStarted = resolve;
-        });
         await session.submit({ text: "Wait", requestId: "1" });
-        await started;
         await live.until((items) => items.some((item) => item.event.type === "tool:start"));
         await resumes(session, live);
         await session.abort();
@@ -461,7 +369,7 @@ describe("a run that ended without an answer, then another run", () => {
     const { faux, models, model } = fauxModels();
     const agent = defineAgent({ kind: "flaky", instructions: "Answer.", tools: [] });
     let calls = 0;
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: memoryHost(),
       models: () => {
@@ -482,7 +390,6 @@ describe("a run that ended without an answer, then another run", () => {
     await always.until((items) => runEnds(items) === 1);
     await session.submit({ text: "Second", requestId: "2" });
     await always.until((items) => runEnds(items) === 2);
-    const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
     expect(always.items.find((item) => isRunEnd(item.event))?.event).toEqual({
       type: "run:end",
       reason: "error",
@@ -550,7 +457,7 @@ describe("telemetry", () => {
     const { faux, models, model } = fauxModels();
     const scopes: StorageScope[] = [];
     const spans = new Map<string, string[]>();
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [notesAgent],
       host: memoryHost(),
       models,

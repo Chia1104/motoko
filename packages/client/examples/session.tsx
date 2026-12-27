@@ -14,14 +14,18 @@ export function Session({ client, sessionId }: { readonly client: MotokoClient; 
       {status === "ended" && <p>This session is gone.</p>}
       {view.items.map((item) => {
         if (item.kind === "user" || item.kind === "assistant") return <p key={item.messageId}>{item.text}</p>;
-        if (item.kind !== "tool" || !view.pendingApprovals.includes(item.toolCallId)) return null;
-        return (
-          <p key={item.toolCallId}>
-            {item.label}
-            <button onClick={() => void decide([{ toolCallId: item.toolCallId, approved: true }])}>Allow</button>
-            <button onClick={() => void decide([{ toolCallId: item.toolCallId, approved: false }])}>Deny</button>
-          </p>
-        );
+        if (item.kind !== "tool") return null;
+        // A call may itself make calls that wait for a decision, as a code mode script does.
+        const calls = [item, ...(item.nestedApprovals ?? [])];
+        return calls
+          .filter((call) => view.pendingApprovals.includes(call.toolCallId))
+          .map(({ toolCallId, toolName }) => (
+            <p key={toolCallId}>
+              {toolName}
+              <button onClick={() => void decide([{ toolCallId, approved: true }])}>Allow</button>
+              <button onClick={() => void decide([{ toolCallId, approved: false }])}>Deny</button>
+            </p>
+          ));
       })}
       <form
         onSubmit={(event) => {

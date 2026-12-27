@@ -3,24 +3,10 @@ title: "Serving the socket"
 description: "How MotokoCapability serves Motoko's socket protocol on a Durable Object's WebSockets, follows sessions across reconnects and hibernation, and leaves the SDK's and the app's frames alone."
 ---
 
-With `connections` set, the capability serves Motoko's call protocol on the object's WebSockets. The protocol is
-[`@chia1104/motoko-wire`](/docs/wire/the-call-protocol)'s calls and errors: `createSession`, `listSessions`,
-`submit`, `continue`, `approve`, `reply`, `abort`, `usage`, `image`, `withdraw`, `compact`, `renameSession` and
-`deleteSession`. Each keeps the params, results and error codes the call protocol gives it.
-`@chia1104/motoko-core`'s `runCall` runs each call on the instance. The socket adds its framing. It also adds two
-calls and one error, which exist because one socket follows several sessions.
-
-Every frame is a JSON text frame whose `type` starts with `motoko:`. `@chia1104/motoko-wire/socket` defines the frames
-once with zod, and both the server and `@chia1104/motoko-client`'s `webSocketTransport` import them. The client sends
-calls. The server answers each call, and streams the events of the sessions the connection follows.
-[The socket protocol](/docs/wire/the-socket-protocol) lists the frames, the socket's own `subscribe` and
-`unsubscribe` calls, and its own error code, `too_many_subscriptions`.
-
-The server answers `invalid_request` to a Motoko frame that does not parse, such as a call of an unknown method or with
-params that do not parse. It answers only a frame that carries a string `id`. When a call fails with an error the
-protocol does not know, the capability emits it on the Lifecycle's `events` as `motoko:socket_error`, with the error's
-message, and answers the call `internal`. A readonly connection is a readonly caller, as
-[Authorization](/docs/cloudflare/authorization) describes.
+With `connections` set, the capability serves Motoko's [socket protocol](/docs/wire/the-socket-protocol) on the object's
+WebSockets. When a call fails with an error the protocol does not know, the capability emits it on the Lifecycle's
+`events` as `motoko:socket_error`, with the error's message, and answers the call `internal`. A readonly connection is a
+readonly caller, as [Authorization](/docs/cloudflare/authorization) describes.
 
 ## Following
 
@@ -44,7 +30,7 @@ and without asking. An object cannot hibernate while a run works. A reset, such 
 object's sockets, and the client reconnects.
 
 A connection follows at most `MAX_SUBSCRIPTIONS` sessions, which is 8. That keeps its state well inside the
-attachment's 2 KiB. A `subscribe` to a ninth session is answered `too_many_subscriptions`. A `subscribe` to a session
+attachment's 16 KiB. A `subscribe` to a ninth session is answered `too_many_subscriptions`. A `subscribe` to a session
 the connection already follows replaces that follow and counts once. A reader keeps the instance open. So with
 `closeIdleAfterMs`, the instance closes once no socket follows a session.
 

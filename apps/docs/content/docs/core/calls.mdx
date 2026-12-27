@@ -23,24 +23,10 @@ transports take `sessionOptions` from the app as an option of `motokoHandler` an
 
 ## Errors
 
-`callErrorOf` maps each of the runtime's errors to its code:
-
-| Error                     | `code`                 |
-| ------------------------- | ---------------------- |
-| `SessionNotFoundError`    | `session_not_found`    |
-| `SessionBusyError`        | `session_busy`         |
-| `SessionOwnedError`       | `session_owned`        |
-| `ApprovalNotPendingError` | `approval_not_pending` |
-| `ReplyNotPendingError`    | `reply_not_pending`    |
-| `BudgetExceededError`     | `budget_exceeded`      |
-| `InvalidRequestError`     | `invalid_request`      |
-| `InvalidCursorError`      | `invalid_cursor`       |
-| `InstanceClosedError`     | `instance_closed`      |
-| `LeaseHeldError`          | `lease_held`           |
-
-The result's `message` is the error's message. For any other error, `callErrorOf` returns `undefined`. Core's other
-error classes, such as `ImageStoreError` and `SessionUnsettledError`, are among those. The transport then reports the
-error and answers `internal`.
+`callErrorOf` maps each of the runtime's errors to the code that the
+[call protocol](/docs/wire/the-call-protocol#errors) lists for it. The result's `message` is the error's message. For
+any other error, `callErrorOf` returns `undefined`. Core's other error classes, such as `ImageStoreError` and
+`SessionUnsettledError`, are among those. The transport then reports the error and answers `internal`.
 
 Two checks belong to the transport alone, because only the transport knows what they need:
 

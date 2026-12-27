@@ -91,17 +91,11 @@ export interface GlyphPalette {
   ink: string;
   paper: string;
   accent: string;
-  font: string;
-}
-
-/** Reads a palette off an element styled with a background, a text and an outline colour. */
-export function glyphPaletteOf(style: CSSStyleDeclaration): GlyphPalette {
-  return { ink: style.color, paper: style.backgroundColor, accent: style.outlineColor, font: style.fontFamily };
 }
 
 /** Inks the ramp along one row of `cellPixels` square tiles, leaving the blank tile after it empty. */
-function inkRamp(context: CanvasRenderingContext2D, cellPixels: number, fontScale: number, font: string, row: number) {
-  context.font = `600 ${Math.round(cellPixels * fontScale)}px ${font}`;
+function inkRamp(context: CanvasRenderingContext2D, cellPixels: number, fontScale: number, row: number) {
+  context.font = `600 ${Math.round(cellPixels * fontScale)}px "${GLYPH_FONT}", monospace`;
   context.textAlign = "center";
   context.textBaseline = "middle";
 
@@ -131,7 +125,7 @@ export function inkGlyphAtlas(
 
   for (const [row, color] of [palette.ink, palette.accent].entries()) {
     context.fillStyle = color;
-    inkRamp(context, cellPixels, fontScale, palette.font, row);
+    inkRamp(context, cellPixels, fontScale, row);
   }
 }
 
@@ -139,7 +133,7 @@ export function inkGlyphAtlas(
  * The ramp as masks for a shader, in the pixel face: one row of `cellPixels` square tiles, a glyph white on
  * transparent in each, so a texel's alpha is how much of its cell the glyph covers, and the blank tile last.
  */
-export function glyphMasks(cellPixels: number, fontScale: number): ImageData | null {
+export function glyphMasks(cellPixels: number): ImageData | null {
   const canvas = document.createElement("canvas");
   canvas.width = GLYPH_TILES * cellPixels;
   canvas.height = cellPixels;
@@ -149,7 +143,8 @@ export function glyphMasks(cellPixels: number, fontScale: number): ImageData | n
   if (!context) return null;
 
   context.fillStyle = "#ffffff";
-  inkRamp(context, cellPixels, fontScale, `"${GLYPH_FONT}"`, 0);
+  // At a full cell the glyphs still stand inside their em, so neighbours keep a gap between them.
+  inkRamp(context, cellPixels, 1, 0);
 
   return context.getImageData(0, 0, canvas.width, canvas.height);
 }

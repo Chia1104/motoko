@@ -4,17 +4,29 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import { defineExtension, defineTool as definePiDurableTool, hook, ToolTask } from "@earendil-works/pi-durable";
 import type { JsonObject, ToolHooks } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineDelegate } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
+import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime, AppExtension } from "../src/index.ts";
+import type { MotokoHost, AppExtension } from "../src/index.ts";
 
-import { durableMemoryHost, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
+import {
+  asked,
+  call,
+  durableMemoryHost,
+  fauxModels,
+  fold,
+  isAsked,
+  isRunEnd,
+  memoryHost,
+  memoryPlace,
+  openRuntime,
+  readUntil,
+  toolItem,
+} from "./helpers.ts";
 
 const desk = defineAgent({
   kind: "desk",
@@ -49,14 +61,8 @@ const hooks = (name: string, handlers: Partial<ToolHooks>): AppExtension => ({
   extension: defineExtension({ name, hooks: [hook(ToolTask, handlers)] }),
 });
 
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
-
 function start(extensions: readonly AppExtension[], host: MotokoHost, models = fauxModels()) {
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [desk],
     host,
     models: models.models,
@@ -67,21 +73,13 @@ function start(extensions: readonly AppExtension[], host: MotokoHost, models = f
   return { faux: models.faux, instance: runtime.get(desk, "alice") };
 }
 
-const call = (name: string, args: JsonObject, id: string) =>
-  fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
-
 const weatherInTaipei = [
   call("tool_search", { query: "weather" }, "ts-1"),
   call("weather", { city: "Taipei" }, "w-1"),
   fauxAssistantMessage("Sunny in Taipei."),
 ];
 
-const isAsked = (event: MotokoEvent) => event.type === "approval:request";
-const asked = (items: readonly StreamItem[]) => items.filter(({ event }) => isAsked(event));
-const weatherItem = (items: readonly StreamItem[]) =>
-  foldEvents(items.map((item) => item.event)).items.find(
-    (item): item is ToolItem => item.kind === "tool" && item.toolCallId === "w-1",
-  );
+const weatherItem = (items: readonly StreamItem[]) => toolItem(fold(items), "w-1");
 
 describe("app hooks", () => {
   it("asks about a call with an app hook's rewrite, which it runs with once, live, after a restart and from the start", async () => {
@@ -106,7 +104,7 @@ describe("app hooks", () => {
     const { id } = await instance.createSession();
     await instance.session(id).submit({ text: "Weather?", requestId: "1" });
     const [live] = asked(await readUntil(instance.session(id), isAsked));
-    await runtime!.close();
+    await instance.close();
 
     ({ instance } = start([...app, stamp], durableMemoryHost(place), models));
     const [waiting] = asked(await readUntil(instance.session(id), isAsked));
@@ -119,7 +117,7 @@ describe("app hooks", () => {
     expect(ended).toBe(1);
     expect(cities).toEqual([expect.stringMatching(/^Taipei at \d+, pass 1$/)]);
     const question = { type: "approval:request", toolCallId: "w-1", args: { city: cities[0] } };
-    expect([live?.event, waiting?.event, again?.event]).toEqual([
+    expect([live, waiting, again]).toEqual([
       expect.objectContaining(question),
       expect.objectContaining(question),
       expect.objectContaining(question),
@@ -299,7 +297,7 @@ describe("an app's afterTool hook on a delegate's call", () => {
       },
     });
     const { faux, models, model } = fauxModels();
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [chair],
       host: memoryHost(),
       models,

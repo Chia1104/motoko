@@ -1,4 +1,3 @@
-// pi is the app's own dependency: its models, sandbox, storage and extensions come from it directly.
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
@@ -9,7 +8,7 @@ import * as z from "zod";
 
 import { defineAgent } from "@chia1104/motoko-core";
 import type { ToolContext } from "@chia1104/motoko-core";
-import { createPiRuntime, inProcessLeases } from "@chia1104/motoko-pi";
+import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import { definePiTool } from "@chia1104/motoko-pi/tools";
 
 interface Issue {
@@ -71,7 +70,7 @@ const sandbox = new CodemodeSandbox();
 
 const runtime = createPiRuntime({
   agents: [triage],
-  host: { wake: { kind: "process" }, lease: inProcessLeases(), storage: async () => new MemoryStorage() },
+  host: processHost({ storage: async () => new MemoryStorage() }),
   models,
   ports: {
     tracker: new Map([

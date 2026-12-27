@@ -1,15 +1,8 @@
 import { useEffect, useRef } from "react";
 
 import { useReducedMotion, useThemeColor } from "../../lib/environment.ts";
-import {
-  BLANK_GLYPH,
-  GLYPH_FONT,
-  GLYPH_TILES,
-  glyphPaletteOf,
-  inkGlyphAtlas,
-  isShadowGlyph,
-} from "../../lib/glyphs.ts";
-import { TIDE_CELL, TIDE_FPS, TIDE_ROWS, tideColumn } from "../../lib/tide.ts";
+import { BLANK_GLYPH, GLYPH_CELL, GLYPH_FONT, GLYPH_TILES, inkGlyphAtlas, isShadowGlyph } from "../../lib/glyphs.ts";
+import { TIDE_FPS, TIDE_ROWS, tideColumn } from "../../lib/tide.ts";
 
 const MAX_PIXEL_RATIO = 2;
 /** Forces the next frame to repaint a cell whatever it holds. */
@@ -17,24 +10,22 @@ const STALE = -1;
 
 /**
  * A tide of glyphs along the foot of the page, on the grid and in the face of every ASCII surface: swells of the hair's
- * blue whose depths darken to the iris. It steps at
- * `TIDE_FPS`, only while it is on screen, and holds one still frame under reduced motion. Each frame copies only the
- * cells that changed from a glyph atlas inked in the theme's colours.
+ * blue whose depths darken to the iris. It steps at `TIDE_FPS`, only while it is on screen, and holds one still frame
+ * under reduced motion. Each frame copies only the cells that changed from a glyph atlas inked in the theme's colours.
  */
-export function GlyphTide({ className }: { className?: string }) {
+export function GlyphTide() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const probeRef = useRef<HTMLSpanElement>(null);
   const reduceMotion = useReducedMotion();
-  // Read only to ink the atlas again when the theme changes.
-  const background = useThemeColor("--color-fd-background");
+  const paper = useThemeColor("--color-fd-background");
+  const ink = useThemeColor("--color-glyph");
+  const accent = useThemeColor("--color-iris");
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const probe = probeRef.current;
     const box = canvas?.parentElement;
     const context = canvas?.getContext("2d");
 
-    if (!canvas || !probe || !box || !context) return;
+    if (!canvas || !box || !context || !paper || !ink || !accent) return;
 
     const atlas = document.createElement("canvas");
     let disposed = false;
@@ -46,13 +37,13 @@ export function GlyphTide({ className }: { className?: string }) {
     let visible = false;
 
     const layout = () => {
-      columns = Math.ceil(box.clientWidth / TIDE_CELL);
-      cellPixels = Math.round(TIDE_CELL * Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+      columns = Math.ceil(box.clientWidth / GLYPH_CELL);
+      cellPixels = Math.round(GLYPH_CELL * Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
       canvas.width = columns * cellPixels;
       canvas.height = TIDE_ROWS * cellPixels;
-      canvas.style.width = `${columns * TIDE_CELL}px`;
-      canvas.style.height = `${TIDE_ROWS * TIDE_CELL}px`;
-      inkGlyphAtlas(atlas, cellPixels, glyphPaletteOf(getComputedStyle(probe)));
+      canvas.style.width = `${columns * GLYPH_CELL}px`;
+      canvas.style.height = `${TIDE_ROWS * GLYPH_CELL}px`;
+      inkGlyphAtlas(atlas, cellPixels, { paper, ink, accent });
       drawn = new Int16Array(columns * TIDE_ROWS).fill(STALE);
     };
 
@@ -68,25 +59,17 @@ export function GlyphTide({ className }: { className?: string }) {
           if (tile === drawn[index]) continue;
 
           drawn[index] = tile;
-
-          const x = column * cellPixels;
-          const y = row * cellPixels;
-
-          if (glyph === BLANK_GLYPH) {
-            context.clearRect(x, y, cellPixels, cellPixels);
-          } else {
-            context.drawImage(
-              atlas,
-              (tile % GLYPH_TILES) * cellPixels,
-              Math.floor(tile / GLYPH_TILES) * cellPixels,
-              cellPixels,
-              cellPixels,
-              x,
-              y,
-              cellPixels,
-              cellPixels,
-            );
-          }
+          context.drawImage(
+            atlas,
+            (tile % GLYPH_TILES) * cellPixels,
+            Math.floor(tile / GLYPH_TILES) * cellPixels,
+            cellPixels,
+            cellPixels,
+            column * cellPixels,
+            row * cellPixels,
+            cellPixels,
+            cellPixels,
+          );
         }
       }
     };
@@ -136,15 +119,10 @@ export function GlyphTide({ className }: { className?: string }) {
       resize.disconnect();
       sight.disconnect();
     };
-  }, [reduceMotion, background]);
+  }, [reduceMotion, paper, ink, accent]);
 
   return (
-    <div aria-hidden="true" className={`relative overflow-hidden ${className ?? ""}`}>
-      {/* Paints nothing; its computed colours are what the glyphs are drawn with. */}
-      <span
-        ref={probeRef}
-        className="bg-fd-background text-glyph outline-iris font-pixel pointer-events-none absolute size-0"
-      />
+    <div aria-hidden="true" className="relative overflow-hidden">
       <canvas ref={canvasRef} className="block" />
     </div>
   );

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineTool, mergedChange, refusedConfigure, storedInputChange } from "../src/index.ts";
+import { defineAgent, defineTool, mergedChange, storedInputChange } from "../src/index.ts";
 
 const lookup = defineTool({
   name: "lookup",
@@ -48,14 +48,5 @@ describe("mergedChange", () => {
       maxTurns: 3,
     });
     expect(mergedChange([undefined])).toBeUndefined();
-  });
-});
-
-describe("refusedConfigure", () => {
-  it("refuses a steer's configure, and nothing else", () => {
-    const configure = { thinkingLevel: "high" } as const;
-    expect(refusedConfigure({ text: "t", requestId: "r", whenBusy: "steer", configure })).toBeDefined();
-    expect(refusedConfigure({ text: "t", requestId: "r", whenBusy: "queue", configure })).toBeUndefined();
-    expect(refusedConfigure({ text: "t", requestId: "r", whenBusy: "steer" })).toBeUndefined();
   });
 });

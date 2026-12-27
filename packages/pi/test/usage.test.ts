@@ -1,20 +1,19 @@
 // Each test expects what the core docs' "Usage and budgets" says, as motoko-pi runs it.
 
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { defineAgent } from "@chia1104/motoko-core";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { InstanceReport, PiRuntime } from "../src/index.ts";
+import type { InstanceReport } from "../src/index.ts";
 
 import {
-  deferred,
   durableMemoryHost,
   expectEveryResumeFolds,
   fauxModels,
   follow,
   memoryPlace,
+  openRuntime,
   readUntil,
   runEnds,
 } from "./helpers.ts";
@@ -22,13 +21,8 @@ import type { MemoryPlace } from "./helpers.ts";
 
 const agent = defineAgent({ kind: "notes", instructions: "You keep notes.", tools: [] });
 
-const runtimes: PiRuntime[] = [];
-afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
-});
-
 function start(place: MemoryPlace, models: ReturnType<typeof fauxModels>, reports: InstanceReport[]) {
-  const runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host: durableMemoryHost(place),
     models: models.models,
@@ -37,7 +31,6 @@ function start(place: MemoryPlace, models: ReturnType<typeof fauxModels>, report
     onReport: (report) => reports.push(report),
     settings: { retry: { baseDelayMs: 1 } },
   });
-  runtimes.push(runtime);
   return runtime;
 }
 
@@ -46,7 +39,7 @@ describe("a budget on motoko-pi", () => {
     const place = memoryPlace();
     const models = fauxModels();
     const reports: InstanceReport[] = [];
-    const answered = deferred();
+    const answered = Promise.withResolvers<void>();
     let requests = 0;
     models.faux.setResponses([
       async () => {

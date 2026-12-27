@@ -1,24 +1,25 @@
+import { MemoryStorage } from "@earendil-works/pi-durable";
 import type { Storage, Wake } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { defineAgent, InstanceClosedError } from "@chia1104/motoko-core";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime } from "../src/index.ts";
+import type { InstanceReport, MotokoHost } from "../src/index.ts";
 
-import { durableMemoryHost, eventually, fauxModels, memoryPlace } from "./helpers.ts";
+import { beforeCommits, durableMemoryHost, eventually, fauxModels, memoryPlace, openRuntime } from "./helpers.ts";
 
 const agent = defineAgent({ kind: "notes", instructions: "You keep notes.", tools: [] });
 
-const runtimes: PiRuntime[] = [];
-afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
-});
-
-function runtimeOn(host: MotokoHost) {
+function runtimeOn(host: MotokoHost, onReport?: (report: InstanceReport) => void) {
   const { models, model } = fauxModels();
-  const runtime = createPiRuntime({ agents: [agent], host, models, ports: {}, defaultModel: model });
-  runtimes.push(runtime);
+  const runtime = openRuntime({
+    agents: [agent],
+    host,
+    models,
+    ports: {},
+    defaultModel: model,
+    ...(onReport !== undefined && { onReport }),
+  });
   return runtime;
 }
 
@@ -134,42 +135,12 @@ describe("a lease lost while the instance is open", () => {
 });
 
 describe("a storage that fails while the instance is open", () => {
-  it("ends it as failed: calls fail, the lease is released, and the runtime lets it go", async () => {
+  it("ends it as failed: calls fail, the runtime lets it go, and its lease is released saying nothing of its work", async () => {
     const place = memoryPlace();
-    const base = durableMemoryHost(place);
     let failing = false;
-    const host: MotokoHost = {
-      ...base,
-      async storage(scope, lease) {
-        const storage = await base.storage(scope, lease);
-        return new Proxy(storage, {
-          get(target, property) {
-            if (property === "commit" && failing) {
-              return async () => {
-                throw new Error("disk gone");
-              };
-            }
-            const value: unknown = Reflect.get(target, property, target);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        }) satisfies Storage;
-      },
-    };
-    const runtime = runtimeOn(host);
-    const instance = runtime.get(agent, "f");
-    await instance.open();
-    failing = true;
-    await expect(instance.createSession()).rejects.toThrow();
-    await eventually(() => instance.state === "failed");
-    await expect(instance.listSessions()).rejects.toEqual(closedFor("failed"));
-    await eventually(() => runtime.inspect().instances.length === 0);
-    expect(place.log).toEqual(["acquire notes/f", "release notes/f"]);
-  });
-
-  it("releases its lease saying nothing of its work, so a host counts the scope as unfinished", async () => {
-    const place = memoryPlace();
-    const base = durableMemoryHost(place);
-    let failing = false;
+    const base = beforeCommits(place, async () => {
+      if (failing) throw new Error("disk gone");
+    });
     const released: (Wake | undefined)[] = [];
     const host: MotokoHost = {
       ...base,
@@ -183,32 +154,55 @@ describe("a storage that fails while the instance is open", () => {
           },
         };
       },
-      async storage(scope, lease) {
-        const storage = await base.storage(scope, lease);
-        return new Proxy(storage, {
-          get(target, property) {
-            if (property === "commit" && failing) {
-              return async () => {
-                throw new Error("disk gone");
-              };
-            }
-            const value: unknown = Reflect.get(target, property, target);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        }) satisfies Storage;
-      },
     };
     const runtime = runtimeOn(host);
     const instance = runtime.get(agent, "f");
     await instance.open();
     failing = true;
     await expect(instance.createSession()).rejects.toThrow();
-    await eventually(() => released.length === 1);
+    await eventually(() => instance.state === "failed");
+    await expect(instance.listSessions()).rejects.toEqual(closedFor("failed"));
+    await eventually(() => runtime.inspect().instances.length === 0);
+    expect(place.log).toEqual(["acquire notes/f", "release notes/f"]);
     expect(released).toEqual([undefined]);
 
     const healthy = runtime.get(agent, "g");
     await healthy.open();
     await healthy.close();
     expect(released[1]).toMatchObject({ active: false });
+  });
+});
+
+describe("a storage and a lease that fail as the instance ends", () => {
+  it("are reported as close_failed and lease_release_failed, and close() still resolves", async () => {
+    const base = durableMemoryHost();
+    const reports: InstanceReport[] = [];
+    const host: MotokoHost = {
+      ...base,
+      async lease(scope) {
+        const { signal } = await base.lease(scope);
+        return {
+          signal,
+          release: async () => {
+            throw new Error("lease table gone");
+          },
+        };
+      },
+      async storage() {
+        const storage = new MemoryStorage();
+        storage.close = async () => {
+          throw new Error("disk gone");
+        };
+        return storage;
+      },
+    };
+    const instance = runtimeOn(host, (report) => reports.push(report)).get(agent, "e");
+    await instance.open();
+    await instance.close();
+    // pi reports the storage that fails to close besides, as its own.
+    expect(reports.filter(({ source }) => source === "runtime")).toMatchObject([
+      { kind: "close_failed", error: new Error("disk gone") },
+      { kind: "lease_release_failed", error: new Error("lease table gone") },
+    ]);
   });
 });

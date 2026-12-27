@@ -10,9 +10,6 @@ const context = BACKGROUND_CONTEXT;
 
 export type EpochMs = number;
 
-// This is a type alias, not an interface, because the document must be a pi `JsonObject`, and only an alias has the
-// implicit index signature that `JsonObject` takes.
-// oxlint-disable-next-line typescript/consistent-type-definitions
 type CallRecord = {
   /**
    * A model may give two calls of one conversation the same id, so a record holds only for the call whose task it

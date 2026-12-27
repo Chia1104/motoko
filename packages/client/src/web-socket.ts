@@ -123,11 +123,6 @@ class SocketTransport implements MotokoTransport {
     return this.#follows.get(sessionId) === follow && follow.phase.kind === "subscribing" && follow.phase.id === id;
   }
 
-  #liveFollow(sessionId: string): Follow | undefined {
-    const follow = this.#follows.get(sessionId);
-    return follow?.phase.kind === "live" ? follow : undefined;
-  }
-
   #subscribe(sessionId: string, follow: Follow) {
     const cursor = follow.from();
     const id = this.#send(
@@ -174,8 +169,8 @@ class SocketTransport implements MotokoTransport {
     switch (frame.type) {
       case "motoko:event":
       case "motoko:ended": {
-        const follow = this.#liveFollow(frame.sessionId);
-        if (follow === undefined) return;
+        const follow = this.#follows.get(frame.sessionId);
+        if (follow?.phase.kind !== "live") return;
         if (frame.type === "motoko:event") {
           follow.listener.event({ cursor: frame.cursor, event: frame.event });
         } else {

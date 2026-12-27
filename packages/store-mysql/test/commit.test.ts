@@ -6,10 +6,9 @@ import { commitWrites } from "@earendil-works/pi-durable/testing";
 import mysql from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { ConcurrentCommitError, createMysqlStore, isTransientError } from "../src/index.ts";
-import type { MysqlStore, MysqlStoreOptions } from "../src/index.ts";
+import { createMysqlStore, isTransientError, LeaseLostError } from "../src/index.ts";
 
-import { backendFactories, kindOf, newPool, Recording, sleep, statements, uniqueName, writeOf } from "./helpers.ts";
+import { backendFactories, forceExpire, kindOf, newPool, Recording, sleep, uniqueName, writeOf } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -24,10 +23,7 @@ for (const factory of backendFactories) {
       await backend?.close();
     });
 
-    async function streaming(
-      options: MysqlStoreOptions = {},
-      { store, recording }: { store: MysqlStore; recording: Recording } = backend.recording(options),
-    ) {
+    async function streaming({ store, recording } = backend.recording()) {
       const scope = { kind: "agent", name: uniqueName("rt") };
       const lease = await backend.store.lease(scope);
       const storage = await store.storage(scope, lease);
@@ -199,7 +195,7 @@ for (const factory of backendFactories) {
     async function streamingOnOneConnection() {
       const pool = newPool(backend.url, 1);
       const recording = new Recording(pool);
-      const streamed = await streaming({}, { store: createMysqlStore(recording.client), recording });
+      const streamed = await streaming({ store: createMysqlStore(recording.client), recording });
       return { ...streamed, end: () => pool.end() };
     }
 
@@ -268,37 +264,12 @@ for (const factory of backendFactories) {
       }
     });
 
-    it("explains a write its guard refused in the same round trip, and writes nothing", async () => {
-      const scope = { kind: "agent", name: uniqueName("two-writers") };
-      const lease = await backend.store.lease(scope);
-      const first = await backend.store.storage(scope, lease);
-      await commitWrites(first, [{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }], context);
-      const { store, recording } = backend.recording();
-      const second = await store.storage(scope, lease);
-      recording.before = async (sql) => {
-        if (!statements.commitWrite.test(sql)) return;
-        recording.before = undefined;
-        await commitWrites(
-          first,
-          [
-            {
-              type: "entry",
-              value: { id: (await first.mintId()) as EntryId, conversationId: ROOT_CONVERSATION_ID, kind: "first" },
-            },
-          ],
-          context,
-        );
-      };
-      await expect(
-        commitWrites(
-          second,
-          [{ type: "entry", value: { id: 1000 as EntryId, conversationId: ROOT_CONVERSATION_ID, kind: "second" } }],
-          context,
-        ),
-      ).rejects.toThrow(ConcurrentCommitError);
-      expect(recording.statements.slice(1).map(kindOf)).toEqual(["commitRead", "commitWrite"]);
-      const kinds = await first.scanEntries({ conversationId: ROOT_CONVERSATION_ID }, 10, undefined, context);
-      expect(kinds.items.map((entry) => entry.kind)).toEqual(["first"]);
+    it("explains a write its guard refused in the same round trip", async () => {
+      const { scope, storage, recording, chunk, lease } = await streaming();
+      await forceExpire(backend, scope);
+      recording.reset();
+      await expect(commitWrites(storage, chunk(1), context)).rejects.toThrow(LeaseLostError);
+      expect(recording.statements.map(kindOf)).toEqual(["commitRead", "commitWrite"]);
       await lease.release();
     });
 

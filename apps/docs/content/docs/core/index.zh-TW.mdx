@@ -3,12 +3,12 @@ title: "@chia1104/motoko-core"
 description: "Motoko 的契約，包含 agent 定義、session API、runCall 和錯誤類別，不含 runtime。"
 ---
 
-app 用這個套件定義它的 agent，並透過套件宣告的契約驅動 agent 的 session。這個套件只有 Motoko 的契約，沒有 runtime。它的 entry 如下：
+app 用這個套件定義它的 agent，並透過套件宣告的契約驅動 agent 的 session。這個套件只有 Motoko 的契約，沒有 runtime。
 
-- agent 定義：`defineAgent`、`defineTool`、`defineDelegate` 和 `defineDeferredTool`。
-- 每個 runtime 都實作的 [session 契約](/docs/core/the-session-contract)。
-- `runCall` 在 instance 上執行一個 wire 呼叫，`callErrorOf` 把 runtime 的錯誤對應到呼叫協定的錯誤碼。
-- 錯誤類別。
+| Entry                           | 內容                                                                                                                                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@chia1104/motoko-core`         | `defineAgent`、`defineTool`、`defineDelegate`、`defineDeferredTool` 和 `defineState`、[session 契約](/docs/core/the-session-contract)的型別、`runCall` 和 `callErrorOf`，以及錯誤類別 |
+| `@chia1104/motoko-core/testing` | runtime 或圖片 store 要通過的 [conformance suite](/docs/core/writing-a-runtime)                                                                                                       |
 
 這個套件從不 import pi-durable，所以定義 agent 或驅動 session 的程式碼只依賴這個套件。它不用任何 Node 內建模組，所以能在瀏覽器、Electron 或 Durable Object 裡執行。
 

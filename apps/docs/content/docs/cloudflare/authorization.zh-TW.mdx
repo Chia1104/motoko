@@ -11,15 +11,15 @@ app 在請求抵達 object 之前，就決定誰能連到哪個 object。[用法
 
 ## 唯讀連線 [#readonly-connections]
 
-SDK 標記為唯讀的連線只能讀取。`subscribe`、`unsubscribe`、`listSessions`、`usage` 和 `image` 可以在上面執行。對於 `createSession`、`submit`、`continue`、`approve`、`reply`、`abort`、`withdraw`、`compact`、`renameSession` 和 `deleteSession`，capability 在詢問 `authorize` 之前就回答 `forbidden`。
+SDK 標記為唯讀的連線只能讀取。它可以發出 `subscribe`、`unsubscribe`，以及[呼叫協定](/docs/wire/the-call-protocol)的表格裡 `writes` 為「否」的每個呼叫。對於其他呼叫，capability 在詢問 `authorize` 之前就回答 `forbidden`。
 
 Motoko 從 `connections` 讀取這個標記。在 `Agent` 上，它呼叫 `isConnectionReadonly`，app 用 `shouldConnectionBeReadonly` 或 `setConnectionReadonly` 設定標記。在 `WebSockets` capability 上，它呼叫 `isReadonly`，app 用 `readonly` 選項或 `setReadonly` 設定標記。所以 `connections: this` 和 `connections: this.webSockets` 都不需要額外設定。
 
 ## session 執行時使用的選項 [#what-a-session-runs-with]
 
-session 用什麼選項執行，由 object 決定。`createSession` 呼叫只帶著它的請求 ID。app 的 `sessionOptions(connection)` 回傳 socket 上每個 `createSession` 所建立 session 的選項。這些選項就是 core 的 `createSession` 接受的選項，但不含 `requestId`，也就是 `model`、`thinkingLevel`、`maxTurns`、`tools`、`requiresApproval`、`budget` 和 `metadata`。依使用者的方案設定回合上限就是一個例子。app 把方案存在連線的 state 裡，或存在自己的儲存空間。
+`createSession` 呼叫只帶著它的請求 ID，所以 session 用什麼選項執行，由 object 決定。對 socket 上每個這樣的呼叫，app 的 `sessionOptions(connection)` 回傳 [core 的 `createSession` 接受的選項](/docs/core/what-a-session-runs-with)，但不含 `requestId`。依使用者的方案設定回合上限就是一個例子。app 把方案存在連線的 state 裡，或存在自己的儲存空間。[執行呼叫](/docs/core/calls#running-a-call)說明重試會得到什麼。
 
-capability 對每個這樣的呼叫都會詢問 `sessionOptions`，重試也一樣。重試的 session 維持第一次呼叫建立時的樣子。`sessionOptions` 拋出例外時，capability 會回報錯誤，以 `internal` 回答呼叫，而且不建立 session。沒有 `sessionOptions` 時，session 使用 agent 和 runtime 的預設值執行。app 自己的 RPC 方法呼叫 `instance.createSession` 時，要自己傳入選項。
+`sessionOptions` 拋出例外時，capability 會回報錯誤，以 `internal` 回答呼叫，而且不建立 session。沒有 `sessionOptions` 時，session 使用 agent 和 runtime 的預設值執行。app 自己的 RPC 方法呼叫 `instance.createSession` 時，要自己傳入選項。
 
 ## 多位使用者共用的 object [#objects-shared-by-several-users]
 

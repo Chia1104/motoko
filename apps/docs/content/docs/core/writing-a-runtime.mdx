@@ -23,7 +23,7 @@ import { registerRuntimeConformance } from "@chia1104/motoko-core/testing";
 registerRuntimeConformance({ describe, it }, name, async (use) => {
   const storage = await openStorage();
   try {
-    // setup: { agents, models, defaultModel, deliverReply, images? }, for the runtime under test
+    // setup: { agents, models, defaultModel, deliverReply, autoApprove?, images? }, for the runtime under test
     await use((setup) => makeRuntime(setup, storage));
   } finally {
     await storage.drop();
@@ -32,6 +32,8 @@ registerRuntimeConformance({ describe, it }, name, async (use) => {
 ```
 
 `registerRuntimeConformance` takes the test runner's `describe` and `it`, such as Vitest's, a name, and a provider.
+A case waits 10 s for an event before it fails with what it read instead. Give the runner a longer timeout, such as
+`testTimeout: 30_000` in Vitest, whose default of 5 s hides that message.
 The suite calls the provider once for each case. The provider makes one new storage for the case, and hands the suite
 a function that makes a runtime on that storage from a `setup`. The suite closes every runtime it makes. It opens the
 next runtime only once the one before it has closed. A case of what a runtime keeps closes the runtime and makes
@@ -44,6 +46,8 @@ The `setup` holds what the runtime under test serves:
 - `models` is pi-ai model access, whose replies the suite scripts on pi-ai's faux provider. So the suite runs offline.
 - `defaultModel` is the model of a new session that names none, when its agent names none either.
 - `deliverReply` hands an ask's answer to `reply` in the same runtime.
+- `autoApprove` decides the calls the session's rule or the agent's policy gates. The runtime asks it as its
+  `autoApprove` option says ([Calls the app decides](/docs/core/what-a-session-runs-with#calls-the-app-decides)).
 - `images` is given only in the cases of the image store. The runtime keeps images in that store, as its `images`
   option says ([An image store](/docs/core/images#an-image-store)).
 
@@ -54,17 +58,26 @@ The suite registers the cases every runtime must pass, through the contract alon
 **Sessions and their streams:**
 
 - a message answered with `run:start`, `user`, `assistant:end` and `run:end` `done`;
-- one session per `requestId`, listed oldest first and titled by its first message;
+- a reply that stops for tool use but calls no tool, which answers the message and ends its run as `done`;
+- one session per `requestId`, whatever a retry's other options say, listed oldest first and titled by its first
+  message;
 - one submission per `requestId`, so a retry starts no second run;
 - any string as a `requestId`, also one an object inherits, such as `__proto__`;
 - a resume from any cursor of the stream without a replay, into the view a reader there all along folds;
+- a cursor that is not one of the session's, refused with `InvalidCursorError`, and one past its newest entry,
+  answered with `stream:reset` and a full replay;
 - a stream read with `live: false`, which ends at the newest commit into the view a live reader folds, from the start,
   from a cursor, and while a call waits for approval;
 - each session's `status` as its view folds it, `awaiting_approval` while a call waits for a decision and `running`
   while the run goes on, in `listSessions`, `rename` and a retried `createSession`;
 - `configure`, and `null` that puts back the defaults;
+- a turn limit, a tool and a tier that `createSession` and `configure` do not take, refused by a promise that rejects
+  rather than by a throw, with nothing changed;
+- `metadata` that is not a JSON object, which `createSession` and `configure` refuse, changing nothing;
 - `rename`, and `null` that puts back the first message as the title;
-- `delete`, after which the session leaves the list and its calls reject with `SessionNotFoundError`;
+- a title on one line of up to 100 characters, and a blank or longer one that `rename` refuses;
+- `delete`, after which the session leaves the list, its `requestId` makes a new session, and its calls reject with
+  `SessionNotFoundError`;
 - `SessionNotFoundError` for a session the instance does not hold.
 
 **Compaction:**
@@ -85,7 +98,8 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a call whose arguments the tool's parameters refuse, which is never checked, and about which no operator is asked;
 - a `requestId` of its own for each call, also for a later call that the model gave an earlier call's id;
 - a call of a tool the session removed, which ends with an error and runs nothing;
-- a gated call parked until it is approved, then run once;
+- a gated call parked until it is approved, then run once, also after a `configure` takes its tier out of the rule;
+- a gated call that an abort ends, after which no decision is taken;
 - a declined call, which never runs, and whose result the model reads as `This call was declined: <comment>`, or as
   `This call was declined.` for a blank comment;
 - a batch of decisions with a call that is not waiting, which `ApprovalNotPendingError` refuses whole;
@@ -159,8 +173,9 @@ The suite registers the cases every runtime must pass, through the contract alon
 - images of a type no model takes, images that are not base64, and an ask with images, all refused with nothing
   admitted;
 - a message's details, which its `user` event and the queue carry as submitted, and which the model never reads;
-- details that are not a JSON object, refused with nothing admitted;
-- `whenBusy: "reject"` during a run, `withdraw` of a queued input, and `abort`, which ends the run;
+- details or `metadata` that are not a JSON object, refused with nothing admitted;
+- `whenBusy: "reject"` and a `continue` during a run, both refused, `withdraw` of a queued input, and `abort`, which
+  ends the run;
 - `wait` for an answered input, which gives the answer again once settled;
 - the input of a failed run, settled `unanswered` with the `reason`, `code` and `error` of its `run:end`;
 - an aborted run's input, settled as `aborted`, and inputs withdrawn or dropped before a run took them, settled as
@@ -169,10 +184,12 @@ The suite registers the cases every runtime must pass, through the contract alon
 - a `wait` that its signal ends with the signal's reason, while the input goes on;
 - a `wait` rejected with `SessionNotFoundError` once its session is deleted;
 - a `wait` rejected with `InstanceClosedError` once the runtime closes, and one that starts after the close;
-- a `wait` for a submission of another session, or for none, refused with `InvalidRequestError`;
+- a `wait` for a submission of another session, or for none, and a `withdraw` of one, refused with
+  `InvalidRequestError`;
 - `maxTurns`, which ends a run as `turn_limit`, a `continue` that carries the run on from its results, and a
   `continue` after an answer, which ends as `nothing_to_answer`;
 - a steer that joins the run after its tool round, and a queued input that starts the next run once the run answers;
+- a steer that starts a run when none goes on, and one that an answer left waiting, which joins the next run;
 - waiting steers that join one per tool round, each read by a model request of its own;
 - the inputs a failed run leaves waiting, until a `continue` whose run starts at them;
 - a `submit` whose `configure` the run it starts takes, which the session keeps after, and a retry of it that returns
@@ -222,6 +239,7 @@ The suite registers the cases every runtime must pass, through the contract alon
 **Across a restart and a deploy:**
 
 - the sessions, their settings, titles, usage and streams, and settled waits;
+- metadata read with `settings`, changed and written back with `configure`, and unchanged until it is written back;
 - a session whose call waits for a decision, listed as `awaiting_approval`;
 - a `createSession` and a `submit` retried with a `requestId` they took before the restart, which return the first
   session and submission and run neither again;
@@ -236,10 +254,7 @@ The suite registers the cases every runtime must pass, through the contract alon
   took before the deploy returns what it did;
 - a call `autoApprove` declined before a restart, which it is not asked about again after it.
 
-A runtime's own lifecycle stays in its own tests, such as how it closes or opens. `@chia1104/motoko-pi` runs the suite
-on an in-memory host that keeps each scope's storage. `@chia1104/motoko-durable` runs it on its in-memory store.
-store-postgres and store-mysql run it on both runtimes over their databases. They run motoko-pi on their
-shared-database store, and motoko-durable on their session store.
+A runtime's own lifecycle stays in its own tests, such as how it closes or opens.
 
 An image store has a suite of its own, `registerImageStoreConformance`
 ([Testing an image store](#testing-an-image-store)).
@@ -294,9 +309,6 @@ Each runtime's `/testing` makes such runtimes:
   crash cuts. It recovers as the app's [driver](/docs/durable/advance-and-the-driver) does, by starting again every
   session it was given to drive ([Across a crash](/docs/durable/writing-a-session-store#across-a-crash)).
 
-Each runtime runs the suite on its in-memory storage. store-postgres and store-mysql run it on both runtimes over their
-databases, where a crashed process's lease runs out in the database itself.
-
 ### Testing a snapshot
 
 ```ts
@@ -329,7 +341,6 @@ The cases check:
 - no submission of a child session, whose delegate's call gave it its input;
 - the states a session's tools keep, which its tools read and change after the move;
 - the metadata, a nested key of `__proto__` included, and a message's details;
-- the tiers an input's `requiresApproval` gated, kept with the input in its history;
 - the tiers a `continue`'s `requiresApproval` added, kept with it in its history, which a `continue` after the move
   carries on;
 - a `continue` after the move of a run whose input came with `requiresApproval`, which gates as that run did, and the
@@ -366,9 +377,7 @@ The cases check:
   later snapshot of an instance an earlier one made.
 
 A snapshot goes from any runtime to any other, so the pairs that matter are every runtime into itself and into every
-other. `@chia1104/motoko-pi` runs the suite from itself into itself, into `@chia1104/motoko-durable`, and from
-motoko-durable back into itself. `@chia1104/motoko-durable` runs it from itself into itself. store-postgres and
-store-mysql run each runtime into itself over their databases.
+other.
 
 ### Testing an image store
 
@@ -394,6 +403,8 @@ A runtime refuses the same settings as every other runtime, with the checks core
 - `storedRule(kind, tiers, rule)` checks a `requiresApproval` rule against `tiers`, the agent's `tiers` and any the
   runtime's own tools add, and copies it.
 - `storedBudget(budget)` checks a `budget` and copies it into plain JSON.
+- `storedMetadata(metadata)` checks a session's `metadata`, a JSON object, and gives it back. `refusedMetadata(input)`
+  says why `submit` refuses its own.
 - `refusedTitle(title)` says why `rename` refuses a title.
 - `refusedDetails(input)` says why `submit` refuses its `details`.
 - `refusedInputRule(kind, tiers, input)` says why `submit` or `continue` refuses its `requiresApproval`.
@@ -429,6 +440,8 @@ A runtime refuses the same settings as every other runtime, with the checks core
 
 Every runtime checks a call's arguments the same way, with what core exports:
 
+- A call whose `argumentsError` is set ends with that error, and its tool never runs. pi-ai sets it, with `{}` as the
+  arguments, when what the model wrote is no JSON object.
 - `omitOfferedNulls(schema, args)` drops the `null`s the model sent for optional parameters, which it is offered as
   nullable. `schema` is the tool's `jsonSchema.schema`.
 - `validated(schema, value)` validates a value with a tool's [schema](/docs/core/definitions#schemas). It gives
@@ -559,4 +572,6 @@ A runtime with an image store keeps and reads images the same way:
   `maxMs`.
 - `backoffOption`, `msOption` and `countOption` check a runtime's options of backoff, milliseconds and counts, and
   throw a `TypeError` for a value out of range.
+- `assertOneOf(options, one, other)` throws a `TypeError` unless the options give exactly one of a static value and its
+  resolver, such as `models` and `modelsFor`.
 - `MAX_TIMEOUT_MS` is `setTimeout`'s longest delay. A runtime reaches a later deadline in steps of at most this.

@@ -11,8 +11,8 @@ The same agent definition runs in Electron, on Node.js, or in a Cloudflare Durab
 [Documentation](https://motoko.chia1104.dev)
 
 > [!WARNING]
-> Motoko is experimental and under active development. APIs, wire formats and storage schemas may change
-> without notice between releases, so do not rely on it in production yet.
+> Motoko is experimental and has no release yet. Until its first release, APIs, wire formats and storage
+> schemas change without a deprecation period, so do not rely on it in production yet.
 
 ## How it works
 
@@ -59,8 +59,8 @@ SQLite setup, and how to wait for an answer.
   tool round has its results, or waits as a follow-up that starts the next run. A queued message can
   be withdrawn before the agent reads it.
 - **Agents that work together.** A delegate runs one sub-agent, or several at once, in child sessions
-  and makes the tool's result of their answers. A deferred tool asks another instance and waits for
-  its reply. Neither holds a process while it waits.
+  and makes the tool's result of their answers. A deferred tool starts work elsewhere, such as in
+  another instance, and its result is the reply. Neither holds a process while it waits.
 - **One client, resumable by cursor.** Each session's events come from committed state. The client
   folds them into a view and resumes from its cursor after a dropped connection or a server restart,
   over a WebSocket to a Durable Object or HTTP and SSE to a Node server. `/react` adds hooks for a

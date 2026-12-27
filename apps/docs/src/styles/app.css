@@ -6,8 +6,6 @@
 @import "fumadocs-ui/css/preset.css";
 @import "@fontsource-variable/geist-pixel";
 
-@custom-variant dark (&:is(.dark *));
-
 /*
  * The palette is the portrait's: watercolour paper for the ground, navy ink for the text, the blue of the hair for the
  * one hue that marks what is primary or selected, and the red of the eyes for what is lit or in shadow (focus, the

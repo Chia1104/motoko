@@ -45,5 +45,4 @@ that serves the bucket serves each image as it is. The bucket's lifecycle rules,
 [Who deletes an image](/docs/core/images#who-deletes-an-image) describes.
 
 The runtime keeps the newest 16 MiB of the images it read in memory, unless `images.cacheBytes` says otherwise.
-`OBJECT_IMAGE_CACHE_BYTES` holds that default, which is an eighth of the isolate's 128 MB. The package's tests run the
-image store suite against an R2 binding in workerd.
+`OBJECT_IMAGE_CACHE_BYTES` holds that default, which is an eighth of the isolate's 128 MB.

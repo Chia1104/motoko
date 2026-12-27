@@ -3,16 +3,15 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTool as definePiDurableTool } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { defineAgent } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
 import type { PiRuntime } from "../src/index.ts";
 
-import { durableMemoryHost, fauxModels, isRunEnd, memoryPlace, readUntil } from "./helpers.ts";
+import { durableMemoryHost, fauxModels, isRunEnd, memoryPlace, openRuntime, readUntil } from "./helpers.ts";
 
 const agent = defineAgent({ kind: "coder", instructions: "You code.", tools: [] });
 
@@ -33,19 +32,13 @@ const where = defineExtension({
 
 const envAt = (cwd: string) => ({ id: "test", cwd }) as Partial<ExecutionEnv> as ExecutionEnv;
 
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
-
 describe("execution environment", () => {
   it("resolves `envFor` each time an instance opens, and hands what it builds to the instance's tools", async () => {
     const place = memoryPlace();
     const { faux, models, model } = fauxModels();
     const opens: StorageScope[] = [];
-    const start = () => {
-      runtime = createPiRuntime({
+    const start = () =>
+      openRuntime({
         agents: [agent],
         host: durableMemoryHost(place),
         models,
@@ -58,9 +51,8 @@ describe("execution environment", () => {
         },
         extensionsFor: () => [{ extension: where, tier: () => "read" }],
       });
-    };
-    const ask = async (name: string, sessionId: string | undefined, toolCallId: string) => {
-      const instance = runtime!.get(agent, name);
+    const ask = async (runtime: PiRuntime, name: string, sessionId: string | undefined, toolCallId: string) => {
+      const instance = runtime.get(agent, name);
       const id = sessionId ?? (await instance.createSession()).id;
       faux.setResponses([
         fauxAssistantMessage(fauxToolCall("where", {}, { id: toolCallId }), { stopReason: "toolUse" }),
@@ -73,15 +65,14 @@ describe("execution environment", () => {
       return { id, end: items.find(ended)?.event };
     };
 
-    start();
-    const alice = await ask("alice", undefined, "w-1");
-    const bob = await ask("bob", undefined, "w-2");
+    const first = start();
+    const alice = await ask(first, "alice", undefined, "w-1");
+    const bob = await ask(first, "bob", undefined, "w-2");
     expect(alice.end).toMatchObject({ toolName: "where", status: "ok", details: { cwd: "/work/alice/1" } });
     expect(bob.end).toMatchObject({ status: "ok", details: { cwd: "/work/bob/2" } });
-    await runtime!.close();
+    await first.close();
 
-    start();
-    expect((await ask("alice", alice.id, "w-3")).end).toMatchObject({
+    expect((await ask(start(), "alice", alice.id, "w-3")).end).toMatchObject({
       status: "ok",
       details: { cwd: "/work/alice/3" },
     });
@@ -94,7 +85,7 @@ describe("execution environment", () => {
 
   it("gives a tool no environment without `envFor`", async () => {
     const { faux, models, model } = fauxModels();
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: durableMemoryHost(),
       models,
@@ -115,7 +106,7 @@ describe("execution environment", () => {
 
   it("fails the open when `envFor` throws", async () => {
     const { models, model } = fauxModels();
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: durableMemoryHost(),
       models,

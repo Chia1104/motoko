@@ -32,7 +32,6 @@ const storedOf = (row: { id: string; version: unknown; doc: string; requestId: s
   ...(row.requestId !== null && { requestId: JSON.parse(row.requestId) as string }),
 });
 
-// oxlint-disable-next-line typescript/consistent-type-definitions
 type Outcome = {
   applied: unknown;
   id: string | null;
@@ -156,8 +155,8 @@ export function createSessionStore(db: PoolDatabase): SessionStore {
       const append = sql`INSERT INTO ${e} (session, seq, entry)
         SELECT s.position, logged.seq, logged.entry FROM ${t} AS s, (VALUES ${logged}) AS logged (seq, entry)
           WHERE ${ours}`;
-      // A child's row goes in only where the session's row holds the commit's nonce, after the scope's others, as its
-      // position keeps, so each takes a statement of its own, in order.
+      // A child's row goes in only where the session's row holds the commit's nonce, after the scope's others and in the
+      // children's order, as its position keeps.
       const make = (made: (typeof children)[number]) => {
         const childId = key(made.id);
         assertFits(childId, INDEXED_LENGTHS.durableSessionId, "A durable session's ID");

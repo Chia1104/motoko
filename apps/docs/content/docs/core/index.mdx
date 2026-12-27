@@ -4,13 +4,12 @@ description: "Motoko's contract of agent definitions, the session API, runCall a
 ---
 
 An app defines its agents with this package and drives their sessions through the contract it declares. The package
-holds Motoko's contract and no runtime. Its entries are:
+holds Motoko's contract and no runtime.
 
-- the agent definitions: `defineAgent`, `defineTool`, `defineDelegate` and `defineDeferredTool`.
-- the [session contract](/docs/core/the-session-contract), which every runtime implements.
-- `runCall`, which runs a wire call on an instance, and `callErrorOf`, which maps the runtime's errors to the call
-  protocol's codes.
-- the error classes.
+| Entry                           | What                                                                                                                                                                                                       |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@chia1104/motoko-core`         | `defineAgent`, `defineTool`, `defineDelegate`, `defineDeferredTool` and `defineState`, the [session contract](/docs/core/the-session-contract)'s types, `runCall` and `callErrorOf`, and the error classes |
+| `@chia1104/motoko-core/testing` | The [conformance suites](/docs/core/writing-a-runtime) a runtime or an image store passes                                                                                                                  |
 
 The package never imports pi-durable, so code that defines agents or drives sessions depends on this package alone.
 It uses no Node built-ins, so it runs in a browser, in Electron or in a Durable Object.

@@ -6,10 +6,9 @@ import * as z from "zod";
 import { defineAgent, defineTool, scopeKey } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime, Lease } from "../src/index.ts";
+import type { MotokoHost, Lease } from "../src/index.ts";
 
-import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryPlace, readUntil } from "./helpers.ts";
+import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryPlace, openRuntime, readUntil } from "./helpers.ts";
 import type { MemoryPlace } from "./helpers.ts";
 
 let blocking = true;
@@ -30,10 +29,8 @@ const wait = defineTool({
 
 const agent = defineAgent({ kind: "worker", instructions: "You work.", tools: [wait] });
 
-const runtimes: PiRuntime[] = [];
 afterEach(async () => {
   blocking = true;
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
 });
 
 function recordingHost(place: MemoryPlace, extra: StorageScope[] = []) {
@@ -64,7 +61,7 @@ function recordingHost(place: MemoryPlace, extra: StorageScope[] = []) {
 
 function setup(host: MotokoHost, closeIdleAfterMs?: number) {
   const { faux, models, model } = fauxModels();
-  const runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host,
     models,
@@ -72,7 +69,6 @@ function setup(host: MotokoHost, closeIdleAfterMs?: number) {
     defaultModel: model,
     ...(closeIdleAfterMs !== undefined && { closeIdleAfterMs }),
   });
-  runtimes.push(runtime);
   return { runtime, faux };
 }
 

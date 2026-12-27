@@ -6,7 +6,8 @@ import defaultMdxComponents from "fumadocs-ui/mdx";
 import type { MDXComponents } from "mdx/types";
 import type { AnchorHTMLAttributes, ComponentProps } from "react";
 
-import { localePath, useLocale } from "../lib/i18n.ts";
+import { useLocale } from "../lib/i18n.ts";
+import { localePath } from "../lib/locale.ts";
 
 const { a: Anchor, Card: DocsCard } = defaultMdxComponents;
 
@@ -42,19 +43,16 @@ function LocalTypeTable({ type, ...props }: ComponentProps<typeof TypeTable>) {
   return <TypeTable type={local} {...props} />;
 }
 
-export function useMDXComponents(components?: MDXComponents) {
-  return {
-    ...defaultMdxComponents,
-    a: LocalAnchor,
-    Card: LocalCard,
-    File,
-    Files,
-    Folder,
-    Step,
-    Steps,
-    Tab,
-    Tabs,
-    TypeTable: LocalTypeTable,
-    ...components,
-  } satisfies MDXComponents;
-}
+export const mdxComponents = {
+  ...defaultMdxComponents,
+  a: LocalAnchor,
+  Card: LocalCard,
+  File,
+  Files,
+  Folder,
+  Step,
+  Steps,
+  Tab,
+  Tabs,
+  TypeTable: LocalTypeTable,
+} satisfies MDXComponents;

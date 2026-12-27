@@ -18,7 +18,8 @@ session is idle, and otherwise at the run's next boundary.
 as `Additional focus: <instructions>`.
 
 A runtime also compacts a session on its own when the session's context nears or overflows the model's window. A
-compaction with nothing old enough to summarize sends no summary request and places no summary.
+compaction with nothing old enough to summarize sends no summary request and places no summary. A `compact` while a
+compaction goes on asks for no second summary.
 
 ## In the stream
 

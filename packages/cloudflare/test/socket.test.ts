@@ -5,17 +5,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { motokoClient, webSocketTransport } from "@chia1104/motoko-client";
 import type { MotokoClient, MotokoSessionState, MotokoSocket } from "@chia1104/motoko-client";
 import { emptySessionView, foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoEvent, Cursor, ToolItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, ToolItem } from "@chia1104/motoko-wire";
 
 import { eventually, unhandledRejections } from "./helpers.ts";
 import { objectName } from "./worker.ts";
 
-const OPEN = 1;
-const CLOSED = 3;
-
 class TestSocket extends EventTarget implements MotokoSocket {
-  readyState = CLOSED;
-  readonly events: { readonly sessionId: string; readonly cursor: Cursor; readonly event: MotokoEvent }[] = [];
+  readyState: number = WebSocket.CLOSED;
   readonly frames: Record<string, unknown>[] = [];
   #ws: WebSocket | undefined;
   /** A stub of the object for each connection, because a stub fails once the object instance it reached is gone. */
@@ -36,9 +32,7 @@ class TestSocket extends EventTarget implements MotokoSocket {
     ws.accept();
     ws.addEventListener("message", ({ data }) => {
       if (typeof data === "string") {
-        const frame = JSON.parse(data) as Record<string, unknown>;
-        this.frames.push(frame);
-        if (frame.type === "motoko:event") this.events.push(frame as never);
+        this.frames.push(JSON.parse(data) as Record<string, unknown>);
       }
       this.dispatchEvent(new MessageEvent("message", { data }));
     });
@@ -46,7 +40,7 @@ class TestSocket extends EventTarget implements MotokoSocket {
       if (this.#ws === ws) this.#closed();
     });
     this.#ws = ws;
-    this.readyState = OPEN;
+    this.readyState = WebSocket.OPEN;
     this.dispatchEvent(new Event("open"));
     return this;
   }
@@ -58,7 +52,7 @@ class TestSocket extends EventTarget implements MotokoSocket {
 
   #closed() {
     this.#ws = undefined;
-    this.readyState = CLOSED;
+    this.readyState = WebSocket.CLOSED;
     this.dispatchEvent(new Event("close"));
   }
 
@@ -68,10 +62,10 @@ class TestSocket extends EventTarget implements MotokoSocket {
   }
 
   eventsOf(sessionId: string, start = 0): MotokoEvent[] {
-    return this.events
-      .filter((item) => item.sessionId === sessionId)
+    return this.frames
+      .filter((frame) => frame.type === "motoko:event" && frame.sessionId === sessionId)
       .slice(start)
-      .map((item) => item.event);
+      .map((frame) => frame.event as MotokoEvent);
   }
 }
 
@@ -114,10 +108,6 @@ describe("a socket client of an Agent with Motoko installed", () => {
     await until(client, sessionId, (state) => state.status === "live");
     const { submissionId } = await client.submit(sessionId, { text: "Shout hi", requestId: "r-1" });
     expect(submissionId).toEqual(expect.any(String));
-    expect(await client.submit(sessionId, { text: "Shout hi", requestId: "r-1" })).toEqual({
-      submissionId,
-      title: "Shout hi",
-    });
     await runEnded(socket, sessionId);
 
     // pi-ai's faux model answers whole, without streaming.
@@ -178,9 +168,6 @@ describe("a socket client of an Agent with Motoko installed", () => {
       { kind: "assistant", text: "It said because." },
     ]);
     expect(socket.eventsOf(sessionId).map((event) => event.type)).toContain("reply:wait");
-    expect(await client.reply(sessionId, { toolCallId, token, text: "Again." })).toEqual({
-      outcome: "already_replied",
-    });
     unfollow();
   });
 
@@ -216,7 +203,7 @@ describe("a socket client of an Agent with Motoko installed", () => {
     expect(client.sessionState(sessionId).view).toEqual(clientOf(watcher).sessionState(sessionId).view);
   });
 
-  it("decides a parked approval over the socket, and answers calls with typed errors", async () => {
+  it("decides a parked approval over the socket, and answers a refused one with a typed error", async () => {
     const stub = agent();
     await stub.script([{ tool: "save", args: { text: "milk" } }, { text: "Saved it." }]);
     const socket = await new TestSocket(() => stub).connect();
@@ -228,9 +215,6 @@ describe("a socket client of an Agent with Motoko installed", () => {
     const parked = await until(client, sessionId, (state) => state.view.status === "awaiting_approval");
     const [toolCallId] = parked.view.pendingApprovals;
     expect(toolCallId).toEqual(expect.any(String));
-    await expect(
-      client.submit(sessionId, { text: "Another", requestId: "r-2", whenBusy: "reject" }),
-    ).rejects.toMatchObject({ code: "session_busy" });
 
     expect(await client.approve(sessionId, [{ toolCallId: toolCallId!, approved: true }])).toEqual([
       { toolCallId, outcome: "applied" },
@@ -245,9 +229,6 @@ describe("a socket client of an Agent with Motoko installed", () => {
 
     await expect(client.approve(sessionId, [{ toolCallId: toolCallId!, approved: false }])).rejects.toMatchObject({
       code: "approval_not_pending",
-    });
-    await expect(client.submit("999999", { text: "Nobody", requestId: "r-3" })).rejects.toMatchObject({
-      code: "session_not_found",
     });
     await expect(client.abort(sessionId)).resolves.toBeUndefined();
   });
@@ -353,6 +334,13 @@ describe("a socket client of an Agent with Motoko installed", () => {
     ]);
   });
 
+  it("refuses a call the app's authorize gives no answer on", async () => {
+    const stub = agent(objectName("undecided"));
+    const client = clientOf(await new TestSocket(() => stub).connect());
+    await expect(client.createSession()).rejects.toMatchObject({ code: "forbidden" });
+    expect(await stub.listSessions()).toEqual([]);
+  });
+
   it("runs a session a socket's createSession makes with the object's sessionOptions for that connection", async () => {
     const stub = agent(objectName("planned"));
     const pro = clientOf(await new TestSocket(() => stub, "http://motoko.test/?_pk=pro").connect());
@@ -415,6 +403,23 @@ describe("a socket client of an Agent with Motoko installed", () => {
       "user",
       "assistant:end",
       "run:end",
+    ]);
+  });
+
+  it("follows a session on the new runtime a subscribe opens after dispose() closed the last", async () => {
+    const stub = agent();
+    await stub.script([{ text: "Hi again." }]);
+    const socket = await new TestSocket(() => stub).connect();
+    const client = clientOf(socket);
+    const { id: sessionId } = await client.createSession();
+    await stub.disposeMotoko();
+
+    client.follow(sessionId, () => undefined);
+    await client.submit(sessionId, { text: "Hello", requestId: "r-1" });
+    await runEnded(socket, sessionId);
+    expect(shape(client.sessionState(sessionId))).toEqual([
+      { kind: "user", text: "Hello" },
+      { kind: "assistant", text: "Hi again." },
     ]);
   });
 

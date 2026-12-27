@@ -85,13 +85,10 @@ function reopen() {
 describe("a cursor from the killed process", () => {
   it("reruns a replay-safe call and resumes without a full replay into the same view", async () => {
     const { sessionId, items: before } = await crashAfterReady(directory, "tool");
-    let release: () => void = () => undefined;
-    indexEnd.release = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const started = new Promise<void>((resolve) => {
-      indexStarted.notify = resolve;
-    });
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    indexEnd.release = released;
+    const { promise: started, resolve: notify } = Promise.withResolvers<void>();
+    indexStarted.notify = notify;
     let sawResult: unknown;
     faux.setResponses([
       (request) => {

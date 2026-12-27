@@ -40,7 +40,7 @@ export interface ReplyFailure {
   readonly error: unknown;
 }
 
-export const AsksDoc = defineDoc<{ asks: Record<string, { taskId: TaskId }> }>({
+const AsksDoc = defineDoc<{ asks: Record<string, { taskId: TaskId }> }>({
   kind: "runtime.asks",
   version: 1,
   scope: "conversation",
@@ -52,10 +52,7 @@ export const AsksDoc = defineDoc<{ asks: Record<string, { taskId: TaskId }> }>({
 
 const SETTLED = "settled";
 
-// These are type aliases, not interfaces, because a task's input and checkpoint must be pi `JsonValue`s.
-// oxlint-disable-next-line typescript/consistent-type-definitions
 type AskInput = { requestId: string; text: string; replyTo: ReplyAddress };
-// oxlint-disable-next-line typescript/consistent-type-definitions
 type CourierState =
   | { phase: "submit" }
   | { phase: "answer" }
@@ -71,10 +68,7 @@ interface CourierOptions {
   readonly deliver: DeliverReply | undefined;
   readonly retry: ReplyRetry;
   readonly failed: (failure: ReplyFailure) => void;
-  /**
-   * Readies the commit that admits an ask, before the admission, to apply the `configure` of the inputs the run it
-   * starts takes, and of those a run took without applying it, through what it returns, after the admission.
-   */
+  /** `placedChanges` for the commit that admits an ask. */
   readonly placed: (tx: Tx, conversationId: ConversationId) => Promise<() => Promise<void>>;
   /** Runs `work` with an asked session's events followed, so the run it starts there is followed from its start. */
   readonly whileFollowing: <T>(id: ConversationId, work: () => Promise<T>) => Promise<T>;
@@ -223,11 +217,7 @@ export function askCourier({ agent, contexts, deliver, retry, failed, placed, wh
   return { courier, extension: defineExtension({ name: "runtime:asks", tasks: [courier] }) };
 }
 
-/**
- * Admits an ask, after the courier that delivers its answer. `placed` readies the commit that admits it to apply the
- * `configure` of the inputs the run it starts takes, as a failed run's waiting inputs, and of those a run took without
- * applying it.
- */
+/** Admits an ask, after the courier that delivers its answer. `placed` is `placedChanges` for its commit. */
 export async function ask(
   harness: Harness,
   conversation: Conversation,

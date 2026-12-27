@@ -25,6 +25,6 @@ await instance.session(id).continue({ requestId: crypto.randomUUID(), configure:
 
 stream 把接續的 run 顯示為 `run:start`，接著是它的回覆和呼叫，最後是它的 `run:end`。即時顯示和歷史紀錄裡的樣子相同。
 
-在 motoko-pi 上，pi-durable 的 continue 不放任何 entry。只看歷史紀錄，分不出失敗的 run 在哪裡結束、接續的 run 從哪裡開始。所以 continue 的 run 沒有接下任何等待中的 input 時，motoko-pi 會在接受這次 continue 的 commit 裡寫入一個 `motoko.continue` entry，寫明這次 continue 的 submission。模型完全不會讀到這個 entry。stream 在這個 entry 的位置顯示 `run:start`。cursor 的 `run` 會指向這個 entry，就像由 input 開始的 run，cursor 的 `run` 指向它的 user entry（[Cursors](/docs/pi/events-from-committed-state#cursors)）。接下等待中 input 的 run，和其他 run 一樣從其中第一個 input 開始。
+在 motoko-pi 上，pi-durable 的 continue 不放任何 entry。只看歷史紀錄，分不出失敗的 run 在哪裡結束、接續的 run 從哪裡開始。所以 continue 的 run 沒有接下任何等待中的 input 時，motoko-pi 會在接受這次 continue 的 commit 裡寫入一個 `motoko.continue` entry，寫明這次 continue 的 submission。模型完全不會讀到這個 entry。stream 在這個 entry 的位置顯示 `run:start`。cursor 的 `run` 會指向這個 entry，就像由 input 開始的 run，cursor 的 `run` 指向它的 user entry（[Cursor](/docs/pi/events-from-committed-state#cursors)）。接下等待中 input 的 run，和其他 run 一樣從其中第一個 input 開始。
 
 motoko-durable 每次 continue 都寫入一個 `continue` entry，run 從這個 entry 開始。加入這次 run 的等待中 input 排在它後面。

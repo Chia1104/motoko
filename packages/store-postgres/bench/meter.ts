@@ -14,17 +14,11 @@ import type pg from "pg";
 Error.stackTraceLimit = 60;
 
 export interface StatementRecord {
-  readonly start: number;
-  end: number;
   readonly kind: string;
-  readonly method: string | undefined;
   readonly caller: string;
-  readonly text: string;
 }
 
 export interface StorageCallRecord {
-  readonly start: number;
-  end: number;
   readonly method: string;
   readonly caller: string;
   readonly writes?: string;
@@ -38,20 +32,13 @@ const SQL_KINDS: readonly [RegExp, string][] = [
   [/^update "motoko"\."scopes" set "lease_holder"/, "lease.release"],
   [/^SELECT "s"\."next_id"/, "commit.read"],
   [/^WITH guard AS/, "commit.write"],
-  [/^WITH b AS/, "document.read"],
+  [/^WITH d AS/, "document.read"],
   [/^select "lease_token", "lease_expires_at" > clock_timestamp\(\)/, "commit.guardDiagnosis"],
-];
-
-const SQL_KINDS_BEFORE_ROUND_TRIP_FIXES: readonly [RegExp, string][] = [
-  [/^select "name" from "motoko_drizzle"\."migrations"/, "schema.check"],
-  [/^WITH existing AS/, "scope.ensure"],
-  [/^update "motoko"\."scopes" set "lease_token"/, "lease.acquire"],
-  [/^select "next_seq", "lease_token"/, "commit.readSeq"],
 ];
 
 export function sqlKind(text: string): string | undefined {
   const trimmed = text.trimStart();
-  for (const [pattern, kind] of [...SQL_KINDS, ...SQL_KINDS_BEFORE_ROUND_TRIP_FIXES]) {
+  for (const [pattern, kind] of SQL_KINDS) {
     if (pattern.test(trimmed)) return kind;
   }
   return undefined;
@@ -135,7 +122,7 @@ function describeWrites(
 export interface Window {
   readonly statements: StatementRecord[];
   readonly storageCalls: StorageCallRecord[];
-  readonly runtimeCalls: { start: number; call: string }[];
+  readonly runtimeCalls: string[];
   readonly maxInFlight: number;
 }
 
@@ -145,14 +132,10 @@ export class Meter {
   readonly #context = new AsyncLocalStorage<{ method: string; caller: string }>();
   readonly #runtimeCall = new AsyncLocalStorage<string>();
   readonly #documentKinds = new Map<DocumentId, string>();
-  readonly runtimeCalls: { start: number; call: string }[] = [];
+  readonly runtimeCalls: string[] = [];
   #inFlight = 0;
   #maxInFlight = 0;
   #lastActivity = performance.now();
-
-  get busy(): number {
-    return this.#inFlight;
-  }
 
   get lastActivity(): number {
     return this.#lastActivity;
@@ -208,20 +191,11 @@ export class Meter {
           const text = typeof first === "string" ? first : String((first as { text?: unknown }).text);
           const context = this.#context.getStore();
           const kind = sqlKind(text) ?? context?.method ?? `other: ${text.slice(0, 60)}`;
-          const record: StatementRecord = {
-            start: performance.now(),
-            end: Number.NaN,
-            kind,
-            method: context?.method,
-            caller: context?.caller ?? callerOf(new Error().stack),
-            text,
-          };
-          this.statements.push(record);
+          this.statements.push({ kind, caller: context?.caller ?? callerOf(new Error().stack) });
           this.#begin();
           try {
             return await (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
           } finally {
-            record.end = performance.now();
             this.#finish();
           }
         };
@@ -241,8 +215,6 @@ export class Meter {
           // pump, not of whoever made the commit. So the meter names a commit by what it writes.
           const caller = method === "commit" ? "commit" : callerOf(new Error().stack, this.#runtimeCall.getStore());
           const record: StorageCallRecord = {
-            start: performance.now(),
-            end: Number.NaN,
             method,
             caller,
             ...(method === "commit" && {
@@ -258,7 +230,6 @@ export class Meter {
               (value as (...a: unknown[]) => unknown).apply(target, args),
             );
           } catch (error) {
-            record.end = performance.now();
             this.#finish();
             throw error;
           }
@@ -272,12 +243,8 @@ export class Meter {
                 () => undefined,
               );
             }
-            return result.finally(() => {
-              record.end = performance.now();
-              this.#finish();
-            });
+            return result.finally(() => this.#finish());
           }
-          record.end = performance.now();
           this.#finish();
           return result;
         };
@@ -299,7 +266,7 @@ export class Meter {
           const frame = runtimeFrameOf(new Error().stack);
           if (frame === undefined) return original.apply(this, args);
           const call = `${frame.split(" ")[0]} → ${kind}.${name}`;
-          meter.runtimeCalls.push({ start: performance.now(), call });
+          meter.runtimeCalls.push(call);
           const result = meter.#runtimeCall.run(call, () => original.apply(this, args));
           if (result instanceof Promise && name === "conversation") {
             void result.then(

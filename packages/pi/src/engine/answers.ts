@@ -1,11 +1,5 @@
 import type { Message } from "@earendil-works/pi-ai";
-import type {
-  DocumentReader,
-  EntryId,
-  SettledSubmissionRecord,
-  SignalToken,
-  SubmissionSettled,
-} from "@earendil-works/pi-durable";
+import type { DocumentReader, EntryId, SettledSubmissionRecord } from "@earendil-works/pi-durable";
 
 import { replyAnswer, unansweredAnswer } from "@chia1104/motoko-core";
 import type { AgentDefinition, JsonValue } from "@chia1104/motoko-core";
@@ -13,8 +7,6 @@ import type { AgentDefinition, JsonValue } from "@chia1104/motoko-core";
 import { failureOf, stoppedOr } from "./transcriber.ts";
 import { budgetStopOf } from "./usage.ts";
 import { runEndingOf } from "./watch.ts";
-
-export type Settled = typeof SubmissionSettled extends SignalToken<infer T> ? T : never;
 
 export interface Answer {
   readonly text: string;

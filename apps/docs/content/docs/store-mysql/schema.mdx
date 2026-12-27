@@ -53,7 +53,3 @@ The package is tested on MySQL 8.4.13, 8.0.46 and 8.0.24. Each feature the store
 Before 8.0.24, MySQL refuses any `ALTER TABLE` or `CREATE INDEX` on a table that has a `NOT NULL` column with an
 expression default. Its error is `Invalid default value for 'created_at'`. The init migration creates the scopes with
 `created_at DEFAULT (UTC_TIMESTAMP(3))` and indexes them afterwards, so on an older server the migration stops there.
-
-MySQL 8.4 plans `chain JOIN LATERAL (... LIMIT 1) ORDER BY ord LIMIT 1` by keeping one row of the chain before the
-join. That plan finds nothing past the first fork segment. The storage never sends a query of that shape, and the code
-marks where it would.

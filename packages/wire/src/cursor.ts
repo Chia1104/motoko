@@ -1,7 +1,6 @@
 import * as z from "zod";
 
 import { motokoEventSchema } from "./events.ts";
-import type { MotokoEvent } from "./events.ts";
 
 /**
  * A position in one session's event stream, at the point right after an event. Opaque to clients,
@@ -64,12 +63,5 @@ export function decodeCursor(cursor: string): CursorPosition | undefined {
 }
 
 /** One event of a session's stream and the cursor right after it. */
-export interface StreamItem {
-  readonly cursor: Cursor;
-  readonly event: MotokoEvent;
-}
-
-export const streamItemSchema = z.object({
-  cursor: cursorSchema,
-  event: motokoEventSchema,
-});
+export const streamItemSchema = z.object({ cursor: cursorSchema, event: motokoEventSchema });
+export type StreamItem = z.output<typeof streamItemSchema>;

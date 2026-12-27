@@ -75,7 +75,7 @@ from anywhere else would fence nothing, and the storage refuses one. Code that s
     ttlMs: {
       type: "number",
       default: "30_000",
-      description: "How long a lease lasts without a renewal, so how long a crashed holder blocks its scope. At least 100.",
+      description: "How long a lease lasts without a renewal, so how long a crashed holder blocks its scope. From 100 to 2 147 483 647.",
     },
     renewIntervalMs: {
       type: "number",
@@ -140,6 +140,7 @@ Each round trip to a database across a network adds its latency. Each operation 
 | `store.erase()`                                    | 1 per conversation                                                       |
 | `store.deleteScope()`                              | 1 schema check, then 1 that also names the holder                        |
 | a commit, whatever it holds                        | 2, one read and one guarded write, plus 1 per document copy              |
+| a commit whose guard refuses                       | 3, the last to learn why                                                 |
 | loading a document, `findDocument` then `document` | 1, because the find reads the content too                                |
 | lease renewal                                      | 1 per store per `renewIntervalMs`                                        |
 

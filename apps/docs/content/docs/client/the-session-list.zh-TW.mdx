@@ -16,7 +16,7 @@ description: "watchSessions 和 useMotokoSessions 如何為側邊欄保存 insta
 
 ## 標題和 metadata [#titles-and-metadata]
 
-session 的 `title` 是 `renameSession` 給它的名稱，否則就是它第一則訊息的開頭。兩者都沒有的 session 就沒有標題，清單要為它顯示其他內容，例如建立的時間。伺服器會把標題整理成一行。`renameSession` 會以 `invalid_request` 拒絕空白的標題，也會拒絕整理成一行後超過 100 個字元的標題。以 `null` 呼叫 `renameSession` 會恢復成第一則訊息的標題。伺服器也可能為 session 命名，如 core 的[列出和命名 session](/docs/core/listing-and-naming-sessions) 所述。
+session 的 `title` 是 `renameSession` 給它的名稱，否則就是它第一則訊息的開頭。兩者都沒有的 session 就沒有標題，清單要為它顯示其他內容，例如建立的時間。伺服器會把標題整理成一行。`renameSession` 會以 `invalid_request` 拒絕空白的標題，也會拒絕整理成一行後超過 100 個字元的標題。以 `null` 呼叫 `renameSession` 會恢復成第一則訊息的標題。伺服器也可能為 session 命名，如 core 的[列出與命名 session](/docs/core/listing-and-naming-sessions) 所述。
 
 `metadata` 屬於伺服器，內容是伺服器建立 session 時存下的。清單原樣交回它。
 

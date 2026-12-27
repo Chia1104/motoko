@@ -15,6 +15,7 @@ import type { RuntimeImages } from "./images.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { StorageScope } from "./scope.ts";
 import type { InputApprovalRule } from "./session.ts";
+import { totalsOf } from "./usage.ts";
 
 /**
  * An image the runtime a snapshot came from no longer held, as its app deleted it: its type, and the SHA-256 of its
@@ -131,7 +132,11 @@ export type ResultPart<I extends StoredImage | MissingImage = SnapshotImage> =
  * An input as a user message's content: its images, then its text, then its context, a text block each. An input of
  * text alone, with no context, is that text.
  */
-function userContent(text: string, images: readonly StoredImage[], context: readonly string[]): UserMessage["content"] {
+export function userContent(
+  text: string,
+  images: readonly StoredImage[],
+  context: readonly string[],
+): UserMessage["content"] {
   if (images.length === 0 && context.length === 0) return text;
   // A provider may refuse an empty text block, so an input of images alone has none.
   return [
@@ -192,7 +197,7 @@ const callsOf = (message: AssistantMessage): ToolCall[] =>
   message.stopReason === "toolUse" ? message.content.filter((part): part is ToolCall => part.type === "toolCall") : [];
 
 /** The text of a call's result, its text parts on lines of their own. */
-export const resultText = (content: readonly ResultPart<StoredImage | MissingImage>[]) =>
+const resultText = (content: readonly ResultPart<StoredImage | MissingImage>[]) =>
   content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 
 /**
@@ -228,7 +233,6 @@ export function historyEvents(
         if (part.type === "text") text += part.text;
         else if (part.type === "thinking") thinking += part.thinking;
       }
-      const { usage } = message;
       return [
         {
           type: "assistant:end",
@@ -237,15 +241,7 @@ export function historyEvents(
           ...(thinking.length > 0 && { thinking }),
           stopReason: message.stopReason,
           ...(message.errorMessage !== undefined && { error: clip(message.errorMessage) }),
-          ...(usage !== undefined && {
-            usage: {
-              input: usage.input,
-              output: usage.output,
-              cacheRead: usage.cacheRead,
-              cacheWrite: usage.cacheWrite,
-              ...(usage.cost?.total !== undefined && { cost: usage.cost.total }),
-            },
-          }),
+          usage: totalsOf(message.usage),
           at: message.timestamp,
         },
         ...callsOf(message).map((call): MotokoEvent => {

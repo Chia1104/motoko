@@ -1,7 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { configure, createRegistry } from "@earendil-works/pi-durable";
 import type {
-  AgentChange,
   Conversation,
   ConversationId,
   Harness,
@@ -11,13 +10,14 @@ import type {
 } from "@earendil-works/pi-durable";
 
 import { SessionNotFoundError, SessionOwnedError, storedRule } from "@chia1104/motoko-core";
-import type { AgentDefinition, ApprovalRule, StoredApprovalRule, StoredToolSelection } from "@chia1104/motoko-core";
+import type { AgentDefinition, ApprovalRule, StoredApprovalRule } from "@chia1104/motoko-core";
 
 import type { Lease } from "../host.ts";
 import { idFromString } from "../ids.ts";
 
 import type { Courier } from "./asks.ts";
 import { toolsChangeOf } from "./changes.ts";
+import type { ApplyChange } from "./changes.ts";
 import type { AppExtensions } from "./extensions.ts";
 import type { ModelAccess } from "./models.ts";
 import { SessionsDoc } from "./sessions.ts";
@@ -27,7 +27,7 @@ const context = BACKGROUND_CONTEXT;
 
 type Parts = Pick<
   Opened,
-  "harness" | "storage" | "lease" | "models" | "detach" | "tools" | "registry" | "app" | "courier"
+  "harness" | "storage" | "lease" | "models" | "detach" | "tools" | "apply" | "registry" | "app" | "courier"
 >;
 
 /** What an instance holds while it is open: its Harness over the scope's storage, under the scope's lease. */
@@ -39,6 +39,8 @@ export class Opened {
   readonly detach: AbortController;
   /** The tools of the instance's own agent, by name. */
   readonly tools: ReadonlyMap<string, ToolRegistration>;
+  /** Applies a change to a session of the instance's own agent. */
+  readonly apply: ApplyChange;
   readonly registry: Registry;
   /** The app's extensions in place now, which `install` replaces. */
   readonly app: { current: AppExtensions };
@@ -56,6 +58,7 @@ export class Opened {
     this.models = parts.models;
     this.detach = parts.detach;
     this.tools = parts.tools;
+    this.apply = parts.apply;
     this.registry = parts.registry;
     this.app = parts.app;
     this.courier = parts.courier;
@@ -80,18 +83,8 @@ export class Opened {
     if (this.sessions?.sessions[sessionId]?.parent !== undefined) throw new SessionOwnedError(sessionId);
   }
 
-  /** The names of the tools of the instance's own agent. */
   toolNames(): string[] {
     return [...this.tools.keys()];
-  }
-
-  /**
-   * The change to pi-durable's agent that leaves a session the tools of its agent's that its selection enables now, or
-   * `null` all of them. It removes the agent's other tools by name, so the tools of app extensions stay. The agent's
-   * `answer` is no tool a selection names, and stays.
-   */
-  toolsChange(agent: AgentDefinition, selection: StoredToolSelection | null): Pick<AgentChange, "tools"> {
-    return toolsChangeOf(this.tools, agent, selection);
   }
 
   /**
@@ -112,7 +105,7 @@ export class Opened {
         const id = idFromString<ConversationId>(sessionId);
         // A child session runs its sub-agent, whose tools are not the instance's agent's.
         if (id !== undefined && record.tools !== undefined && record.agent === undefined) {
-          await configure(tx, id, this.toolsChange(agent, record.tools));
+          await configure(tx, id, toolsChangeOf(this.tools, agent, record.tools));
         }
       }
       doc.agentTools = names;

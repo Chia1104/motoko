@@ -232,7 +232,7 @@ export function imageReader(
   const reading = new Map<string, Promise<string | undefined>>();
   let size = 0;
   const keep = (key: string, data: string) => {
-    if (data.length > cacheBytes || kept.has(key)) return;
+    if (data.length > cacheBytes) return;
     kept.set(key, data);
     size += data.length;
     for (const [oldest, value] of kept) {

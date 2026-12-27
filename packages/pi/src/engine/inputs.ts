@@ -1,10 +1,10 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { Message, TextContent, UserMessage } from "@earendil-works/pi-ai";
+import type { Message, UserMessage } from "@earendil-works/pi-ai";
 import { AssistantEntry, LiveDoc, UserEntry } from "@earendil-works/pi-durable";
-import type { Cursor, EntryRecord, HookApi, InputEntry, JsonObject } from "@earendil-works/pi-durable";
+import type { Cursor, EntryRecord, HookApi, InputEntry, JsonObject, Page } from "@earendil-works/pi-durable";
 
-import { imageContentOf } from "@chia1104/motoko-core";
+import { userContent } from "@chia1104/motoko-core";
 import type { InputApprovalRule, JsonObject as MetadataObject, StoredImage } from "@chia1104/motoko-core";
 
 import type { ContextSession, SelectedContext } from "./extensions.ts";
@@ -15,17 +15,14 @@ export const isObject = (value: JsonValue | undefined): value is JsonObject =>
 export const STEER_ENTRY = "motoko.steer";
 
 /** pi-durable's `pi.user` holds no data. */
-export const INPUT_ENTRY = "motoko.input";
+const INPUT_ENTRY = "motoko.input";
 
 /**
  * An input's own content: what was submitted, without the context its app extensions put after it, whose names its
  * entry's `data` lists.
  */
-export function inputContent(data: unknown, content: UserMessage["content"]): UserMessage["content"] {
-  const context =
-    typeof data === "object" && data !== null && "context" in data && Array.isArray(data.context)
-      ? data.context.length
-      : 0;
+export function inputContent(data: JsonValue | undefined, content: UserMessage["content"]): UserMessage["content"] {
+  const context = isObject(data) && Array.isArray(data.context) ? data.context.length : 0;
   return context === 0 || typeof content === "string" ? content : content.slice(0, -context);
 }
 
@@ -92,7 +89,7 @@ export interface LocatedInput extends RunInput {
  * What an input's entry keeps of its `submit`: the app's metadata for its hooks, its details for clients, and the tiers
  * it gates in its run.
  */
-export interface InputData {
+interface InputData {
   readonly metadata?: JsonObject | undefined;
   readonly details?: JsonObject | undefined;
   readonly requiresApproval?: { add: string[] } | undefined;
@@ -102,10 +99,10 @@ export interface InputData {
  * The entry an input is placed as. Its data holds what it was submitted with and, as `context`, the names of the app
  * extensions whose context follows its own content, in order.
  */
-export function inputEntry(
+function inputEntry(
   steer: boolean,
   { metadata, details, requiresApproval }: InputData,
-  context: readonly string[] = [],
+  context: readonly string[],
 ): InputEntry | undefined {
   const data =
     metadata === undefined && details === undefined && requiresApproval === undefined && context.length === 0
@@ -141,25 +138,17 @@ export interface UnresolvedInput {
 
 /** A session as the app's context reads it, with a JSON copy of its metadata, which the context cannot change. */
 export function contextSession(id: string, metadata: JsonObject | undefined): ContextSession {
-  // SAFETY: the runtime checked the metadata was a JSON object. A copy, because a document read in a commit is a
-  // pi-durable proxy.
+  // SAFETY: the runtime checked the metadata was a JSON object.
   return { id, ...(metadata !== undefined && { metadata: JSON.parse(JSON.stringify(metadata)) as MetadataObject }) };
-}
-
-/** An input's images and text as a user message's content: its text alone when it has no images. */
-export function ownContent(text: string, images: readonly StoredImage[] = []): UserMessage["content"] {
-  if (images.length === 0) return text;
-  // A provider may refuse an empty text block, so an input of images alone has none.
-  return [...images.map(imageContentOf), ...(text === "" ? [] : [{ type: "text" as const, text }])];
 }
 
 /** Runs each `context`, in order, and puts what they return after the input's own content, one text block each. */
 export async function resolveInput(
   contexts: readonly SelectedContext[],
-  { session, text, images, metadata, details, requiresApproval, steer }: UnresolvedInput,
+  { session, text, images = [], metadata, details, requiresApproval, steer }: UnresolvedInput,
 ): Promise<ResolvedInput> {
   const names: string[] = [];
-  const blocks: TextContent[] = [];
+  const kept: string[] = [];
   for (const { name, context } of contexts) {
     const resolved: unknown = await context({ session, text, ...(metadata !== undefined && { metadata }) });
     if (resolved === undefined || resolved === "") continue;
@@ -167,23 +156,32 @@ export async function resolveInput(
       throw new TypeError(`App extension \`${name}\`'s \`context\` returned ${typeof resolved}, not a string`);
     }
     names.push(name);
-    blocks.push({ type: "text", text: resolved });
+    kept.push(resolved);
   }
-  const own = ownContent(text, images);
-  // As in `ownContent`, an empty text takes no block of its own.
-  const blocksOfOwn = typeof own !== "string" ? own : own === "" ? [] : [{ type: "text" as const, text: own }];
   return {
-    content: blocks.length === 0 ? own : [...blocksOfOwn, ...blocks],
+    content: userContent(text, images, kept),
     entry: inputEntry(steer, { metadata, details, requiresApproval }, names),
   };
 }
 
-function metadataOf(entry: EntryRecord): JsonObject | undefined {
+export function metadataOf(entry: EntryRecord): JsonObject | undefined {
   const metadata = isObject(entry.data) ? entry.data.metadata : undefined;
   return isObject(metadata) ? metadata : undefined;
 }
 
 const PAGE = 200;
+
+/** Every page of a pi-durable scan, in turn. */
+export async function* pagesOf<T>(
+  scan: (cursor: Cursor | undefined) => Promise<Page<T, Cursor>>,
+): AsyncGenerator<readonly T[], void, undefined> {
+  let cursor: Cursor | undefined;
+  do {
+    const { items, next } = await scan(cursor);
+    yield items;
+    cursor = next;
+  } while (cursor !== undefined);
+}
 
 /**
  * The committed entries of the run going on, from `pi.live`'s `run.first`, with that first entry's id and the
@@ -200,12 +198,10 @@ async function runEntries(
   const first = run?.first;
   if (first === undefined) return undefined;
   const entries: EntryRecord[] = [];
-  let cursor: Cursor | undefined;
-  do {
-    const page = await api.entries({ minEntryId: first, order: "ascending" }, PAGE, cursor, context);
-    entries.push(...page.items);
-    cursor = page.next;
-  } while (cursor !== undefined);
+  const query = { minEntryId: first, order: "ascending" } as const;
+  for await (const items of pagesOf((cursor) => api.entries(query, PAGE, cursor, context))) {
+    entries.push(...items);
+  }
   return { first, inputs: run!.inputs.map(Number), entries };
 }
 

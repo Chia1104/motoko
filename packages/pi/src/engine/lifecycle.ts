@@ -56,14 +56,12 @@ interface Open<T> {
   cancelIdle: (() => void) | undefined;
 }
 
-const openedDespiteTheEnd = <T>(opening: Promise<T>): Promise<T | undefined> => opening.catch(() => undefined);
-
 type Phase<T> =
   | { readonly kind: "dormant"; readonly sleep?: Sleep }
   | { readonly kind: "opening"; readonly opening: Promise<T> }
   | Open<T>
   | { readonly kind: "closing"; readonly closing: Promise<void> }
-  | { readonly kind: "ended"; readonly reason: Ended };
+  | { readonly kind: "ended"; readonly reason: Ended; readonly letGo: Promise<void> };
 
 export class InstanceLifecycle<T> {
   readonly #options: LifecycleOptions<T>;
@@ -133,11 +131,18 @@ export class InstanceLifecycle<T> {
     phase.cancelIdle = clock.timer(() => void this.#checkIdle(phase, idleMs), idleMs, false);
   }
 
-  async end(reason: Ended): Promise<void> {
+  /** Ends the instance and resolves once it is let go. The first end stands, and a later one waits for it. */
+  end(reason: Ended): Promise<void> {
     const phase = this.#phase;
-    if (phase.kind === "ended") return;
-    this.#phase = { kind: "ended", reason };
+    if (phase.kind === "ended") return phase.letGo;
+    // The release starts once the phase holds it, so an end that the release brings about finds it.
+    const letGo = Promise.resolve().then(() => this.#letGoFrom(phase));
+    this.#phase = { kind: "ended", reason, letGo };
     this.#ending.abort();
+    return letGo;
+  }
+
+  async #letGoFrom(phase: Phase<T>): Promise<void> {
     let opened: T | undefined;
     switch (phase.kind) {
       case "dormant":
@@ -148,7 +153,8 @@ export class InstanceLifecycle<T> {
         opened = phase.opened;
         break;
       case "opening":
-        opened = await openedDespiteTheEnd(phase.opening);
+        // An open that fails leaves nothing to release.
+        opened = await phase.opening.catch(() => undefined);
         break;
       case "closing":
         await phase.closing;
@@ -241,8 +247,8 @@ export class InstanceLifecycle<T> {
 
   #closeIdle(opened: T) {
     const { at } = this.#options.wake(opened);
-    let startRelease!: () => void;
-    const closing = new Promise<void>((resolve) => (startRelease = resolve))
+    // The release starts in a later microtask, once the phase below is set.
+    const closing = Promise.resolve()
       .then(() => this.#options.release(opened))
       .finally(() => {
         if (this.#phase.kind !== "closing") return;
@@ -254,7 +260,6 @@ export class InstanceLifecycle<T> {
         }
       });
     this.#phase = { kind: "closing", closing };
-    startRelease();
   }
 
   #sleepUntil(at: number) {

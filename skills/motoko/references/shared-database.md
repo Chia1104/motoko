@@ -28,7 +28,7 @@ The pages above embed their examples, which are these files of `Chia1104/motoko`
 ## What this setup needs
 
 - The store never runs DDL. Run its migrations before the runtime opens anything, as the store's page shows.
-- The app passes the store the pool it already has, and the app ends that pool after `runtime.close()`.
+- The app ends the pool it passes the store, after `runtime.close()`. The Postgres store takes the pool the app already has.
 - The MySQL store takes only a pool made with `multipleStatements: true`. Give it a pool nothing else uses, since that
   flag widens what an SQL injection in other code could do.
 - Call `runtime.recover()` as the process starts, and again every lease TTL, so a crashed process's work carries on once

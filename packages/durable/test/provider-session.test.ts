@@ -14,7 +14,7 @@ import { ProviderSessions } from "../src/engine/provider-sessions.ts";
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, DurableRuntimeOptions, DurableUsage, SessionRef, SessionStore } from "../src/index.ts";
 
-import { advanceAll, long, noted, pollUntil, read, runEnds } from "./helpers.ts";
+import { advanceAll, hangingUntilAborted, long, noted, pollUntil, read, runEnds } from "./helpers.ts";
 
 const lookup = defineTool({
   name: "lookup",
@@ -69,26 +69,6 @@ function runtimeOf(
   return createDurableRuntime({ agents: [reader], store, models, defaultModel: model, ports: {}, ...options });
 }
 
-/** A reply that waits until its request is stopped, calling `stopped` then. */
-function hanging(stopped: () => void = () => undefined): { reply: FauxResponseStep; requested: Promise<void> } {
-  let requested!: () => void;
-  return {
-    requested: new Promise((resolve) => {
-      requested = resolve;
-    }),
-    reply: (_context, options) =>
-      new Promise((resolve) => {
-        requested();
-        const stop = () => {
-          stopped();
-          resolve(fauxAssistantMessage("", { stopReason: "aborted", errorMessage: "aborted" }));
-        };
-        if (options?.signal?.aborted === true) stop();
-        else options?.signal?.addEventListener("abort", stop, { once: true });
-      }),
-  };
-}
-
 /** Records the ids pi-ai's `cleanupSessionResources` frees, until the returned `unregister`. */
 function freeing(cleanup: (id: string | undefined) => void = () => undefined) {
   const freed: (string | undefined)[] = [];
@@ -97,6 +77,19 @@ function freeing(cleanup: (id: string | undefined) => void = () => undefined) {
     cleanup(id);
   });
   return { freed, unregister };
+}
+
+/** Two runtimes of the process and what each reports, while every cleanup throws until `unregister`. */
+function failingCleanup() {
+  const { unregister } = freeing(() => {
+    throw new Error("The socket would not close");
+  });
+  const reports = { a: [] as DurableReport[], b: [] as DurableReport[] };
+  const runtime = (name: "a" | "b") => ({
+    closing: new AbortController(),
+    report: (report: DurableReport) => void reports[name].push(report),
+  });
+  return { a: runtime("a"), b: runtime("b"), reports, unregister };
 }
 
 const idOf = async (store: SessionStore, ref: SessionRef) =>
@@ -257,7 +250,7 @@ describe("what the durable runtime frees of a session's provider session", () =>
   it("frees a deleted session's and its child's, its own once its request in flight returns, and no other's", async () => {
     const { freed, unregister } = freeing();
     let freedAtStop: (string | undefined)[] | undefined;
-    const hang = hanging(() => {
+    const hang = hangingUntilAborted(() => {
       freedAtStop = [...freed];
     });
     const store = memorySessionStore();
@@ -370,17 +363,8 @@ describe("what the durable runtime frees of a session's provider session", () =>
   });
 
   it("reports a cleanup that throws to the runtime that sent the provider session's latest request", () => {
-    const failure = new Error("The socket would not close");
-    const { unregister } = freeing(() => {
-      throw failure;
-    });
+    const { a, b, reports, unregister } = failingCleanup();
     const sessions = new ProviderSessions(1);
-    const reports = { a: [] as DurableReport[], b: [] as DurableReport[] };
-    const runtime = (name: "a" | "b") => ({
-      closing: new AbortController(),
-      report: (report: DurableReport) => void reports[name].push(report),
-    });
-    const [a, b] = [runtime("a"), runtime("b")];
     const ref = (name: string) => ({ scope: { kind: "reader", name }, sessionId: "s" });
     try {
       sessions.sending(a, ref("a"), "p1")();
@@ -398,17 +382,8 @@ describe("what the durable runtime frees of a session's provider session", () =>
   });
 
   it("hands the reports of a runtime that closes to another that holds the provider session", () => {
-    const failure = new Error("The socket would not close");
-    const { unregister } = freeing(() => {
-      throw failure;
-    });
+    const { a, b, reports, unregister } = failingCleanup();
     const sessions = new ProviderSessions(10);
-    const reports = { a: [] as DurableReport[], b: [] as DurableReport[] };
-    const runtime = (name: "a" | "b") => ({
-      closing: new AbortController(),
-      report: (report: DurableReport) => void reports[name].push(report),
-    });
-    const [a, b] = [runtime("a"), runtime("b")];
     const ref = { scope: { kind: "reader", name: "a" }, sessionId: "s" };
     try {
       sessions.sending(a, ref, "p1")();
@@ -424,17 +399,8 @@ describe("what the durable runtime frees of a session's provider session", () =>
   });
 
   it("keeps a runtime that closed out of the provider sessions another holds, whatever it sends after", () => {
-    const failure = new Error("The socket would not close");
-    const { unregister } = freeing(() => {
-      throw failure;
-    });
+    const { a, b, reports, unregister } = failingCleanup();
     const sessions = new ProviderSessions(10);
-    const reports = { a: [] as DurableReport[], b: [] as DurableReport[] };
-    const runtime = (name: "a" | "b") => ({
-      closing: new AbortController(),
-      report: (report: DurableReport) => void reports[name].push(report),
-    });
-    const [a, b] = [runtime("a"), runtime("b")];
     const ref = { scope: { kind: "reader", name: "a" }, sessionId: "s" };
     try {
       sessions.sending(a, ref, "p1")();
@@ -452,14 +418,8 @@ describe("what the durable runtime frees of a session's provider session", () =>
   it("sends and counts no request for a runtime that closed while it resolved the session's models", async () => {
     const { freed, unregister } = freeing();
     const replies = provider([hello]);
-    let resolved!: () => void;
-    const resolving = new Promise<void>((resolve) => {
-      resolved = resolve;
-    });
-    let asked!: () => void;
-    const asking = new Promise<void>((resolve) => {
-      asked = resolve;
-    });
+    const { promise: resolving, resolve: resolved } = Promise.withResolvers<void>();
+    const { promise: asking, resolve: asked } = Promise.withResolvers<void>();
     const runtime = createDurableRuntime({
       agents: [reader],
       store: memorySessionStore(),
@@ -525,7 +485,7 @@ describe("what the durable runtime frees of a session's provider session", () =>
   it("frees every one this process sent requests for as the runtime closes, each once its request returns", async () => {
     const { freed, unregister } = freeing();
     let freedAtStop: (string | undefined)[] | undefined;
-    const hang = hanging(() => {
+    const hang = hangingUntilAborted(() => {
       freedAtStop = [...freed];
     });
     const store = memorySessionStore();

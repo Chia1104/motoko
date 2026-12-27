@@ -1,6 +1,8 @@
 import {
   agentsOf,
+  assertOneOf,
   assertRunnable,
+  countOption,
   LeaseHeldError,
   MAX_TIMEOUT_MS,
   replyRetryOption,
@@ -14,7 +16,6 @@ import type { PiInstance, RuntimeCore } from "./engine/instance.ts";
 import type { Clock, InstanceInspection } from "./engine/lifecycle.ts";
 import { nestedApprovalTimeoutOf } from "./options.ts";
 import type { PiRuntimeOptions } from "./options.ts";
-import { serialPulls } from "./serial-pulls.ts";
 
 export interface PiRuntimeInspection {
   /** Instances that hold, or are acquiring or releasing, their scope's lease. */
@@ -68,25 +69,32 @@ const systemClock: Clock = {
 };
 
 /**
+ * Calls `iterator.next()` only once the call before it has settled, as an async generator does on its own. A
+ * hand-written iterator may yield one value twice, or skip one, when a second call starts before the first settles.
+ */
+function serialPulls<T>(iterator: AsyncIterator<T>): AsyncIterator<T> {
+  let previous: Promise<unknown> = Promise.resolve();
+  return {
+    next() {
+      const pull = previous.then(() => iterator.next());
+      previous = pull.catch(() => undefined);
+      return pull;
+    },
+  };
+}
+
+/**
  * The runtime, which binds agent definitions to a host, model access and the app's ports. Each named instance of an
  * agent is one pi-durable Harness over the storage the host opens for its scope. The instance opens at first use and
  * is held under the host's single-writer lease until it closes. It closes on `close()`, a lost lease, a failed
  * storage, or once idle with `closeIdleAfterMs`, and its next call opens it again.
  */
 export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRuntime {
-  const agents = new Map<string, AgentDefinition>();
-  for (const agent of options.agents) {
-    if (agents.has(agent.kind)) throw new TypeError(`Two agents of kind \`${agent.kind}\``);
-    agents.set(agent.kind, agent);
-  }
-  // Also throws unless every agent, sub-agents included, is one definition per kind.
+  const agents = new Map(options.agents.map((agent) => [agent.kind, agent]));
+  // Throws unless every agent, sub-agents included, is one definition per kind.
   assertRunnable(agentsOf(options.agents).values(), "pi", "pi");
-  if ((options.models === undefined) === (options.modelsFor === undefined)) {
-    throw new TypeError("Pass exactly one of `models` and `modelsFor`");
-  }
-  if (("ports" in options && options.ports !== undefined) === (options.portsFor !== undefined)) {
-    throw new TypeError("Pass exactly one of `ports` and `portsFor`");
-  }
+  assertOneOf(options, "models", "modelsFor");
+  assertOneOf(options, "ports", "portsFor");
   const idle = options.closeIdleAfterMs;
   if (idle !== undefined && !(Number.isFinite(idle) && idle > 0)) {
     throw new TypeError("`closeIdleAfterMs` must be a positive number of milliseconds");
@@ -102,7 +110,7 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
   });
   const held = new Set<Instance>();
   const core: RuntimeCore = {
-    options: options as PiRuntimeOptions<unknown>,
+    options,
     clock: systemClock,
     replyRetry: replyRetryOption(options.replyRetry),
     images: options.images === undefined ? undefined : runtimeImages(options.images),
@@ -132,10 +140,7 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
     async recover(recoverOptions) {
       const { host } = options;
       if (host.unfinished === undefined) throw new TypeError("The host cannot list scopes with unfinished work");
-      const concurrency = recoverOptions?.concurrency ?? 4;
-      if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
-        throw new TypeError("`concurrency` must be a positive integer");
-      }
+      const concurrency = countOption("concurrency", recoverOptions?.concurrency, 4, 1);
       const result = { opened: [] as StorageScope[], held: [] as StorageScope[], unknown: [] as StorageScope[] };
       const failed: { scope: StorageScope; error: unknown }[] = [];
       const scopes = serialPulls(host.unfinished()[Symbol.asyncIterator]());
@@ -173,14 +178,7 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
         if (instance) all.add(instance);
       }
       await Promise.all([...all].map((instance) => instance.close()));
-      instances.clear();
-      held.clear();
     },
   };
   return runtime;
-}
-
-export function heldStreams(instance: PiInstance): ReturnType<Instance["heldStreams"]> {
-  if (!(instance instanceof Instance)) throw new TypeError("Not an instance made by createPiRuntime");
-  return instance.heldStreams();
 }

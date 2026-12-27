@@ -27,8 +27,6 @@ runtime 把每個 extension 都安裝進 instance 的 registry。session 依 `ex
 
 session 的 `tools` 只在它 agent 自己的工具裡挑選。app 的工具一直開著，`settings().tools` 也只列出 agent 的工具。要讓某些 session 用其他 app 工具，就把這些 session 當成另一個 agent 執行。agent 自己的工具也能使用 pi-durable 的工具選項，例如按需載入，或只給腳本用（[pi 專用工具](/docs/pi/tools-for-pi)）。
 
-如果較早版本的 Motoko 把 session 的 `tools` 存成 pi-durable 的清單，只列出那些工具，這個 session 就不會執行任何 app 工具。等 `configure({ tools })` 重新設定它的工具之後，它才會再執行 app 工具。
-
 工具的 `execute` 回傳 `{ sleep }` 時，app 工具的呼叫可以為了自己的工作而暫停。runtime 會在這種呼叫暫停之前，把它記在 `runtime.calls`。它的休眠不會提出問題，`approve()` 也會拒絕它，和拒絕 deferred 呼叫一樣。
 
 ## Hook [#hooks]

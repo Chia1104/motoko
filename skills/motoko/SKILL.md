@@ -26,8 +26,8 @@ write code that uses it.
 - **Each page embeds its examples whole.** They are files the Motoko repository typechecks, so follow their shape
   rather than inventing one.
 - **The installed types win.** The docs follow the repository's main branch. The app compiles against
-  `node_modules/@chia1104/motoko-*/dist/*.d.ts`. When a page and the types disagree, write code that matches the types,
-  and tell the user which page disagrees.
+  `node_modules/@chia1104/motoko-*/dist/*.d.{ts,mts}`. When a page and the types disagree, write code that matches the
+  types, and tell the user which page disagrees.
 - **Inside a checkout of Motoko itself** (`Chia1104/motoko`), the pages are `apps/docs/content/docs/**/*.mdx` (skip
   `*.zh-TW.mdx`) and the examples are in `packages/*/examples/`, so read the files there. That repository's
   `AGENTS.md` files govern changes to Motoko itself. This skill is for apps built on it.

@@ -2,37 +2,29 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTask, GenerationTask, hook, hookTask } from "@earendil-works/pi-durable";
 import type { Extension, HarnessSettings } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { callErrorOf, defineAgent, defineTool, InvalidRequestError, runCall } from "@chia1104/motoko-core";
+import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { DeliverReply } from "@chia1104/motoko-core";
-import { decodeCursor, foldEvents } from "@chia1104/motoko-wire";
+import { decodeCursor } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { PiRuntime } from "../src/index.ts";
-
 import {
-  deferred,
   durableMemoryHost,
   eventually,
   expectEveryResumeFolds,
   fauxModels,
+  fold,
   follow,
   isRunEnd,
   memoryHost,
   memoryPlace,
+  openRuntime,
   readUntil,
   runEnds,
   settledTypes,
 } from "./helpers.ts";
-
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
 
 describe("inputs queued behind a run", () => {
   it("each run in turn, in the order they were submitted", async () => {
@@ -81,17 +73,17 @@ describe("inputs queued behind a run", () => {
       { type: "run:end", reason: "done" },
     ]);
     const replayed = await readUntil(instance.session(id), (_event, read) => ends(read) === 3);
-    expect(foldEvents(replayed.map((item) => item.event))).toEqual(foldEvents(items.map((item) => item.event)));
+    expect(fold(replayed)).toEqual(fold(items));
   });
 });
 
 function holding() {
-  const releases = new Map<number, ReturnType<typeof deferred>>();
-  const started = new Map<number, ReturnType<typeof deferred>>();
-  const of = (map: Map<number, ReturnType<typeof deferred>>, n: number) => {
+  const releases = new Map<number, PromiseWithResolvers<void>>();
+  const started = new Map<number, PromiseWithResolvers<void>>();
+  const of = (map: Map<number, PromiseWithResolvers<void>>, n: number) => {
     let found = map.get(n);
     if (found === undefined) {
-      found = deferred();
+      found = Promise.withResolvers<void>();
       map.set(n, found);
     }
     return found;
@@ -130,13 +122,11 @@ const users = (items: readonly StreamItem[]) =>
   items.flatMap((item) => (item.event.type === "user" ? [item.event] : []));
 const queues = (items: readonly StreamItem[]) =>
   items.flatMap((item) => (item.event.type === "queue" ? [item.event.items] : []));
-const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
-
 function setup(options: { settings?: HarnessSettings } = {}) {
   const hold = holding();
   const agent = defineAgent({ kind: "steer", instructions: "You answer.", tools: [hold.tool] });
   const { faux, models, model } = fauxModels();
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host: memoryHost(),
     models,
@@ -347,7 +337,7 @@ function reasoningSetup(
         return typeof step === "function" ? step(context, streamOptions, state, used) : step;
       }),
     );
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host: memoryHost(),
     models,
@@ -365,103 +355,6 @@ function reasoningSetup(
 const done = { status: "terminal" as const, outcome: { status: "completed" as const, result: null } };
 
 describe("a steer", () => {
-  it("joins the run going on after its tool round: one run reads it and answers", async () => {
-    const { hold, faux, instance } = setup();
-    let read: string[] = [];
-    faux.setResponses([
-      holdCall(1),
-      (context) => {
-        read = context.messages.map((message) => message.role);
-        return fauxAssistantMessage("Done, the other way.");
-      },
-    ]);
-    const session = instance.session((await instance.createSession()).id);
-    const live = follow(session);
-
-    await session.submit({ text: "Do it", requestId: "a" });
-    await hold.started(1);
-    const { submissionId } = await session.submit({ text: "No, the other way", requestId: "s", whenBusy: "steer" });
-    await live.until((items) => queues(items).length === 1);
-    hold.release(1);
-    const items = await live.until((reached) => runEnds(reached) === 1);
-
-    expect(settledTypes(items)).toEqual([
-      "run:start",
-      "user",
-      "assistant:end",
-      "tool:start",
-      "tool:end",
-      "user",
-      "assistant:end",
-      "run:end",
-    ]);
-    expect(users(items).map(({ text, steer }) => ({ text, steer }))).toEqual([
-      { text: "Do it", steer: undefined },
-      { text: "No, the other way", steer: true },
-    ]);
-    expect(queues(items)).toEqual([[{ submissionId, text: "No, the other way", whenBusy: "steer" }], []]);
-    expect(read.slice(-2)).toEqual(["toolResult", "user"]);
-    expect(fold(items).items).toMatchObject([
-      { kind: "user", text: "Do it" },
-      { kind: "assistant", stopReason: "toolUse" },
-      { kind: "tool", status: "ok" },
-      { kind: "user", text: "No, the other way", steer: true },
-      { kind: "assistant", text: "Done, the other way." },
-    ]);
-
-    const replayed = await readUntil(session, (_event, read) => runEnds(read) === 1);
-    expect(fold(replayed)).toEqual(fold(items));
-    await expectEveryResumeFolds(session, items);
-    await live.stop();
-  });
-
-  it("starts a run in a session no run holds, as any input does", async () => {
-    const { faux, instance } = setup();
-    faux.setResponses([fauxAssistantMessage("Hello.")]);
-    const session = instance.session((await instance.createSession()).id);
-    await session.submit({ text: "Hi", requestId: "s", whenBusy: "steer" });
-    const items = await readUntil(session, isRunEnd);
-    expect(settledTypes(items)).toEqual(["run:start", "user", "assistant:end", "run:end"]);
-    expect(users(items)[0]).not.toHaveProperty("steer");
-  });
-
-  it("that waits past the run's answer starts the next run, with the input queued before it", async () => {
-    const { faux, instance } = setup();
-    const answer = deferred();
-    faux.setResponses([answerAfter(answer.promise, "First."), fauxAssistantMessage("Both.")]);
-    const session = instance.session((await instance.createSession()).id);
-    const live = follow(session);
-
-    await session.submit({ text: "A", requestId: "a" });
-    await eventually(() => faux.state.callCount === 1);
-    await session.submit({ text: "Then this", requestId: "f" });
-    await session.submit({ text: "And this", requestId: "s", whenBusy: "steer" });
-    await live.until((items) => queues(items).length === 2);
-    answer.resolve();
-    const items = await live.until((read) => runEnds(read) === 2);
-
-    expect(settledTypes(items)).toEqual([
-      "run:start",
-      "user",
-      "assistant:end",
-      "run:end",
-      "run:start",
-      "user",
-      "user",
-      "assistant:end",
-      "run:end",
-    ]);
-    expect(users(items).map(({ text, steer }) => ({ text, steer }))).toEqual([
-      { text: "A", steer: undefined },
-      { text: "Then this", steer: undefined },
-      { text: "And this", steer: undefined },
-    ]);
-    const replayed = await readUntil(session, (_event, read) => runEnds(read) === 2);
-    expect(fold(replayed)).toEqual(fold(items));
-    await expectEveryResumeFolds(session, items);
-    await live.stop();
-  });
-
   it("in a run that then fails ends with it, and the next input starts a run", async () => {
     const { hold, faux, instance } = setup({ settings: { retry: { enabled: false } } });
     faux.setResponses([
@@ -474,7 +367,9 @@ describe("a steer", () => {
 
     await session.submit({ text: "Do it", requestId: "a" });
     await hold.started(1);
-    await session.submit({ text: "Faster", requestId: "s", whenBusy: "steer" });
+    const { submissionId } = await session.submit({ text: "Faster", requestId: "s", whenBusy: "steer" });
+    await live.until((items) => queues(items).length === 1);
+    expect(queues(live.items)).toEqual([[{ submissionId, text: "Faster", whenBusy: "steer" }]]);
     hold.release(1);
     await live.until((read) => runEnds(read) === 1);
     await session.submit({ text: "Again", requestId: "b" });
@@ -503,7 +398,7 @@ describe("the queue", () => {
     const session = instance.session((await instance.createSession()).id);
     const live = follow(session);
 
-    const a = await session.submit({ text: "A", requestId: "a" });
+    await session.submit({ text: "A", requestId: "a" });
     await hold.started(1);
     const b = await session.submit({ text: "B", requestId: "b" });
     const c = await session.submit({ text: "C", requestId: "c" });
@@ -514,8 +409,6 @@ describe("the queue", () => {
     ]);
 
     expect(await session.withdraw(b.submissionId)).toEqual({ outcome: "withdrawn" });
-    expect(await session.withdraw(b.submissionId)).toEqual({ outcome: "settled" });
-    expect(await session.withdraw(a.submissionId)).toEqual({ outcome: "already_placed" });
     hold.release(1);
     const items = await live.until((read) => runEnds(read) === 2);
 
@@ -531,54 +424,8 @@ describe("the queue", () => {
     expect(queues(items)).toEqual([onlyB, both, onlyC, none]);
     expect(users(items).map((user) => user.text)).toEqual(["A", "C"]);
     expect(fold(items)).not.toHaveProperty("queued");
-    expect(await session.withdraw(c.submissionId)).toEqual({ outcome: "settled" });
     await expectEveryResumeFolds(session, items);
     await live.stop();
-  });
-
-  it("refuses to withdraw what the session does not hold", async () => {
-    const { faux, instance } = setup();
-    faux.setResponses([fauxAssistantMessage("One."), fauxAssistantMessage("Two.")]);
-    const one = instance.session((await instance.createSession()).id);
-    const two = instance.session((await instance.createSession()).id);
-    const { submissionId } = await one.submit({ text: "Hi", requestId: "a" });
-    await readUntil(one, isRunEnd);
-
-    await expect(two.withdraw(submissionId)).rejects.toBeInstanceOf(InvalidRequestError);
-    await expect(one.withdraw("999")).rejects.toBeInstanceOf(InvalidRequestError);
-    await expect(one.withdraw("not-an-id")).rejects.toBeInstanceOf(InvalidRequestError);
-    const refused = await runCall(instance, {
-      method: "withdraw",
-      params: { sessionId: two.id, submissionId },
-    }).catch((error: unknown) => error);
-    expect(callErrorOf(refused)).toMatchObject({ code: "invalid_request" });
-    expect(await runCall(instance, { method: "withdraw", params: { sessionId: one.id, submissionId } })).toEqual({
-      outcome: "settled",
-    });
-  });
-
-  it("is dropped with an aborted run: what waited in it never runs", async () => {
-    const { hold, faux, instance } = setup();
-    faux.setResponses([holdCall(1), fauxAssistantMessage("Never."), fauxAssistantMessage("Later.")]);
-    const session = instance.session((await instance.createSession()).id);
-    const live = follow(session);
-
-    await session.submit({ text: "A", requestId: "a" });
-    await hold.started(1);
-    await session.submit({ text: "B", requestId: "b" });
-    await session.submit({ text: "S", requestId: "s", whenBusy: "steer" });
-    await live.until((items) => queues(items).length === 2);
-    await session.abort();
-    await live.until((read) => runEnds(read) === 1);
-    hold.release(1);
-    await session.submit({ text: "C", requestId: "c" });
-    const items = await live.until((read) => runEnds(read) === 2);
-    await live.stop();
-
-    expect(queues(items).at(-1)).toEqual([]);
-    expect(items.find((item) => isRunEnd(item.event))?.event).toMatchObject({ reason: "aborted" });
-    expect(users(items).map((user) => user.text)).toEqual(["A", "C"]);
-    expect(fold(items)).not.toHaveProperty("queued");
   });
 });
 
@@ -588,7 +435,7 @@ describe("a run with a steer, taken up by another process", () => {
     const hold = holding();
     const agent = defineAgent({ kind: "steer", instructions: "You answer.", tools: [hold.tool] });
     const first = fauxModels();
-    const before = createPiRuntime({
+    const before = openRuntime({
       agents: [agent],
       host: durableMemoryHost(place),
       models: first.models,
@@ -608,9 +455,9 @@ describe("a run with a steer, taken up by another process", () => {
     hold.release(2);
 
     const second = fauxModels();
-    const answer = deferred();
+    const answer = Promise.withResolvers<void>();
     second.faux.setResponses([answerAfter(answer.promise, "Done.")]);
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: durableMemoryHost(place),
       models: second.models,

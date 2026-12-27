@@ -37,37 +37,17 @@ npm i -E @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 @earendi
 
 ## Usage
 
-The example writes its host out to show what a host holds. In an app, `processHost({ storage })` makes the same kind of
-host from a store, with the leases that every `processHost` of the process shares.
-
 <include meta='title="examples/notes-agent.ts"'>../../../../../packages/pi/examples/notes-agent.ts</include>
 
-## What Motoko owns, and what is pi's
+## What the app imports from pi
 
-Motoko exports what it adds:
+Motoko re-exports nothing of pi's. The app imports these from `@earendil-works/*`:
 
-- `defineTool`, which takes [schema](/docs/core/definitions#schemas) parameters, ports and tiers, along with `defineDelegate`, `defineDeferredTool` and
-  `defineAgent`, and `definePiTool` for a tool with pi-durable's own options;
-- the host contract, with `assertScope`, `scopeKey`, `inProcessLeases`, `processHost` and the
-  `@chia1104/motoko-pi/testing` suite;
-- `createPiRuntime`, and the session, approval, reply and recovery API;
-- `defineContext`, which puts the app's context in a session's requests, and `runInputs` and `locateInputs` for the
-  app's hooks;
-- the error classes, which hide pi's own errors, such as `ConversationBusy`;
-- the wire events;
-- `eraseConversations` of `@chia1104/motoko-pi/sqlite`.
-
-Everything else is pi's, and the app imports it from `@earendil-works/*`:
-
-| From                                             | What                                                                                       |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `@earendil-works/pi-ai`                          | `createModels` and the providers                                                           |
-| `@earendil-works/pi-durable`                     | `MemoryStorage`, `SqliteStorage`, and the `Storage`, `Wake`, `ModelRef` and `Report` types |
-| `@earendil-works/pi-durable/storage/sqlite/node` | `openNodeSqliteStorage`                                                                    |
-| `@earendil-works/chord/json`                     | `JsonValue`                                                                                |
-
-The pages below follow the sidebar's order. The last page is for the authors of hosts and stores. An app in a
-long-lived process reads its section on `processHost` too.
+| From                                             | What                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `@earendil-works/pi-ai`                          | `createModels` and the providers                                               |
+| `@earendil-works/pi-durable`                     | `MemoryStorage`, `SqliteStorage`, and the `Storage`, `Wake` and `Report` types |
+| `@earendil-works/pi-durable/storage/sqlite/node` | `openNodeSqliteStorage`                                                        |
 
 <Cards>
   <Card title="The runtime" href="/docs/pi/the-runtime">
