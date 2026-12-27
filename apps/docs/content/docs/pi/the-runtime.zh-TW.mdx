@@ -87,7 +87,7 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
     nestedApprovalTimeoutMs: {
       type: "number",
       description: "巢狀呼叫等待決定的時間，單位是 ms。",
-      default: "一小時",
+      default: "直到有人決定",
       typeDescriptionLink: "/docs/pi/durable-approval",
     },
     settings: {

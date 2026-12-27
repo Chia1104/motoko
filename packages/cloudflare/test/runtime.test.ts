@@ -79,6 +79,31 @@ describe("with closeIdleAfterMs", () => {
   });
 });
 
+describe("a code mode script that waits for an approval", () => {
+  it("leaves the object no open instance and no wake, and carries on in a reset object once approved", async () => {
+    const name = objectName("coding");
+    const stub = fresh(name);
+    await stub.script([
+      { tool: "codemode", args: { code: 'text(await tools.save({ text: "milk" }));' } },
+      { text: "Saved it." },
+    ]);
+    const session = await stub.createSession();
+    await stub.submit(session, "Save milk", "r-1");
+    await eventually(async () => (await stub.instanceState()) === "dormant" && (await stub.wakeJob()) === null);
+    expect(await stub.requests()).toBe(1);
+
+    await abortAllDurableObjects();
+    await fresh(name).approve(session);
+    expect(await fresh(name).transcript(session)).toEqual({
+      messages: [
+        { role: "user", text: "Save milk" },
+        { role: "assistant", text: "Saved it." },
+      ],
+      end: { reason: "done" },
+    });
+  });
+});
+
 describe("an evicted object", () => {
   it("carries an interrupted run on from its alarm and job alone, with no further call", async () => {
     const name = crypto.randomUUID();

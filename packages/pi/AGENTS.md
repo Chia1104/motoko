@@ -11,7 +11,7 @@ its sessions, which reach the instance only through `SessionHome`.
   reply, a retry wait) is superseded by the stored events that follow it.
 - A wait parks in committed state and holds no process, so an idle close, a restart or an evicted Durable Object loses
   nothing. The one exception is the approval of a nested call that a tool other than code mode awaits, which holds its
-  process until it is decided or `nestedApprovalTimeoutMs` passes.
+  process until it is decided or `nestedApprovalTimeoutMs`, which has no default, passes.
 - Whatever this package needs from Node, it reaches through a host.
 - A new `exports` entry also goes in `pack.entry` in `vite.config.ts` and in `packages/node/test/workspace.test.ts`.
 

@@ -14,7 +14,6 @@ import type { AgentDefinition, MotokoRuntime, StorageScope } from "@chia1104/mot
 import { Instance } from "./engine/instance.ts";
 import type { PiInstance, RuntimeCore } from "./engine/instance.ts";
 import type { Clock, InstanceInspection } from "./engine/lifecycle.ts";
-import { nestedApprovalTimeoutOf } from "./options.ts";
 import type { PiRuntimeOptions } from "./options.ts";
 
 export interface PiRuntimeInspection {
@@ -99,8 +98,8 @@ export function createPiRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRunt
   if (idle !== undefined && !(Number.isFinite(idle) && idle > 0)) {
     throw new TypeError("`closeIdleAfterMs` must be a positive number of milliseconds");
   }
-  const nested = nestedApprovalTimeoutOf(options);
-  if (!(Number.isFinite(nested) && nested > 0)) {
+  const nested = options.nestedApprovalTimeoutMs;
+  if (nested !== undefined && !(Number.isFinite(nested) && nested > 0)) {
     throw new TypeError("`nestedApprovalTimeoutMs` must be a positive number of milliseconds");
   }
   let closed = false;

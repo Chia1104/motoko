@@ -1,7 +1,9 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
+import { createInlineCodemodeSandbox } from "@earendil-works/pi-codemode/cloudflare";
 import { defineExtension, defineTool as definePiDurableTool } from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { Agent } from "agents";
 import { Lifecycle } from "agents/lifecycle";
 import type { Connection, WSMessage } from "agents/lifecycle";
@@ -19,6 +21,7 @@ import {
 } from "@chia1104/motoko-core";
 import type { OutgoingReply, ReplyAddress, ReplyInput } from "@chia1104/motoko-core";
 import type { PiInstance, MotokoStore } from "@chia1104/motoko-pi";
+import { definePiTool } from "@chia1104/motoko-pi/tools";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { durableObjectStore, MotokoCapability } from "../src/index.ts";
@@ -113,10 +116,11 @@ const shout = defineTool({
   },
 });
 
-const save = defineTool({
+const save = definePiTool({
   name: "save",
   description: "Save a note",
   tier: "write",
+  callers: ["model", "tools"],
   parameters: z.object({ text: z.string() }),
   async execute({ text }) {
     return { text: `Saved ${text}.` };
@@ -227,6 +231,15 @@ const ownStore = (name: string, storage: DurableObjectStorage) =>
 
 const fixtures = {
   idle: () => ({ closeIdleAfterMs: 200 }),
+  coding: () => ({
+    closeIdleAfterMs: 200,
+    extensionsFor: () => [
+      {
+        extension: createCodemodeExtension({ sandbox: createInlineCodemodeSandbox(), models: false }),
+        tier: () => "exec",
+      },
+    ],
+  }),
   budgeted: () => ({ wake: { heartbeatMs: 60_000, waitBudgetMs: 300 } }),
   held: (name, storage) => ({ store: holdable(name, ownStore(name, storage)) }),
   gated: (name, storage) => ({ store: gated(name, ownStore(name, storage)) }),
@@ -357,6 +370,15 @@ export class MotokoTestAgent extends Agent<Cloudflare.Env, NotesState> {
 
   async transcript(sessionId: string): Promise<Transcript> {
     return transcript(await this.motoko.instance(), sessionId);
+  }
+
+  /** Approves the call that waits for a decision in the session. */
+  async approve(sessionId: string): Promise<void> {
+    const instance = await this.motoko.instance();
+    const { found } = await readUntil(instance, sessionId, (event) =>
+      event.type === "approval:request" ? event.toolCallId : undefined,
+    );
+    await instance.session(sessionId).approve([{ toolCallId: found, approved: true }]);
   }
 
   async retryAt(sessionId: string): Promise<number> {
