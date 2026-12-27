@@ -13,7 +13,7 @@ import { crashableDurable, registerSessionStoreConformance } from "@chia1104/mot
 
 import { createMysqlSessionStore, migrate, MIGRATIONS_TABLE, SchemaVersionError } from "../src/durable.ts";
 
-import { MYSQL_URL, newPool, Recording, statementsOf, temporaryDatabase } from "./helpers.ts";
+import { MYSQL_URL, newPool, nextRelease, Recording, statementsOf, temporaryDatabase } from "./helpers.ts";
 
 async function open(): Promise<{
   store: SessionStore;
@@ -42,6 +42,7 @@ const doc = {
   createdAt: 1,
   updatedAt: 1,
   model: { provider: "p", modelId: "m" },
+  providerSessionId: "provider-1",
   head: 0,
   active: false,
   queue: [],
@@ -171,11 +172,13 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
   it("refuses an import on a database an older release migrated, and writes nothing of it", async () => {
     const opened = await open();
     try {
-      // The database as the release before the import claim left it.
+      // A column the import names is one the next release's migration adds.
       await opened.pool.query("ALTER TABLE motoko_durable_sessions DROP COLUMN import_claim");
-      await opened.pool.query(`DELETE FROM ${MIGRATIONS_TABLE} WHERE name = '20261215141824_durable_import_claim'`);
+      const next = await nextRelease(() => import("../src/durable.ts"));
       await expect(
-        opened.store.import({ kind: "agent", name: "older" }, [{ id: "s-1", doc, entries: [] }]),
+        next
+          .createMysqlSessionStore(opened.pool)
+          .import({ kind: "agent", name: "older" }, [{ id: "s-1", doc, entries: [] }]),
       ).rejects.toMatchObject({ name: "SchemaVersionError", state: "older" });
       expect((await opened.pool.query("SELECT 1 FROM motoko_durable_sessions"))[0]).toEqual([]);
     } finally {

@@ -45,7 +45,6 @@ const info = (toolName: string) => ({
   tier: toolName === "remove" ? "write" : "read",
   gated: toolName === "remove",
   answer: false,
-  delegate: false,
 });
 
 const TASK = 1 as TaskId;
@@ -154,7 +153,12 @@ async function session(window?: ConversationWindow) {
     input: async (tx: Tx, entry: EntryId): Promise<SubmissionId> =>
       (await tx.createSubmission({ conversationId: id, type: "input", status: "placed", entry })).id,
     decide: async (tx: Tx, toolCallId: string, approved: boolean, args?: JsonObject) => {
-      (await tx.doc(ApprovalsDoc, id)).decisions[toolCallId] = { approved, ...(args !== undefined && { args }), at: 4 };
+      (await tx.doc(ApprovalsDoc, id)).decisions[toolCallId] = {
+        approved,
+        ...(args !== undefined && { args }),
+        taskId: TASK,
+        at: 4,
+      };
     },
     defer: async (tx: Tx, toolCallId: string, taskId: TaskId) => {
       (await tx.doc(CallsDoc, id)).calls[toolCallId] = { kind: "reply", taskId, token: "t", until: 5_000 };

@@ -12,6 +12,7 @@ describe("memorySessionStore", () => {
       createdAt: 1,
       updatedAt: 1,
       model: { provider: "p", modelId: "m" },
+      providerSessionId: "provider-1",
       head: 0,
       active: false,
       queue: [],

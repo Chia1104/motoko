@@ -262,6 +262,7 @@ const docWith = (fields: Partial<SessionDoc> = {}): SessionDoc => ({
   createdAt: 1_000,
   updatedAt: 1_000,
   model: { provider: "faux", modelId: "faux-1" },
+  providerSessionId: "provider-1",
   head: 0,
   active: false,
   queue: [],

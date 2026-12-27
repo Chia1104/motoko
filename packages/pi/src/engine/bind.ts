@@ -110,9 +110,8 @@ async function requestIdOf(
   api: Pick<ToolExecutionApi, "conversationId" | "taskId" | "callId" | "snapshot">,
   context: Context,
 ): Promise<string> {
-  const key = (await api.snapshot(SessionKeyDoc, api.conversationId, context))?.key;
-  const session = key === undefined ? String(api.conversationId) : `${api.conversationId}:${key}`;
-  return callRequestId(tool.kind, scope, session, api.callId, api.taskId);
+  const { key } = (await api.snapshot(SessionKeyDoc, api.conversationId, context))!;
+  return callRequestId(tool.kind, scope, `${api.conversationId}:${key}`, api.callId, api.taskId);
 }
 
 /** The changes of a call whose `execute` ended well, until its result is final. */
@@ -318,8 +317,8 @@ async function ownDetails({ details }: ToolResult, api: ToolExecutionApi, contex
   return details ?? null;
 }
 
-/** The key of the signal a child session's answer comes by. A child without a key was asked before one could have it. */
-const answeredKey = (key: string | undefined) => (key === undefined ? "answered" : `answered:${key}`);
+/** The key of the signal a child session's answer comes by. */
+const answeredKey = (key: string) => `answered:${key}`;
 
 /**
  * A delegate for pi-durable. Only the model may call it. A tool that called it through `executeTool()`, as a code mode
@@ -382,13 +381,9 @@ function toDelegate(
         const sessions = await tx.doc(SessionsDoc);
         if (owned.length > 0) {
           return tasks.map((task) => {
-            const child = owned.find(({ id }) => {
-              const record = sessions.sessions[String(id)];
-              return (record?.parent?.key ?? record?.agent) === task.key;
-            });
+            const child = owned.find(({ id }) => sessions.sessions[String(id)]?.parent?.key === task.key);
             if (child === undefined) throw new Error(`The child session of task \`${task.key}\` is gone`);
-            const key = sessions.sessions[String(child.id)]?.parent?.key;
-            return { ...task, id: child.id, answered: answeredKey(key), submitted: submitted.has(child.id) };
+            return { ...task, id: child.id, answered: answeredKey(task.key), submitted: submitted.has(child.id) };
           });
         }
         const calls = await tx.doc(CallsDoc, api.conversationId);
@@ -495,14 +490,13 @@ const keepChildren = (agent: AgentDefinition): HookRegistration =>
     async afterTool(call, result, api, context) {
       if (agent.tool(call.name)?.kind !== "delegate") return undefined;
       const made = await api.memo<ChildSession[]>(CHILDREN, context);
-      // A call that never got to its children has none to keep. One that made its child before a call could make
-      // several, and that an abort then cut off, still names it in its details.
+      // A call that never got to its children has none to keep.
       if (made === undefined && result.details === undefined) return undefined;
-      const { children = [], details } = shownDetails(result.details, made === undefined);
+      const { details } = shownDetails(result.details);
       const none = details === null && (await api.memo(GAVE_NULL, context)) !== true;
       return {
         ...result,
-        details: delegateDetails(made ?? children, none ? undefined : (details as JsonValue | undefined)),
+        details: delegateDetails(made ?? [], none ? undefined : (details as JsonValue | undefined)),
       };
     },
   });

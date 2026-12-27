@@ -1,14 +1,7 @@
 import { getCurrentSystemMessage, getToolStateChanges } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message, SystemMessage, Tool, ToolCall, UserMessage } from "@earendil-works/pi-ai";
 
-import {
-  entryMessages,
-  historyEvents,
-  replyAnswer,
-  storedChildren,
-  summaryText,
-  unansweredAnswer,
-} from "@chia1104/motoko-core";
+import { entryMessages, historyEvents, replyAnswer, summaryText, unansweredAnswer } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
   HistoryEntry,
@@ -178,32 +171,6 @@ export type Entry =
 export interface LoggedEntry {
   readonly seq: number;
   readonly entry: Entry;
-}
-
-/** A result as the runtime wrote it before a result kept its content in order: its text, then its images. */
-interface EarlierResult {
-  readonly type: "result";
-  readonly text: string;
-  readonly images?: readonly StoredImage[];
-}
-
-/**
- * An entry a store gives back, as one is written now: a result written before a result kept its content in order, and
- * a delegate's entry written before a call could make several child sessions.
- */
-export function current(logged: LoggedEntry): LoggedEntry {
-  const { entry } = logged;
-  if (entry.type === "delegate" && !("children" in entry)) {
-    const earlier = entry as { readonly toolCallId: string; readonly sessionId: string; readonly agent: string };
-    return {
-      seq: logged.seq,
-      entry: { type: "delegate", toolCallId: earlier.toolCallId, children: storedChildren(earlier) },
-    };
-  }
-  if (entry.type !== "result" || "content" in entry) return logged;
-  const { text, images = [], ...rest } = entry as Omit<ResultEntry, "content"> & EarlierResult;
-  const content = [{ type: "text" as const, text }, ...images.map((image) => ({ type: "image" as const, ...image }))];
-  return { seq: logged.seq, entry: { ...rest, content } };
 }
 
 export interface OpenCall {

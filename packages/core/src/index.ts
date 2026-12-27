@@ -169,7 +169,6 @@ export {
   historyEvents,
   historyMessage,
   snapshotHistory,
-  storedChildren,
   storedHistory,
   userContent,
   withChildren,

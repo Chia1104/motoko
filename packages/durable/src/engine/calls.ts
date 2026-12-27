@@ -178,12 +178,11 @@ export function withdrawn(submissionId: string): Build<WithdrawResult> {
   return async ({ stored, log }) => {
     const { doc } = stored;
     refuseOwned(stored);
-    const refuseAsk = () => {
-      throw new InvalidRequestError(`Input ${submissionId} is an ask: its asker waits for its answer`);
-    };
     const known = Object.values(doc.submissions).find((each) => each.submissionId === submissionId);
+    if (known?.ask === true) {
+      throw new InvalidRequestError(`Input ${submissionId} is an ask: its asker waits for its answer`);
+    }
     const queued = doc.queue.find((input) => input.submissionId === submissionId);
-    if (known?.ask === true || queued?.ask === true) refuseAsk();
     if (queued !== undefined) {
       return {
         result: { outcome: "withdrawn" },
@@ -194,8 +193,6 @@ export function withdrawn(submissionId: string): Build<WithdrawResult> {
       ({ entry }) => (entry.type === "user" || entry.type === "continue") && entry.submissionId === submissionId,
     );
     if (placed !== undefined) {
-      // An ask admitted before its submission kept that it is one is known by its input.
-      if (placed.entry.type === "user" && placed.entry.ask === true) refuseAsk();
       return {
         result: { outcome: doc.run !== undefined && placed.seq >= doc.run ? "already_placed" : "settled" },
       };

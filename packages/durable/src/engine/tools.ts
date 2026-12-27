@@ -562,11 +562,8 @@ async function delegate(
       },
     );
   }
-  // An entry stored before a call kept what it started is of a delegate that hands its one agent the model's `task`.
-  const { tasks, state } = delegate.started ?? {
-    tasks: delegate.children.map(({ key, agent }) => ({ key, agent, task: String(call.arguments.task) })),
-    state: null,
-  };
+  // Only an import leaves it out, and a call it brings has ended.
+  const { tasks, state } = delegate.started!;
   const requestId = `delegate:${call.id}`;
   const read = await Promise.all(
     delegate.children.map(async (child) => {

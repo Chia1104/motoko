@@ -53,8 +53,10 @@ CREATE TABLE `motoko_durable_sessions` (
 	`version` bigint NOT NULL,
 	`doc` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
 	`commit_nonce` binary(16),
+	`import_claim` boolean,
 	CONSTRAINT `durable_sessions_id` UNIQUE INDEX(`scope_key`,`id`),
-	CONSTRAINT `durable_sessions_request` UNIQUE INDEX(`scope_key`,`request_id`)
+	CONSTRAINT `durable_sessions_request` UNIQUE INDEX(`scope_key`,`request_id`),
+	CONSTRAINT `durable_sessions_import` UNIQUE INDEX(`scope_key`,`import_claim`)
 );
 --> statement-breakpoint
 CREATE TABLE `motoko_entries` (

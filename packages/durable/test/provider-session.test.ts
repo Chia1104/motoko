@@ -194,58 +194,6 @@ describe("the provider session a durable session's model requests name", () => {
   });
 });
 
-describe("a durable session's provider session when steps run twice or the session is older", () => {
-  it("gives a session made before the runtime kept a provider session one, in a commit of its own, once on two workers", async () => {
-    const base = memorySessionStore();
-    // The provider session of every commit that landed.
-    const committed: (string | undefined)[] = [];
-    const store: SessionStore = {
-      ...base,
-      async commit(scope, id, change) {
-        const landed = await base.commit(scope, id, change);
-        if (landed) committed.push(change.doc.providerSessionId);
-        return landed;
-      },
-    };
-    const replies = provider([hello, hello]);
-    const runtimes = [0, 1].map(() => runtimeOf(store, replies, { start: () => undefined }));
-    try {
-      const instance = runtimes[0]!.get(reader, "a");
-      const older = async () => {
-        const { id } = await instance.createSession();
-        const made = (await store.read(instance.scope, id))!;
-        const { providerSessionId: _kept, ...doc } = made.doc;
-        await base.commit(instance.scope, id, { version: made.version, doc, entries: [] });
-        await instance.session(id).submit({ text: "Hi", requestId: "m1" });
-        committed.length = 0;
-        return { scope: instance.scope, sessionId: id };
-      };
-
-      // Its first step only commits the id, with no entry, and sends nothing.
-      const one = await older();
-      const head = (await store.read(one.scope, one.sessionId))!.doc.head;
-      expect(await runtimes[0]!.advance(one)).toEqual({ kind: "continue" });
-      expect(replies.sent).toEqual([]);
-      expect((await store.read(one.scope, one.sessionId))!.doc.head).toBe(head);
-      const first = await idOf(store, one);
-      expect(committed).toEqual([first]);
-      await advanceAll(runtimes[0]!, one);
-      expect(replies.sent.map(({ sessionId }) => sessionId)).toEqual([first]);
-
-      // Two workers that take its first step at once commit one id, which both send.
-      const other = await older();
-      await Promise.all(runtimes.map((runtime) => runtime.advance(other)));
-      await advanceAll(runtimes[1]!, other);
-      const second = await idOf(store, other);
-      expect(new Set(committed)).toEqual(new Set([second]));
-      expect(second).not.toBe(first);
-      expect(replies.sent.map(({ sessionId }) => sessionId)).toEqual([first, second]);
-    } finally {
-      await Promise.all(runtimes.map((runtime) => runtime.close()));
-    }
-  });
-});
-
 describe("what the durable runtime frees of a session's provider session", () => {
   it("frees a deleted session's and its child's, its own once its request in flight returns, and no other's", async () => {
     const { freed, unregister } = freeing();
@@ -461,10 +409,8 @@ describe("what the durable runtime frees of a session's provider session", () =>
       const { scope } = one.get(reader, "a");
       const { id } = await one.get(reader, "a").createSession();
       const ref = { scope, sessionId: id };
-      // The other store holds a copy of the session, as one restored from a backup made before the runtime kept a
-      // provider session, so it takes its own.
-      const { providerSessionId: _kept, ...doc } = (await stores[0].read(scope, id))!.doc;
-      await stores[1].create(scope, { id, doc });
+      const { doc } = (await stores[0].read(scope, id))!;
+      await stores[1].create(scope, { id, doc: { ...doc, providerSessionId: crypto.randomUUID() } });
       for (const runtime of [one, other]) {
         const session = runtime.get(reader, "a").session(id);
         await session.submit({ text: "Hi", requestId: "m1" });

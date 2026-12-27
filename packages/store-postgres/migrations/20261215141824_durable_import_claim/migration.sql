@@ -1,2 +1,0 @@
-ALTER TABLE "motoko"."durable_sessions" ADD COLUMN "import_claim" boolean;--> statement-breakpoint
-ALTER TABLE "motoko"."durable_sessions" ADD CONSTRAINT "durable_sessions_import" UNIQUE("scope_key","import_claim");

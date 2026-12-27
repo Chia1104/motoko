@@ -56,7 +56,7 @@ session 的每個模型請求都交給 pi-ai 同一個 `sessionId`，也就是 s
 - Anthropic 的訊息 thread；
 - session 重複使用的 Codex websocket。
 
-所以一個 session 在各輪工具、重送、重啟和各個 worker 之間，都使用同一個 id。每個 session 都有自己的 id，delegate 的 child session 也是，所以 provider 依這個 id 保存的內容只屬於單一 session。provider session id 不是 session 的 id。app 的 client 以 session 的 id 定址 session，沒有任何 provider 需要那個 id。runtime 開始保存 provider session id 之前建立的 session，會在下一次模型請求之前，以一次獨立的 commit 取得一個。後 commit 的 worker 沿用先 commit 的 worker 的 id。
+所以一個 session 在各輪工具、重送、重啟和各個 worker 之間，都使用同一個 id。每個 session 都有自己的 id，delegate 的 child session 也是，所以 provider 依這個 id 保存的內容只屬於單一 session。provider session id 不是 session 的 id。app 的 client 以 session 的 id 定址 session，沒有任何 provider 需要那個 id。
 
 兩個 worker 執行同一步時，會以同一個 id 送出同一個請求，日誌只 commit 其中一個回覆。provider 保存的另一個回覆不會造成任何傷害。每次請求都依日誌 commit 的內容建立。只有請求以 thread 保存的訊息開頭時，pi-ai 才會接續 Anthropic 的 thread。所以下一次請求會開啟新的 thread，而不是接在日誌丟棄的回覆上。
 

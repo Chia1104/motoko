@@ -44,7 +44,6 @@ export interface ToolInfo {
   readonly gated: boolean;
   /** It is the session's agent's `answer`, whose round, called alone, ends the run when its every call is `ok`. */
   readonly answer: boolean;
-  readonly delegate: boolean;
 }
 
 export interface RunEnding {
@@ -743,7 +742,7 @@ export class Transcriber {
     if (ToolResultEntry.is(entry) && message?.role === "toolResult") {
       const result: ToolResultMessage = message;
       if (this.#open.has(result.toolCallId)) this.#decision(result.toolCallId, decisions);
-      const { children, details } = shownDetails(result.details, this.#info(result.toolName).delegate);
+      const { children, details } = shownDetails(result.details);
       const end = toolEndOf(entry, result, details);
       if (end.status === "aborted") this.#pending = { type: "run:end", reason: "aborted", code: "aborted" };
       this.#open.delete(result.toolCallId);
@@ -846,10 +845,7 @@ export class Transcriber {
 
   #progress(slot: ToolSlot, previous: ToolSlot | undefined) {
     const output = slot.output !== previous?.output ? slot.output : undefined;
-    const shown =
-      slot.details === previous?.details
-        ? {}
-        : shownDetails(slot.details, this.#info(this.#open.get(slot.callId)?.name ?? "").delegate);
+    const shown = slot.details === previous?.details ? {} : shownDetails(slot.details);
     if (output === undefined && shown.children === undefined && shown.details === undefined) return;
     this.#emit({
       type: "tool:update",

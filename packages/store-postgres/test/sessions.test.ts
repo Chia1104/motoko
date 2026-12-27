@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
+import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { drizzle } from "drizzle-orm/pglite";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -12,6 +13,7 @@ import { createDurableRuntime } from "@chia1104/motoko-durable";
 import type { SessionStore } from "@chia1104/motoko-durable";
 import { crashableDurable, registerSessionStoreConformance } from "@chia1104/motoko-durable/testing";
 
+import type { Database } from "../src/database.ts";
 import {
   createPostgresSessionStore,
   migrate,
@@ -21,10 +23,11 @@ import {
 } from "../src/durable.ts";
 import { createSessionStore } from "../src/sessions.ts";
 
-import { DATABASE_URL, migratedPGlite, newPool, Recording, temporaryDatabase } from "./helpers.ts";
+import { DATABASE_URL, migratedPGlite, newPool, nextRelease, Recording, temporaryDatabase } from "./helpers.ts";
 
 interface SessionBackend {
   readonly store: SessionStore;
+  readonly db: Database;
   recording(): { store: SessionStore; recording: Recording<object> };
   /** Runs a statement of the test's own on the database. */
   query(text: string, params: unknown[]): Promise<unknown>;
@@ -36,8 +39,10 @@ const backends: readonly { name: string; open: () => Promise<SessionBackend> }[]
     name: "PGlite",
     async open() {
       const pglite = await migratedPGlite();
+      const db = drizzle({ client: pglite });
       return {
-        store: createSessionStore(drizzle({ client: pglite })),
+        store: createSessionStore(db),
+        db,
         recording() {
           const recording = new Recording(pglite);
           return { store: createSessionStore(drizzle({ client: recording.client })), recording };
@@ -58,6 +63,7 @@ const backends: readonly { name: string; open: () => Promise<SessionBackend> }[]
             await migrate(pool);
             return {
               store: createPostgresSessionStore(pool),
+              db: drizzlePg({ client: pool }),
               recording() {
                 const recording = new Recording(pool);
                 return { store: createPostgresSessionStore(recording.client), recording };
@@ -80,6 +86,7 @@ const doc = {
   createdAt: 1,
   updatedAt: 1,
   model: { provider: "p", modelId: "m" },
+  providerSessionId: "provider-1",
   head: 0,
   active: false,
   queue: [],
@@ -177,18 +184,15 @@ for (const backend of backends) {
       const opened = await backend.open();
       try {
         const scope = { kind: "agent", name: "older" };
-        // The database as the release before the import claim left it.
-        const journal = `${MIGRATIONS_SCHEMA}.${MIGRATIONS_TABLE}`;
+        // A column the import names is one the next release's migration adds.
         await opened.query(`ALTER TABLE motoko.durable_sessions DROP COLUMN import_claim`, []);
-        await opened.query(`DELETE FROM ${journal} WHERE name = $1`, ["20261215141824_durable_import_claim"]);
-        await expect(opened.store.import(scope, [{ id: "s-1", doc, entries: [] }])).rejects.toMatchObject({
+        const next = await nextRelease(() => import("../src/sessions.ts"));
+        await expect(
+          next.createSessionStore(opened.db).import(scope, [{ id: "s-1", doc, entries: [] }]),
+        ).rejects.toMatchObject({
           name: "SchemaVersionError",
           state: "older",
         });
-        await opened.query(`ALTER TABLE motoko.durable_sessions ADD COLUMN import_claim boolean`, []);
-        await opened.query(`INSERT INTO ${journal} (hash, created_at, name) VALUES ('x', 0, $1)`, [
-          "20261215141824_durable_import_claim",
-        ]);
         expect(await opened.store.list(scope)).toEqual([]);
       } finally {
         await opened.close();

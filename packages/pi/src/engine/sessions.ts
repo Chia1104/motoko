@@ -30,16 +30,15 @@ export type SessionRecord = {
   continued?: { submissionId?: number; add: string[] };
   /**
    * The `tools` selection as `createSession`, `configure` or an import gave it. pi-durable keeps it as the agent's tools
-   * to remove, which are worked out again from it once the agent's tools change (`Opened.matchTools`). A record written
-   * before the runtime kept it has none, and keeps pi-durable's filter as it is.
+   * to remove, which are worked out again from it once the agent's tools change (`Opened.matchTools`).
    */
   tools?: StoredToolSelection;
   budget?: { maxCost?: number; maxTokens?: number };
   requestId?: string;
   agent?: string;
   /**
-   * The session and the delegate's call that own a child session, and the key of its task. A child made before a call
-   * could make several has no key, and neither has one an import made.
+   * The session and the delegate's call that own a child session, and the key of its task, which a child an import
+   * made lacks.
    */
   parent?: { sessionId: string; toolCallId: string; key?: string };
   /**
@@ -62,13 +61,9 @@ type Sessions = {
 
 export const SessionsDoc = defineDoc<Sessions>({
   kind: "runtime.sessions",
-  version: 4,
+  version: 1,
   scope: "session",
   initial: () => ({ sessions: {}, erasing: [] }),
-  // Version 2 gave a record its `budget`, version 3 its `tools` and `imported`, and the document its `agentTools`, and
-  // version 4 gave a record's `parent` its `key`.
-  // SAFETY: a document of an earlier version has none of them, so it is a document of version 4 as it is.
-  migrate: (value) => value as Sessions,
   // A change that removes a session is stored whole, and pi-durable then drops the document's earlier revisions, since a
   // session-scoped document keeps only its current state. So the removed record's title, first message and metadata
   // leave storage in the commit that deletes it.
@@ -79,15 +74,15 @@ export const SessionsDoc = defineDoc<Sessions>({
 /**
  * What tells a session from every other, also from one of another store: a store counts its ids from the start, and an
  * import gives a session an id that another session of the store it came from may have. The `requestId`s of its calls
- * hold it. A session made before sessions had one has none, so its calls keep the `requestId`s they had.
+ * hold it. The commit that makes a session gives it one (`keySession`).
  */
-export const SessionKeyDoc = defineDoc<{ key?: string }>({
+export const SessionKeyDoc = defineDoc<{ key: string }>({
   kind: "runtime.session-key",
   version: 1,
   scope: "conversation",
   history: "latest",
   fork: "initial",
-  initial: () => ({}),
+  initial: () => ({ key: "" }),
   checkpointWhen: () => false,
 });
 

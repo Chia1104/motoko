@@ -2,12 +2,9 @@
 // from a session's document alone, with no store and no driver.
 import { describe, expect, it } from "vite-plus/test";
 
-import { InvalidRequestError } from "@chia1104/motoko-core";
-
 import { withdrawn } from "../src/engine/calls.ts";
 import { takeInputs } from "../src/engine/doc.ts";
-import type { Read } from "../src/engine/doc.ts";
-import type { LoggedEntry, QueuedInput, SessionDoc } from "../src/index.ts";
+import type { QueuedInput, SessionDoc } from "../src/index.ts";
 
 const MODEL = { provider: "faux", modelId: "faux-1" };
 
@@ -15,16 +12,12 @@ const IDLE: SessionDoc = {
   createdAt: 1,
   updatedAt: 1,
   model: MODEL,
+  providerSessionId: "provider-1",
   head: 0,
   active: false,
   queue: [],
   submissions: {},
 };
-
-const reading = (doc: SessionDoc, log: LoggedEntry[] = []): Read => ({
-  stored: { id: "s-1", version: 1, doc },
-  log: async () => log,
-});
 
 const queued = (submissionId: string, whenBusy: QueuedInput["whenBusy"] = "queue"): QueuedInput => ({
   submissionId,
@@ -44,7 +37,7 @@ describe("a session's calls, as changes to its document", () => {
     expect(round.queue.map((input) => input.submissionId)).toEqual(["q-1", "q-2", "s-2"]);
   });
 
-  it("withdraws a queued input without reading the log, and refuses an ask whose submission does not say it is one", async () => {
+  it("withdraws a queued input without reading the log", async () => {
     const doc: SessionDoc = {
       ...IDLE,
       head: 2,
@@ -56,8 +49,5 @@ describe("a session's calls, as changes to its document", () => {
     const { result, change } = await withdrawn("q-1")({ stored: { id: "s-1", version: 1, doc }, log });
     expect(result).toEqual({ outcome: "withdrawn" });
     expect(change?.doc.queue).toEqual([]);
-    const placed: SessionDoc = { ...IDLE, head: 1, run: 1, submissions: { m1: { submissionId: "a-1" } } };
-    const ask = { type: "user", text: "Why?", at: 1, submissionId: "a-1", ask: true } as const;
-    await expect(withdrawn("a-1")(reading(placed, [{ seq: 1, entry: ask }]))).rejects.toThrow(InvalidRequestError);
   });
 });

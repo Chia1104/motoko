@@ -128,8 +128,6 @@ async function sessionOf(engine: Engine, scope: StorageScope, stored: StoredSess
   const waiting = waitingOf(doc, log);
   if (waiting !== undefined) throw new SessionUnsettledError(id, waiting);
   const outcomes = outcomesIn(engine.agentOf(scope, doc), doc.submissions, log);
-  // An ask admitted before its submission kept that it is one is known by its input.
-  const asked = new Set(log.flatMap(({ entry }) => (entry.type === "user" && entry.ask ? [entry.submissionId] : [])));
   // A record keeps a key of an integer before the others, so the snapshot's order is the requestIds' own. A child
   // session's one submission is its delegate's, by a requestId of the runtime's own, which stays behind.
   const admitted = doc.parent === undefined ? Object.entries(doc.submissions) : [];
@@ -137,9 +135,8 @@ async function sessionOf(engine: Engine, scope: StorageScope, stored: StoredSess
   const submissions = byRequest.map(([requestId, submitted]): SnapshotSubmission => {
     const outcome = outcomes.get(requestId);
     if (outcome === undefined) throw new SessionUnsettledError(id, "a run is going on");
-    const { title } = submitted;
-    const ask = submitted.ask === true || asked.has(submitted.submissionId);
-    return { requestId, ...(title !== undefined && { title }), ...(ask && { ask }), outcome };
+    const { title, ask } = submitted;
+    return { requestId, ...(title !== undefined && { title }), ...(ask === true && { ask }), outcome };
   });
   return {
     id,
@@ -151,8 +148,7 @@ async function sessionOf(engine: Engine, scope: StorageScope, stored: StoredSess
     ...(doc.firstMessage !== undefined && { firstMessage: doc.firstMessage }),
     ...(doc.metadata !== undefined && { metadata: doc.metadata }),
     ...(doc.state !== undefined && { state: doc.state }),
-    // A child session the runtime once made with a `create` has a requestId of the runtime's own, which stays behind.
-    ...(stored.requestId !== undefined && doc.parent === undefined && { requestId: stored.requestId }),
+    ...(stored.requestId !== undefined && { requestId: stored.requestId }),
     settings: {
       model: doc.model,
       ...(doc.thinkingLevel !== undefined && { thinkingLevel: doc.thinkingLevel }),
