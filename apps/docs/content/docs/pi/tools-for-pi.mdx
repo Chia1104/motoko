@@ -89,7 +89,7 @@ refuses an agent with a tool that names another runtime, also when the tool belo
 pi-durable's `tool_search` and code mode are app extensions ([App extensions](/docs/pi/app-extensions)). Pi tools give
 them something to work on. `tool_search` loads a lazy tool when a request needs it. Code mode's section lists, by
 namespace, the tools that only scripts call. Code mode's `codemode` tool needs `@earendil-works/pi-codemode` at
-`1.10.0` for its sandbox.
+`1.11.0` for its sandbox.
 
 <include meta='title="examples/tool-search-and-code-mode.ts"'>../../../../../packages/pi/examples/tool-search-and-code-mode.ts</include>
 
@@ -99,10 +99,9 @@ namespace, the tools that only scripts call. Code mode's `codemode` tool needs `
 - The model is never offered `close_issue`. A script that closes many issues calls it once per issue. Each call waits
   for its own decision under the script's call, as an `approval:request` with `parentToolCallId`.
 - A [delegate](/docs/core/delegates) is only for the model. Code mode lists none to a script, and a script's call of one
-  fails. A script would hold its process while the sub-agents work, and a nested call names no child sessions to follow
-  or decide in.
-- A [deferred tool](/docs/core/deferred-tools) is only for the model too. A script would hold its process while the call
-  waits, and a reply reaches only a call the model made.
+  fails, since a nested call names no child sessions to follow or decide in.
+- A [deferred tool](/docs/core/deferred-tools) is only for the model too, since a reply reaches only a call the model
+  made.
 - An app's MCP tools fit the same way. The app gives an extension per server, with the server's namespace, and the
   server's tools are lazy or only for scripts. An extension's tools are pi-durable's own, so without `callers` both the
   model and scripts may call them.

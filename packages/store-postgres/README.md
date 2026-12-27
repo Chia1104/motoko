@@ -7,8 +7,8 @@ share one fixed set of tables in the `motoko` schema; each instance gets its own
 
 ```bash
 pnpm add @chia1104/motoko-core @chia1104/motoko-pi @chia1104/motoko-store-postgres pg
-pnpm add -E @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 \
-  @earendil-works/chord@1.10.0 @earendil-works/pi-schema@1.10.0
+pnpm add -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 \
+  @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
 ```
 
 Read the [store-postgres docs](https://motoko.chia1104.dev/docs/store-postgres) for usage and migrations.

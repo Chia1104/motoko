@@ -10,8 +10,8 @@ its sessions, which reach the instance only through `SessionHome`.
 - Everything a client sees comes from committed state, through the transcriber. What only `pi.live` shows (a streaming
   reply, a retry wait) is superseded by the stored events that follow it.
 - A wait parks in committed state and holds no process, so an idle close, a restart or an evicted Durable Object loses
-  nothing. The one exception is a nested call's approval, which holds its process until it is decided or
-  `nestedApprovalTimeoutMs` passes.
+  nothing. The one exception is the approval of a nested call that a tool other than code mode awaits, which holds its
+  process until it is decided or `nestedApprovalTimeoutMs` passes.
 - Whatever this package needs from Node, it reaches through a host.
 - A new `exports` entry also goes in `pack.entry` in `vite.config.ts` and in `packages/node/test/workspace.test.ts`.
 

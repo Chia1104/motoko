@@ -16,7 +16,7 @@ app 把 `closeIdleAfterMs` 傳給 `createPiRuntime`，放掉沒在使用的 inst
 
 檢查閒置的計時器不會讓行程保持存活。
 
-暫停等待核准的呼叫不算。它是已 commit 的狀態，在決定送達之前不需要行程。對已關閉的 instance 呼叫 `approve()` 會重新開啟它，並送達決定。暫停等待核准的巢狀呼叫則算，它透過等待它的那個呼叫計入，直到有人做出決定或超過 `nestedApprovalTimeoutMs`（[持久核准](/docs/pi/durable-approval)）。失敗的 run 留在佇列裡的 input，不論哪種情況都會等待下一個 input，而那個 input 會重新開啟 instance。
+暫停等待核准的呼叫不算。它是已 commit 的狀態，在決定送達之前不需要行程。對已關閉的 instance 呼叫 `approve()` 會重新開啟它，並送達決定。只剩下這類呼叫要等的 code mode 腳本也一樣。其他工具 await 的巢狀呼叫則算，它透過那個工具的呼叫計入，直到有人做出決定或超過 `nestedApprovalTimeoutMs`（[持久核准](/docs/pi/durable-approval#how-long-a-nested-call-waits)）。失敗的 run 留在佇列裡的 input，不論哪種情況都會等待下一個 input，而那個 input 會重新開啟 instance。
 
 ## 睡眠中的工作 [#sleeping-work]
 

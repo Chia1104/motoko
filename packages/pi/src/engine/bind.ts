@@ -325,8 +325,7 @@ const answeredKey = (key: string) => `answered:${key}`;
 
 /**
  * A delegate for pi-durable. Only the model may call it. A tool that called it through `executeTool()`, as a code mode
- * script does, would hold its process for as long as the children work, and a nested call has no tool item to name the
- * children, so nobody could follow one or decide the call it waits in.
+ * script does, would have no tool item to name the children, so nobody could follow one or decide the call it waits in.
  */
 function toDelegate(
   tool: DelegateDefinition,
@@ -507,8 +506,8 @@ const keepChildren = (agent: AgentDefinition): HookRegistration =>
 type Waiting = { toolCallId: string; token: string; until: number };
 
 /**
- * A deferred tool for pi-durable. Only the model may call it. A tool that called it through `executeTool()`, as a code
- * mode script does, would hold its process for as long as the call waits, and `applyReply` finds only the model's calls.
+ * A deferred tool for pi-durable. Only the model may call it, since `applyReply` finds only the model's calls and not
+ * one that a tool made through `executeTool()`, as a code mode script does.
  */
 function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistration {
   const { scope } = options;

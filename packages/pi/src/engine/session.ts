@@ -430,7 +430,11 @@ export class Session implements MotokoSession {
   }
 
   abort(): Promise<void> {
-    return this.#serve(ANY, ({ conversation, starting }) => starting("keep", () => conversation.abort(context)));
+    return this.#serve(ANY, ({ conversation, starting }) =>
+      starting("keep", async () => {
+        await conversation.abort(context);
+      }),
+    );
   }
 
   compact(options?: CompactOptions): Promise<void> {
