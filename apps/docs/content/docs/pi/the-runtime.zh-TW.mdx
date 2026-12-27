@@ -86,9 +86,10 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
     },
     nestedApprovalTimeoutMs: {
       type: "number",
-      description: "巢狀呼叫等待決定的時間，單位是 ms。",
+      description:
+        "巢狀呼叫等待決定的時間，單位是 ms。app 的工具如果會 await 自己的巢狀呼叫，就要設定它，否則沒人回答的問題會讓 instance 一直開著。",
       default: "直到有人決定",
-      typeDescriptionLink: "/docs/pi/durable-approval",
+      typeDescriptionLink: "/docs/pi/durable-approval#how-long-a-nested-call-waits",
     },
     settings: {
       type: "HarnessOptions['settings']",

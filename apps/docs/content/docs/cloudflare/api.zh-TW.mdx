@@ -68,7 +68,7 @@ MAX_SUBSCRIPTIONS                              // 8：一個連線最多可以 f
     },
     nestedApprovalTimeoutMs: {
       type: "number",
-      description: <>和 <code>createPiRuntime</code> 接受的相同。巢狀呼叫等待決定的時間，單位是 ms。</>,
+      description: <>和 <code>createPiRuntime</code> 接受的相同。巢狀呼叫等待決定的時間，單位是 ms。app 的工具如果會 await 自己的巢狀呼叫，就要設定它，否則沒人回答的問題會讓 Durable Object 一直保持喚醒。</>,
       default: "直到有人決定",
       typeDescriptionLink: "/docs/pi/durable-approval#how-long-a-nested-call-waits",
     },

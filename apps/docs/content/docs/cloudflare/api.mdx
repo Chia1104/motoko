@@ -68,7 +68,7 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
     },
     nestedApprovalTimeoutMs: {
       type: "number",
-      description: <>As <code>createPiRuntime</code> takes it. How long a nested call waits for a decision, in ms.</>,
+      description: <>As <code>createPiRuntime</code> takes it. How long a nested call waits for a decision, in ms. Set it if a tool of the app's awaits its nested calls, or a question nobody answers keeps the Durable Object awake for good.</>,
       default: "until it is decided",
       typeDescriptionLink: "/docs/pi/durable-approval#how-long-a-nested-call-waits",
     },
