@@ -56,8 +56,8 @@ interface CallContext<Ports> {
   readonly scope: StorageScope;
   readonly sessionId: string;
   /**
-   * The model's id for the call. It stays the same across a replay after a restart, and a later call may come with it
-   * again, as some providers give the calls of every turn the same ids.
+   * The call's id, by which its events name it. It is unique in the session and stays the same across a replay after a
+   * restart. It holds the model's own id for the call, which a later call may come with again.
    */
   readonly toolCallId: string;
 }
@@ -65,8 +65,7 @@ interface CallContext<Ports> {
 /** What one call's `execute` gets besides its arguments. */
 export interface ToolContext<Ports = unknown> extends CallContext<Ports> {
   /**
-   * The call's idempotency key. It is the same in every run of the call and unique across instances and calls, also for
-   * a later round's call that the model gave an earlier call's id. A tool with `replay: "safe"` may run again after a
+   * The call's idempotency key. It is the same in every run of the call and unique across instances and calls. A tool with `replay: "safe"` may run again after a
    * crash, so an effect of its must be idempotent by this key, unless running it twice changes nothing.
    */
   readonly requestId: string;

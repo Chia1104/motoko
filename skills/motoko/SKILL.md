@@ -102,8 +102,8 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
   retried message twice.
 - **Declare `replay: "safe"` only where a second run repeats no effect.** After a crash, a safe call runs again. With
   the default, `"unsafe"`, the model is told the call was interrupted. A tool that sends, pays or deletes stays unsafe,
-  unless what it calls is idempotent by the `requestId` of the tool's context. `toolCallId` is no such key, as a later
-  call may repeat it.
+  unless what it calls is idempotent by the `requestId` of the tool's context. `toolCallId` is no such key, as it is
+  unique only in its session.
 - **Approval is durable.** `policy.requiresApproval` lists the tiers whose calls wait for an operator, and a session may
   set its own rule. A waiting call is committed state, so the decision can come days later or after a restart.
   `listSessions()` tells which sessions wait by their `status`, so an app that starts up follows those, rather than

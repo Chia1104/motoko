@@ -8,6 +8,7 @@ import { sumSpent } from "../usage.ts";
 import {
   assertEqual,
   assertRejects,
+  callId,
   callTool,
   childOf,
   childrenOf,
@@ -154,14 +155,15 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     const child = instance.session(childOf(await readUntil(session, showsChild), "d-1"));
     await readUntil(child, (event) => event.type === "approval:request");
     await session.configure({ requiresApproval: { add: ["read"] } });
+    const toolCallId = await callId(child, "r-1");
     await assertRejects(
-      () => session.approve([{ toolCallId: "r-1", approved: true }]),
+      () => session.approve([{ toolCallId, approved: true }]),
       ApprovalNotPendingError,
       "the parent's decision for the child's call",
     );
     assertEqual(
-      await child.approve([{ toolCallId: "r-1", approved: true }]),
-      [{ toolCallId: "r-1", outcome: "applied" }],
+      await child.approve([{ toolCallId, approved: true }]),
+      [{ toolCallId, outcome: "applied" }],
       "the child's decision",
     );
     assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "done", "the parent's run's end");
@@ -190,7 +192,7 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     );
     assertEqual(foldItems(await readToNow(session)).status, "running", "the parent's own view");
     assertEqual((await session.rename("Research")).status, "awaiting_approval", "the renamed parent's status");
-    await child.approve([{ toolCallId: "r-1", approved: true }]);
+    await child.approve([{ toolCallId: await callId(child, "r-1"), approved: true }]);
     await readUntil(session, isRunEnd);
     assertEqual(
       (await instance.listSessions()).map((info) => info.status),

@@ -1,6 +1,6 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 
-import { assertEqual, callTool, eventOf, isRunEnd, readUntil, runEnds, runEndsOf, typesOf } from "./harness.ts";
+import { assertEqual, callId, callTool, eventOf, isRunEnd, readUntil, runEnds, runEndsOf, typesOf } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
 const answerCall = (args: Parameters<typeof callTool>[1], id: string) => callTool("answer", args, id);
@@ -57,7 +57,7 @@ export const answersCases: Record<string, RuntimeCase> = {
     await readUntil(session, (event) => event.type === "approval:request");
     const configure = { model: reasoningModel, thinkingLevel: "high" } as const;
     await session.submit({ text: "Again", requestId: "m2", configure });
-    await session.approve([{ toolCallId: "r-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "r-1"), approved: true }]);
     await readUntil(session, runEnds(2));
     assertEqual(
       requested.map(({ modelId }) => modelId),

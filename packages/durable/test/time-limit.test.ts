@@ -2,9 +2,11 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
+import { modelCallId } from "@chia1104/motoko-core";
 import type { PortsResolver } from "@chia1104/motoko-core";
+import { foldEvents } from "@chia1104/motoko-wire";
 
-import { read, runEnds, withLimit, pollUntil } from "./helpers.ts";
+import { endsOf, read, runEnds, withLimit, pollUntil } from "./helpers.ts";
 
 describe("the durable runtime's time limit", () => {
   it("ends a run with time_limit once its requests and tool calls worked longer than its limit, stopping the call going on", async () => {
@@ -21,7 +23,7 @@ describe("the durable runtime's time limit", () => {
       const { events, done } = read(session, runEnds(1));
       await vi.advanceTimersByTimeAsync(200);
       await done;
-      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+      expect(endsOf(events)).toEqual([
         ["s-1", "ok"],
         ["s-2", "aborted"],
       ]);
@@ -42,7 +44,7 @@ describe("the durable runtime's time limit", () => {
       await session.submit({ text: "Go again", requestId: "m2" });
       const { events, done } = read(session, runEnds(2));
       await done;
-      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+      expect(endsOf(events)).toEqual([
         ["t-1", "ok"],
         ["t-2", "aborted"],
         ["t-3", "ok"],
@@ -50,7 +52,7 @@ describe("the durable runtime's time limit", () => {
       expect(
         events.filter((event) => event.type === "run:end").map((event) => event.type === "run:end" && event.code),
       ).toEqual(["time_limit", "time_limit"]);
-      expect(ran).toEqual(["t-1", "t-3"]);
+      expect(ran.map(modelCallId)).toEqual(["t-1", "t-3"]);
       expect(requests()).toBe(2);
     });
   });
@@ -62,9 +64,11 @@ describe("the durable runtime's time limit", () => {
     ];
     await withLimit(100, replies, {}, async ({ session }) => {
       await session.submit({ text: "Remove a", requestId: "m1" });
-      await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
+      const asked = read(session, (events) => events.some((event) => event.type === "approval:request"));
+      await asked.done;
+      const { pendingApprovals } = foldEvents(asked.events);
       await new Promise((resolve) => setTimeout(resolve, 200));
-      await session.approve([{ toolCallId: "r-1", approved: true }]);
+      await session.approve(pendingApprovals.map((toolCallId) => ({ toolCallId, approved: true })));
       const { events, done } = read(session, runEnds(1));
       await done;
       expect(events.at(-1)).toEqual({ type: "run:end", reason: "done" });
@@ -83,7 +87,7 @@ describe("the durable runtime's time limit", () => {
       const { events, done } = read(session, runEnds(1));
       await done;
       expect(events.some((event) => event.type === "approval:request")).toBe(false);
-      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+      expect(endsOf(events)).toEqual([
         ["t-1", "ok"],
         ["r-1", "aborted"],
       ]);
@@ -121,9 +125,7 @@ describe("the durable runtime's time limit", () => {
       await session.submit({ text: "Go", requestId: "m1" });
       const { events, done } = read(session, runEnds(1));
       await done;
-      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
-        ["s-1", "aborted"],
-      ]);
+      expect(endsOf(events)).toEqual([["s-1", "aborted"]]);
       expect(events.at(-1)).toEqual({ type: "run:end", reason: "error", code: "time_limit", error: "100 ms" });
       await session.submit({ text: "Hi", requestId: "m2" });
       await read(session, runEnds(2)).done;
@@ -150,7 +152,7 @@ describe("the durable runtime's time limit", () => {
       await session.abort();
       const { events, done } = read(session, runEnds(2));
       await done;
-      expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
+      expect(endsOf(events)).toEqual([
         ["s-1", "aborted"],
         ["s-2", "aborted"],
       ]);

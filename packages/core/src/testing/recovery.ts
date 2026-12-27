@@ -6,6 +6,7 @@ import type { SubmitResult } from "../session.ts";
 import { inAnyOrder } from "./delegates.ts";
 import {
   assertEqual,
+  callId,
   callTool,
   childrenOf,
   eventOf,
@@ -99,9 +100,10 @@ export const recoveryCases: Record<string, RuntimeCase> = {
 
     const { instance: recovered } = await crash();
     const session = recovered.session(id);
+    const toolCallId = await callId(session, "call-1");
     assertEqual(
-      await session.approve([{ toolCallId: "call-1", approved: true }]),
-      [{ toolCallId: "call-1", outcome: "applied" }],
+      await session.approve([{ toolCallId, approved: true }]),
+      [{ toolCallId, outcome: "applied" }],
       "the decision",
     );
     assertEqual(await session.wait(submissionId), { status: "answered", text: "Deleted." }, "the answer");
@@ -121,7 +123,8 @@ export const recoveryCases: Record<string, RuntimeCase> = {
     const { id } = await instance.createSession();
     const { submissionId } = await instance.session(id).submit({ text: "Erase a", requestId: "m1" });
     await readUntil(instance.session(id), (event) => event.type === "approval:request");
-    await instance.session(id).approve([{ toolCallId: "call-1", approved: true }]);
+    const toolCallId = await callId(instance.session(id), "call-1");
+    await instance.session(id).approve([{ toolCallId, approved: true }]);
     await eventually(() => ran.includes("erase a"), "the call of erase");
 
     const { instance: recovered } = await crash();
@@ -132,8 +135,8 @@ export const recoveryCases: Record<string, RuntimeCase> = {
     assertEqual(
       approvals,
       [
-        { toolCallId: "call-1", approvedBy: "operator" },
-        { toolCallId: "call-1", approvedBy: "operator" },
+        { toolCallId, approvedBy: "operator" },
+        { toolCallId, approvedBy: "operator" },
       ],
       "who approved the call, as each of its runs read it",
     );

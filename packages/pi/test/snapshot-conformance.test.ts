@@ -112,10 +112,11 @@ describe("an import into the pi runtime", () => {
       await runtime.close();
     }
     expect(runs[1]!.id).toBe(runs[0]!.id);
-    // The number a call ends with is its task's, which either store counts for itself, so the rest tells them apart.
-    const [before, after] = requestIds.map((each) => each.slice(0, each.lastIndexOf(":")));
-    expect(before).toContain("call-0");
-    expect(after).toContain("call-0");
+    // The number before the model's id is its round's, which either store counts for itself, so the rest tells the calls
+    // apart.
+    const ofCall = /:\d+:call-0$/;
+    for (const each of requestIds) expect(each).toMatch(ofCall);
+    const [before, after] = requestIds.map((each) => each.replace(ofCall, ""));
     expect(after).not.toBe(before);
   });
 

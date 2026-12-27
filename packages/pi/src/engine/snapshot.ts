@@ -7,12 +7,15 @@ import {
   carriedRules,
   heldSessions,
   InvalidRequestError,
+  modelCallId,
   prepareSnapshot,
   SessionUnsettledError,
   snapshotHistory,
   storedHistory,
   storedImageOf,
   summaryText,
+  uniqueCallId,
+  withCallId,
   withChildren,
 } from "@chia1104/motoko-core";
 import type {
@@ -86,7 +89,7 @@ function contextOf(entry: EntryRecord): string[] {
 function resultOf(entry: EntryRecord | undefined, toolCallId: string): ToolResultMessage | undefined {
   if (entry === undefined || !ToolResultEntry.is(entry)) return undefined;
   const [message] = entry.model ?? [];
-  return message?.role === "toolResult" && message.toolCallId === toolCallId ? message : undefined;
+  return message?.role === "toolResult" && message.toolCallId === modelCallId(toolCallId) ? message : undefined;
 }
 
 const partOf = (part: ToolResultMessage["content"][number]): ResultPart<StoredImage> =>
@@ -120,7 +123,7 @@ function historyOf(
   // The entry behind each history entry, by which a compaction's first kept entry is found.
   const sources: number[] = [];
   const keep = (entry: HistoryEntry<StoredImage>, source: number) => {
-    history.push(entry);
+    history.push(withCallId(entry, modelCallId));
     sources.push(source);
   };
   // The stream gives a `continue` and a run's end no time: they take the time of the newest entry before or after.
@@ -380,7 +383,7 @@ async function sessionOf(
   return {
     id,
     ...(record.parent !== undefined && {
-      parent: { sessionId: record.parent.sessionId, toolCallId: record.parent.toolCallId },
+      parent: { sessionId: record.parent.sessionId },
     }),
     ...(record.agent !== undefined && { agent: record.agent }),
     createdAt: record.createdAt,
@@ -441,7 +444,9 @@ export async function exportSessions(home: SnapshotHome, opened: Opened): Promis
  */
 async function appendHistory(tx: Tx, conversationId: ConversationId, history: readonly HistoryEntry<StoredImage>[]) {
   const written: EntryId[] = [];
-  for (const entry of history) {
+  let round = 0;
+  for (const imported of history) {
+    const entry = withCallId(imported, (id) => uniqueCallId(round, id));
     const { id } =
       entry.type === "compaction"
         ? await tx.appendEntry(CompactionEntry, conversationId, {
@@ -452,6 +457,7 @@ async function appendHistory(tx: Tx, conversationId: ConversationId, history: re
             head: written[entry.firstKept] ?? "self",
           })
         : await tx.appendEntry(HistoryRecord, conversationId, recordOf(entry));
+    if (entry.type === "assistant") round = id;
     written.push(id);
   }
 }
@@ -555,7 +561,7 @@ export async function importSessions(
         ...(budget !== undefined && { budget }),
         ...(session.requestId !== undefined && { requestId: session.requestId }),
         ...(session.agent !== undefined && { agent: session.agent }),
-        ...(parent !== undefined && { parent: { sessionId: parent, toolCallId: session.parent!.toolCallId } }),
+        ...(parent !== undefined && { parent: { sessionId: parent } }),
         imported: { from: session.id, snapshot: digest },
       };
       if (tools !== undefined) doc.agentTools = opened.toolNames();

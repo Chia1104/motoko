@@ -9,7 +9,6 @@ import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import {
-  ApprovalNotPendingError,
   defineAgent,
   defineDeferredTool,
   defineDelegate,
@@ -24,7 +23,9 @@ import type { DeferredContext, DeliverReply, ReplyAddress } from "@chia1104/moto
 import type { InstanceEvent, MotokoHost, PiRuntime, PiRuntimeOptions, InstanceReport } from "../src/index.ts";
 
 import {
+  asked,
   beforeCommits,
+  callId,
   crashingHost,
   durableMemoryHost,
   eventually,
@@ -33,6 +34,7 @@ import {
   fold,
   follow,
   held,
+  isAsked,
   isRunEnd,
   memoryHost,
   memoryPlace,
@@ -149,16 +151,17 @@ describe("a deferred call", () => {
     script(faux, [askCall("Why?"), fauxAssistantMessage("Done.")]);
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Ask", requestId: "1" });
-    await readUntil(session, (event) => event.type === "approval:request");
+    const [question] = asked(await readUntil(session, isAsked));
     expect(ports.started).toEqual([]);
 
-    await session.approve([{ toolCallId: "q-1", approved: true }]);
+    const approval = { toolCallId: question!.toolCallId, approved: true };
+    await session.approve([approval]);
     const waiting = await readUntil(session, (event) => event.type === "reply:wait");
     expect(ports.started).toHaveLength(1);
     expect(fold(waiting)).toMatchObject({ status: "running", pendingApprovals: [] });
-    await expect(session.approve([{ toolCallId: "q-1", approved: true }])).rejects.toBeInstanceOf(
-      ApprovalNotPendingError,
-    );
+    expect(await session.approve([approval])).toEqual([
+      { toolCallId: approval.toolCallId, outcome: "already_decided" },
+    ]);
     await replyTo(instance, ports.started[0]!, "Because.");
     expect(toolItem(fold(await readUntil(session, isRunEnd)), "q-1")).toMatchObject({
       status: "ok",
@@ -267,6 +270,35 @@ describe("a deferred call cut off by a crash before it parks", () => {
     expect(await replyTo(again, ports.started[1]!, "Because.")).toEqual({ outcome: "applied" });
     expect(toolItem(fold(await readUntil(again.session(sessionId), isRunEnd)), "q-1")).toMatchObject({ status: "ok" });
     expect(resultOf(requests)).toMatchObject({ content: [{ type: "text", text: "Because." }] });
+  });
+});
+
+describe("a deferred call that waits across a restart", () => {
+  it("is cancelled at an abort with the reply address and request ID its start got, which names it as its view does", async () => {
+    const place = memoryPlace();
+    const models = fauxModels();
+    const ports: Ports = { started: [], cancelled: [] };
+    const options = { agents: [asker], models: models.models, ports, defaultModel: models.model };
+    script(models.faux, [askCall("One?"), askCall("Two?")]);
+    const runtime = openRuntime({ ...options, host: durableMemoryHost(place) });
+    const first = runtime.get(asker, "alice");
+    const { id } = await first.createSession();
+    await first.session(id).submit({ text: "Ask", requestId: "1" });
+    await readUntil(first.session(id), (event) => event.type === "reply:wait");
+    await replyTo(first, ports.started[0]!, "One.");
+    await eventually(() => ports.started.length === 2);
+    const { toolCallId } = ports.started[1]!;
+    await readUntil(first.session(id), (event) => event.type === "reply:wait" && event.toolCallId === toolCallId);
+    await runtime.close();
+
+    const again = openRuntime({ ...options, host: durableMemoryHost(place) }).get(asker, "alice");
+    const session = again.session(id);
+    expect(await callId(session, "q-1")).toBe(toolCallId);
+    await session.abort();
+    expect(ports.started).toHaveLength(2);
+    expect(ports.cancelled).toEqual([ports.started[1]]);
+    expect(ports.cancelled[0]!.replyTo.toolCallId).toBe(toolCallId);
+    expect(ports.started[0]!.toolCallId).not.toBe(toolCallId);
   });
 });
 
@@ -426,6 +458,7 @@ describe("an ask", () => {
     expect(resultOf(requests.alice)).toMatchObject({ content: [{ type: "text", text: "Because." }] });
     expect(deliveries).toEqual(["applied"]);
     const failed = replyFailures(reports);
+    const toolCallId = await callId(session, "q-1");
     expect(failed).toEqual(
       [1, 2].map((attempt) => ({
         source: "runtime",
@@ -433,7 +466,7 @@ describe("an ask", () => {
         kind: "reply_failed",
         sessionId: expect.any(String),
         requestId: expect.any(String),
-        to: { scope: alice.scope, sessionId: session.id, toolCallId: "q-1" },
+        to: { scope: alice.scope, sessionId: session.id, toolCallId },
         attempt,
         gaveUp: false,
         error: new Error("Alice's home cannot be reached"),

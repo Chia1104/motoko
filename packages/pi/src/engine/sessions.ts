@@ -37,10 +37,9 @@ export type SessionRecord = {
   requestId?: string;
   agent?: string;
   /**
-   * The session and the delegate's call that own a child session, and the key of its task, which a child an import
-   * made lacks.
+   * The session that owns a child session, and the key of its delegate's task, which a child an import made lacks.
    */
-  parent?: { sessionId: string; toolCallId: string; key?: string };
+  parent?: { sessionId: string; key?: string };
   /**
    * For a session an `import` made: its id in the snapshot, and the snapshot's digest, by which an import of that
    * snapshot finds it and an import of another is refused.

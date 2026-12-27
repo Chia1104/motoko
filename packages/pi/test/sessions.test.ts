@@ -2,13 +2,14 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineTool, SessionNotFoundError } from "@chia1104/motoko-core";
+import { defineAgent, defineTool, modelCallId, SessionNotFoundError } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 
 import type { MotokoHost, InstanceReport } from "../src/index.ts";
 
 import {
   beforeCommits,
+  callId,
   durableMemoryHost,
   erasingHost,
   eventually,
@@ -152,9 +153,8 @@ describe("a session's approval rule", () => {
     faux.setResponses([toolCall("lookup", "lk-1"), fauxAssistantMessage("Done.")]);
     await session.submit({ text: "Look a up", requestId: "1" });
     await readUntil(session, (event) => event.type === "approval:request");
-    expect(await session.approve([{ toolCallId: "lk-1", approved: true }])).toEqual([
-      { toolCallId: "lk-1", outcome: "applied" },
-    ]);
+    const toolCallId = await callId(session, "lk-1");
+    expect(await session.approve([{ toolCallId, approved: true }])).toEqual([{ toolCallId, outcome: "applied" }]);
     const items = await readUntil(session, isRunEnd);
     expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
   });
@@ -173,7 +173,7 @@ describe("a session's approval rule", () => {
     expect(await session.settings()).toEqual({ ...runsWith, tools: ["remove", "lookup", "wait"] });
     faux.setResponses([toolCall("remove", "rm-2"), fauxAssistantMessage("Done.")]);
     await session.submit({ text: "Delete a", requestId: "2" });
-    await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "rm-2");
+    await readUntil(session, (event) => event.type === "approval:request" && modelCallId(event.toolCallId) === "rm-2");
   });
 });
 

@@ -35,6 +35,8 @@ description: "每個 wire event、steer、compaction 和收尾各自送出什麼
 
 不知道 tier 時，呼叫的 `tier` 是 `UNKNOWN_TIER`，也就是字串 `"unknown"`。agent 沒有這個工具時會這樣，view 在呼叫的 `tool:start` 之前就顯示它時也會這樣。
 
+`toolCallId` 在它的 session 裡是唯一的，一個呼叫的每個 event 都帶著同一個，`tool:draft` 也是。它的格式是 `<reply>:<模型的 id>`，其中 `<reply>` 是 session 的其他回覆都沒有的數字。provider 會給同一個回覆裡的呼叫不同的 id，但有些 provider 每個回覆都用同一組 id，所以單靠模型自己的 id 會指到好幾個呼叫。client 原樣傳遞這個 id，傳給 `approve` 和 `reply` 時也一樣。
+
 帶有 `parentToolCallId` 的 `approval:request` 屬於一個巢狀呼叫。巢狀呼叫是某個工具呼叫經由 pi-durable 的 `executeTool()` 發出的呼叫，code mode 的腳本就會這樣做。`parentToolCallId` 指出巢狀呼叫是在模型的哪個呼叫底下發出的。巢狀呼叫沒有自己的 `tool:start` 或 `tool:end`。它的提問會隨著它所屬的呼叫一起結束。
 
 ## Steer 和佇列 [#steering-and-the-queue]

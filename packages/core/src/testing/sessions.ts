@@ -16,6 +16,7 @@ import {
   assertRejects,
   readUntil,
   readToNow,
+  callId,
   inputsOf,
   foldItems,
   isRunEnd,
@@ -111,7 +112,7 @@ export const sessionsCases: Record<string, RuntimeCase> = {
       "awaiting_approval",
       "the status a retried createSession answers",
     );
-    await session.approve([{ toolCallId: "er-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "er-1"), approved: true }]);
     await readUntil(session, (event) => event.type === "approval:resolved");
     assertEqual(
       await statuses(),
@@ -241,10 +242,10 @@ export const sessionsCases: Record<string, RuntimeCase> = {
     const view = foldItems(await readToNow(session));
     assertEqual(
       { status: view.status, pendingApprovals: view.pendingApprovals },
-      { status: "awaiting_approval", pendingApprovals: ["rm-1"] },
+      { status: "awaiting_approval", pendingApprovals: [await callId(session, "rm-1")] },
       "the view read while the call waits",
     );
-    await session.approve([{ toolCallId: "rm-1", approved: true }]);
+    await session.approve([{ toolCallId: await callId(session, "rm-1"), approved: true }]);
     await readUntil(session, isRunEnd);
   },
 

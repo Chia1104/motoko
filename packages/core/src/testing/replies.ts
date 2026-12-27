@@ -13,6 +13,7 @@ import {
   assertEqual,
   assertRejects,
   readUntil,
+  callId,
   isRunEnd,
   runEnds,
   replayedEvents,
@@ -39,30 +40,27 @@ export const repliesCases: Record<string, RuntimeCase> = {
     const [first] = asked;
     if (first === undefined) return fail("the call's start never ran");
     const { token } = first.replyTo;
-    assertEqual(first.replyTo, { scope: instance.scope, sessionId: id, toolCallId: "q-1", token }, "the reply address");
+    const toolCallId = await callId(session, "q-1");
+    assertEqual(first.replyTo, { scope: instance.scope, sessionId: id, toolCallId, token }, "the reply address");
     if (!first.requestId.includes(id)) fail(`the request ID ${first.requestId} names no session`);
     const view = foldEvents(replayedEvents(waiting));
-    const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === "q-1");
+    const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === toolCallId);
     if (call?.kind !== "tool" || call.status !== "awaiting_reply" || typeof call.replyBy !== "number") {
       fail(`the waiting call folded to ${show(call)}`);
     }
     await assertRejects(
-      () => session.reply({ toolCallId: "q-1", token: `${token.slice(0, -1)}x`, text: "Forged." }),
+      () => session.reply({ toolCallId, token: `${token.slice(0, -1)}x`, text: "Forged." }),
       ReplyNotPendingError,
       "a reply with a wrong token",
     );
     await assertRejects(
-      () => session.approve([{ toolCallId: "q-1", approved: true }]),
+      () => session.approve([{ toolCallId, approved: true }]),
       ApprovalNotPendingError,
       "a decision for the call",
     );
+    assertEqual(await session.reply({ toolCallId, token, text: "Because." }), { outcome: "applied" }, "the reply");
     assertEqual(
-      await session.reply({ toolCallId: "q-1", token, text: "Because." }),
-      { outcome: "applied" },
-      "the reply",
-    );
-    assertEqual(
-      await session.reply({ toolCallId: "q-1", token, text: "Because, again." }),
+      await session.reply({ toolCallId, token, text: "Because, again." }),
       { outcome: "already_replied" },
       "a second reply",
     );
@@ -90,25 +88,25 @@ export const repliesCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Ask Bob why", requestId: "m1" });
     await readUntil(session, (event) => event.type === "reply:wait");
-    const { token } = asked[0]!.replyTo;
-    await session.reply({ toolCallId: "q-1", token, text: "Bob is away.", isError: true });
+    const { toolCallId, token } = asked[0]!.replyTo;
+    await session.reply({ toolCallId, token, text: "Bob is away.", isError: true });
     const first = await readUntil(session, isRunEnd);
     assertEqual(
       eventOf(first, "tool:end"),
-      { type: "tool:end", toolCallId: "q-1", toolName: "ask", status: "error", error: "Bob is away." },
+      { type: "tool:end", toolCallId, toolName: "ask", status: "error", error: "Bob is away." },
       "the first call's end",
     );
     if (!lastMessages[1]?.includes("Bob is away.")) fail(`the model read ${show(lastMessages[1])}`);
     await session.submit({ text: "Ask anyone", requestId: "m2" });
     const items = await readUntil(session, runEnds(2));
-    const second = replayedEvents(items).find((event) => event.type === "tool:end" && event.toolCallId === "q-2");
+    const second = asked[1]!.replyTo;
     assertEqual(
-      second,
-      { type: "tool:end", toolCallId: "q-2", toolName: "ask", status: "error", error: "Nobody to ask." },
+      replayedEvents(items).findLast((event) => event.type === "tool:end"),
+      { type: "tool:end", toolCallId: second.toolCallId, toolName: "ask", status: "error", error: "Nobody to ask." },
       "the second call's end",
     );
     await assertRejects(
-      () => session.reply({ toolCallId: "q-2", token: asked[1]!.replyTo.token, text: "Too late." }),
+      () => session.reply({ toolCallId: second.toolCallId, token: second.token, text: "Too late." }),
       ReplyNotPendingError,
       "a reply to a call that ended without one",
     );
@@ -127,8 +125,9 @@ export const repliesCases: Record<string, RuntimeCase> = {
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.error, "No reply came in time.", "the call's error");
     if (!lastMessages[1]?.includes("No reply came in time.")) fail(`the model read ${show(lastMessages[1])}`);
+    const { toolCallId, token } = asked[0]!.replyTo;
     await assertRejects(
-      () => session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Too late." }),
+      () => session.reply({ toolCallId, token, text: "Too late." }),
       ReplyNotPendingError,
       "a reply after the deadline",
     );
@@ -153,8 +152,9 @@ export const repliesCases: Record<string, RuntimeCase> = {
     if (cancelled.length === 0 || cancelled.some((each) => !sameAsJson(each, asked[0]))) {
       fail(`cancel got ${show(cancelled)}, where start got ${show(asked)}`);
     }
+    const { toolCallId, token } = asked[0]!.replyTo;
     await assertRejects(
-      () => session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Too late." }),
+      () => session.reply({ toolCallId, token, text: "Too late." }),
       ReplyNotPendingError,
       "a reply after the abort",
     );
@@ -175,7 +175,8 @@ export const repliesCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "Ask Bob why", requestId: "m1" });
     await readUntil(session, (event) => event.type === "reply:wait");
-    await session.reply({ toolCallId: "same", token: asked[0]!.replyTo.token, text: "Because." });
+    const { toolCallId, token } = asked[0]!.replyTo;
+    await session.reply({ toolCallId, token, text: "Because." });
     const ended = await readUntil(session, isRunEnd);
     await session.submit({ text: "Ask Bob since when", requestId: "m2" });
     await readUntil(session, (event) => event.type === "reply:wait", ended.at(-1)!.cursor);
@@ -200,7 +201,8 @@ export const repliesCases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Ask Bob why", requestId: "m1" });
     await readUntil(session, (event) => event.type === "reply:wait");
     await session.configure({ requiresApproval: { add: ["read"] } });
-    await session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Because." });
+    const { toolCallId, token } = asked[0]!.replyTo;
+    await session.reply({ toolCallId, token, text: "Because." });
     const items = await readUntil(session, isRunEnd);
     if (typesOf(items).includes("approval:request")) fail(`the call was gated again; read ${show(typesOf(items))}`);
     assertEqual(eventOf(items, "tool:end")?.status, "ok", "the call's end");
@@ -218,7 +220,8 @@ export const repliesCases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Ask Bob why", requestId: "m1" });
     await readUntil(session, (event) => event.type === "reply:wait");
     await session.configure({ tools: { remove: ["ask"] } });
-    await session.reply({ toolCallId: "q-1", token: asked[0]!.replyTo.token, text: "Because." });
+    const { toolCallId, token } = asked[0]!.replyTo;
+    await session.reply({ toolCallId, token, text: "Because." });
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.status, "error", "the call's end");
     assertEqual(cancelled, [], "what cancel got");

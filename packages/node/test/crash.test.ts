@@ -8,6 +8,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { modelCallId } from "@chia1104/motoko-core";
 import type { MotokoRuntime } from "@chia1104/motoko-core";
 import { createPiRuntime, processHost } from "@chia1104/motoko-pi";
 import type { StreamItem } from "@chia1104/motoko-wire";
@@ -106,7 +107,9 @@ describe("a cursor from the killed process", () => {
     expect(has(back.items, "stream:reset") || has(back.items, "user") || has(back.items, "tool:start")).toBe(false);
     const view = fold(before, back.items);
     expect(view).toEqual(fold(reference.items));
-    expect(view.items.find((item) => item.kind === "tool")).toMatchObject({ toolCallId: "idx-1", status: "running" });
+    const cutOff = view.items.find((item) => item.kind === "tool")!;
+    expect(cutOff.status).toBe("running");
+    expect(modelCallId(cutOff.toolCallId)).toBe("idx-1");
 
     release();
     await eventually(() => runEnds(reference.items) === 1 && runEnds(back.items) === 1);
@@ -117,7 +120,7 @@ describe("a cursor from the killed process", () => {
     expect(final.items).toMatchObject([
       { kind: "user", text: "Index /srv" },
       { kind: "assistant", stopReason: "toolUse" },
-      { kind: "tool", toolCallId: "idx-1", status: "ok" },
+      { kind: "tool", toolCallId: cutOff.toolCallId, status: "ok" },
       { kind: "assistant", text: "Indexed." },
     ]);
     expect(ports.log).toEqual(["indexed /srv"]);
@@ -133,10 +136,11 @@ describe("a cursor from the killed process", () => {
     await settle();
     expect(has(back.items, "stream:reset") || has(back.items, "user")).toBe(false);
     expect(fold(before, back.items)).toEqual(fold(reference.items));
-    expect(fold(before, back.items).pendingApprovals).toEqual(["pub-1"]);
+    const { pendingApprovals } = fold(before, back.items);
+    expect(pendingApprovals.map(modelCallId)).toEqual(["pub-1"]);
     expect(ports.log).toEqual([]);
 
-    await session.approve([{ toolCallId: "pub-1", approved: true }]);
+    await session.approve([{ toolCallId: pendingApprovals[0]!, approved: true }]);
     await eventually(() => runEnds(reference.items) === 1 && runEnds(back.items) === 1);
     await Promise.all([reference.stop(), back.stop()]);
     expect(fold(before, back.items)).toEqual(fold(reference.items));

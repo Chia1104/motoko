@@ -168,10 +168,13 @@ export {
   entryMessages,
   historyEvents,
   historyMessage,
+  modelCallId,
   snapshotHistory,
   storedHistory,
   userContent,
   withChildren,
+  uniqueCallId,
+  withCallId,
 } from "./history.ts";
 export type { HistoryEntry, MissingImage, ResultPart, SnapshotImage } from "./history.ts";
 export { heldSessions, parseSnapshot, prepareSnapshot } from "./snapshot.ts";

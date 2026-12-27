@@ -2,12 +2,15 @@ import {
   carriedRules,
   heldSessions,
   InvalidRequestError,
+  modelCallId,
   nothingSpent,
   prepareSnapshot,
   sessionModel,
   SessionUnsettledError,
   snapshotHistory,
   storedHistory,
+  uniqueCallId,
+  withCallId,
   withChildren,
 } from "@chia1104/motoko-core";
 import type {
@@ -45,7 +48,7 @@ function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
   const history: HistoryEntry<StoredImage>[] = [];
   const seqs: number[] = [];
   const keep = (seq: number, entry: HistoryEntry<StoredImage>) => {
-    history.push(entry);
+    history.push(withCallId(entry, modelCallId));
     seqs.push(seq);
   };
   for (const { seq, entry } of log) {
@@ -99,8 +102,11 @@ function historyOf(log: readonly LoggedEntry[]): HistoryEntry<StoredImage>[] {
  */
 function logOf(history: readonly HistoryEntry<StoredImage>[]): LoggedEntry[] {
   const carried = carriedRules(history);
-  return history.map((entry, index): LoggedEntry => {
+  let round = 0;
+  return history.map((imported, index): LoggedEntry => {
     const seq = index + 1;
+    if (imported.type === "assistant") round = seq;
+    const entry = withCallId(imported, (id) => uniqueCallId(round, id));
     switch (entry.type) {
       case "user":
         return { seq, entry: { ...entry, submissionId: crypto.randomUUID() } };
@@ -197,7 +203,7 @@ function importedDoc(
     ...(session.state !== undefined && { state: session.state }),
     ...(session.agent !== undefined && { agent: session.agent }),
     ...(session.parent !== undefined && {
-      parent: { sessionId: ids.get(session.parent.sessionId)!, toolCallId: session.parent.toolCallId },
+      parent: { sessionId: ids.get(session.parent.sessionId)! },
     }),
     model: sessionModel(agent, settings.model, undefined),
     providerSessionId: crypto.randomUUID(),

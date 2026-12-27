@@ -375,9 +375,9 @@ export interface MotokoSession {
    */
   events(options?: EventsOptions): AsyncIterable<StreamItem>;
   /**
-   * Decides calls waiting for approval, all in one commit. Every decision is applied, or none is when any call is not
-   * waiting, and then it rejects with `ApprovalNotPendingError`. A call that a decision reached first is
-   * `already_decided`.
+   * Decides calls waiting for approval, all in one commit. Every decision is applied, or none is when any call neither
+   * waits nor was decided, and then it rejects with `ApprovalNotPendingError`. A call that a decision reached
+   * first is `already_decided`, also once it went on, so a decision may be sent again.
    */
   approve(decisions: readonly ApprovalDecision[]): Promise<ApprovalOutcome[]>;
   /**

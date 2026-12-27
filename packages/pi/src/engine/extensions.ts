@@ -17,7 +17,7 @@ import type {
 import type { AgentDefinition, JsonObject as MetadataObject, RuntimeImages, StorageScope } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
 
-import { CallsDoc, startedCall } from "./calls.ts";
+import { callIdIn, CallsDoc } from "./calls.ts";
 import { withReadImages, withStoredImages } from "./images.ts";
 
 /** The session an input or a request belongs to, as the app's context reads it. */
@@ -114,11 +114,10 @@ export interface AppExtensions {
 }
 
 async function parkedOnItsOwn(api: ToolExecutionApi, context: Context) {
+  const toolCallId = await callIdIn(api, api.callId, context);
   await api.commit(async (tx) => {
     const calls = await tx.doc(CallsDoc, api.conversationId);
-    if (startedCall(calls.calls, api.callId, api.taskId) === undefined) {
-      calls.calls[api.callId] = { kind: "app", taskId: api.taskId };
-    }
+    calls.calls[toolCallId] ??= { kind: "app" };
   }, context);
 }
 

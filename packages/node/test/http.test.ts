@@ -25,7 +25,7 @@ import { motokoHandler, sessionEventStream, statusOf } from "../src/http.ts";
 import type { HttpCall, MotokoHandlerOptions, MotokoTarget } from "../src/http.ts";
 import { nodeCluster, sqliteStorage } from "../src/index.ts";
 
-import { eventually, follow, has, listen } from "./helpers.ts";
+import { eventually, fold, follow, has, listen } from "./helpers.ts";
 
 const send = defineTool({
   name: "send",
@@ -204,9 +204,11 @@ describe("calls", () => {
       body: { result: { submissionId: expect.any(String), title: "Tell Bob" } },
     });
     await eventually(() => has(reader.items, "approval:request"));
-    expect(
-      await call(handler, "approve", { sessionId: id, decisions: [{ toolCallId: "call-1", approved: true }] }),
-    ).toEqual({ status: 200, body: { result: [{ toolCallId: "call-1", outcome: "applied" }] } });
+    const [toolCallId] = fold(reader.items).pendingApprovals;
+    expect(await call(handler, "approve", { sessionId: id, decisions: [{ toolCallId, approved: true }] })).toEqual({
+      status: 200,
+      body: { result: [{ toolCallId, outcome: "applied" }] },
+    });
     await eventually(() => has(reader.items, "run:end"));
     await reader.stop();
 

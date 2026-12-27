@@ -117,11 +117,12 @@ describe("a call of the model's the gate holds", () => {
     ]);
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "Delete a", requestId: "1" });
-    await readUntil(session, isAsked);
+    const [question] = asked(await readUntil(session, isAsked));
+    const { toolCallId } = question!;
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const approval = { toolCallId: "rm-1", approved: true };
+    const approval = { toolCallId, approved: true };
     await expect(session.approve([approval, { ...approval, approved: false }])).rejects.toBeInstanceOf(TypeError);
-    expect(await session.approve([approval])).toEqual([{ toolCallId: "rm-1", outcome: "applied" }]);
+    expect(await session.approve([approval])).toEqual([{ toolCallId, outcome: "applied" }]);
     await readUntil(session, isRunEnd);
     expect(deleted).toEqual(["a"]);
   });
@@ -140,13 +141,15 @@ describe("a nested call the gate holds", () => {
     await instance.session(id).submit({ text: "Delete a", requestId: "1" });
     const live = [...(await reader.until((items) => items.some(({ event }) => isAsked(event))))];
     const [question] = asked(live);
+    const script = live.flatMap(({ event }) => (event.type === "tool:start" ? [event.toolCallId] : []));
+    expect(script).toEqual([codemodeItem(live)!.toolCallId]);
     expect(question).toEqual<Question>({
       type: "approval:request",
-      toolCallId: expect.stringMatching(/^cm-1\//) as string,
+      toolCallId: expect.stringMatching(new RegExp(`^${script[0]}/`)) as string,
       toolName: "remove",
       tier: "write",
       args: { key: "a" },
-      parentToolCallId: "cm-1",
+      parentToolCallId: script[0]!,
     });
     expect(fold(live)).toMatchObject({
       status: "awaiting_approval",
@@ -190,7 +193,7 @@ describe("a nested call the gate holds", () => {
       toolCallId: question!.toolCallId,
       approved: true,
     });
-    const end = items.find(({ event }) => event.type === "tool:end" && event.toolCallId === "cm-1")?.event;
+    const end = items.find(({ event }) => event.type === "tool:end" && event.toolCallId === script[0])?.event;
     expect(end).toMatchObject({ type: "tool:end", toolName: "codemode", status: "ok" });
     expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
     expect(codemodeItem(items)).not.toHaveProperty("nestedApprovals");
@@ -279,7 +282,11 @@ describe("a nested call the gate holds", () => {
       const ended = (items: readonly StreamItem[]) => items.some(({ event }) => event.type === "approval:resolved");
       const live = [...(await reader.until(ended, 2_000))];
       const [question] = asked(live);
-      expect(question).toMatchObject({ toolName: "remove", args: { key: "a" }, parentToolCallId: "cm-1" });
+      expect(question).toMatchObject({
+        toolName: "remove",
+        args: { key: "a" },
+        parentToolCallId: codemodeItem(live)!.toolCallId,
+      });
       expect(live.find(({ event }) => event.type === "approval:resolved")?.event).toEqual({
         type: "approval:resolved",
         toolCallId: question!.toolCallId,

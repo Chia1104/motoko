@@ -9,6 +9,7 @@ import type { ChildSession, MotokoEvent, ReplyAddress, StreamItem } from "@chia1
 
 import { defineAgent } from "../agent.ts";
 import type { AgentDefinition, ModelRef } from "../agent.ts";
+import { modelCallId } from "../history.ts";
 import type { ImageStore } from "../images.ts";
 import type { JsonValue } from "../json.ts";
 import type {
@@ -110,6 +111,18 @@ export async function readToNow(session: MotokoSession, from?: string): Promise<
   return items;
 }
 
+/** The unique id of the newest call of `session` that the model gave the id `given`. */
+export async function callId(session: MotokoSession, given: string): Promise<string> {
+  const calls = (await readToNow(session)).flatMap(({ event }) =>
+    event.type === "tool:start" && modelCallId(event.toolCallId) === given ? [event.toolCallId] : [],
+  );
+  return calls.at(-1) ?? fail(`the session has no call ${given}`);
+}
+
+/** Whether an event asks an operator about a call the model gave the id `given`. */
+export const asksAbout = (given: string) => (event: MotokoEvent) =>
+  event.type === "approval:request" && modelCallId(event.toolCallId) === given;
+
 /** Resolves once `condition` holds, as checked every few milliseconds, and fails if it does not hold in time. */
 export async function eventually(condition: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + TIMEOUT_MS;
@@ -166,17 +179,20 @@ export const PIXEL = {
 
 export const showsChild = (event: MotokoEvent) => event.type === "tool:update" && event.children !== undefined;
 
-/** The child sessions the call `toolCallId` shows once `items` are folded, in the order of its tasks. */
-export function childrenOf(items: readonly StreamItem[], toolCallId: string): readonly ChildSession[] {
+/**
+ * The child sessions the newest call the model gave the id `given` shows once `items` are folded, in the order of its
+ * tasks.
+ */
+export function childrenOf(items: readonly StreamItem[], given: string): readonly ChildSession[] {
   const view = foldItems(items);
-  const call = view.items.find((item) => item.kind === "tool" && item.toolCallId === toolCallId);
-  return (call?.kind === "tool" ? call.children : undefined) ?? fail(`call ${toolCallId} names no child session`);
+  const call = view.items.findLast((item) => item.kind === "tool" && modelCallId(item.toolCallId) === given);
+  return (call?.kind === "tool" ? call.children : undefined) ?? fail(`call ${given} names no child session`);
 }
 
-/** The one child session the call `toolCallId` shows. */
-export function childOf(items: readonly StreamItem[], toolCallId: string): string {
-  const children = childrenOf(items, toolCallId);
-  assertEqual(children.length, 1, `the child sessions of call ${toolCallId}`);
+/** The one child session the newest call the model gave the id `given` shows. */
+export function childOf(items: readonly StreamItem[], given: string): string {
+  const children = childrenOf(items, given);
+  assertEqual(children.length, 1, `the child sessions of call ${given}`);
   return children[0]!.sessionId;
 }
 

@@ -54,8 +54,8 @@ export interface SnapshotSubmission {
 export interface SessionSnapshot {
   /** Its id in the runtime it came from. A runtime that imports it gives it an id of its own. */
   readonly id: string;
-  /** The session and the delegate's call that own a child session, by their ids in the runtime it came from. */
-  readonly parent?: { readonly sessionId: string; readonly toolCallId: string };
+  /** The session that owns a child session, by its id in the runtime it came from. Its history names the child. */
+  readonly parent?: { readonly sessionId: string };
   /** The kind of the sub-agent a child session runs. */
   readonly agent?: string;
   readonly createdAt: number;
@@ -218,7 +218,7 @@ const outcome = z.discriminatedUnion("status", [
 
 const sessionSnapshot = z.strictObject({
   id: z.string().min(1),
-  parent: z.strictObject({ sessionId: z.string(), toolCallId: z.string() }).optional(),
+  parent: z.strictObject({ sessionId: z.string() }).optional(),
   agent: z.string().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -313,13 +313,16 @@ function refusedSession(
   if (history.slice(ended + 1).some((entry) => entry.type !== "compaction")) {
     return `Session ${id} has a run that has not ended`;
   }
+  const children = history.flatMap((entry) => (entry.type === "delegate" ? entry.children : []));
+  const claimed = repeated(children.map(({ sessionId }) => sessionId));
+  if (claimed !== undefined) return `Session ${id} names child session ${claimed} twice`;
   for (const entry of history) {
     if (entry.type !== "delegate") continue;
     for (const { sessionId, agent: runs } of entry.children) {
       const child = all.get(sessionId);
       if (child === undefined) return `Session ${id} names child session ${sessionId}, which it lacks`;
-      const made = child.parent?.sessionId === id && child.parent.toolCallId === entry.toolCallId;
-      if (!made || child.agent !== runs) return `Child session ${child.id} is not one its delegate's call made`;
+      if (child.parent?.sessionId !== id || child.agent !== runs)
+        return `Child session ${child.id} is not one its delegate's call made`;
     }
   }
   return undefined;

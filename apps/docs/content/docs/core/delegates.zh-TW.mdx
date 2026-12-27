@@ -56,7 +56,7 @@ app 跟隨 child session、在其中做決定和中止它的方式，和任何 s
 
 ## runtime 記錄什麼 [#what-the-runtime-records]
 
-motoko-pi 的 sessions 紀錄會寫明 child 的 sub-agent `agent`，以及它的上層 `parent`，也就是上層 session、那個呼叫和任務的 key。`start` 回傳的內容，是這個呼叫的 task 在 pi-durable 裡的 memo。一份對話文件 `runtime.calls` 會在建立 child 的 commit 裡記錄每個 delegate 的呼叫。列在那裡的呼叫已經開始。所以它休眠時，是在等它的 child，而不是在關卡前等待。
+motoko-pi 的 sessions 紀錄會寫明 child 的 sub-agent `agent`，以及它的上層 `parent`，也就是上層 session 和任務的 key。`start` 回傳的內容，是這個呼叫的 task 在 pi-durable 裡的 memo。一份對話文件 `runtime.calls` 會在建立 child 的 commit 裡記錄每個 delegate 的呼叫。列在那裡的呼叫已經開始。所以它休眠時，是在等它的 child，而不是在關卡前等待。
 
 ## 在 durable runtime 上 [#on-the-durable-runtime]
 

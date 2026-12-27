@@ -49,10 +49,11 @@ the stream never shows a question for a call the check let run.
 ## Deciding
 
 `approve()` delivers every decision of its batch with `tx.signal()`, in one commit. The same commit records the
-decisions in a conversation document, `runtime.approvals`, each with the task of the call it decides. If any call of the batch is not waiting, the runtime
+decisions in a conversation document, `runtime.approvals`, by the calls' `toolCallId`s. If any call of the batch neither waits nor was decided, the runtime
 discards the commit and decides nothing, and `approve()` rejects with an `ApprovalNotPendingError` that names that
 call. A batch that decides one call twice rejects with a `TypeError` and decides nothing. When another decision
-reached a waiting call first, that call's outcome is `already_decided`, and the runtime keeps only the first decision.
+reached a call first, that call's outcome is `already_decided`, also once the call went on, and the runtime keeps only
+the first decision. So a client may send a decision again when its response was lost.
 
 The gate runs again when the instance restarts, when the registry is reinstalled, and when the decision arrives. It
 reads the signal first. It lets an approved call pass and blocks a declined one, whatever the session's rule says by
@@ -95,7 +96,7 @@ pi's coercion is not a rewrite. A call that no app hook rewrote runs, even when 
 
 A nested call is a call that a tool makes through pi-durable's `executeTool()`. One example is a code mode script's
 `tools.remove({ key: "a" })`. A nested call passes the gate as a call of the model's does. `approve()` decides it the
-same way, by its id `<callId>/<key>`, as `pi.live.nestedTools` shows it.
+same way, by its `toolCallId`, which is that of the call it was made under with `/<key>` added.
 
 A nested call's `approval:request` carries `parentToolCallId`. This is the model's call that the nested call was made
 under, directly or through other nested calls. Its `args` follow the same order as a model call's. They are the

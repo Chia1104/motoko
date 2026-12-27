@@ -20,16 +20,14 @@ export function sameReplyToken(expected: string, given: string): boolean {
 
 /**
  * The `requestId` a call of a tool of `kind` gets, the same in every run of it. `session` tells the session from every
- * other, also from one of another store and from the one an import copied it from. A model may give a later round's call
- * an earlier call's id, so `call` tells the session's calls apart: a number the runtime keeps for the call.
+ * other, also from one of another store and from the one an import copied it from.
  */
 export const callRequestId = (
   kind: ToolDefinition["kind"],
   scope: StorageScope,
   session: string,
   toolCallId: string,
-  call: number,
-): string => `${kind}:${scopeKey(scope)}:${session}:${toolCallId}:${call}`;
+): string => `${kind}:${scopeKey(scope)}:${session}:${toolCallId}`;
 
 /**
  * How a runtime tries an ask's answer that `deliverReply` failed to deliver again: after `firstMs`, then twice as long
