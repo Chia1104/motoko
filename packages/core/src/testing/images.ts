@@ -236,6 +236,22 @@ export const imagesCases: Record<string, RuntimeCase> = {
     await assertRejects(() => instance.session(other.id).image(ref), SessionNotFoundError, "a deleted session's image");
   },
 
+  async "hands back a withdrawn input's images by reference, which the session still gives the bytes of"({
+    instance,
+    script,
+  }) {
+    script([callTool("wait", {}, "w-1")]);
+    const { id } = await instance.createSession();
+    const session = instance.session(id);
+    await session.submit({ text: "Wait", requestId: "m1" });
+    await readUntil(session, (event) => event.type === "tool:start");
+    await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m2" });
+    const [image] = (await session.abort()).withdrawn[0]?.images ?? [];
+    if (image === undefined || !("ref" in image)) fail(`the abort handed back ${show(image)}`);
+    assertEqual(image.mimeType, PIXEL.mimeType, "the image's type");
+    assertEqual(await session.image(image.ref), PIXEL.data, "the image's bytes");
+  },
+
   async "keeps a deleted session's images in the image store, for the app to delete, and gives them to no one"({
     instance,
     script,

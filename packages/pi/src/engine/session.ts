@@ -28,6 +28,7 @@ import {
   untilAborted,
 } from "@chia1104/motoko-core";
 import type {
+  AbortResult,
   AgentDefinition,
   ApprovalDecision,
   ApprovalOutcome,
@@ -68,7 +69,7 @@ import { outcomeOf } from "./outcomes.ts";
 import { applyReply } from "./replies.ts";
 import { infoOf, SessionsDoc, TitlesDoc, touch } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
-import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
+import { AnsweredEntry, ContinueEntry, withdrawnInput } from "./transcriber.ts";
 import { familySpent, refuseOverBudget } from "./usage.ts";
 import { entryAt } from "./watch.ts";
 
@@ -429,10 +430,17 @@ export class Session implements MotokoSession {
     );
   }
 
-  abort(): Promise<void> {
-    return this.#serve(ANY, ({ conversation, starting }) =>
+  abort(): Promise<AbortResult> {
+    return this.#serve(ANY, ({ opened, conversation, starting }) =>
       starting("keep", async () => {
-        await conversation.abort(context);
+        const { withdrawn } = await conversation.abort(context);
+        // pi-durable lists the inputs of the child sessions it reached too, which are their delegates' and asks.
+        const own = withdrawn.filter((item) => item.conversationId === conversation.id);
+        const inputs = own.map(async (item) => {
+          const record = await (await opened.harness.submission(item.id, context))?.status(context);
+          return record?.type === "input" && record.notify !== undefined ? [] : [withdrawnInput(item)];
+        });
+        return { withdrawn: (await Promise.all(inputs)).flat() };
       }),
     );
   }

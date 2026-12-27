@@ -14,6 +14,7 @@ import {
   storedRule,
 } from "@chia1104/motoko-core";
 import type {
+  AbortResult,
   AgentDefinition,
   ApprovalDecision,
   ApprovalOutcome,
@@ -36,7 +37,16 @@ import { carriedRule } from "../log.ts";
 import type { Entry } from "../log.ts";
 import type { CompactionState, PendingReply, QueuedInput, SessionDoc, StoredSession } from "../store.ts";
 
-import { compacting, ownSubmission, pick, takeInputs, withChange, withCompaction, withoutQueue } from "./doc.ts";
+import {
+  compacting,
+  ownSubmission,
+  pick,
+  shownInput,
+  takeInputs,
+  withChange,
+  withCompaction,
+  withoutQueue,
+} from "./doc.ts";
 import type { Build } from "./doc.ts";
 
 function refuseOwned({ id, doc }: StoredSession): void {
@@ -252,17 +262,27 @@ export function replied(input: ReplyInput): Build<ReplyResult> {
   };
 }
 
-/** Marks the run for its next step to stop, and drops the queue. An idle session only drops its queue. */
-export const aborted: Build<void> = ({ stored: { doc } }) => {
+/**
+ * Marks the run for its next step to stop, and drops the queue, whose inputs but asks it hands back. An idle session
+ * only drops its queue.
+ */
+export const aborted: Build<AbortResult> = ({ stored: { doc } }) => {
+  const result: AbortResult = {
+    withdrawn: doc.queue.flatMap((input) =>
+      input.ask === true
+        ? []
+        : [{ ...shownInput(input), ...(input.images !== undefined && { images: [...input.images] }) }],
+    ),
+  };
   const asks = doc.queue.some((input) => input.ask === true);
   if (doc.run === undefined) {
-    if (doc.queue.length === 0) return { result: undefined };
+    if (doc.queue.length === 0) return { result };
     const change = { doc: { ...withoutQueue(doc), ...(asks && { active: true }) } };
-    return { result: undefined, change, restart: asks };
+    return { result, change, restart: asks };
   }
-  if (doc.abort === doc.run && doc.queue.length === 0) return { result: undefined, restart: true };
+  if (doc.abort === doc.run && doc.queue.length === 0) return { result, restart: true };
   return {
-    result: undefined,
+    result,
     change: { doc: { ...withoutQueue(doc), abort: doc.run, active: true } },
     restart: true,
   };

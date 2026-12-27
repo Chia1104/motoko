@@ -391,15 +391,16 @@ describe("motokoClient", () => {
     transport.last("continue").resolve({ submissionId: "s-5" });
     await fresh;
 
-    const withdrawn = client.withdraw("7", "s-3");
+    const withdrawal = client.withdraw("7", "s-3");
     expect(transport.last("withdraw").params).toEqual({ sessionId: "7", submissionId: "s-3" });
     transport.last("withdraw").resolve({ outcome: "already_placed" });
-    expect(await withdrawn).toEqual({ outcome: "already_placed" });
+    expect(await withdrawal).toEqual({ outcome: "already_placed" });
 
     const aborted = client.abort("7");
     expect(transport.last("abort").params).toEqual({ sessionId: "7" });
-    transport.last("abort").resolve(null);
-    await expect(aborted).resolves.toBeUndefined();
+    const withdrawn = [{ submissionId: "s-6", text: "Later", whenBusy: "queue" }];
+    transport.last("abort").resolve({ withdrawn });
+    expect(await aborted).toEqual({ withdrawn });
 
     const compacted = client.compact("7", "Keep the decisions.");
     expect(transport.last("compact").params).toEqual({ sessionId: "7", instructions: "Keep the decisions." });

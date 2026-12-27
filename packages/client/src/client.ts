@@ -22,6 +22,7 @@ export type ApprovalOutcome = CallResult<"approve">[number];
 export type ReplyInput = Omit<CallParams<"reply">, "sessionId">;
 export type ReplyResult = CallResult<"reply">;
 export type WithdrawResult = CallResult<"withdraw">;
+export type AbortResult = CallResult<"abort">;
 
 /** A new session's first message: `startSession`'s input. */
 export interface StartSessionInput {
@@ -174,7 +175,11 @@ export interface MotokoClient {
    * is `already_replied`. A call that waits for no such reply rejects with `reply_not_pending`.
    */
   reply(sessionId: string, input: ReplyInput): Promise<ReplyResult>;
-  abort(sessionId: string): Promise<void>;
+  /**
+   * Stops the run and takes back every input in the queue but an ask's. `withdrawn` lists those inputs in order, with
+   * their images, for the app to put back in its message box. An abort sent again lists only what waited since.
+   */
+  abort(sessionId: string): Promise<AbortResult>;
   /** What the session spent on model requests, its child sessions' included: `total`, and each model's part. */
   usage(sessionId: string): Promise<Spent>;
   /** How many tokens the session's next model request holds, as the runtime estimates them. */
@@ -411,8 +416,8 @@ class TransportClient implements MotokoClient {
     return this.#call("reply", { sessionId, ...input });
   }
 
-  async abort(sessionId: string): Promise<void> {
-    await this.#call("abort", { sessionId });
+  abort(sessionId: string): Promise<AbortResult> {
+    return this.#call("abort", { sessionId });
   }
 
   usage(sessionId: string): Promise<Spent> {

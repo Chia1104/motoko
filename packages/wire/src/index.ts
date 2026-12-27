@@ -26,6 +26,7 @@ export type {
   ToolEndStatus,
   Usage,
   UsageTotals,
+  WithdrawnInput,
 } from "./events.ts";
 export { cursorSchema, decodeCursor, encodeCursor, streamItemSchema } from "./cursor.ts";
 export type { Cursor, CursorPosition, StreamItem } from "./cursor.ts";

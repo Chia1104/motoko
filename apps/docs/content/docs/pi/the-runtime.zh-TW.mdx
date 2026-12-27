@@ -187,7 +187,7 @@ session 是一段 pi-durable 對話。app 對忙碌的 session 送出 input 時�
 
 沒有 run 進行時，三種 input 都會開始一次 run。session 的 stream 把等待中的 input 列為 `queue` event，並標記 steer 的 `user` event（[wire](/docs/wire/events#steering-and-the-queue)）。
 
-`withdraw` 依 `submit` 回傳的 `submissionId`，收回仍在等待的 input。session 沒有這個 submission 時，或它是 ask 的 input 時，`withdraw` 以 `InvalidRequestError` reject。`abort` 丟棄所有等待中的 input，和 pi-durable 的 abort 一樣。
+`withdraw` 依 `submit` 回傳的 `submissionId`，收回仍在等待的 input。session 沒有這個 submission 時，或它是 ask 的 input 時，`withdraw` 以 `InvalidRequestError` reject。`abort` 收回所有等待中的 input，和 pi-durable 的 abort 一樣，並回傳其中不是 ask 的 input。
 
 runtime 把 steer 存成 `motoko.steer` entry，而不是 `pi.user`，不論這個 steer 落在哪一次 run。這樣 stream 就能分辨加入 run 的 input，和失敗的 run 交給下一次 run 的 input。其他帶有 `metadata` 的 input，runtime 存成 `motoko.input`（[Input metadata](/docs/pi/app-extensions#input-metadata)）。`settings` 裡 pi-durable 的 `steeringMode` 和 `followUpMode` 決定一個邊界只取用第一個等待中的 steer 或 follow-up，還是全部取用。
 

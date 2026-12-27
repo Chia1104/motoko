@@ -14,7 +14,8 @@ follows them live, replays them or resumes them.
 The app gives a session an input with `submit`. Its `whenBusy` queues, steers or rejects the input, as
 [pi's](/docs/pi/the-runtime#inputs-to-a-busy-session) does. `continue` carries a run on. The runtime stops a run at
 `maxTurns`, with the code `turn_limit`. It sends a model request that failed for a passing reason again after a
-backoff, as the [`retry` option](/docs/durable/the-runtime) says. `abort` stops the run and drops the waiting inputs.
+backoff, as the [`retry` option](/docs/durable/the-runtime) says. `abort` stops the run and takes back the
+waiting inputs, and resolves with those that are not asks.
 
 A waiting input keeps its `configure` in the queue, and the commit that takes it into a run applies it, as
 `configure` would. A `continue` applies its own after those of the inputs that join its run.

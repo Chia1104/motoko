@@ -9,7 +9,7 @@ session 的 stream 送出 [wire 的 event](/docs/wire/events)。不論讀取端�
 
 ## Input 與 run [#inputs-and-runs]
 
-app 用 `submit` 交給 session 一個 input。它的 `whenBusy` 決定把 input 排入佇列、當作 steer，或拒絕它，和 [pi](/docs/pi/the-runtime#inputs-to-a-busy-session) 一樣。`continue` 讓 run 繼續下去。runtime 在 `maxTurns` 停下 run，錯誤碼是 `turn_limit`。模型請求因暫時性原因失敗時，runtime 會在退避後重送，如 [`retry` 選項](/docs/durable/the-runtime)所述。`abort` 停下 run，並丟棄等待中的 input。
+app 用 `submit` 交給 session 一個 input。它的 `whenBusy` 決定把 input 排入佇列、當作 steer，或拒絕它，和 [pi](/docs/pi/the-runtime#inputs-to-a-busy-session) 一樣。`continue` 讓 run 繼續下去。runtime 在 `maxTurns` 停下 run，錯誤碼是 `turn_limit`。模型請求因暫時性原因失敗時，runtime 會在退避後重送，如 [`retry` 選項](/docs/durable/the-runtime)所述。`abort` 停下 run 並收回等待中的 input，再回傳其中不是 ask 的 input。
 
 等待中的 input 把它的 `configure` 留在佇列裡，把它放進 run 的 commit 會套用它，就像 `configure` 一樣。`continue` 把自己的變更排在加入它的 run 的 input 的變更之後套用。
 

@@ -27,6 +27,7 @@ import type {
   CursorPosition,
   StoredImage,
   QueuedInput,
+  WithdrawnInput,
   RunEndReason,
   RunStatus,
 } from "@chia1104/motoko-wire";
@@ -206,21 +207,27 @@ export function liveOf(view: ConversationView): LiveState | undefined {
 // SAFETY: a view keys each built-in document by its kind, so this holds `pi.inbox`.
 export const inboxOf = (view: ConversationView) => view.docs[InboxDoc.definition.kind] as InboxState | undefined;
 
+type WaitingInput = Exclude<InboxState["items"][number], { mode: "write" }>;
+
+function queuedInput(item: WaitingInput): QueuedInput {
+  const details = detailsOf(item.entry?.data);
+  return {
+    submissionId: String(item.id),
+    text: contentText(inputContent(item.entry?.data, item.content), "\n"),
+    whenBusy: item.mode === "steer" ? "steer" : "queue",
+    ...(details !== undefined && { details }),
+  };
+}
+
+/** An input that left the inbox before a run took it, as `abort` hands it back. */
+export function withdrawnInput(item: WaitingInput): WithdrawnInput {
+  const images = imagesOf(inputContent(item.entry?.data, item.content));
+  return { ...queuedInput(item), ...(images.length > 0 && { images }) };
+}
+
 function queueOf(view: ConversationView | undefined): MotokoEventOf<"queue"> {
   const inbox = view === undefined ? [] : (inboxOf(view)?.items ?? []);
-  const items = inbox.flatMap((item): QueuedInput[] => {
-    if (item.mode === "write") return [];
-    const details = detailsOf(item.entry?.data);
-    return [
-      {
-        submissionId: String(item.id),
-        text: contentText(inputContent(item.entry?.data, item.content), "\n"),
-        whenBusy: item.mode === "steer" ? ("steer" as const) : ("queue" as const),
-        ...(details !== undefined && { details }),
-      },
-    ];
-  });
-  return { type: "queue", items };
+  return { type: "queue", items: inbox.flatMap((item) => (item.mode === "write" ? [] : [queuedInput(item)])) };
 }
 
 const newestOf = (view: ConversationView): number => view.entries.at(-1)?.id ?? view.before ?? 0;
