@@ -62,9 +62,14 @@ describe("callErrorOf", () => {
       [new BudgetExceededError("s", "10 tokens"), "budget_exceeded"],
       [new InvalidCursorError("c"), "invalid_cursor"],
       [new InstanceClosedError(scope, "lease_lost"), "instance_closed"],
-      [new LeaseHeldError(scope), "lease_held"],
     ] as const;
     for (const [error, code] of cases) expect(callErrorOf(error)).toEqual({ code, message: error.message });
+  });
+
+  it("names no holder of a lease, whatever the store's error says", () => {
+    const held = new LeaseHeldError({ kind: "notes", name: "alice" });
+    held.message = 'Scope "notes"/"alice" is leased by "http://10.0.3.7:8080"';
+    expect(callErrorOf(held)).toEqual({ code: "lease_held", message: "Another writer holds this instance" });
   });
 
   it("leaves any other error to the transport", () => {

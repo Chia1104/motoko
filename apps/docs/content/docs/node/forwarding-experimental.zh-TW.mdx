@@ -91,7 +91,7 @@ follow 會直接串流過去。每個 event、heartbeat 和 `ended` frame 都來
 - 轉送會把呼叫者的憑證送到另一台伺服器，所以節點只把它們送給 `peers` 列出的 holder。節點從不只憑從資料庫讀到的 holder 就信任它。過期的列，或別人寫入的列，什麼都拿不到。
 - home 會用自己的 `resolve` 和 `authorize`，對每個轉送來的請求重新驗證身分和授權。它的拒絕會原樣傳回。節點之間不簽署請求。`motoko-forwarded-by` 不授予任何權限，只用來阻止第二次轉送。送出這個 header 的 client 會得到 503，而不是轉送。
 - 轉送到 `http` peer 用的是明文 HTTP。請把 peer 放在私有網路上，或給它們 `https` URL，Node 會驗證這些 URL 的 TLS 憑證。
-- `lease_held` 錯誤的訊息會寫出 holder，所以 client 可以讀到節點的內部 URL。
+- `lease_held` 的回應不會寫出 holder，所以 client 讀不到節點的內部 URL。在伺服器上，store 的 `LeaseHeldError` 會寫出它。
 
 ## 尚未實作的部分 [#what-is-not-built]
 

@@ -61,6 +61,9 @@ no session for it. It suits what the app keeps up to date beside a conversation,
 
 - `onEvent` hears each event once its commit landed, in the session's order. It hears what a reader that joined the
   session's live log would read, streaming deltas included. It never hears `stream:reset`.
+- It hears each error as the provider or the tool gave it. An app that sends what it hears to a client puts each event
+  through wire's `publicEvent` first
+  ([What a client reads of an error](/docs/wire/events#what-a-client-reads-of-an-error)).
 - It hears a child session too, from its run's start. `sessionId` is then the child's own.
 - A listing the app starts as it hears an event shows each session's status as that event left it, or as a later one
   did.

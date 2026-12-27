@@ -47,7 +47,7 @@ child session 以上層的 `thinkingLevel`、`maxTurns` 和 `maxToolCalls` 開�
 
 app 跟隨 child session、在其中做決定和中止它的方式，和任何 session 一樣，只是在它的 sub-agent 之下：
 
-- **跟隨。** child 一建立，delegate 的呼叫就會在它的工具項目的 `children` 裡列出它們，每個都是 `{ key, sessionId, agent }`，依任務的順序排列。UI 用 `instance.session(sessionId).events()` 跟隨 child。有 child 在工作時，上層的呼叫在它的 view 裡維持 `running`。呼叫的 `details` 是它的 `start` 或 `finish` 回傳的內容。
+- **跟隨。** child 一建立，delegate 的呼叫就會在它的工具項目的 `children` 裡列出它們，每個都是 `{ key, sessionId, agent }`，依任務的順序排列。UI 和跟隨任何 session 一樣，用 child 的 `sessionId` 跟隨它，透過 client 的 [`follow`](/docs/client/api) 或 app 自己的 transport。有 child 在工作時，上層的呼叫在它的 view 裡維持 `running`。呼叫的 `details` 是它的 `start` 或 `finish` 回傳的內容。
 - **在其中做決定。** 被 sub-agent 的 policy 把關的呼叫會在 child 裡等待。用 child session 的 `approve()` 核准它。上層不顯示任何問題，上層的 `approve()` 會拒絕 delegate 的呼叫。這段期間，`listSessions()` 把上層列為 `awaiting_approval`。child 的 `settings()` 列出 sub-agent 的工具。
 - **歸呼叫所有。** 只有它的 delegate 會 submit 給 child session。child 的 `submit()`、`continue()`、`withdraw()`、`configure()`、`compact()`、`rename()` 和 `delete()` 都會以 `SessionOwnedError` reject，錯誤碼是 `session_owned`。`listSessions()` 不列出 child。
 - **中止。** 中止上層會透過 pi-durable 的擁有關係中止它的 child。delegate 的呼叫以 `aborted` 結束，不會執行 `finish`。它的 `children` 會留著，所以之後才來的讀者仍找得到它們。中止某個 child 只會結束那個 child 的 run。`finish` 會拿到它的錯誤；沒有 `finish` 的 delegate 則回傳錯誤結果。

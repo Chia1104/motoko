@@ -41,6 +41,24 @@ describe("publicEvent", () => {
     ]);
   });
 
+  it("says why Motoko itself ended a call, in fixed words", () => {
+    const shown = (error: string) => {
+      const event = publicEvent({ type: "tool:end", toolCallId: "1:c", toolName: "look", status: "error", error });
+      return event.type === "tool:end" ? event.error : undefined;
+    };
+    expect(shown("No reply came in time.")).toBe("No reply came in time.");
+    expect(shown("This run has used its limit of 1 tool call, so this call did not run. Answer now.")).toBe(
+      "The run used up its tool calls.",
+    );
+    for (const gone of [
+      "Tool `look` is not available in this session",
+      "<harness>\n[error] Tool look is not available\n</harness>",
+    ]) {
+      expect(shown(gone)).toBe("The tool is not available.");
+    }
+    expect(shown(`No reply came in time. ${LEAK}`)).toBe("The call failed.");
+  });
+
   it("leaves a client's view the same but for the errors' words", () => {
     const words = (value: unknown) =>
       JSON.parse(JSON.stringify(value).replaceAll(/The [a-z ]+ failed\./g, LEAK)) as unknown;

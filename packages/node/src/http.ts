@@ -338,11 +338,7 @@ function leaseHeld(error: LeaseHeldError): Response {
   const { expiresAt } = error;
   const seconds =
     expiresAt === undefined ? undefined : Math.max(0, Math.ceil((expiresAt.getTime() - Date.now()) / 1000));
-  return failure(
-    { code: "lease_held", message: error.message },
-    503,
-    seconds === undefined ? undefined : { "retry-after": String(seconds) },
-  );
+  return failure(callErrorOf(error)!, 503, seconds === undefined ? undefined : { "retry-after": String(seconds) });
 }
 
 function invalid(error: z.ZodError): Response {

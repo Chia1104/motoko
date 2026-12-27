@@ -256,6 +256,7 @@ for (const { name, open, skip } of databases) {
         const started = performance.now();
         const answer = await call(a.url, "listSessions", {}, { authorization: `Bearer ${user}` });
         expect(answer).toMatchObject({ status: 503, body: { error: { code: "lease_held" } } });
+        expect(JSON.stringify(answer.body)).not.toContain("192.0.2.1");
         expect(performance.now() - started).toBeLessThan(1_500);
       } finally {
         await lease.release();

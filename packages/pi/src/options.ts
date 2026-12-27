@@ -16,6 +16,7 @@ import type { MotokoEvent } from "@chia1104/motoko-wire";
 import type { PiAutoApprove } from "./engine/approvals.ts";
 import type { ReplyFailure } from "./engine/asks.ts";
 import type { ExtensionsResolver } from "./engine/extensions.ts";
+import type { RequestFailure } from "./engine/watch.ts";
 import type { MotokoHost } from "./host.ts";
 
 /**
@@ -45,7 +46,9 @@ export type PiReportKind =
  * opens or becomes blocked later. `image_missing` names an image the image store no longer holds, which the model read as
  * text instead, and `image_read_failed` one the store failed to give after its retries, which the model read as text
  * too. `state_invalid` names a state whose stored value its schema refuses, which read as its `initial`, with the
- * schema's `error`.
+ * schema's `error`. `request_failed` is a model request its provider failed, or a compaction that got no summary for
+ * another reason, with the provider's own `error`, which clients are not shown, and its `attempt` from 1. `gaveUp` is
+ * false while the run or the compaction goes on, with the request sent again or, after an overflow, with a compaction.
  */
 export type InstanceReport =
   | { readonly source: "pi"; readonly scope: StorageScope; readonly report: Report }
@@ -95,7 +98,13 @@ export type InstanceReport =
       readonly ref: string;
       readonly error: unknown;
     }
-  | ({ readonly source: "runtime"; readonly scope: StorageScope; readonly kind: "reply_failed" } & ReplyFailure);
+  | ({ readonly source: "runtime"; readonly scope: StorageScope; readonly kind: "reply_failed" } & ReplyFailure)
+  | ({
+      readonly source: "runtime";
+      readonly scope: StorageScope;
+      readonly kind: "request_failed";
+      readonly sessionId: string;
+    } & RequestFailure);
 
 /** An event of one of an instance's sessions, as `onEvent` hears it. */
 export interface InstanceEvent {
@@ -125,8 +134,8 @@ interface PiRuntimeCommonOptions<Ports> {
    * Hears every session's events as they are committed, child sessions' included, in each session's order, for as long
    * as this runtime has the instance open: what a reader that joined each session's stream live would read, whether or
    * not a session has one. It hears an event once and never again, so an event committed as the process died may go
-   * unheard. The runtime waits for nothing it starts, and reports a throw or
-   * rejection as `listener_error`.
+   * unheard. Its events quote the errors of providers and tools, so one that goes on to a client goes through wire's
+   * `publicEvent` first. The runtime waits for nothing it starts, and reports a throw or rejection as `listener_error`.
    */
   readonly onEvent?: (event: InstanceEvent) => void | Promise<void>;
   /**

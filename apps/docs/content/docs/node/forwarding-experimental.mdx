@@ -148,7 +148,8 @@ left then carries on before the next call.
   only stops a second forward. A client that sends it gets 503 instead of a forward.
 - A forward to an `http` peer is plain HTTP. Keep the peers on a private network, or give them `https` URLs, whose
   certificates Node verifies.
-- A `lease_held` error's message names the holder, so a client can read a node's internal URL.
+- A `lease_held` answer does not name the holder, so no client reads a node's internal URL. On the server, the store's
+  `LeaseHeldError` names it.
 
 ## What is not built
 

@@ -9,7 +9,7 @@ import {
   REPLY_DEADLINE_PASSED,
   SUMMARY_SYSTEM_PROMPT,
 } from "@chia1104/motoko-core";
-import type { AgentDefinition } from "@chia1104/motoko-core";
+import type { AgentDefinition, ModelRef } from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { contextTokens, planCompaction, summaryOf, summaryPrompt } from "../compaction.ts";
@@ -36,7 +36,7 @@ import {
   withReplies,
   withRequest,
 } from "./doc.ts";
-import type { Ending, RunningCompaction } from "./doc.ts";
+import type { Change, Ending, RunningCompaction } from "./doc.ts";
 import { CONTINUE, DONE } from "./engine.ts";
 import type { Engine } from "./engine.ts";
 import { providerSessions } from "./provider-sessions.ts";
@@ -253,7 +253,8 @@ async function ask(
     contextTokens(context) > model.contextWindow - compaction.reserveTokens &&
     planCompaction(log, compaction.keepRecentTokens) !== undefined
   ) {
-    return startCompaction(engine, ref, doc.head, { reason: "threshold", holds: { run: step.run } });
+    await engine.commitAt(ref, doc.head, (fresh) => ({ doc: startCompaction(fresh, "threshold", { run: step.run }) }));
+    return CONTINUE;
   }
   const { providerSessionId } = doc;
   const level = engine.thinkingLevel(doc);
@@ -331,25 +332,43 @@ async function ask(
     );
     return CONTINUE;
   }
-  const overflow = message.stopReason === "error" && isContextOverflow(message);
-  if (overflow && engine.compaction.enabled && planCompaction(log, engine.compaction.keepRecentTokens) !== undefined) {
-    return startCompaction(
-      engine,
-      ref,
-      doc.head,
-      { reason: "overflow", holds: { run: step.run, overflow: clip(message.errorMessage ?? "Context overflow") } },
-      sent({ type: "assistant", message }),
-      spent,
-      message,
-    );
-  }
   const attempt = (doc.retry?.attempt ?? 0) + 1;
-  const retryable = message.stopReason === "error" && !overflow && isRetryableAssistantError(message);
+  const { stopReason, errorMessage, provider, model: modelId } = message;
+  // Commits what comes of the response, then reports a request its provider failed, unless another step's commit came
+  // first. With `goesOn`, the run sends another request, which an abort that came meanwhile stops.
+  const commit = async (goesOn: boolean, build: (fresh: SessionDoc) => Change) => {
+    let stopped = false;
+    const stored = await engine.commitAt(ref, doc.head, (fresh) => {
+      stopped = fresh.abort !== undefined;
+      return build(fresh);
+    });
+    if (!stored || stopReason !== "error") return;
+    const error = errorMessage ?? "The model request failed";
+    const gaveUp = !goesOn || stopped;
+    engine.report({
+      ...ref,
+      kind: "request_failed",
+      purpose: "reply",
+      model: { provider, modelId },
+      error,
+      attempt,
+      gaveUp,
+    });
+  };
+  const overflow = stopReason === "error" && isContextOverflow(message);
+  if (overflow && engine.compaction.enabled && planCompaction(log, engine.compaction.keepRecentTokens) !== undefined) {
+    const holds = { run: step.run, overflow: clip(errorMessage ?? "Context overflow") };
+    await commit(true, (fresh) => ({
+      doc: startCompaction(spend(fresh, spent, message), "overflow", holds),
+      entries: sent({ type: "assistant", message }),
+    }));
+    return CONTINUE;
+  }
+  const retryable = stopReason === "error" && !overflow && isRetryableAssistantError(message);
   const ms = retryable ? engine.retryDelay(attempt) : undefined;
-  engine.requestFailed(ref, "reply", message, attempt, ms);
   if (ms !== undefined) {
-    const error = clip(message.errorMessage ?? "The model request failed");
-    await engine.commitAt(ref, doc.head, (fresh) => ({
+    const error = clip(errorMessage ?? "The model request failed");
+    await commit(true, (fresh) => ({
       doc: { ...withoutRequest(spend(fresh, spent, message)), retry: { attempt, at: Date.now() + ms, error } },
     }));
     return { kind: "sleep", ms };
@@ -359,7 +378,7 @@ async function ask(
   const sequential = callsOf(message).some(
     (call) => offered.find((tool) => tool.name === call.name)?.executionMode === "sequential",
   );
-  await engine.commitAt(ref, doc.head, (fresh) =>
+  await commit(false, (fresh) =>
     ending === undefined
       ? {
           doc: spend(fresh, spent, message),
@@ -375,20 +394,16 @@ async function ask(
   return CONTINUE;
 }
 
-async function startCompaction(
-  engine: Engine,
-  ref: SessionRef,
-  head: number,
-  { reason, holds }: { reason: "threshold" | "overflow"; holds: NonNullable<RunningCompaction["holds"]> },
-  entries: Entry[] = [],
-  spent = 0,
-  message?: AssistantMessage,
-): Promise<AdvanceResult> {
-  await engine.commitAt(ref, head, (fresh) => ({
-    doc: withCompaction(spend(fresh, spent, message), { status: "running", id: crypto.randomUUID(), reason, holds }),
-    entries,
-  }));
-  return CONTINUE;
+const startCompaction = (
+  doc: SessionDoc,
+  reason: "threshold" | "overflow",
+  holds: NonNullable<RunningCompaction["holds"]>,
+): SessionDoc => withCompaction(doc, { status: "running", id: crypto.randomUUID(), reason, holds });
+
+/** Why a compaction has no summary: its request failed or was never sent, or its answer is no summary. */
+interface FailedSummary {
+  readonly model: ModelRef;
+  readonly error: string;
 }
 
 /**
@@ -403,29 +418,47 @@ async function compact(
   compaction: RunningCompaction,
 ): Promise<AdvanceResult> {
   const { holds } = compaction;
+  const attempt = (compaction.retry?.attempt ?? 0) + 1;
   // The summary request's response, whose usage the commit that settles the compaction adds to what the session spent.
   let response: AssistantMessage | undefined;
-  const settle = async (state: CompactionState | undefined, entries: Entry[] = [], held?: string) => {
-    await engine.commitWith(ref, (fresh) => {
+  // Commits how the compaction goes on or ends, then reports the request that `failed`, if one did, unless the
+  // compaction ended meanwhile. An abort that came meanwhile stops the retry of one that its run waits for.
+  const settle = async (
+    state: CompactionState | undefined,
+    { entries = [], held, failed }: { entries?: Entry[]; held?: string | undefined; failed?: FailedSummary } = {},
+  ) => {
+    let gaveUp = false;
+    const stored = await engine.commitWith(ref, (fresh) => {
       if (fresh.compaction?.status !== "running" || fresh.compaction.id !== compaction.id) return undefined;
+      gaveUp = state?.status !== "running" || (holds !== undefined && fresh.abort !== undefined);
       const doc = withCompaction(spend(fresh, 0, response), state);
       return held !== undefined && fresh.run === holds?.run
         ? ended(doc, { reason: "error", code: "model_error", error: clip(held) })
         : { doc, entries };
     });
+    if (stored && failed !== undefined) {
+      engine.report({ ...ref, kind: "request_failed", purpose: "compaction", ...failed, attempt, gaveUp });
+    }
     return CONTINUE;
   };
-  const fail = (error: string) =>
-    settle({ status: "failed", error: clip(error) }, [], holds && (holds.overflow ?? `Compaction failed: ${error}`));
+  const fail = (error: string, failed?: FailedSummary) =>
+    settle(
+      { status: "failed", error: clip(error) },
+      { held: holds && (holds.overflow ?? `Compaction failed: ${error}`), ...(failed !== undefined && { failed }) },
+    );
   const plan = planCompaction(log, engine.compaction.keepRecentTokens);
-  if (plan === undefined) return settle(undefined, [], holds?.overflow);
+  if (plan === undefined) return settle(undefined, { held: holds?.overflow });
   if (compaction.retry !== undefined && compaction.retry.at > Date.now()) {
     return { kind: "sleep", ms: compaction.retry.at - Date.now() };
   }
   const found = await engine.modelFor(ref, doc);
   engine.checkOpen(ref.scope);
   if ("unavailable" in found) return fail(found.unavailable);
-  if ("missing" in found) return fail(`Model ${found.missing.provider}/${found.missing.modelId} is not available`);
+  if ("missing" in found) {
+    const { provider, modelId } = found.missing;
+    const error = `Model ${provider}/${modelId} is not available`;
+    return fail(error, { model: { provider, modelId }, error });
+  }
   const { models, model } = found;
   const { providerSessionId } = doc;
   const level = engine.thinkingLevel(doc);
@@ -465,14 +498,17 @@ async function compact(
   const outcome = summaryOf(message);
   if ("summary" in outcome) {
     const { summary } = outcome;
-    return settle(undefined, [
-      { type: "compaction", summary, firstKept: plan.firstKept, reason: compaction.reason, at: Date.now() },
-    ]);
+    const { reason } = compaction;
+    return settle(undefined, {
+      entries: [{ type: "compaction", summary, firstKept: plan.firstKept, reason, at: Date.now() }],
+    });
   }
-  const attempt = (compaction.retry?.attempt ?? 0) + 1;
   const ms = outcome.retryable ? engine.retryDelay(attempt) : undefined;
-  engine.requestFailed(ref, "compaction", message, attempt, ms);
-  if (ms === undefined) return fail(outcome.error);
-  await settle({ ...compaction, retry: { attempt, at: Date.now() + ms } });
+  const failed = {
+    model: { provider: message.provider, modelId: message.model },
+    error: message.errorMessage ?? outcome.error,
+  };
+  if (ms === undefined) return fail(outcome.error, failed);
+  await settle({ ...compaction, retry: { attempt, at: Date.now() + ms } }, { failed });
   return { kind: "sleep", ms };
 }

@@ -64,7 +64,7 @@ puts Motoko's own words in place of it:
 | ---------------- | -------------------------------------------------------------------------------------------------- |
 | `assistant:end`  | `The model request failed.`                                                                        |
 | `retry:wait`     | `The model request failed.`                                                                        |
-| `tool:end`       | `The call failed.`                                                                                 |
+| `tool:end`       | `The call failed.`, or why Motoko itself ended the call                                            |
 | `compaction:end` | `The compaction failed.`                                                                           |
 | `run:end`        | `The model request failed.` for `model_error` and `no_credentials`, else `The run did not finish.` |
 
@@ -72,26 +72,29 @@ A `run:end` with the code `turn_limit`, `time_limit`, `budget_exceeded` or `no_m
 Motoko's words already. An event with no `error` gets none, and every other field stays as it is. So a UI chooses what to
 show by `code` and `status`.
 
+Motoko itself ends some calls without a result of their tool, and the client reads why: `No reply came in time.` for a
+deferred call past its deadline, `The run used up its tool calls.` for a call past the run's `maxToolCalls`, and
+`The tool is not available.` for a call of a tool the session does not have.
+
 What the app wants its users to read of a failed call goes in the result's `details`, which `publicEvent` leaves alone. An
 app that shows more passes the transport a `present`, which gets each event as the runtime gave it:
 
-```ts
-// Users of this app read why a call failed, as its tools wrote it, and nothing of the provider's.
-const present = (event: MotokoEvent) => (event.type === "tool:end" ? event : publicEvent(event));
-```
+<include meta='title="examples/present.ts"'>../../../../../packages/wire/examples/present.ts</include>
 
 `motokoHandler` and `sessionEventStream` ([over HTTP](/docs/node/calls-and-session-events-over-http)) and
 `MotokoCapability` ([over a socket](/docs/cloudflare/serving-the-socket)) take `present`.
 
 <Callout type="warn" title="session.events is the server's">
-  `session.events()` on the server gives each error as it came, for the app's logs. An app that sends those events to a
-  client itself, over its own RPC or socket, must put each through `publicEvent`. `publicRunError({ code, error })` does
+  `session.events()` on the server gives each error as it came, for the app's logs, and so does motoko-pi's
+  [`onEvent`](/docs/pi/events-from-committed-state#every-sessions-events). An app that sends those events to a client
+  itself, over its own RPC or socket, must put each through `publicEvent`. `publicRunError({ code, error })` does
   the same for the outcome of a [`wait`](/docs/core/waiting-for-an-answer). It gives the `error` only when that is in
   Motoko's words.
 </Callout>
 
-The model that asked a sub-agent or another agent reads no provider's words either, as it may repeat them. It reads only
-the code, such as `The sub-agent ended without an answer (model_error).`
+The model that asked a sub-agent or another agent reads no provider's words either, as it may repeat them. It reads
+the code, such as `The sub-agent ended without an answer (model_error).`, and the error only when that is in Motoko's
+words, as in `(turn_limit: 3 turns)`.
 
 ## Steering and the queue
 

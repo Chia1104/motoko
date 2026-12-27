@@ -221,6 +221,9 @@ type InstanceReport =
       kind: "reply_failed"; sessionId: string; requestId: string;
       to: { scope, sessionId, toolCallId };  // 回覆地址，不含它的 token
       attempt: number; gaveUp: boolean }
+  | { source: "runtime"; scope: StorageScope; error: string;
+      kind: "request_failed"; sessionId: string; purpose: "reply" | "compaction";
+      model?: ModelRef; attempt: number; gaveUp: boolean }
   | { source: "runtime"; scope: StorageScope; kind: "state_invalid"; sessionId: string; state: string; error: string }
   | { source: "runtime"; scope: StorageScope; kind: "image_missing"; sessionId: string; ref: string }
   | { source: "runtime"; scope: StorageScope; error: unknown; kind: "image_read_failed"; sessionId: string; ref: string };
@@ -236,6 +239,8 @@ type InstanceReport =
 - `erase_failed`：host 抹除已刪除的 session 失敗。runtime 會在 instance 下一次關閉時重試。
 - `ports_failed`：`portsFor` 對它指名的工具呼叫失敗，那次呼叫以錯誤結果結束（[`portsFor(call)`](/docs/pi/models-and-ports-per-caller#portsforcall)）。
 - `auto_approve_failed`：`autoApprove` 對它指名的呼叫丟出錯誤或 reject，這個呼叫改為等待操作者；或是 runtime 無法 commit `autoApprove` 放行的呼叫的核准（[持久核准](/docs/pi/durable-approval#calls-autoapprove-decides)）。
+
+`request_failed` 是 provider 使其失敗的模型請求，或因其他原因沒有得到摘要的 compaction。它的 `error` 是 provider 的原文，[用戶端讀不到](/docs/wire/events#what-a-client-reads-of-an-error)，所以 app 在這裡把它寫入日誌。`attempt` 從 1 開始，`model` 只在 `reply` 時才有。run 或 compaction 還會繼續時，`gaveUp` 是 `false`，也就是請求會重送，或 overflow 之後會做 compaction。在那之前的 abort 會結束 run，不會再有回報。runtime 和 `onEvent` 一樣從 session 的 commit 讀出這些失敗，所以 [`onEvent` 聽不到的](/docs/pi/events-from-committed-state#every-sessions-events)它也不會回報。
 
 `state_invalid` 以 `state` 指名一個狀態，它保存的值被 schema 拒絕，`error` 是 schema 的錯誤。這個狀態讀成了它的 `initial`（[Session 狀態](/docs/core/session-state#changing-its-shape)）。
 

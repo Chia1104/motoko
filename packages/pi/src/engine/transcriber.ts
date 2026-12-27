@@ -230,7 +230,7 @@ function queueOf(view: ConversationView | undefined): MotokoEventOf<"queue"> {
   return { type: "queue", items: inbox.flatMap((item) => (item.mode === "write" ? [] : [queuedInput(item)])) };
 }
 
-const newestOf = (view: ConversationView): number => view.entries.at(-1)?.id ?? view.before ?? 0;
+export const newestOf = (view: ConversationView): number => view.entries.at(-1)?.id ?? view.before ?? 0;
 
 const answering = (live: LiveState | undefined) =>
   live?.run !== undefined && !wrappingUp(live) ? live.run.inputs[0] : undefined;

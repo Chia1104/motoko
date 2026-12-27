@@ -418,26 +418,6 @@ export class Engine {
     }
   }
 
-  /** Reports a model request its provider failed, if it did, whose resend waits `retryMs`, or which goes no more. */
-  requestFailed(
-    ref: SessionRef,
-    purpose: DurableUsage["purpose"],
-    message: AssistantMessage,
-    attempt: number,
-    retryMs: number | undefined,
-  ): void {
-    if (message.stopReason !== "error") return;
-    this.report({
-      ...ref,
-      kind: "request_failed",
-      purpose,
-      model: { provider: message.provider, modelId: message.model },
-      error: message.errorMessage ?? "The model request failed",
-      attempt,
-      gaveUp: retryMs === undefined,
-    });
-  }
-
   /** Reports the usage of a model request to the app, which meters it. */
   meter(ref: SessionRef, purpose: DurableUsage["purpose"], message: AssistantMessage): void {
     try {

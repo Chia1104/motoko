@@ -123,8 +123,8 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
   ([Calls the app decides](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md#calls-the-app-decides)).
   A tool that may act only on a person's word reads `approvedBy` from its context, never a record of its own, which a
   restart loses ([Tools](https://motoko.chia1104.dev/docs/core/definitions.md#tools)).
-- **Never send a session's events to a client as they are.** On the server, `session.events()` and `wait` quote the
-  provider's and the tools' own errors, which may hold part of a key. `motokoHandler`, `sessionEventStream` and
+- **Never send a session's events to a client as they are.** On the server, `session.events()`, `wait` and
+  motoko-pi's `onEvent` quote the provider's and the tools' own errors, which may hold part of a key. `motokoHandler`, `sessionEventStream` and
   `MotokoCapability` hide them. An app with a transport of its own puts each event through wire's `publicEvent`
   ([What a client reads of an error](https://motoko.chia1104.dev/docs/wire/events.md#what-a-client-reads-of-an-error)).
 - **Say what a message does to a busy session.** `whenBusy: "queue"`, the default, starts the next run after this one

@@ -21,6 +21,7 @@ import {
   runEndsOf,
   eventOf,
   callTool,
+  shownErrors,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
 
@@ -124,6 +125,7 @@ export const repliesCases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Ask Bob why", requestId: "m1" });
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.error, "No reply came in time.", "the call's error");
+    assertEqual(shownErrors(items), ["No reply came in time."], "what a client reads of the call's error");
     if (!lastMessages[1]?.includes("No reply came in time.")) fail(`the model read ${show(lastMessages[1])}`);
     const { toolCallId, token } = asked[0]!.replyTo;
     await assertRejects(
