@@ -18,9 +18,9 @@ import type { MotokoEvent, Cursor, CursorPosition, RunStatus, StreamItem } from 
 
 import { decisionsOf, gateOfTask } from "./approvals.ts";
 import { callsOf } from "./calls.ts";
-import { isInput, joinsRun, pagesOf } from "./inputs.ts";
+import { ContinueEntry, isInput, joinsRun, pagesOf } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
-import { ContinueEntry, inboxOf, liveOf, stoppedOr, Transcriber } from "./transcriber.ts";
+import { inboxOf, liveOf, stoppedOr, Transcriber } from "./transcriber.ts";
 import type { Endings, History, Position, RunEnding, ToolInfo, Transcribed } from "./transcriber.ts";
 import { BudgetStopsDoc, budgetStopOf } from "./usage.ts";
 

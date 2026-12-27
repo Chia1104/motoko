@@ -98,6 +98,16 @@ The next step ends the run as `aborted`, and ends its open calls as `aborted` to
 finds that its run has ended. That happens when another worker ended the aborted run first, which clears the mark with
 the run.
 
+An aborted run keeps the reply it streamed so far, and what its request spent. Only the step that sent the request has
+them. So the step marks the session's document before it sends the request, and an abort that finds the mark gives
+that step 3 seconds to end the run. A driver that the abort started beside it gets `sleep` for the time left. After
+that, any step ends the run, without the reply, because the step that sent the request may have died. An abort that
+finds no request ends the run at once.
+
+A request that fails takes its mark away. Two drivers may each have a request going on, though, and then the mark stays
+until the run's next reply or its end, so an abort still waits for the one that streams. A step called again after it
+was cut off leaves the same mark, so an abort during a later retry's wait may end the run 3 seconds later.
+
 A step that read a request's images reads the session once more before it sends the request. It sends the request only
 while its run still goes. A failure of that read throws the step, for its driver to call again.
 
@@ -120,8 +130,10 @@ after a sleep, a tool call, and a gated call that parks until it is approved. Th
 
 Each run must fold to the clean run's view, except for times and the replies' usage. A step that runs again sends its
 request again, under the session's [provider session id](/docs/durable/what-it-runs#the-provider-session), and the
-provider reads more of the resent request from its cache. A last case aborts a session whose retry sleeps for an hour,
-and the run must end within the suite's timeout.
+provider reads more of the resent request from its cache.
+
+Two more cases abort a session. One aborts it while its retry sleeps for an hour, and the run must end within the
+suite's timeout. The other aborts it while a reply streams, and the run must keep what streamed.
 
 A driver that drops a start arriving while its loop finishes breaks promise 1, and it may still pass. The window for
 that is a few microtasks wide.

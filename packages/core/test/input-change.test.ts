@@ -35,8 +35,9 @@ describe("storedInputChange", () => {
     }
     expect(() => storedInputChange(agent, { tools: ["unknown"] }, fallback)).toThrow(TypeError);
     expect(() => storedInputChange(agent, { model: null }, undefined)).toThrow(TypeError);
-    for (const maxTurns of [0, 1.5, Number.NaN]) {
-      expect(() => storedInputChange(agent, { maxTurns }, fallback)).toThrow(RangeError);
+    for (const limit of [0, 1.5, Number.NaN]) {
+      expect(() => storedInputChange(agent, { maxTurns: limit }, fallback)).toThrow(RangeError);
+      expect(() => storedInputChange(agent, { maxToolCalls: limit }, fallback)).toThrow(RangeError);
     }
   });
 });

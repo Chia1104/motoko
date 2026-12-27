@@ -437,7 +437,13 @@ export const inputsCases: Record<string, RuntimeCase> = {
     script([fauxAssistantMessage("Thought."), fauxAssistantMessage("Again."), fauxAssistantMessage("Plain.")]);
     const { id } = await instance.createSession({ thinkingLevel: "low" });
     const session = instance.session(id);
-    const configure = { model: reasoningModel, thinkingLevel: "high", maxTurns: 4, tools: ["lookup"] } as const;
+    const configure = {
+      model: reasoningModel,
+      thinkingLevel: "high",
+      maxTurns: 4,
+      maxToolCalls: 6,
+      tools: ["lookup"],
+    } as const;
     const first = await session.submit({ text: "Think", requestId: "m1", configure });
     await readUntil(session, runEnds(1));
     assertEqual(
@@ -445,8 +451,7 @@ export const inputsCases: Record<string, RuntimeCase> = {
       first,
       "a retried submit, whose configure is refused now",
     );
-    const { model, thinkingLevel, maxTurns, tools } = await session.settings();
-    assertEqual({ model, thinkingLevel, maxTurns, tools }, configure, "the settings after the input's run");
+    assertEqual(await session.settings(), configure, "the settings after the input's run");
     await session.submit({ text: "Again", requestId: "m2" });
     await readUntil(session, runEnds(2));
     assertEqual(
@@ -457,12 +462,11 @@ export const inputsCases: Record<string, RuntimeCase> = {
       ],
       "the model requests",
     );
-    const defaults = { model: null, thinkingLevel: null, maxTurns: null, tools: null };
+    const defaults = { model: null, thinkingLevel: null, maxTurns: null, maxToolCalls: null, tools: null };
     await session.submit({ text: "Plain", requestId: "m3", configure: defaults });
     await readUntil(session, runEnds(3));
-    const after = await session.settings();
     assertEqual(
-      { model: after.model, thinkingLevel: after.thinkingLevel, maxTurns: after.maxTurns, tools: after.tools },
+      await session.settings(),
       { model: defaultModel, thinkingLevel: "off", tools: agent.tools.map((tool) => tool.name) },
       "the settings after null",
     );

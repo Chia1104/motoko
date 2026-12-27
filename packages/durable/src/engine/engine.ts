@@ -50,6 +50,11 @@ export const DONE: AdvanceResult = { kind: "done" };
 export const TIMING = {
   /** A step's work whose read of its session failed reads again after `firstMs`, then twice as long, up to `maxMs`. */
   watchRetry: { firstMs: 100, maxMs: 5_000 },
+  /**
+   * How long the step whose model request an abort stopped has to end the run with the reply it got so far. Another step
+   * ends the run after that, as the one that sent the request may be gone.
+   */
+  abortGraceMs: 3_000,
   /** What the `waitRecheckMs` option defaults to. */
   recheckMs: 10_000,
   /** A call's running output is published at most this often, as each update holds all of it. */

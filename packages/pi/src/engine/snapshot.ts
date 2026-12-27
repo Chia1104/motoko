@@ -39,13 +39,13 @@ import { idFromString } from "../ids.ts";
 import { extensionName } from "./bind.ts";
 import { toolsChangeOf } from "./changes.ts";
 import { historyOfRecord, HistoryRecord, ImportedDoc, recordOf } from "./history.ts";
-import { detailsOf, inputContent, inputRuleOf, metadataOf, pagesOf } from "./inputs.ts";
+import { ContinueEntry, detailsOf, inputContent, inputRuleOf, metadataOf, pagesOf } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { SessionsDoc, TitlesDoc } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { exportedState, importState } from "./state.ts";
-import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
+import { AnsweredEntry } from "./transcriber.ts";
 import type { Transcribed } from "./transcriber.ts";
 import { sessionsSpent } from "./usage.ts";
 import { entryAt } from "./watch.ts";
@@ -399,6 +399,7 @@ async function sessionOf(
         model: { provider: state.model.provider, modelId: state.model.modelId },
         ...(state.thinkingLevel !== undefined && { thinkingLevel: state.thinkingLevel }),
         ...(state.maxTurns !== undefined && { maxTurns: state.maxTurns }),
+        ...(record.maxToolCalls !== undefined && { maxToolCalls: record.maxToolCalls }),
         ...(record.tools !== undefined && { tools: record.tools }),
         ...(record.requiresApproval !== undefined && { requiresApproval: record.requiresApproval }),
         ...(record.budget !== undefined && { budget: record.budget }),
@@ -545,7 +546,7 @@ export async function importSessions(
         });
       }
       if (session.state !== undefined) await importState(tx, conversationId, session.state);
-      const { tools, requiresApproval: rule, budget } = session.settings;
+      const { tools, requiresApproval: rule, budget, maxToolCalls } = session.settings;
       const parent = session.parent === undefined ? undefined : ids.get(session.parent.sessionId);
       const carried = carriedRules(session.history).at(-1);
       doc.sessions[id] = {
@@ -557,6 +558,7 @@ export async function importSessions(
         ...(rule !== undefined && { requiresApproval: rule }),
         ...(carried !== undefined && { inputRules: true, continued: { add: [...carried.add] } }),
         ...(tools !== undefined && { tools }),
+        ...(maxToolCalls !== undefined && { maxToolCalls }),
         ...(budget !== undefined && { budget }),
         ...(session.requestId !== undefined && { requestId: session.requestId }),
         ...(session.agent !== undefined && { agent: session.agent }),

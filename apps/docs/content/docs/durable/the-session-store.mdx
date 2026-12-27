@@ -36,7 +36,7 @@ A session is one JSON document and one append-only log of entries, numbered from
   idempotency keys of `submit` and `continue` with where each one's input went. It holds the log's head, the open run,
   the time the run has worked, and the first entry the model reads after the newest compaction. It holds the asks
   whose answers wait, with the entry each one's input became. It holds an abort, the inputs an abort took and no
-  call has handed back yet, a retry's wait, a compaction that waits for its summary, and `active`, which says whether a driver steps the session. A child session's document also
+  call has handed back yet, a model request going on, a retry's wait, a compaction that waits for its summary, and `active`, which says whether a driver steps the session. A child session's document also
   names its sub-agent and the delegate's call that owns it. A session that an
   [import](/docs/core/moving-an-instance) made names its id in the snapshot and the snapshot's digest.
 - The entries record what happened. They hold inputs, a `continue`, what the model is told of the agent's instructions

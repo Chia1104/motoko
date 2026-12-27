@@ -16,6 +16,7 @@ import {
   startDelegate,
   stateReader,
   storeImages,
+  toolCallLimitText,
   toolState,
   validated,
 } from "@chia1104/motoko-core";
@@ -163,14 +164,16 @@ async function checked(
 /**
  * The step of a run whose model called tools: it takes one open call one move on. It has the call's tool `check` it,
  * parks the run at a call that waits for a decision, ends a call that cannot run or was declined, runs an app tool's
- * call to its result, or hands a deferred tool's or a delegate's call on to `deferred` or `delegate`.
+ * call to its result, or hands a deferred tool's or a delegate's call on to `deferred` or `delegate`. `past` holds the
+ * calls past the round's `maxToolCalls`, which end without running.
  */
 export async function callTools(
   engine: Engine,
   ref: SessionRef,
   agent: AgentDefinition,
   doc: SessionDoc,
-  { run, sequential, calls, inputs }: Extract<Step, { kind: "tools" }>,
+  { run, sequential, maxToolCalls, calls, inputs }: Extract<Step, { kind: "tools" }>,
+  past: ReadonlySet<string>,
 ): Promise<AdvanceResult> {
   const time = engine.timeLeft(ref, doc);
   if (time !== undefined && time.left <= 0) return timeUp(engine, ref, agent, doc.head, calls, time.limit);
@@ -179,6 +182,7 @@ export async function callTools(
     asked ||
     (defer === undefined &&
       delegate === undefined &&
+      !past.has(call.id) &&
       offered.has(call.name) &&
       isGated(agent, offered.get(call.name)!, doc.requiresApproval, inputs));
   // A sequential round takes its calls in call order, so no call passes one that waits for a decision. A parallel
@@ -215,6 +219,7 @@ export async function callTools(
     if (next.delegate !== undefined) await cancel(engine, ref, agent, [next]);
     return finish(doc.head, "error", `Tool \`${call.name}\` is not available in this session`);
   }
+  if (past.has(call.id)) return finish(doc.head, "error", toolCallLimitText(maxToolCalls!));
   // pi-ai gives `{}` for arguments that are no JSON object, which a tool of no required parameter would take.
   const parsed =
     call.argumentsError === undefined
@@ -537,7 +542,14 @@ async function delegate(
                   },
                 ],
                 children: made.map(
-                  ({ id, agent, model, thinkingLevel = fresh.thinkingLevel, maxTurns = fresh.maxTurns }) => ({
+                  ({
+                    id,
+                    agent,
+                    model,
+                    thinkingLevel = fresh.thinkingLevel,
+                    maxTurns = fresh.maxTurns,
+                    maxToolCalls = fresh.maxToolCalls,
+                  }) => ({
                     id,
                     doc: {
                       createdAt: at,
@@ -547,6 +559,7 @@ async function delegate(
                       model: model ?? tool.agents.find(({ kind }) => kind === agent)?.model ?? fresh.model,
                       ...(thinkingLevel !== undefined && { thinkingLevel }),
                       ...(maxTurns !== undefined && { maxTurns }),
+                      ...(maxToolCalls !== undefined && { maxToolCalls }),
                       providerSessionId: crypto.randomUUID(),
                       head: 0,
                       active: false,

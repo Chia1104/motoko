@@ -62,7 +62,7 @@ session 的 `budget` 是它在不再接受 input、不再開始 run 之前可以
 - **在 run 開始時停下。** runtime 在 run 的第一次模型請求之前，以及這個請求的每次重試之前，會再檢查一次上限。session 到達上限之後才開始的 run 會在那裡結束，不送任何請求。一種情況是前一個 run 進行時接受的 input 所開始的 run。另一種情況是第一次請求因暫時性原因失敗，卻已經花完剩下 budget 的 run。
 - **停下之後留下什麼。** 被停下的 run 以 `run:end` 結束，帶有 `reason: "error"`、`code: "budget_exceeded"`，以及 `submit` 會用來 reject 的錯誤。它的 input 以同樣的 reason、code 和錯誤 settle 為 `unanswered`（[等待回答](/docs/core/waiting-for-an-answer)）。其中的 ask 收到的回答是 `The asked agent ended without an answer (budget_exceeded: <error>).`。還排在這個 run 後面的 input 會 settle 為 `withdrawn`，因為之後不會有 run 接下它們。其中的 ask 會以錯誤形式收到 `DROPPED_ASK_ANSWER`，也就是 `The asked agent never answered.`。
 - **只停 session 自己的 run。** delegate 的 child session 沒有自己的 budget，所以只有 session 自己的 run 會停下。
-- **沒有硬上限。** run 的第一次請求得到回應之後，就沒有東西再檢查 budget。session 到達 budget 時正在進行的 run 會進行到結束，可能花超過 budget。`maxTurns` 限制一次 run 的工具輪數（[session 的執行設定](/docs/core/what-a-session-runs-with)）。
+- **沒有硬上限。** run 的第一次請求得到回應之後，就沒有東西再檢查 budget。session 到達 budget 時正在進行的 run 會進行到結束，可能花超過 budget。`maxTurns` 限制一次 run 的工具輪數，`maxToolCalls` 限制它的工具呼叫次數（[session 的執行設定](/docs/core/what-a-session-runs-with)）。
 - **變更。** `createSession({ budget })` 設定 budget。`configure({ budget })` 整個取代它，`null` 則移除它。`settings()` 會顯示它。提高 budget 後，已花完舊 budget 的 session 可以再接受 input。
 - **檢查。** budget 必須是由 `maxCost` 和 `maxTokens` 組成的物件，出現的欄位都必須是 0 以上的有限數字。其他值會以 `TypeError` reject，什麼都不改變。兩個上限都沒有的 budget 什麼都不限制。
 

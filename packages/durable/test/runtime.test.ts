@@ -1,7 +1,7 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool, ModelsUnavailableError } from "@chia1104/motoko-core";
@@ -48,6 +48,82 @@ describe("the durable runtime", () => {
         if (event.type === "run:end") break;
       }
       expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("ends an aborted run whose step died with its model request, once that step had its time", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    const { promise: requested, resolve: request } = Promise.withResolvers<void>();
+    // The step that sends it never comes back, as in a process that died.
+    const lost: FauxResponseStep = () => {
+      request();
+      return new Promise(() => undefined);
+    };
+    const { runtime } = fauxRuntime(agent, [lost], { start: () => undefined });
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      const session = instance.session(id);
+      const ref = { scope: instance.scope, sessionId: id };
+      const { submissionId } = await session.submit({ text: "Hi", requestId: "m1" });
+      void runtime.advance(ref);
+      await requested;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      await session.abort();
+      expect(await runtime.advance(ref)).toEqual({ kind: "sleep", ms: 3_000 });
+      vi.setSystemTime(Date.now() + 1_000);
+      await session.abort();
+      expect(await runtime.advance(ref)).toEqual({ kind: "sleep", ms: 2_000 });
+      vi.setSystemTime(Date.now() + 2_000);
+      expect(await runtime.advance(ref)).toEqual({ kind: "continue" });
+      expect(await session.wait(submissionId)).toEqual({ status: "unanswered", reason: "aborted", code: "aborted" });
+    } finally {
+      vi.useRealTimers();
+      await runtime.close();
+    }
+  });
+
+  it("keeps the reply an abort stopped when a second step's request of the run failed beside it", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    const text = "Apples and pears. ".repeat(200);
+    const faux = fauxProvider({ tokensPerSecond: 50, tokenSize: { min: 2, max: 2 } });
+    faux.setResponses([
+      fauxAssistantMessage(text),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 service unavailable" }),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: () => undefined,
+      retry: { baseDelayMs: 60 * 60_000 },
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      const session = instance.session(id);
+      const ref = { scope: instance.scope, sessionId: id };
+      await session.submit({ text: "Hi", requestId: "m1" });
+      const streamed = read(session, (events) => events.some((event) => event.type === "assistant:delta"));
+      const first = runtime.advance(ref);
+      await streamed.done;
+      expect((await runtime.advance(ref)).kind).toBe("sleep");
+      const { events, done } = read(session, runEnds(1));
+      await session.abort();
+      await Promise.all([runtime.advance(ref), first]);
+      await done;
+      const replies = foldEvents(events).items.flatMap((item) => (item.kind === "assistant" ? [item.text] : []));
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).not.toBe("");
+      expect(text.startsWith(replies[0]!)).toBe(true);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
+      expect((await session.usage()).total.output).toBeGreaterThan(0);
     } finally {
       await runtime.close();
     }
@@ -285,6 +361,49 @@ describe("the durable runtime", () => {
         { scope: { kind: "notes", name: "a" }, sessionId: session.id, kind: "advance_failed", error: broken },
       ]);
     });
+  });
+
+  it("keeps the result of a call that runs as a configure lowers maxToolCalls and another step comes", async () => {
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const { promise: running, resolve: run } = Promise.withResolvers<void>();
+    const look = defineTool({
+      name: "look",
+      description: "Look a note up",
+      tier: "read",
+      replay: "safe",
+      parameters: z.object({ key: z.string() }),
+      execute: async ({ key }) => {
+        if (key === "b") {
+          run();
+          await released;
+        }
+        return { text: `note ${key}` };
+      },
+    });
+    const agent = defineAgent({ kind: "looks", instructions: "You look notes up.", tools: [look] });
+    const calls = ["a", "b"].map((key) => fauxToolCall("look", { key }, { id: `look-${key}` }));
+    const replies = [fauxAssistantMessage(calls, { stopReason: "toolUse" }), fauxAssistantMessage("Done.")];
+    const { runtime } = fauxRuntime(agent, replies);
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      const session = instance.session(id);
+      const { events, done } = read(session, runEnds(1));
+      await session.submit({ text: "Look them up", requestId: "m1" });
+      await running;
+      await session.configure({ maxToolCalls: 1 });
+      const beside = runtime.advance({ scope: instance.scope, sessionId: id });
+      // A step that refuses the call ends before the call does.
+      await Promise.race([beside, new Promise((resolve) => setTimeout(resolve, 50))]);
+      release();
+      await Promise.all([beside, done]);
+      expect(endsOf(events)).toEqual([
+        ["look-a", "ok"],
+        ["look-b", "ok"],
+      ]);
+    } finally {
+      await runtime.close();
+    }
   });
 
   it("sends a failed request again maxRetries times, and refuses a retry whose numbers are not ones", async () => {

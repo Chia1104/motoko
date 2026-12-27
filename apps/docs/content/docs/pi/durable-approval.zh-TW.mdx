@@ -5,7 +5,9 @@ description: "核准關卡如何把呼叫暫停在已 commit 的狀態裡、appr
 
 agent 的 policy 把關某個呼叫的 tier 時，核准關卡會暫停這個呼叫，直到 app 用 `approve()` 決定它。session 有自己的規則時，由規則取代 policy。run 的 input 加上的 tier，不論兩者怎麼說都要把關（[Input 的核准規則](/docs/core/what-a-session-runs-with#an-inputs-approval-rule)）。關卡是一個 `beforeTool` hook，回傳 `{ sleep: { signals: [ApprovalSignal.key(callId)] } }`，也就是 pi-durable 的關卡。暫停就是這個呼叫的工具任務已 commit 的狀態，記憶體裡沒有任何東西在等待。關卡會審查 session 的每個呼叫，包括 app extension 的工具呼叫。
 
-input 把它的規則存在自己的 entry 裡。關卡從 `pi.live` 的 `run.first` 開始，從 run 的 input entry 讀出它們的規則，和 `runInputs` 一樣，所以 `continue` 會讀到它接續的那個 run 的規則。`continue` 自己的規則，以及它延續的、不在任何 pi-durable input 裡的 tier（例如匯入的歷史紀錄的），存在 sessions 紀錄裡，記在那個 continue 的 submission 底下。關卡會把它們加進 `pi.live` 的 input 列有那個 submission 的 run。只有收過帶規則 input 的 session 才會讀，sessions 紀錄會標記這件事，所以其他 session 在關卡不讀任何 entry。
+input 把它的規則存在自己的 entry 裡。關卡從 `pi.live` 的 `run.first` 開始，從 run 的 input entry 讀出它們的規則，和 `runInputs` 一樣，所以 `continue` 會讀到它接續的那個 run 的規則。`continue` 自己的規則，以及它延續的、不在任何 pi-durable input 裡的 tier（例如匯入的歷史紀錄的），存在 sessions 紀錄裡，記在那個 continue 的 submission 底下。關卡會把它們加進 `pi.live` 的 input 列有那個 submission 的 run。只有收過帶規則 input 的 session 才會讀，sessions 紀錄會標記這件事。
+
+關卡也會依 session 的 [`maxToolCalls`](/docs/core/what-a-session-runs-with#each-setting) 計算 run 的呼叫次數，這個上限存在 sessions 紀錄裡。對模型發出的呼叫，關卡從開始這次 run 的 `continue` 或訊息起，讀取 run 的 entry。超過上限的呼叫，在工具的 `check` 和任何詢問之前就被擋下。關卡在判斷呼叫時才讀取上限，所以在依呼叫順序執行的回合裡，修改也會影響這個回合還沒輪到的呼叫。input 沒有帶規則、也沒有 `maxToolCalls` 的 session，在關卡不讀任何 entry。
 
 有些呼叫會因為自己的原因休眠。delegate 的呼叫開始之後就會休眠，等它的 child 工作。deferred 呼叫在等待回覆時休眠。app 工具的呼叫可能為了自己的工作而暫停。runtime 把這些暫停逐一記在 `runtime.calls`，所以它們都不會提出問題。
 
@@ -27,7 +29,7 @@ autoApprove?: (call: ApprovalCall, api: CallApi, context: Context) => boolean | 
 
 instance 重啟、registry 重新安裝，以及決定送達時，關卡都會再執行一次。它先讀取訊號。它讓核准的呼叫通過，擋下被拒絕的呼叫，不管那時 session 的規則怎麼說。接著一個 `afterTool` hook 把 `This call was declined: <comment>` 當作被拒絕呼叫的結果交給模型。沒有 comment，或 comment 是空白時，結果是 `This call was declined.`。這段文字不提是誰拒絕的，所以不管 app 的 prompt 說由誰決定，它都說得通。
 
-工具的 `check` 拒絕的呼叫，以及參數被工具的 `parameters` 拒絕、又需要把關的呼叫，關卡也會擋下。關卡把原因 memoize 為 `motoko.gate.refused`，同一個 hook 把這段訊息當作呼叫的結果交給模型。巢狀呼叫收到的則是錯誤碼為 `refused` 的錯誤診斷。
+超過 `maxToolCalls` 的呼叫、工具的 `check` 拒絕的呼叫，以及參數被工具的 `parameters` 拒絕、又需要把關的呼叫，關卡也會擋下。關卡把原因 memoize 為 `motoko.gate.refused`，同一個 hook 把這段訊息當作呼叫的結果交給模型。巢狀呼叫收到的則是錯誤碼為 `refused` 的錯誤診斷。模型寫的參數不合法時，pi-durable 在任何 `beforeTool` hook 執行之前就會拒絕呼叫，所以這種呼叫超過上限時，由 `afterTool` hook 自己計算次數，模型一樣會讀到上限已用完。
 
 ## 詢問呼叫時用的參數 [#the-arguments-a-call-is-asked-about]
 

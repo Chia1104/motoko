@@ -49,6 +49,7 @@ import {
   withoutQueue,
 } from "./doc.ts";
 import type { Build } from "./doc.ts";
+import { TIMING } from "./engine.ts";
 
 function refuseOwned({ id, doc }: StoredSession): void {
   if (doc.parent !== undefined) throw new SessionOwnedError(id);
@@ -267,7 +268,8 @@ export function replied(input: ReplyInput): Build<ReplyResult> {
 
 /**
  * Marks the run for its next step to stop, and drops the queue. An idle session only drops its queue. The document keeps
- * the inputs taken but asks for `handedBack`, so a call whose driver's `start` failed loses none.
+ * the inputs taken but asks for `handedBack`, so a call whose driver's `start` failed loses none. A model request going
+ * on has a while to end the run itself.
  */
 export const aborted: Build<void> = ({ stored: { doc } }) => {
   const stops = doc.run !== undefined && doc.abort !== doc.run;
@@ -281,6 +283,10 @@ export const aborted: Build<void> = ({ stored: { doc } }) => {
         ...withoutQueue(doc),
         ...(taken.length > 0 && { withdrawn: [...(doc.withdrawn ?? []), ...taken] }),
         ...(doc.run !== undefined && { abort: doc.run }),
+        ...(stops &&
+          doc.requesting !== undefined && {
+            requesting: { ...doc.requesting, endsBy: Date.now() + TIMING.abortGraceMs },
+          }),
         ...((doc.run !== undefined || asks) && { active: true }),
       },
     },

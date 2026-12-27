@@ -64,14 +64,14 @@ import { decide, ruleOf } from "./approvals.ts";
 import { ask } from "./asks.ts";
 import { keepChange, placedChanges } from "./changes.ts";
 import { ImportedDoc } from "./history.ts";
-import { contextSession, pagesOf, resolveInput } from "./inputs.ts";
+import { ContinueEntry, contextSession, pagesOf, resolveInput } from "./inputs.ts";
 import type { ResolvedInput, UnresolvedInput } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { applyReply } from "./replies.ts";
 import { infoOf, SessionsDoc, TitlesDoc, touch } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
-import { AnsweredEntry, ContinueEntry, withdrawnInput } from "./transcriber.ts";
+import { AnsweredEntry, withdrawnInput } from "./transcriber.ts";
 import { familySpent, refuseOverBudget } from "./usage.ts";
 import { entryAt } from "./watch.ts";
 
@@ -558,13 +558,14 @@ export class Session implements MotokoSession {
       // and the lazy ones `tool_search` has yet to load. Motoko never narrows `modelTools`, so each is in one of them.
       const enabled = new Set([...agent.tools, ...agent.callable, ...agent.deferred].map((tool) => tool.name));
       const rule = ruleOf(opened.sessions, conversation.id);
-      const { metadata, budget } = opened.sessions?.sessions[sessionId] ?? {};
+      const { metadata, budget, maxToolCalls } = opened.sessions?.sessions[sessionId] ?? {};
       // Copies, because the session's record is pi-durable's own document: a caller that changed it would change the
       // session, and a `configure` with that value would then find nothing to store.
       return {
         model: { provider: agent.model.provider, modelId: agent.model.modelId },
         thinkingLevel: agent.thinkingLevel,
         ...(agent.maxTurns !== undefined && { maxTurns: agent.maxTurns }),
+        ...(maxToolCalls !== undefined && { maxToolCalls }),
         tools: definition.tools.map((tool) => tool.name).filter((name) => enabled.has(name)),
         ...(rule !== undefined && { requiresApproval: structuredClone(rule) }),
         ...(budget !== undefined && { budget: { ...budget } }),

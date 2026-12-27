@@ -237,6 +237,49 @@ const cases: Record<string, (withDriver: DriverProvider) => Promise<void>> = {
       await runtime.close();
     }
   },
+  async "keeps what a reply streamed before an abort, and what it spent, though the abort starts the driver again"(
+    withDriver,
+  ) {
+    const faux = fauxProvider({ tokensPerSecond: 50, tokenSize: { min: 2, max: 2 } });
+    const text = "Apples and pears. ".repeat(200);
+    faux.setResponses([fauxAssistantMessage(text)]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    let start: ((ref: SessionRef) => void | Promise<void>) | undefined;
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: (ref) => {
+        if (start === undefined) throw new Error("The driver is not running");
+        return start(ref);
+      },
+    });
+    try {
+      await withDriver(
+        (ref) => runtime.advance(ref),
+        async (appStart) => {
+          start = appStart;
+          const instance = runtime.get(agent, crypto.randomUUID());
+          const { id } = await instance.createSession();
+          await instance.session(id).submit({ text: "List them", requestId: "m1" });
+          await foldUntil(instance, id, (event) => event.type === "assistant:delta");
+          await instance.session(id).abort();
+          const view = await foldUntil(instance, id, (event) => event.type === "run:end");
+          const kept = view.items.flatMap((item) => (item.kind === "assistant" ? [item.text] : [])).join("");
+          if (kept === "" || !text.startsWith(kept)) {
+            throw new Error(`The aborted session folded to ${viewKey(view)}`);
+          }
+          const { total } = await instance.session(id).usage();
+          if (total.output === 0) throw new Error("The stopped request's usage was not recorded");
+        },
+      );
+    } finally {
+      await runtime.close();
+    }
+  },
 };
 
 /**

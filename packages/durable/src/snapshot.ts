@@ -159,6 +159,7 @@ async function sessionOf(engine: Engine, scope: StorageScope, stored: StoredSess
       model: doc.model,
       ...(doc.thinkingLevel !== undefined && { thinkingLevel: doc.thinkingLevel }),
       ...(doc.maxTurns !== undefined && { maxTurns: doc.maxTurns }),
+      ...(doc.maxToolCalls !== undefined && { maxToolCalls: doc.maxToolCalls }),
       ...(doc.tools !== undefined && { tools: doc.tools }),
       ...(doc.requiresApproval !== undefined && { requiresApproval: doc.requiresApproval }),
       ...(doc.budget !== undefined && { budget: doc.budget }),
@@ -209,6 +210,7 @@ function importedDoc(
     providerSessionId: crypto.randomUUID(),
     ...(settings.thinkingLevel !== undefined && { thinkingLevel: settings.thinkingLevel }),
     ...(settings.maxTurns !== undefined && { maxTurns: settings.maxTurns }),
+    ...(settings.maxToolCalls !== undefined && { maxToolCalls: settings.maxToolCalls }),
     // Stored settings as the session stored them: a selection may name a tool the agent no longer has, which selects
     // nothing.
     ...(settings.tools !== undefined && { tools: settings.tools }),
