@@ -32,7 +32,9 @@ import {
   timeLimit,
   withCompaction,
   withoutQueue,
+  withoutRequest,
   withReplies,
+  withRequest,
 } from "./doc.ts";
 import type { Ending, RunningCompaction } from "./doc.ts";
 import { CONTINUE, DONE } from "./engine.ts";
@@ -68,6 +70,9 @@ async function takeStep(
   const state = await engine.entries(ref, doc, stateStart(doc));
   const step = nextStep(state);
   if (doc.abort !== undefined) {
+    // A step whose request the abort stopped ends the run with the partial reply, which this one does not have.
+    const grace = doc.abort === doc.run ? (doc.requesting?.endsBy ?? 0) - Date.now() : 0;
+    if (grace > 0) return { next: { kind: "sleep", ms: grace } };
     const open = step.kind === "tools" ? step.calls : [];
     if (doc.abort === doc.run) await cancel(engine, ref, agent, open);
     await engine.commitAt(ref, doc.head, (fresh) => {
@@ -246,6 +251,7 @@ async function ask(
   work.limit(time);
   const returned = providerSessions.sending(engine, ref, providerSessionId);
   let message: AssistantMessage | undefined;
+  let requested = false;
   try {
     // The images are read within the work, so an abort, a delete, the runtime's close or the time limit stops a read
     // that hangs, before any request is sent.
@@ -257,6 +263,14 @@ async function ask(
       await work.recheck();
       work.signal.throwIfAborted();
     }
+    // A shared mark says all a mark can, so a step cut off again and again, which finds it, commits no more of them.
+    if (doc.requesting?.shared !== true) {
+      const marked = await engine.commitAt(ref, doc.head, (fresh) =>
+        fresh.abort === undefined ? { doc: withRequest(fresh) } : undefined,
+      );
+      if (!marked) return CONTINUE;
+    }
+    requested = true;
     const stream = models.streamSimple(
       model,
       { messages: request },
@@ -286,6 +300,12 @@ async function ask(
     // Stopped before the model answered: a read of the images that hung, or a stream that threw as it was aborted.
     engine.checkOpen(ref.scope);
     if (time !== undefined && work.timedOut()) return end(timeLimit(time.limit));
+    // It has no reply for the run's end, so the next step need not wait for it.
+    if (requested) {
+      await engine.commitAt(ref, doc.head, (fresh) =>
+        fresh.requesting === undefined || fresh.requesting.shared === true ? undefined : { doc: withoutRequest(fresh) },
+      );
+    }
     return CONTINUE;
   }
   const spent = work.spent();
@@ -319,7 +339,7 @@ async function ask(
   if (ms !== undefined) {
     const error = clip(message.errorMessage ?? "The model request failed");
     await engine.commitAt(ref, doc.head, (fresh) => ({
-      doc: { ...spend(fresh, spent, message), retry: { attempt, at: Date.now() + ms, error } },
+      doc: { ...withoutRequest(spend(fresh, spent, message)), retry: { attempt, at: Date.now() + ms, error } },
     }));
     return { kind: "sleep", ms };
   }

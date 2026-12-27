@@ -1,7 +1,7 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool, ModelsUnavailableError } from "@chia1104/motoko-core";
@@ -48,6 +48,82 @@ describe("the durable runtime", () => {
         if (event.type === "run:end") break;
       }
       expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("ends an aborted run whose step died with its model request, once that step had its time", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    const { promise: requested, resolve: request } = Promise.withResolvers<void>();
+    // The step that sends it never comes back, as in a process that died.
+    const lost: FauxResponseStep = () => {
+      request();
+      return new Promise(() => undefined);
+    };
+    const { runtime } = fauxRuntime(agent, [lost], { start: () => undefined });
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      const session = instance.session(id);
+      const ref = { scope: instance.scope, sessionId: id };
+      const { submissionId } = await session.submit({ text: "Hi", requestId: "m1" });
+      void runtime.advance(ref);
+      await requested;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      await session.abort();
+      expect(await runtime.advance(ref)).toEqual({ kind: "sleep", ms: 3_000 });
+      vi.setSystemTime(Date.now() + 1_000);
+      await session.abort();
+      expect(await runtime.advance(ref)).toEqual({ kind: "sleep", ms: 2_000 });
+      vi.setSystemTime(Date.now() + 2_000);
+      expect(await runtime.advance(ref)).toEqual({ kind: "continue" });
+      expect(await session.wait(submissionId)).toEqual({ status: "unanswered", reason: "aborted", code: "aborted" });
+    } finally {
+      vi.useRealTimers();
+      await runtime.close();
+    }
+  });
+
+  it("keeps the reply an abort stopped when a second step's request of the run failed beside it", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    const text = "Apples and pears. ".repeat(200);
+    const faux = fauxProvider({ tokensPerSecond: 50, tokenSize: { min: 2, max: 2 } });
+    faux.setResponses([
+      fauxAssistantMessage(text),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 service unavailable" }),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: () => undefined,
+      retry: { baseDelayMs: 60 * 60_000 },
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      const session = instance.session(id);
+      const ref = { scope: instance.scope, sessionId: id };
+      await session.submit({ text: "Hi", requestId: "m1" });
+      const streamed = read(session, (events) => events.some((event) => event.type === "assistant:delta"));
+      const first = runtime.advance(ref);
+      await streamed.done;
+      expect((await runtime.advance(ref)).kind).toBe("sleep");
+      const { events, done } = read(session, runEnds(1));
+      await session.abort();
+      await Promise.all([runtime.advance(ref), first]);
+      await done;
+      const replies = foldEvents(events).items.flatMap((item) => (item.kind === "assistant" ? [item.text] : []));
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).not.toBe("");
+      expect(text.startsWith(replies[0]!)).toBe(true);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
+      expect((await session.usage()).total.output).toBeGreaterThan(0);
     } finally {
       await runtime.close();
     }

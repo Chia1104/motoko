@@ -134,6 +134,14 @@ export interface SessionDoc {
   readonly active: boolean;
   /** The run `abort` stopped, which its loop ends as aborted. */
   readonly abort?: number;
+  /**
+   * Set as a step of the run sends a model request, until the step commits what came of it. A step that was cut off
+   * leaves it behind. `shared` is set by a step that sends one while it is set already, as a second driver does, or the
+   * step called again after it was cut off. It then stays until the run's next reply or its end, as a step whose request
+   * failed cannot tell whether the other one still streams. An `abort` that finds it sets `endsBy`: until then, only a
+   * step that sent a request ends the run, so the reply it got so far is kept.
+   */
+  readonly requesting?: { readonly shared?: true; readonly endsBy?: number };
   readonly queue: readonly QueuedInput[];
   /**
    * The inputs `abort` took from the queue and has not handed back yet, oldest first. They stay after a call that failed
