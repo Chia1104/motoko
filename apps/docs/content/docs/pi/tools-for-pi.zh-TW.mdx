@@ -1,12 +1,12 @@
 ---
 title: "pi 專用工具"
-description: "definePiTool 如何讓 app 的工具使用 pi-durable 自己的選項，例如按需載入、只給腳本用、code mode 命名空間、輸出限制和給程式用的輸出，以及 tool search 和 code mode 如何使用這些選項。"
+description: "definePiTool 如何讓 app 的工具使用 pi-durable 自己的選項，例如按需載入、只給腳本用、code mode 命名空間、輸出限制、給程式用的輸出和呼叫動到了什麼，以及 tool search 和 code mode 如何使用這些選項。"
 ---
 
 ```ts
 import { definePiTool } from "@chia1104/motoko-pi/tools";
 
-definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?, structuredOutput? })
+definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?, structuredOutput?, subject? })
 ```
 
 `definePiTool` 和 [`defineTool`](/docs/core/definitions#tools) 一樣宣告 app 的工具，再加上 pi-durable 自己的工具選項。和 `defineTool` 的工具一樣，它不帶 ports 或憑證。`@chia1104/motoko-pi/tools` 在執行期間不載入任何 pi 的東西，所以 client 可以 import 帶有 pi 工具的 agent。工具的 `execute` 收到同樣的 `ToolContext`，並回傳 `{ text, images?, details?, isError?, structuredOutput? }`。
@@ -37,6 +37,10 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
       type: "Schema",
       description: "每次成功呼叫都會回傳的 structuredOutput 的 schema，程式拿到的就是這個 structuredOutput。",
     },
+    subject: {
+      type: "(args, outcome?) => JsonObject",
+      description: "程式對它的呼叫動到了什麼，給列出腳本呼叫的 UI 使用。",
+    },
   }}
 />
 
@@ -45,6 +49,11 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
 - `structuredOutput` 是一個 [schema](/docs/core/definitions#schemas)。`definePiTool` 只轉換一次，把它的輸出端轉成 JSON Schema，pi-durable 用它檢查每次呼叫的 `structuredOutput`。
 - 只有程式會讀取 `structuredOutput`，所以帶有它的工具要在 `callers` 裡列出 `"tools"`，否則 `definePiTool` 會拋出 `TypeError`。
 - 腳本呼叫有 schema 的工具時，拿到的是工具的 `structuredOutput`，模型則讀取 `text`。腳本呼叫沒有 schema 的工具時，拿到的是工具的文字。
+- `subject` 說明腳本的呼叫動到了什麼，例如 `{ path }`。code mode 把它放在腳本 `details.calls` 裡這次呼叫的那一列，由腳本的 [`tool:end`](/docs/wire/events) 帶出，所以 UI 可以列出腳本改了哪些東西。那一列的 `args` 會為了顯示而截短，`subject` 則不會。
+  - `subject` 收到的參數和 `execute` 相同。呼叫沒有以錯誤結束時，它還會收到呼叫的 `outcome`，也就是 `{ structuredOutput, details }`，所以它可以說出呼叫建立了什麼。
+  - 它必須是純函式，而且要快。pi-durable 可能對同一次呼叫再問一次。
+  - pi-durable 最多保留 1,024 個字元的 JSON。更長的 `subject` 會整個丟棄，拋出錯誤的也一樣，並回報給 `onReport`。呼叫本身不受影響。
+  - 只有程式的呼叫才有 `subject`，所以帶有它的工具也要在 `callers` 裡列出 `"tools"`，否則 `definePiTool` 會拋出 `TypeError`。
 - pi 工具和其他工具一樣，是它 agent 的工具之一。session 的 [`tools`](/docs/core/what-a-session-runs-with) 會選用它，它的 `tier` 也要經過 agent 的 policy。[關卡](/docs/pi/durable-approval#nested-calls)在腳本呼叫它之前會詢問，和在模型呼叫它之前一樣。
 - 只要 session 可以使用某個 pi 工具，session 的設定就會列出它，即使這時沒有把這個工具提供給模型也一樣。因此尚未載入的 lazy 工具，以及只有其他工具會呼叫的工具，在 app 把設定的 `tools` 寫回時，仍然保持啟用。
 

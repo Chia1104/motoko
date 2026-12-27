@@ -1,6 +1,6 @@
 import type { ToolNamespace, ToolRegistration } from "@earendil-works/pi-durable";
 
-import { defineTool, JSON_SCHEMA_TARGET } from "@chia1104/motoko-core";
+import { defineTool, JSON_SCHEMA_TARGET, validated } from "@chia1104/motoko-core";
 import type {
   AppToolDefinition,
   CheckContext,
@@ -28,6 +28,13 @@ export type PiToolResult<Details extends JsonValue, Output extends Schema | unde
       : { readonly structuredOutput?: unknown }
     : | { readonly structuredOutput: Defined<SchemaOutput<NonNullable<Output>>> }
       | { readonly isError: true; readonly structuredOutput?: never });
+
+/** What a call that ended without an error produced, as the tool's `subject` reads it. */
+export interface PiToolOutcome<Details extends JsonValue, Output extends Schema | undefined> {
+  readonly details: Details | undefined;
+  /** What a script gets of the call: output of the tool's schema, or for a tool without one, what it returned as text. */
+  readonly structuredOutput: ([Output] extends [Schema] ? SchemaOutput<Output> : JsonValue) | undefined;
+}
 
 /** Any value of `T` but `undefined`, which pi-durable reads as no output, also of a schema of any value. */
 // oxlint-disable-next-line typescript/no-empty-object-type -- `{}` is every value but `null` and `undefined`
@@ -79,6 +86,13 @@ export type PiToolSpec<
      * the call failed with `isError`.
      */
     execute(args: SchemaOutput<Params>, context: ToolContext<Ports>): Promise<PiToolResult<Details, Output>>;
+    /**
+     * What a program's call of the tool acts on, such as `{ path }`, for a UI that lists the calls a script made. Code
+     * mode keeps it in the call's row of `details.calls`. It reads the arguments as `execute` does, and for a call that
+     * ended without an error its `outcome`, which may name what the call made. It must be pure and fast. pi-durable
+     * drops one longer than 1,024 characters of JSON, and one that threw, and reports it.
+     */
+    subject?(args: SchemaOutput<Params>, outcome?: PiToolOutcome<Details, Output>): JsonObject;
     /** As a `defineTool` tool's `check`, whose result is one `execute` could return. */
     check?(
       args: SchemaOutput<Params>,
@@ -89,7 +103,7 @@ export type PiToolSpec<
 /** A pi tool's pi-durable options, by the names pi-durable's `ToolRegistration` gives them. */
 export type PiToolOptions = Pick<
   ToolRegistration,
-  "deferred" | "callers" | "namespace" | "outputLimits" | "structuredOutputSchema"
+  "deferred" | "callers" | "namespace" | "outputLimits" | "structuredOutputSchema" | "subject"
 >;
 
 /** A tool that `definePiTool` returns: an app's tool with pi-durable's own options, which only motoko-pi runs. */
@@ -128,14 +142,18 @@ export function definePiTool(
     readonly structuredOutput?: Schema | undefined;
     execute(args: unknown, context: ToolContext<unknown>): Promise<ToolResult>;
     check?(args: unknown, context: CheckContext<unknown>): Promise<ToolResult | undefined>;
+    subject?(args: unknown, outcome?: PiToolOutcome<JsonValue, undefined>): JsonObject;
   },
 ): AppToolDefinition & Pick<PiToolDefinition, "runtime" | "pi"> {
-  const { lazy, callers, namespace, outputLimits, structuredOutput, ...rest } = spec;
+  const { lazy, callers, namespace, outputLimits, structuredOutput, subject, ...rest } = spec;
   if (callers !== undefined && (callers.length === 0 || callers.some((caller) => !CALLERS.includes(caller)))) {
     throw new TypeError(`Tool \`${spec.name}\`'s \`callers\` must name "model", "tools" or both`);
   }
   if (structuredOutput !== undefined && callers?.includes("tools") !== true) {
     throw new TypeError(`Tool \`${spec.name}\` has a \`structuredOutput\`, so its \`callers\` must name "tools"`);
+  }
+  if (subject !== undefined && callers?.includes("tools") !== true) {
+    throw new TypeError(`Tool \`${spec.name}\` has a \`subject\`, so its \`callers\` must name "tools"`);
   }
   const tool = defineTool(rest);
   const pi: PiToolOptions = {
@@ -144,6 +162,14 @@ export function definePiTool(
     ...(namespace !== undefined && { namespace }),
     ...(outputLimits !== undefined && { outputLimits }),
     ...(structuredOutput !== undefined && { structuredOutputSchema: outputSchema(spec.name, structuredOutput) }),
+    ...(subject !== undefined && {
+      subject(args: unknown, outcome?: PiToolOutcome<JsonValue, undefined>) {
+        // pi-durable gives the arguments as the call recorded them, before the schema parsed them.
+        const parsed = validated(spec.parameters, args);
+        if (!parsed.success) throw new Error(parsed.error);
+        return subject(parsed.data, outcome);
+      },
+    }),
   };
   return Object.freeze({ ...tool, execute: spec.execute, runtime: "pi" as const, pi: Object.freeze(pi) });
 }
