@@ -66,7 +66,7 @@ import { withChecksAnswered, withImagesStored } from "./extensions.ts";
 import type { AppExtensions, CallCheck, GatedTool } from "./extensions.ts";
 import { resolveInput } from "./inputs.ts";
 import { REPLY_KEY, ReplySignal } from "./replies.ts";
-import { keySession, SessionKeyDoc, SessionsDoc } from "./sessions.ts";
+import { SessionKeyDoc, SessionsDoc } from "./sessions.ts";
 import { callState, changeState, sessionState } from "./state.ts";
 
 export const extensionName = (agent: AgentDefinition) => `runtime:${agent.kind}`;
@@ -402,7 +402,6 @@ function toDelegate(
             ...(task.thinkingLevel !== undefined && { thinkingLevel: task.thinkingLevel }),
             ...(task.maxTurns !== undefined && { maxTurns: task.maxTurns }),
           });
-          await keySession(tx, id);
           const createdAt = Date.now();
           sessions.sessions[String(id)] = {
             createdAt,
