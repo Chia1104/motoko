@@ -43,7 +43,7 @@ app 把 `whenBusy` 傳給 `submit`，指定 run 進行中時 input 該怎麼做�
 
 一次 run 從一個 input 開始，並包含所有加入它的 input。每個加入的 input 都以帶有 `steer: true` 的 `user` event 送出，位置在那次 run 的 `run:start` 和 `run:end` 之間。
 
-有 input 在等待時，`queue` event 依提交順序列出它們。每個項目包含它的 `submissionId` 和它的 `whenBusy`，值是 `queue` 或 `steer`。項目也帶著 input 提交時的 `details`（[訊息的 details](#a-messages-details)）。每當有 input 加入或離開清單，伺服器就重新送出整份清單。run 取走一個 input 時，這個 input 就離開清單，而它的 `user` event 會先送出。`withdraw` 收回它，或中止的 run 丟棄它時，它也會離開。最新的 `queue` event 就是佇列本身，沒有項目的 `queue` event 會清空佇列。從無法精確接續的 cursor 恢復的 stream，會先說明佇列當下的樣子，因為用戶端看到在等待的 input，可能在這段期間已經離開。不認識 `queue` 的用戶端會略過它，照舊折疊其他所有 event。
+有 input 在等待時，`queue` event 依提交順序列出它們。每個項目包含它的 `submissionId` 和它的 `whenBusy`，值是 `queue` 或 `steer`。項目也帶著 input 提交時的 `details`（[訊息的 details](#a-messages-details)）。每當有 input 加入或離開清單，伺服器就重新送出整份清單。run 取走一個 input 時，這個 input 就離開清單，而它的 `user` event 會先送出。`withdraw` 收回它，或中止的 run 丟棄它時，它也會離開。最新的 `queue` event 就是佇列本身，沒有項目的 `queue` event 會清空佇列。從無法精確接續的 cursor 恢復的 stream，會先說明佇列當下的樣子，因為用戶端看到在等待的 input，可能在這段期間已經離開。
 
 ## 訊息的 details [#a-messages-details]
 

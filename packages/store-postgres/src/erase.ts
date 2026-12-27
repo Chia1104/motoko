@@ -7,9 +7,8 @@ import { rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";
 import { conversations, documentRevisions, documents, entries, scopes, submissions, tasks } from "./schema.ts";
 
-type EraseResult = "lease-held" | "lease-lost";
-
-export async function eraseConversation(db: Database, lease: LeaseRow, id: ConversationId): Promise<EraseResult> {
+/** Resolves whether the lease held. */
+export async function eraseConversation(db: Database, lease: LeaseRow, id: ConversationId): Promise<boolean> {
   const scope = sql`${lease.scopeId}::bigint`;
   const rows = await rowsOf<{ fenced: unknown }>(
     db,
@@ -56,5 +55,5 @@ export async function eraseConversation(db: Database, lease: LeaseRow, id: Conve
         WHERE scope_id = ${scope} AND id IN (SELECT id FROM doomed))
       SELECT (SELECT count(*) FROM fence) AS fenced`,
   );
-  return Number(rows[0]?.fenced ?? 0) > 0 ? "lease-held" : "lease-lost";
+  return Number(rows[0]?.fenced ?? 0) > 0;
 }

@@ -5,6 +5,7 @@ import * as z from "zod";
 import * as zm from "zod/mini";
 
 import {
+  agentsOf,
   defineAgent,
   defineDeferredTool,
   defineDelegate,
@@ -390,6 +391,25 @@ describe("tool parameters", () => {
     expect(gatedIn("remove", { remove: ["write"] })).toBe(false);
     expect(gatedIn("remove", { add: ["read"] })).toBe(true);
     expect([gatedIn("clock", []), gatedIn("clock", { remove: ["read", "write"] })]).toEqual([true, true]);
+    const byName = { ...agent, policy: { requiresApproval: (_tier: string, name: string) => name === "lookup" } };
+    expect([lookup, remove, { name: "clock" }].map((tool) => isGated(byName, tool))).toEqual([true, false, true]);
+  });
+});
+
+describe("agentsOf", () => {
+  it("gives every agent the roots reach, and refuses two definitions of one kind, wherever delegates reach them", () => {
+    const agent = (kind: string, ...subAgents: ReturnType<typeof defineAgent>[]) =>
+      defineAgent({
+        kind,
+        instructions: "",
+        tools: subAgents.map((sub) => defineDelegate({ name: "ask", description: "Ask", tier: "read", agent: sub })),
+      });
+    const helper = agent("helper");
+    const chief = agent("chief", helper);
+    expect([...agentsOf([chief, agent("other", helper), helper]).keys()]).toEqual(["chief", "helper", "other"]);
+    const two = new TypeError("Two agent definitions of kind `helper`");
+    expect(() => agentsOf([chief, agent("helper")])).toThrow(two);
+    expect(() => agentsOf([chief, agent("other", agent("helper"))])).toThrow(two);
   });
 });
 
@@ -445,7 +465,7 @@ describe("a delegate", () => {
     for (const [started, message] of refused) {
       const starts = startDelegate(starting(started), { question: "Which?" }, context);
       await expect(starts).rejects.toThrow(TypeError);
-      await expect(startDelegate(starting(started), { question: "Which?" }, context)).rejects.toThrow(message);
+      await expect(starts).rejects.toThrow(message);
     }
     expect(() =>
       defineDelegate({

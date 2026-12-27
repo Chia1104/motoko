@@ -4,10 +4,10 @@ import { DocsLayout } from "fumadocs-ui/layouts/spacious";
 import { DocsBody, DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/layouts/spacious/page";
 import { Suspense, use } from "react";
 
-import { useMDXComponents } from "../../../components/mdx.tsx";
-import { translators, useLocale } from "../../../lib/i18n.ts";
+import { mdxComponents } from "../../../components/mdx.tsx";
+import { useLocale } from "../../../lib/i18n.ts";
 import { baseOptions } from "../../../lib/layout.tsx";
-import { DEFAULT_LOCALE, localeOf } from "../../../lib/locale.ts";
+import { localeOf } from "../../../lib/locale.ts";
 import { docsClient, docsIndex } from "../../../lib/source.ts";
 
 // The loader runs in the browser on client-side navigation, so it reads the pages there, from the index `/api/pages`
@@ -31,12 +31,10 @@ export const Route = createFileRoute("/{-$lang}/docs/$")({
 
     return { ...page, tree };
   },
-  head: ({ loaderData, params }) => {
-    const { t } = translators[localeOf(params.lang) ?? DEFAULT_LOCALE];
-
+  head: ({ loaderData }) => {
     if (!loaderData) return { meta: [] };
 
-    const title = t("meta.page-title", { title: loaderData.title });
+    const title = `${loaderData.title} · Motoko`;
     const description = loaderData.description ?? "";
 
     return {
@@ -63,7 +61,7 @@ function Content({ path, title, description }: { path: string; title: string; de
       <DocsTitle>{title}</DocsTitle>
       <DocsDescription>{description}</DocsDescription>
       <DocsBody>
-        <MDX components={useMDXComponents()} />
+        <MDX components={mdxComponents} />
       </DocsBody>
     </DocsPage>
   );

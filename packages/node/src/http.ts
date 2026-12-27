@@ -1,6 +1,13 @@
 import * as z from "zod";
 
-import { callErrorOf, InstanceClosedError, InvalidCursorError, MAX_TIMEOUT_MS, runCall } from "@chia1104/motoko-core";
+import {
+  callErrorOf,
+  countOption,
+  InstanceClosedError,
+  InvalidCursorError,
+  msOption,
+  runCall,
+} from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
   MotokoInstance,
@@ -96,13 +103,12 @@ export interface MotokoHandlerOptions<T extends MotokoTarget, C = void> {
    * `motokoHandler` throws a `TypeError`. Default: 15 000.
    */
   readonly heartbeatMs?: number;
-  /** The most bytes of a call's body the handler reads. A longer body is answered 413. Default: 1 MiB. */
-  readonly maxBodyBytes?: number;
   /**
-   * Experimental. This node's place in a cluster of nodes on one shared-database store, such as
-   * `nodeCluster({ self, peers })`. When a peer holds the lease of a request's instance, this node forwards the request
-   * to that peer, the instance's home.
+   * The most bytes of a call's body the handler reads, a whole number of 1 or more, or `motokoHandler` throws a
+   * `TypeError`. A longer body is answered 413. Default: 1 MiB.
    */
+  readonly maxBodyBytes?: number;
+  /** Experimental. This node's place in a cluster, such as `nodeCluster({ self, peers })`: see `MotokoCluster`. */
   readonly cluster?: MotokoCluster;
 }
 
@@ -151,14 +157,7 @@ const encoder = new TextEncoder();
 const HEARTBEAT = ": heartbeat\n\n";
 const HEARTBEAT_MS = 15_000;
 
-// `setInterval` takes a delay below 1 ms, above 2^31 - 1 ms, or NaN, as next to none, and the stream would then take a
-// heartbeat whenever it has room.
-function heartbeatOf(heartbeatMs = HEARTBEAT_MS): number {
-  if (!(heartbeatMs >= 1 && heartbeatMs <= MAX_TIMEOUT_MS)) {
-    throw new TypeError("`heartbeatMs` must be a number of milliseconds from 1 to 2 147 483 647");
-  }
-  return heartbeatMs;
-}
+const heartbeatOf = (heartbeatMs: number | undefined) => msOption("heartbeatMs", heartbeatMs, HEARTBEAT_MS, 1);
 
 const errorWith =
   (onError: ((error: unknown) => void) | undefined) =>
@@ -200,7 +199,7 @@ export async function sessionEventStream(
   sessionId: string,
   options: SessionEventStreamOptions = {},
 ): Promise<Response> {
-  const heartbeatMs = heartbeatOf(options.heartbeatMs);
+  const heartbeatMs = msOption("heartbeatMs", options.heartbeatMs, HEARTBEAT_MS, 1);
   const from = cursorFor(sessionId, options.from);
   await assertFollowable(instance, sessionId);
   const stop = new AbortController();
@@ -226,7 +225,7 @@ export function motokoHandler<T extends MotokoTarget, C = void>(
   const basePath = options.basePath?.replace(/\/+$/, "") ?? "";
   if (basePath !== "" && !basePath.startsWith("/")) throw new TypeError("`basePath` starts with a `/`");
   const heartbeatMs = heartbeatOf(options.heartbeatMs);
-  const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;
+  const maxBodyBytes = countOption("maxBodyBytes", options.maxBodyBytes, 1024 * 1024, 1);
   const forward = options.cluster;
 
   const errorOf = errorWith(options.onError);
@@ -473,6 +472,8 @@ function eventStream(
     },
     cancel() {
       cancelled = true;
+      // A signal that aborted before this stream sends no `abort` to clear it.
+      clearInterval(heartbeat);
       stop.abort();
     },
   });

@@ -75,7 +75,7 @@ app 呼叫 `abort`，runtime 就在 store 裡標記這次 run。為這次 run �
 
 <include meta='title="examples/driver-conformance.ts"'>../../../../../packages/durable/examples/driver-conformance.ts</include>
 
-套件的測試會執行這個檔案。
+執行器的逾時要設在 10 秒以上（[測試 runtime](/docs/core/writing-a-runtime#testing-a-runtime)）。
 
 這個 suite 在 pi-ai 的 faux provider 上執行一個 session。這個 session 有一個失敗一次、sleep 後重送的模型請求，一個工具呼叫，以及一個要過關卡、停住直到核准的呼叫。suite 以四種方式執行這個 session：
 
@@ -84,6 +84,6 @@ app 呼叫 `abort`，runtime 就在 store 裡標記這次 run。為這次 run �
 3. 每次 commit 在生效後丟出一次錯誤；
 4. 每次 start 同時執行兩次。
 
-每次執行都必須歸併成和正常執行相同的 view，時間和回覆的用量除外。再次執行的步驟會在 session 的 [provider session id](/docs/durable/what-it-runs#the-provider-session) 下重送請求，provider 會從快取讀取重送請求中更多的內容。最後一個案例會中止一個重試要 sleep 一小時的 session，run 必須在 suite 的逾時內結束。`memoryDriver` 和上面的佇列 driver 都在套件的測試中通過這個 suite。
+每次執行都必須歸併成和正常執行相同的 view，時間和回覆的用量除外。再次執行的步驟會在 session 的 [provider session id](/docs/durable/what-it-runs#the-provider-session) 下重送請求，provider 會從快取讀取重送請求中更多的內容。最後一個案例會中止一個重試要 sleep 一小時的 session，run 必須在 suite 的逾時內結束。
 
 driver 如果在迴圈結束時丟掉剛送達的 start，就違反了承諾 1，但它仍可能通過 suite。發生這種情況的時間窗只有幾個 microtask 寬。

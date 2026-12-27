@@ -38,7 +38,8 @@ export class SessionNotFoundError extends MotokoRuntimeError {
 }
 
 /**
- * A `submit`, `configure` or `delete` of a child session. Only its delegate submits to it, and it goes with its parent.
+ * A `submit`, `continue`, `withdraw`, `configure`, `compact`, `rename` or `delete` of a child session. Only its
+ * delegate submits to it, and it goes with its parent.
  */
 export class SessionOwnedError extends MotokoRuntimeError {
   override readonly name = "SessionOwnedError";
@@ -62,7 +63,10 @@ export class BudgetExceededError extends MotokoRuntimeError {
   }
 }
 
-/** A `submit` with `whenBusy: "reject"` while a run is going, or after its answer while its `afterRun` tasks run. */
+/**
+ * A `submit` with `whenBusy: "reject"`, or a `continue`, while a run is going, or after its answer while its `afterRun`
+ * tasks run.
+ */
 export class SessionBusyError extends MotokoRuntimeError {
   override readonly name = "SessionBusyError";
   readonly sessionId: string;
@@ -72,7 +76,6 @@ export class SessionBusyError extends MotokoRuntimeError {
   }
 }
 
-/** A call's input the runtime refuses as it is, as a transport refuses one that does not parse. */
 /**
  * An `export` of an instance with a session that has work left, which a snapshot cannot carry: a run going on, an input
  * waiting, an ask's answer not delivered, or a compaction under way. `waiting` says which. Nothing is exported.
@@ -88,6 +91,7 @@ export class SessionUnsettledError extends MotokoRuntimeError {
   }
 }
 
+/** A call's input the runtime refuses as it is, as a transport refuses one that does not parse. */
 export class InvalidRequestError extends MotokoRuntimeError {
   override readonly name = "InvalidRequestError";
 }

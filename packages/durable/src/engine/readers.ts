@@ -140,38 +140,21 @@ function scanFor(
 }
 
 /**
- * How each of a session's submissions settled, by its `requestId`, read from its log as `log` holds it up to its head,
- * in one pass: `undefined` for one whose run goes on. An input the log does not hold was withdrawn.
+ * How each of a session's submissions settled, by its `requestId`, read from its log as `log` holds it up to its head:
+ * `undefined` for one whose run goes on. An input the log does not hold was withdrawn.
  */
 export function outcomesIn(
   agent: AgentDefinition,
   submissions: Readonly<Record<string, StoredSubmission>>,
   log: readonly LoggedEntry[],
 ): Map<string, SubmissionOutcome | undefined> {
-  // Each input the log holds, by its submission: how its run ended, once it has. A run's end settles every input it
-  // took, each with the newest reply that came after it.
-  const settled = new Map<string, SubmissionOutcome | undefined>();
-  let open: { readonly submissionId: string; readonly at: number }[] = [];
-  let reply: { readonly entry: AssistantEntry; readonly at: number } | undefined;
-  for (const [at, { entry }] of log.entries()) {
-    if (entry.type === "user" || entry.type === "continue") {
-      settled.set(entry.submissionId, undefined);
-      open.push({ submissionId: entry.submissionId, at });
-    } else if (entry.type === "assistant") {
-      reply = { entry, at };
-    } else if (entry.type === "end") {
-      for (const input of open) {
-        const answer = reply !== undefined && reply.at > input.at ? reply.entry : undefined;
-        settled.set(input.submissionId, outcomeOf(agent, entry, answer));
-      }
-      open = [];
-    }
-  }
   return new Map(
-    Object.entries(submissions).map(([requestId, { submissionId, outcome, dropped }]) => [
-      requestId,
-      outcome ?? (dropped === true || !settled.has(submissionId) ? WITHDRAWN : settled.get(submissionId)),
-    ]),
+    Object.entries(submissions).map(([requestId, { submissionId, outcome, placed = 1 }]) => {
+      if (outcome !== undefined) return [requestId, outcome];
+      const scan: Scan = { found: false };
+      const ended = scanFor(agent, submissionId, scan, log.slice(placed - 1));
+      return [requestId, scan.found ? ended : WITHDRAWN];
+    }),
   );
 }
 
@@ -294,9 +277,7 @@ export async function* events(
       shownQueue = shownRetry = shownCompaction = undefined;
       out.push(at(0, { type: "stream:reset" }));
     }
-    const entries = await engine.log(ref, delivered);
-    for (const logged of entries) {
-      if (logged.seq > doc.head) break;
+    for (const logged of await engine.entries(ref, doc, delivered + 1)) {
       if (startsRun(logged.entry)) run = logged.seq;
       if (logged.entry.type === "end") run = undefined;
       const events = eventsOf(agent, logged);

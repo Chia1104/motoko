@@ -65,7 +65,7 @@ description: "sqliteStore 和 sqliteStorage 如何為每個 scope 保留一個 S
 
 ## Lease [#the-lease]
 
-`sqliteStore` 的預設 lease 是 motoko-pi 的 `processLeases`。它讓行程內所有 `processHost` 對每個 scope 只有一個寫入者，所以同一個行程裡的兩個 runtime 永遠不會同時寫入一個 scope。`processLeases` 是 motoko-pi 的 `inProcessLeases()`，在行程內只建立一次。需要自己一份 lease 表的 store，會傳入 `lease: inProcessLeases()`。
+`sqliteStore` 的預設 lease 是 motoko-pi 的 [`processLeases`](/docs/pi/the-host-contract#a-long-lived-process)，它讓行程內每個 scope 只有一個寫入者。需要自己一份 lease 表的 store，會傳入 `lease: inProcessLeases()`。
 
 <Callout type="warn">
   預設的 lease 看不到其他行程。pi-durable 沒有跨行程鎖定，SQLite 的檔案鎖也無法讓同一個檔案上的兩個 Harness 變得安全。兩個行程可能開啟同一個儲存的部署，要傳入自己的 `lease`，例如鎖定檔或資料庫的 advisory lock。失去鎖時，它的 `signal` 必須 abort。runtime 接著會立刻關閉 instance。
@@ -73,9 +73,7 @@ description: "sqliteStore 和 sqliteStorage 如何為每個 scope 保留一個 S
 
 ## 閒置的 instance [#idle-instances]
 
-設定 runtime 的 [`closeIdleAfterMs`](/docs/pi/closing-idle-instances) 後，閒置的 instance 會關閉它的 SQLite 連線並釋出 lease。如果 lease 能跨行程，另一個行程裡的 runtime 就能接手這個 scope。app 的 handle 會在下一次呼叫時重新開啟 instance。
-
-這個 host 的 wake 方式是 `process`。instance 關閉時如果有之後才到期的 sleep，例如重試的退避，runtime 會在 sleep 到期時自己重新開啟 instance。這個計時器會讓 Node.js 行程保持執行，和 pi-durable 自己的計時器一樣。
+設定 runtime 的 [`closeIdleAfterMs`](/docs/pi/closing-idle-instances) 後，閒置的 instance 會關閉它的 SQLite 連線並釋出 lease。這個 host 的 wake 方式是 `process`，所以 instance 關閉時留下的 sleep 到期時，runtime 會重新開啟它。
 
 <Callout type="warn">
   `MemoryStorage` factory 每次開啟都從空的開始，所以它會遺失閒置 instance 的 session。閒置關閉要搭配比 instance 存活更久的儲存，例如 `sqliteStorage`。
@@ -87,10 +85,8 @@ SQLite 檔案不會記錄它上一個 instance 留下了什麼。所以 `sqliteS
 
 ## 抹除 [#erasing]
 
-`sqliteStore` 在單一 transaction 裡抹除每個已刪除的 conversation、這些 conversation 的 task 建立的 conversation，以及它們的 entry、task、submission 和 document。仍有未完成工作的 conversation，或有其他 conversation 從它 fork 出來的 conversation，它會留到下一次關閉。
+`sqliteStore` 用 `@chia1104/motoko-pi/sqlite` 的 [`eraseConversations`](/docs/core/deleting-a-session#erasing-on-sqlite) 抹除。session 的 `delete` 要求它抹除時，instance 的儲存正開著 scope 的檔案。所以它透過儲存自己的連線抹除，這條連線會在儲存的 transaction 之間執行抹除。第二條連線得等待 SQLite 的寫入鎖，而 `node:sqlite` 的等待會阻塞 event loop。關閉時儲存已經關閉，它就用 `eraseSqliteConversations(file, conversations)`，以自己的連線抹除。不存在的檔案沒有東西要抹除。
 
-session 的 `delete` 要求它抹除時，instance 的儲存正開著 scope 的檔案。所以它透過儲存自己的連線抹除，這條連線會在儲存的 transaction 之間執行抹除。第二條連線得等待 SQLite 的寫入鎖，而 `node:sqlite` 的等待會阻塞 event loop。關閉時儲存已經關閉，它就用 `eraseSqliteConversations(file, conversations)`，以自己的連線抹除。不存在的檔案沒有東西要抹除。
-
-這些陳述式是 `@chia1104/motoko-pi/sqlite` 的 [`eraseConversations`](/docs/core/deleting-a-session)。它們直接寫入 pi-durable 的資料表，依據 pi-durable 1.8 及之後版本使用的 SQLite schema 第 3 版。其他版本的檔案，它們會拒絕，而且不做任何變更。儲存的連線已經打開 SQLite 的 `secure_delete`，`eraseSqliteConversations` 也會為自己的連線打開它。不論哪一種，store 都會在抹除後截斷 write-ahead log。因此抹除的文字會在檔案裡覆寫掉，而不只是解除連結。
+儲存的連線已經打開 SQLite 的 `secure_delete`，`eraseSqliteConversations` 也會為自己的連線打開它。不論哪一種，store 都會在抹除後截斷 write-ahead log。因此抹除的文字會在檔案裡覆寫掉，而不只是解除連結。
 
 sessions 紀錄保存了已刪除 session 的標題、第一則訊息和 metadata。這些在 session 刪除時就已移除。那次 commit 會丟棄紀錄先前的修訂版本，開啟中的檔案則會覆寫它們。

@@ -76,6 +76,16 @@ const backends: readonly { name: string; open: () => Promise<SessionBackend> }[]
       ]),
 ];
 
+const doc = {
+  createdAt: 1,
+  updatedAt: 1,
+  model: { provider: "p", modelId: "m" },
+  head: 0,
+  active: false,
+  queue: [],
+  submissions: {},
+};
+
 for (const backend of backends) {
   registerSessionStoreConformance({ describe, it }, `the session store on ${backend.name}`, async (use) => {
     const opened = await backend.open();
@@ -120,11 +130,10 @@ for (const backend of backends) {
       const opened = await backend.open();
       try {
         const scope = { kind: "agent", name: "long" };
-        const doc = { createdAt: 1, updatedAt: 1, model: { provider: "p", modelId: "m" }, head: 0, active: false };
         // 6,000 random bytes in base64: past Postgres's largest index entry, about 2.7 KB, even once compressed.
         const bytes = crypto.getRandomValues(new Uint8Array(6_000));
         const requestId = btoa(String.fromCharCode(...bytes));
-        const session = { id: "s-1", doc: { ...doc, queue: [], submissions: {} }, requestId };
+        const session = { id: "s-1", doc, requestId };
         expect((await opened.store.create(scope, session)).id).toBe("s-1");
         expect((await opened.store.create(scope, { ...session, id: "s-2" })).id).toBe("s-1");
         expect((await opened.store.create(scope, { ...session, id: "s-3", requestId: `${requestId}.` })).id).toBe(
@@ -142,15 +151,6 @@ for (const backend of backends) {
       try {
         const scope = { kind: "agent", name: "newer" };
         const empty = { kind: "agent", name: "newer-empty" };
-        const doc = {
-          createdAt: 1,
-          updatedAt: 1,
-          model: { provider: "p", modelId: "m" },
-          head: 0,
-          active: false,
-          queue: [],
-          submissions: {},
-        };
         await opened.store.create(scope, { id: "s-1", doc });
         const entries = [{ seq: 1, entry: { type: "continue" as const, at: 1, submissionId: "u-1" } }];
         const journal = `${MIGRATIONS_SCHEMA}.${MIGRATIONS_TABLE}`;
@@ -177,15 +177,6 @@ for (const backend of backends) {
       const opened = await backend.open();
       try {
         const scope = { kind: "agent", name: "older" };
-        const doc = {
-          createdAt: 1,
-          updatedAt: 1,
-          model: { provider: "p", modelId: "m" },
-          head: 0,
-          active: false,
-          queue: [],
-          submissions: {},
-        };
         // The database as the release before the import claim left it.
         const journal = `${MIGRATIONS_SCHEMA}.${MIGRATIONS_TABLE}`;
         await opened.query(`ALTER TABLE motoko.durable_sessions DROP COLUMN import_claim`, []);
@@ -211,13 +202,12 @@ for (const backend of backends) {
       try {
         const { store, recording } = opened.recording();
         const scope = { kind: "agent", name: "trips" };
-        const doc = { createdAt: 1, updatedAt: 1, model: { provider: "p", modelId: "m" }, head: 0, active: false };
         const counted = async (call: () => Promise<unknown>) => {
           recording.reset();
           await call();
           return recording.statements.length;
         };
-        const session = { id: "s-1", doc: { ...doc, queue: [], submissions: {} }, requestId: "r-1" };
+        const session = { id: "s-1", doc, requestId: "r-1" };
         expect({
           create: await counted(() => store.create(scope, session)),
           createAgain: await counted(() => store.create(scope, { ...session, id: "s-2" })),
@@ -227,7 +217,7 @@ for (const backend of backends) {
           commit: await counted(() =>
             store.commit(scope, "s-1", {
               version: 1,
-              doc: { ...session.doc, head: 1 },
+              doc: { ...doc, head: 1 },
               entries: [{ seq: 1, entry: { type: "continue", at: 1, submissionId: "x" } }],
             }),
           ),
@@ -236,10 +226,10 @@ for (const backend of backends) {
             store.import(scope, [
               {
                 id: "i-1",
-                doc: session.doc,
+                doc,
                 entries: [{ seq: 1, entry: { type: "continue", at: 1, submissionId: "x" } }],
               },
-              { id: "i-2", doc: session.doc, requestId: "r-2", entries: [] },
+              { id: "i-2", doc, requestId: "r-2", entries: [] },
             ]),
           ),
         }).toEqual({ create: 1, createAgain: 2, read: 1, list: 1, entries: 1, commit: 1, delete: 1, import: 1 });
@@ -256,14 +246,13 @@ describe("the session store on an unmigrated database", () => {
     try {
       const store = createSessionStore(drizzle({ client: pglite }));
       const scope = { kind: "agent", name: "bare" };
-      const doc = { createdAt: 1, updatedAt: 1, model: { provider: "p", modelId: "m" }, head: 0, active: false };
       const calls: (() => Promise<unknown>)[] = [
-        () => store.create(scope, { id: "s-1", doc: { ...doc, queue: [], submissions: {} } }),
-        () => store.import(scope, [{ id: "s-1", doc: { ...doc, queue: [], submissions: {} }, entries: [] }]),
+        () => store.create(scope, { id: "s-1", doc }),
+        () => store.import(scope, [{ id: "s-1", doc, entries: [] }]),
         () => store.list(scope),
         () => store.read(scope, "s-1"),
         () => store.entries(scope, "s-1", 0),
-        () => store.commit(scope, "s-1", { version: 1, doc: { ...doc, queue: [], submissions: {} }, entries: [] }),
+        () => store.commit(scope, "s-1", { version: 1, doc, entries: [] }),
         () => store.delete(scope, "s-1"),
       ];
       for (const call of calls) await expect(call()).rejects.toBeInstanceOf(SchemaVersionError);

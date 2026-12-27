@@ -47,8 +47,7 @@ export type PortsResolver<Ports> = (target: PortsTarget) => Ports | Promise<Port
 /** Who approved a call that waited for a decision: an operator's `approve`, or the app's `autoApprove`. */
 export type ApprovedBy = "operator" | "auto";
 
-/** What one call's `execute` gets besides its arguments. */
-export interface ToolContext<Ports = unknown> {
+interface CallContext<Ports> {
   /** The app's ports, which are the runtime's `ports` or what its `portsFor` resolved for this call. */
   readonly ports: Ports;
   /** Aborts when the call is stopped, because the session is aborted or the instance closes. */
@@ -61,6 +60,10 @@ export interface ToolContext<Ports = unknown> {
    * again, as some providers give the calls of every turn the same ids.
    */
   readonly toolCallId: string;
+}
+
+/** What one call's `execute` gets besides its arguments. */
+export interface ToolContext<Ports = unknown> extends CallContext<Ports> {
   /**
    * The call's idempotency key. It is the same in every run of the call and unique across instances and calls, also for
    * a later round's call that the model gave an earlier call's id. A tool with `replay: "safe"` may run again after a
@@ -75,8 +78,8 @@ export interface ToolContext<Ports = unknown> {
   /** The session's states, which the call reads, and changes as it ends without an error. */
   readonly state: ToolState;
   /**
-   * Appends running output that clients see as `tool:update` while the call runs. Progress is committed at most every
-   * 100 ms and may be lost in a crash. The result is what the model reads.
+   * Appends running output that clients see as `tool:update` while the call runs. A crash may lose it. The result is
+   * what the model reads.
    */
   output(text: string): void;
   /** Replaces the running details that clients see as `tool:update`. The result's `details` replace them at the end. */
@@ -100,29 +103,25 @@ export interface ToolResult<Details extends JsonValue = JsonValue> {
 }
 
 /** What a tool's `check` gets besides the call's arguments. */
-export interface CheckContext<Ports = unknown> {
-  /** The app's ports, which are the runtime's `ports` or what its `portsFor` resolved for the check. */
-  readonly ports: Ports;
-  /** Aborts when the call is stopped, because the session is aborted or the instance closes. */
-  readonly signal: AbortSignal;
-  /** The agent instance the call runs in. */
-  readonly scope: StorageScope;
-  readonly sessionId: string;
-  readonly toolCallId: string;
+export interface CheckContext<Ports = unknown> extends CallContext<Ports> {
   /** Reads the session's states. */
   readonly state: StateReader;
 }
 
-export interface ToolSpec<Ports, Params extends Schema, Details extends JsonValue> {
+interface ToolBase {
   readonly name: string;
+  /** What the model reads to decide when to call the tool. */
   readonly description: string;
   /** The label clients show. It defaults to `name`. */
   readonly label?: string;
   /** The agent's policy decides from the tier whether a call needs approval. */
   readonly tier: string;
+  readonly executionMode?: ToolExecutionMode;
+}
+
+export interface ToolSpec<Ports, Params extends Schema, Details extends JsonValue> extends ToolBase {
   /** Whether a call a crash cut off may run again. It defaults to `unsafe`. */
   readonly replay?: ToolReplay;
-  readonly executionMode?: ToolExecutionMode;
   readonly parameters: Params;
   /**
    * Checks a call before the approval gate, so no operator is asked about one that cannot run or would do nothing. It
@@ -160,32 +159,13 @@ export interface AppToolDefinition<
   readonly runtime?: string;
 }
 
-interface DelegateBase {
-  readonly name: string;
-  /** What the model reads to decide when to hand work to the sub-agents. */
-  readonly description: string;
-  /** The label clients show. It defaults to `name`. */
-  readonly label?: string;
-  /** The agent's policy decides from the tier whether a call needs approval, as for any tool. */
-  readonly tier: string;
-  readonly executionMode?: ToolExecutionMode;
-}
-
-export interface DelegateSpec<Ports> extends DelegateBase {
+export interface DelegateSpec<Ports> extends ToolBase {
   /** The sub-agent the call runs in a child session, with the task the model writes. */
   readonly agent: AgentDefinition<Ports>;
 }
 
 /** What a delegate's `start` and `finish` get besides its arguments. */
-export interface DelegateContext<Ports = unknown> {
-  /** The app's ports, which are the runtime's `ports` or what its `portsFor` resolved for this call. */
-  readonly ports: Ports;
-  /** Aborts when the call is stopped, because the session is aborted or the instance closes. */
-  readonly signal: AbortSignal;
-  /** The agent instance the call runs in. */
-  readonly scope: StorageScope;
-  readonly sessionId: string;
-  readonly toolCallId: string;
+export interface DelegateContext<Ports = unknown> extends CallContext<Ports> {
   /**
    * The call's idempotency key. It is the same in every run of `start` and `finish` and unique across instances and
    * calls, also for a later round's call that the model gave an earlier call's id. Either may run again after a crash,
@@ -243,7 +223,7 @@ export interface DelegateTasksSpec<
   Tasks extends DelegateTasks<JsonValue>,
   State extends JsonValue,
   Details extends JsonValue,
-> extends DelegateBase {
+> extends ToolBase {
   readonly parameters: Params;
   /** Every sub-agent `start` may hand a task. */
   readonly agents: readonly AgentDefinition<Ports>[];
@@ -273,13 +253,9 @@ const delegateParameters = z.object({
  * `task` the model wrote and returns the answer. A runtime runs either with `startDelegate` and `finishDelegate`.
  */
 // oxlint-disable-next-line typescript/no-explicit-any -- any delegate fits, whatever its sub-agent's ports
-export interface DelegateDefinition<Ports = any> {
+export interface DelegateDefinition<Ports = any> extends ToolBase {
   readonly kind: "delegate";
-  readonly name: string;
-  readonly description: string;
   readonly label: string;
-  readonly tier: string;
-  readonly executionMode?: ToolExecutionMode;
   /** A rerun after a crash finds the child and the submission the first run made. */
   readonly replay: "safe";
   readonly parameters: Schema;
@@ -294,15 +270,7 @@ export interface DelegateDefinition<Ports = any> {
 }
 
 /** What a deferred call's `start` and `cancel` get besides its arguments. */
-export interface DeferredContext<Ports = unknown> {
-  /** The app's ports, which are the runtime's `ports` or what its `portsFor` resolved for this call. */
-  readonly ports: Ports;
-  /** Aborts when this run of the call is stopped, because the session is aborted or the instance closes. */
-  readonly signal: AbortSignal;
-  /** The agent instance the call runs in. */
-  readonly scope: StorageScope;
-  readonly sessionId: string;
-  readonly toolCallId: string;
+export interface DeferredContext<Ports = unknown> extends CallContext<Ports> {
   /**
    * The call's idempotency key for the work it starts. It is the same in every run of `start` and unique across
    * instances and calls, also for a later round's call that the model gave an earlier call's id. `start` may run again
@@ -313,14 +281,7 @@ export interface DeferredContext<Ports = unknown> {
   readonly replyTo: ReplyAddress;
 }
 
-export interface DeferredSpec<Ports, Params extends Schema> {
-  readonly name: string;
-  readonly description: string;
-  /** The label clients show. It defaults to `name`. */
-  readonly label?: string;
-  /** The agent's policy decides from the tier whether a call needs approval, as for any tool. */
-  readonly tier: string;
-  readonly executionMode?: ToolExecutionMode;
+export interface DeferredSpec<Ports, Params extends Schema> extends ToolBase {
   readonly parameters: Params;
   /** How long a call waits for its reply, in ms, before it ends with an error result. It defaults to 24 hours. */
   readonly timeoutMs?: number;
@@ -502,7 +463,7 @@ export async function startDelegate(
       );
     }
   }
-  const { state = null } = started as DelegateTasks<JsonValue>;
+  const { state = null } = started;
   if (!isJson(state)) throw new TypeError(`Delegate \`${tool.name}\` gave a state that is not JSON`);
   return { tasks, state };
 }

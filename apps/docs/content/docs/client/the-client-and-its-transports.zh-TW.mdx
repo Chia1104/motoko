@@ -41,7 +41,7 @@ socket 關閉時發出的呼叫，transport 會把它排入佇列，等 socket �
 
 ## 透過 HTTP [#over-http]
 
-`httpTransport` 把每個呼叫做成 `POST {baseUrl}/call`，JSON body 是 `{ method, params }`。它會去掉 `baseUrl` 結尾的斜線。呼叫以回答中的 `{ result }` resolve，或以其中的 `{ error }` reject。請求在回答抵達之前就失敗的呼叫，例如連不到伺服器時，會以 `connection_closed` reject。回答如果不是 handler 給的，遇到 401 或 403 時以 `forbidden` reject，其他情況以 `internal` reject。app 自己在 `resolve` 裡的拒絕，以及 proxy 的錯誤頁面，都屬於這種回答。
+`httpTransport` 把每個呼叫做成 `POST {baseUrl}/call`，JSON body 是 `{ method, params }`。它會去掉 `baseUrl` 結尾的斜線。呼叫以回答中的 `{ result }` resolve，或以其中的 `{ error }` reject。請求在回答抵達之前就失敗的呼叫，例如連不到伺服器時，會以 `connection_closed` reject，錯誤的 `cause` 是 `fetch` 拋出的錯誤。回答如果不是 handler 給的，遇到 401 或 403 時以 `forbidden` reject，其他情況以 `internal` reject。app 自己在 `resolve` 裡的拒絕，以及 proxy 的錯誤頁面，都屬於這種回答。
 
 follow 是一個 `GET {baseUrl}/sessions/:sessionId/events`。transport 透過 `fetch` 的串流 body 讀取它的 server-sent events，而不是用 `EventSource`，所以它會像呼叫一樣送出 `headers`，例如 `Authorization` header。`headers` 函式是 app 的程式碼。它拋出的錯誤會原樣讓呼叫 reject，這時什麼都還沒送出。在 follow 中，transport 會在本節描述的退避之後重試。
 

@@ -10,7 +10,7 @@ import {
   spentSchema,
   toolEndStatusSchema,
 } from "@chia1104/motoko-wire";
-import type { ChildSession, Spent } from "@chia1104/motoko-wire";
+import type { Spent } from "@chia1104/motoko-wire";
 
 import { agentsOf } from "./agent.ts";
 import type { AgentDefinition, ModelRef } from "./agent.ts";
@@ -103,7 +103,7 @@ export interface ImportResult {
 // ─── The shape of a snapshot ──────────────────────────────────────────────────
 
 // Checked and kept as it is, not rebuilt key by key, which would drop an own key `__proto__` as it set it.
-const json = z.custom<JsonValue>(isJson, "Not JSON");
+const json = z.custom<JsonValue>((value) => isJson(value), "Not JSON");
 const jsonObject = z.custom<JsonObject>(isJsonObject, "Not a JSON object");
 const modelRef = z.strictObject({ provider: z.string(), modelId: z.string() });
 
@@ -222,33 +222,11 @@ const carriedEntry = z.preprocess((value) => {
   return { type, toolCallId, children: storedChildren(child) };
 }, historyEntry);
 
-/**
- * A history without the details a runtime gave a delegate's call before `children` named its child session. They name
- * the child by the id it had where the snapshot comes from. One exported since still holds them, for a call that ended
- * before.
- */
-function withoutChildDetails(history: z.output<typeof historyEntry>[]): z.output<typeof historyEntry>[] {
-  // The child sessions each delegate's call made, by the call's id, until the call's result.
-  const made = new Map<string, readonly ChildSession[]>();
-  return history.map((entry) => {
-    if (entry.type === "delegate") made.set(entry.toolCallId, entry.children);
-    if (entry.type !== "result") return entry;
-    const children = made.get(entry.toolCallId) ?? [];
-    made.delete(entry.toolCallId);
-    const { details, ...rest } = entry;
-    const named =
-      isJsonObject(details) &&
-      Object.keys(details).length === 2 &&
-      children.some(({ sessionId, agent }) => details.sessionId === sessionId && details.agent === agent);
-    return named ? rest : entry;
-  });
-}
-
 const outcome = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("answered"), text: z.string(), data: json.optional() }),
   z.strictObject({
     status: z.literal("unanswered"),
-    reason: z.enum(["aborted", "error", "interrupted", "withdrawn"]),
+    reason: z.enum([...runEndReasonSchema.exclude(["done"]).options, "withdrawn"]),
     code: z.string().optional(),
     error: z.string().optional(),
   }),
@@ -282,7 +260,7 @@ const sessionSnapshot = z.strictObject({
       .strictObject({ maxCost: z.number().min(0).optional(), maxTokens: z.number().min(0).optional() })
       .optional(),
   }),
-  history: z.array(carriedEntry).transform(withoutChildDetails),
+  history: z.array(carriedEntry),
   submissions: z.array(
     z.strictObject({
       requestId: z.string(),
@@ -425,10 +403,8 @@ export function parseSnapshot(value: unknown): InstanceSnapshot {
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (typeof value === "object" && value !== null) {
-    const keys = Object.keys(value)
-      .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
-      .sort();
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
+    const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1));
+    return `{${entries.map(([key, each]) => `${JSON.stringify(key)}:${canonicalJson(each)}`).join(",")}}`;
   }
   return JSON.stringify(value);
 }

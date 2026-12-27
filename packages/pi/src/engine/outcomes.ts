@@ -1,21 +1,19 @@
-import type { Conversation, Harness, SettledSubmissionRecord } from "@earendil-works/pi-durable";
+import type { EntryId, EntryRecord, Harness, SettledSubmissionRecord } from "@earendil-works/pi-durable";
 
 import { replyAnswer } from "@chia1104/motoko-core";
 import type { AgentDefinition, SubmissionOutcome } from "@chia1104/motoko-core";
 
 import { unansweredEnd } from "./answers.ts";
-import { entryAt } from "./watch.ts";
 
-/** How a settled input or continue ended, in the words its run's `run:end` uses. */
+/** How a settled input or continue ended, in the words its run's `run:end` uses. `read` gives the entry of its answer. */
 export async function outcomeOf(
   harness: Harness,
-  conversation: Conversation,
   agent: AgentDefinition,
   record: SettledSubmissionRecord,
+  read: (id: EntryId) => Promise<EntryRecord | undefined>,
 ): Promise<SubmissionOutcome> {
   if (record.status === "done") {
-    const [message] =
-      (record.answer === undefined ? undefined : await entryAt(conversation, record.answer))?.model ?? [];
+    const [message] = (record.answer === undefined ? undefined : await read(record.answer))?.model ?? [];
     return message?.role === "assistant"
       ? { status: "answered", ...replyAnswer(agent, message) }
       : { status: "answered", text: "" };

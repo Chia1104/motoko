@@ -1,48 +1,38 @@
 // Each test expects what the pi docs' "App extensions" says.
 
-import type { Message, SystemMessage } from "@earendil-works/pi-ai";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import type { FauxResponseFactory, FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTool as definePiDurableTool, wrapTool } from "@earendil-works/pi-durable";
-import type { JsonObject, ToolRegistration } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import { afterEach, describe, expect, it } from "vite-plus/test";
-import * as z from "zod";
+import { describe, expect, it } from "vite-plus/test";
 
-import { ApprovalNotPendingError, defineAgent, defineDelegate, defineTool } from "@chia1104/motoko-core";
+import { ApprovalNotPendingError, defineAgent, defineDelegate } from "@chia1104/motoko-core";
 import type { ApprovedBy, AutoApprove } from "@chia1104/motoko-core";
-import { foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoSessionView, MotokoEvent, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
-import { approvedBy, createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime, AppExtension, ExtensionsResolver } from "../src/index.ts";
+import { approvedBy } from "../src/index.ts";
+import type { MotokoHost, AppExtension, ExtensionsResolver } from "../src/index.ts";
 
-import { durableMemoryHost, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil, runEnds } from "./helpers.ts";
-
-interface Ports {
-  readonly deleted: string[];
-}
-
-const remove = defineTool({
-  name: "remove",
-  description: "Delete a note",
-  tier: "write",
-  parameters: z.object({ key: z.string() }),
-  async execute({ key }, { ports }: { ports: Ports }) {
-    ports.deleted.push(key);
-    return { text: `deleted ${key}` };
-  },
-});
-
-const lookup = defineTool({
-  name: "lookup",
-  description: "Look up a note",
-  tier: "read",
-  parameters: z.object({ key: z.string() }),
-  async execute({ key }) {
-    return { text: `note ${key}` };
-  },
-});
+import {
+  appTool,
+  asked,
+  call,
+  durableMemoryHost,
+  fauxModels,
+  fold,
+  isAsked,
+  isRunEnd,
+  lookup,
+  memoryHost,
+  memoryPlace,
+  offered,
+  openRuntime,
+  readUntil,
+  recorded,
+  remove,
+  runEnds,
+  text,
+  toolItem,
+} from "./helpers.ts";
+import type { Ports } from "./helpers.ts";
 
 const helper = defineAgent<Ports>({ kind: "helper", instructions: "You help the desk.", tools: [lookup] });
 
@@ -55,19 +45,6 @@ const desk = defineAgent<Ports>({
   ],
   policy: { requiresApproval: ["network", "write"] },
 });
-
-const text = (value: string) => [{ type: "text" as const, text: value }];
-
-const appTool = (name: string, answer: string, more: Partial<ToolRegistration> = {}): ToolRegistration =>
-  definePiDurableTool({
-    name,
-    description: `The ${name} tool`,
-    parameters: { type: "object", properties: { city: { type: "string" } } },
-    async execute() {
-      return { output: text(answer) };
-    },
-    ...more,
-  });
 
 const search = createToolSearchExtension();
 const forecast = defineExtension({
@@ -82,12 +59,6 @@ const app: AppExtension[] = [
   { extension: shell },
 ];
 
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
-
 function start(
   options: {
     host?: MotokoHost;
@@ -98,7 +69,7 @@ function start(
 ) {
   const models = options.models ?? fauxModels();
   const extensions = options.extensions ?? app;
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [desk],
     host: options.host ?? memoryHost(),
     models: models.models,
@@ -109,36 +80,6 @@ function start(
   });
   return { faux: models.faux, instance: runtime.get(desk, "alice") };
 }
-
-const call = (name: string, args: JsonObject, id: string) =>
-  fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
-
-function offered(messages: readonly Message[]): string[] {
-  const tools = new Set<string>();
-  for (const message of messages.filter((each): each is SystemMessage => each.role === "system")) {
-    for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
-    for (const tool of message.toolsAdded ?? []) tools.add(tool.name);
-  }
-  return [...tools].sort();
-}
-
-function recorded(steps: readonly FauxResponseStep[]) {
-  const requests: Message[][] = [];
-  const respond = steps.map((step): FauxResponseFactory => (request, options, state, model) => {
-    requests.push(request.messages);
-    return typeof step === "function" ? step(request, options, state, model) : step;
-  });
-  return { requests, respond };
-}
-
-const fold = (items: readonly StreamItem[]): MotokoSessionView => foldEvents(items.map((item) => item.event));
-
-const toolItem = (view: MotokoSessionView, toolCallId: string) =>
-  view.items.find((item): item is ToolItem => item.kind === "tool" && item.toolCallId === toolCallId);
-
-const isAsked = (event: MotokoEvent) => event.type === "approval:request";
-const asked = (items: readonly StreamItem[]) =>
-  items.flatMap(({ event }) => (event.type === "approval:request" ? [event] : []));
 
 describe("app extensions", () => {
   it("runs the app's tools under the gate, with the tiers the app gives them", async () => {
@@ -301,7 +242,7 @@ describe("app extensions", () => {
     const { id } = await instance.createSession();
     await instance.session(id).submit({ text: "Run it", requestId: "1" });
     await readUntil(instance.session(id), isAsked);
-    await runtime!.close();
+    await instance.close();
 
     down = true;
     ({ instance } = start({ host: durableMemoryHost(place), extensions: extensionsFor, models }));

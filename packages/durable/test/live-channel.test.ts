@@ -5,7 +5,7 @@
 import { getEventListeners } from "node:events";
 
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
@@ -14,10 +14,10 @@ import { defineAgent, defineDeferredTool, defineTool, InstanceClosedError } from
 import type { AgentDefinition, ReplyAddress } from "@chia1104/motoko-core";
 
 import { Engine } from "../src/engine/engine.ts";
-import { createDurableRuntime, memoryLiveChannel, memorySessionStore, topicOf } from "../src/index.ts";
+import { memoryLiveChannel, memorySessionStore, topicOf } from "../src/index.ts";
 import type { DurableReport, DurableRuntimeOptions, LiveChannel, SessionStore } from "../src/index.ts";
 
-import { advanceAll, noted } from "./helpers.ts";
+import { advanceAll, fauxRuntime, noted } from "./helpers.ts";
 
 const LET_GO = new Error("The channel would not let go");
 
@@ -59,18 +59,10 @@ function runtimeOn(
   replies: readonly FauxResponseStep[],
   options: { store?: SessionStore } = {},
 ) {
-  const faux = fauxProvider({ models: [{ id: "live", contextWindow: 128_000 }] });
-  faux.setResponses([...replies]);
-  const models = createModels();
-  models.setProvider(faux.provider);
   const reports: DurableReport[] = [];
-  const runtime = createDurableRuntime({
-    agents: [agent],
-    store: options.store ?? memorySessionStore(),
+  const { runtime, faux } = fauxRuntime(agent, replies, {
+    ...options,
     live,
-    models,
-    defaultModel: { provider: faux.provider.id, modelId: "live" },
-    ports: {},
     start: () => undefined,
     onReport: (report) => reports.push(report),
   });

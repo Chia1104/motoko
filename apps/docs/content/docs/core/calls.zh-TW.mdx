@@ -18,22 +18,7 @@ callErrorOf(error): CallError | undefined                                       
 
 ## 錯誤 [#errors]
 
-`callErrorOf` 把 runtime 的每種錯誤對應到它的錯誤碼：
-
-| 錯誤                      | `code`                 |
-| ------------------------- | ---------------------- |
-| `SessionNotFoundError`    | `session_not_found`    |
-| `SessionBusyError`        | `session_busy`         |
-| `SessionOwnedError`       | `session_owned`        |
-| `ApprovalNotPendingError` | `approval_not_pending` |
-| `ReplyNotPendingError`    | `reply_not_pending`    |
-| `BudgetExceededError`     | `budget_exceeded`      |
-| `InvalidRequestError`     | `invalid_request`      |
-| `InvalidCursorError`      | `invalid_cursor`       |
-| `InstanceClosedError`     | `instance_closed`      |
-| `LeaseHeldError`          | `lease_held`           |
-
-結果的 `message` 是錯誤的訊息。遇到其他錯誤時，`callErrorOf` 回傳 `undefined`。core 的其他錯誤類別，例如 `ImageStoreError` 和 `SessionUnsettledError`，都屬於這一類。這時 transport 會回報這個錯誤，並回應 `internal`。
+`callErrorOf` 把 runtime 的每種錯誤對應到[呼叫協定](/docs/wire/the-call-protocol#errors)為它列出的錯誤碼。結果的 `message` 是錯誤的訊息。遇到其他錯誤時，`callErrorOf` 回傳 `undefined`。core 的其他錯誤類別，例如 `ImageStoreError` 和 `SessionUnsettledError`，都屬於這一類。這時 transport 會回報這個錯誤，並回應 `internal`。
 
 有兩項檢查只屬於 transport，因為只有 transport 知道它們需要什麼：
 

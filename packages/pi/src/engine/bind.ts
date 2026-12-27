@@ -1,5 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
+import { formatThrownValue } from "@earendil-works/pi-ai";
+import { operationSignal } from "@earendil-works/pi-ai/utils/abort";
 import {
   AssistantEntry,
   configure,
@@ -67,8 +69,6 @@ import { REPLY_KEY, ReplySignal } from "./replies.ts";
 import { keySession, SessionKeyDoc, SessionsDoc } from "./sessions.ts";
 import { callState, changeState, sessionState } from "./state.ts";
 
-const NEVER = new AbortController().signal;
-
 export const extensionName = (agent: AgentDefinition) => `runtime:${agent.kind}`;
 
 interface BindOptions {
@@ -124,23 +124,27 @@ interface PendingChange {
 
 type PendingChanges = Map<TaskId, PendingChange>;
 
+/** What every tool of an agent declares to pi-durable. Only the model may call it, unless a pi tool says otherwise. */
+const declared = ({ name, description, jsonSchema: { schema, offered }, executionMode }: ToolDefinition) => ({
+  name,
+  description,
+  parameters: offered,
+  callers: ["model" as const],
+  ...(executionMode !== undefined && { executionMode }),
+  prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
+});
+
 function toPiTool(tool: AppToolDefinition, options: BindOptions, changes: PendingChanges): ToolRegistration {
   const { scope } = options;
-  const { schema, offered } = tool.jsonSchema;
   const pi = isPiTool(tool) ? tool.pi : undefined;
   return defineTool({
-    name: tool.name,
-    description: tool.description,
-    parameters: offered,
+    ...declared(tool),
     replay: tool.replay,
-    callers: ["model"],
-    ...(tool.executionMode !== undefined && { executionMode: tool.executionMode }),
     ...pi,
-    prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args, api, context: Context) {
       const parsed = validated(tool.parameters, args);
       if (!parsed.success) throw new Error(parsed.error);
-      const signal = context.abortSignal ?? NEVER;
+      const signal = operationSignal(context.abortSignal);
       const target: PortsTarget = {
         scope,
         sessionId: String(api.conversationId),
@@ -212,7 +216,7 @@ const landChanges = (agent: AgentDefinition, changes: PendingChanges): HookRegis
         if (change.signal.aborted) throw error;
         // The tool ran already, so its call ends with an error the model reads.
         const { details: _details, structuredOutput: _structuredOutput, ...rest } = result;
-        return { ...rest, output: text(messageOf(error)), isError: true };
+        return { ...rest, output: text(formatThrownValue(error)), isError: true };
       }
     },
   });
@@ -238,7 +242,7 @@ const checkOf =
     const parsed = validated(tool.parameters, call.arguments);
     if (!parsed.success) throw new Error(parsed.error);
     const { scope } = options;
-    const signal = context.abortSignal ?? NEVER;
+    const signal = operationSignal(context.abortSignal);
     const sessionId = String(api.conversationId);
     const ports = await portsFor(options, { scope, sessionId, toolCallId: call.id, toolName: tool.name, signal });
     signal.throwIfAborted();
@@ -268,17 +272,17 @@ function gatedTool(agent: AgentDefinition, name: string, options: BindOptions): 
  * every call of the round asks it. Only the model may call it, since a script's call ends no run.
  */
 function toAnswer(tool: AppToolDefinition): ToolRegistration {
-  const { schema, offered } = tool.jsonSchema;
   return defineTool({
-    name: tool.name,
-    description: tool.description,
-    parameters: offered,
+    ...declared(tool),
     replay: "safe",
-    callers: ["model"],
-    prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
-    async execute(args) {
-      const parsed = validated(tool.parameters, args);
+    // The answer is read back from the call as the model wrote it, so the output takes it before pi coerces it.
+    prepareArguments(args: unknown) {
+      const answer = omitOfferedNulls(tool.jsonSchema.schema, args);
+      const parsed = validated(tool.parameters, answer);
       if (!parsed.success) throw new Error(parsed.error);
+      return answer as Record<string, unknown>;
+    },
+    async execute() {
       return { output: [{ type: "text", text: "Answered." }], control: { terminate: true } };
     },
   });
@@ -327,20 +331,14 @@ function toDelegate(
   extensionOf: (agent: AgentDefinition) => Extension,
   options: BindOptions,
 ): ToolRegistration {
-  const { schema, offered } = tool.jsonSchema;
   const { scope, app } = options;
   return defineTool({
-    name: tool.name,
-    description: tool.description,
-    parameters: offered,
+    ...declared(tool),
     replay: "safe",
-    callers: ["model"],
-    ...(tool.executionMode !== undefined && { executionMode: tool.executionMode }),
-    prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args, api, context: Context) {
       const parsed = validated(tool.parameters, args);
       if (!parsed.success) throw new Error(parsed.error);
-      const signal = context.abortSignal ?? NEVER;
+      const signal = operationSignal(context.abortSignal);
       const sessionId = String(api.conversationId);
       const contextOf = async (): Promise<DelegateContext> => {
         const ports = await portsFor(options, {
@@ -481,7 +479,7 @@ function toDelegate(
         return { ...resultOf(tool.name, result), details: await ownDetails(result, api, context) };
       } catch (error) {
         if (signal.aborted) throw error;
-        return { output: text(messageOf(error)), isError: true, details: null };
+        return { output: text(formatThrownValue(error)), isError: true, details: null };
       }
     },
   });
@@ -509,21 +507,16 @@ const keepChildren = (agent: AgentDefinition): HookRegistration =>
     },
   });
 
-// This is a type alias, not an interface, because a memo must be a pi `JsonValue`.
-// oxlint-disable-next-line typescript/consistent-type-definitions
 type Waiting = { token: string; until: number };
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * A deferred tool for pi-durable. Only the model may call it. A tool that called it through `executeTool()`, as a code
  * mode script does, would hold its process for as long as the call waits, and `applyReply` finds only the model's calls.
  */
 function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistration {
-  const { schema, offered } = tool.jsonSchema;
   const { scope } = options;
   const contextOf = async (api: ToolExecutionApi, waiting: Waiting, context: Context): Promise<DeferredContext> => {
-    const signal = context.abortSignal ?? NEVER;
+    const signal = operationSignal(context.abortSignal);
     const sessionId = String(api.conversationId);
     const target = { scope, sessionId, toolCallId: api.callId, toolName: tool.name, signal };
     const ports = await portsFor(options, target);
@@ -538,13 +531,8 @@ function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistr
     };
   };
   return defineTool({
-    name: tool.name,
-    description: tool.description,
-    parameters: offered,
+    ...declared(tool),
     replay: "safe",
-    callers: ["model"],
-    ...(tool.executionMode !== undefined && { executionMode: tool.executionMode }),
-    prepareArguments: (args: unknown) => omitOfferedNulls(schema, args) as Record<string, unknown>,
     async execute(args, api, context: Context) {
       const parsed = validated(tool.parameters, args);
       if (!parsed.success) throw new Error(parsed.error);
@@ -552,9 +540,7 @@ function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistr
       if (reply?.kind === "value") {
         return { output: text(reply.value.text), ...(reply.value.isError && { isError: true }) };
       }
-      if (reply !== undefined || api.wake?.reason === "time") {
-        return { output: text("No reply came in time."), isError: true };
-      }
+      if (reply !== undefined) return { output: text("No reply came in time."), isError: true };
       const waiting = await api.memo<Waiting>(
         "runtime.deferred",
         { token: newReplyToken(), until: api.now() + tool.timeoutMs },
@@ -567,10 +553,11 @@ function toDeferred(tool: DeferredDefinition, options: BindOptions): ToolRegistr
         }
       }, context);
       const deferred = await contextOf(api, waiting, context);
+      deferred.signal.throwIfAborted();
       try {
         await tool.start(parsed.data, deferred);
       } catch (error) {
-        return { output: text(messageOf(error)), isError: true };
+        return { output: text(formatThrownValue(error)), isError: true };
       }
       return { kind: "sleep", signals: [ReplySignal.key(REPLY_KEY)], until: waiting.until };
     },

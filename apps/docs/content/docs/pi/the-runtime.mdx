@@ -148,7 +148,8 @@ the app's database, such as `@chia1104/motoko-node`'s SQLite files or `@chia1104
 - an agent has a tool whose `runtime` names a runtime other than `"pi"`;
 - two agent definitions have one kind, counting the sub-agents that delegates reach;
 - the options hold both or neither of `models` and `modelsFor`, or both or neither of `ports` and `portsFor`;
-- `closeIdleAfterMs` or `nestedApprovalTimeoutMs` is not a positive number of milliseconds.
+- `closeIdleAfterMs` or `nestedApprovalTimeoutMs` is not a positive number of milliseconds;
+- a value of `replyRetry` or `images` is out of range, or `images.store` lacks `put` or `get`.
 
 `models` is a `ModelsSource`. That is a pi-ai `Models`, or a function that returns the current one. The runtime passes
 it to pi-durable as it is. The runtime tells a static option from a resolver by the option's name, never by `typeof`.
@@ -194,7 +195,8 @@ The app calls these methods to steer the lifecycle:
   It does nothing while the instance is not open, and nothing with a static `models`.
 - `refreshExtensions()` resolves `extensionsFor` again and puts the result in place
   ([Refreshing](/docs/pi/app-extensions#refreshing)).
-- `close()` ends the instance for good. `runtime.close()` ends every instance of the runtime.
+- `close()` ends the instance for good. `runtime.close()` ends every instance of the runtime. Both resolve once the
+  leases are released, also when an instance was already ending.
 
 With `closeIdleAfterMs`, an instance closes once idle and reopens at its next call
 ([Closing idle instances](/docs/pi/closing-idle-instances)). After a restart, `runtime.recover()` opens the instances

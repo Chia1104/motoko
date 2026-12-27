@@ -16,13 +16,6 @@ const markdown = defineCollections({
   postprocess: { includeProcessedMarkdown: true },
 });
 
-type Page = InferPageType<typeof source>;
-
-/** A docs page's Markdown is at its URL with `.md` added: `/docs/core` at `/docs/core.md`. */
-export function markdownUrl(url: string): string {
-  return `${url}.md`;
-}
-
 const SUMMARY =
   "Motoko is a portable, durable runtime for interactive AI agents. Each link below is a page's Markdown. A link " +
   "inside a page, such as `/docs/core/definitions`, has its Markdown at the same path with `.md` added.";
@@ -40,8 +33,8 @@ const docsLlms = llms(source, {
 
     return "";
   },
-  renderUrl: (node) => `${SITE_URL}${markdownUrl(node.url)}`,
-  renderPage: async (page: Page) => {
+  renderUrl: (node) => `${SITE_URL}${node.url}`,
+  renderPage: async (page: InferPageType<typeof source>) => {
     const entry = markdown.get(page.path);
 
     if (!entry) throw new Error(`No Markdown for the docs page at ${page.path}`);
@@ -52,21 +45,13 @@ const docsLlms = llms(source, {
   },
 });
 
-/** `/llms.txt`: every English page, by section, each linked to its Markdown. */
-export function llmsIndex(): string {
-  return docsLlms.index(DEFAULT_LOCALE);
-}
+/**
+ * Serves `/llms.txt`, every English page by section, and a page's Markdown at its URL with `.md` added: `/docs/core` at
+ * `/docs/core.md`.
+ */
+export async function serveLlms({ request }: { request: Request }): Promise<Response> {
+  // The prerender asks for every path with a trailing slash.
+  const path = new URL(request.url).pathname.replace(/\/$/, "");
 
-/** The Markdown of the English page at a docs URL, or `undefined` when no page is there. */
-export async function pageMarkdown(slugs: string[]): Promise<string | undefined> {
-  const page = source.getPage(slugs, DEFAULT_LOCALE);
-
-  return page && (await docsLlms.page(page));
-}
-
-/** A Markdown response, or 404 when no page is there. */
-export function markdownResponse(text: string | undefined): Response {
-  if (text === undefined) return new Response("Not found", { status: 404 });
-
-  return new Response(text, { headers: { "content-type": "text/markdown; charset=utf-8" } });
+  return (await docsLlms.serve(path, DEFAULT_LOCALE)) ?? new Response("Not found", { status: 404 });
 }

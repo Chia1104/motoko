@@ -68,7 +68,7 @@ export function overBudget(budget: SessionBudget | undefined, spent: Spent): str
   return undefined;
 }
 
-const isLimit = (value: unknown) =>
+const isLimit = (value: unknown): value is number | undefined =>
   value === undefined || (typeof value === "number" && Number.isFinite(value) && value >= 0);
 
 /**
@@ -85,7 +85,7 @@ export function storedBudget(budget: SessionBudget): { maxCost?: number; maxToke
     throw new TypeError("`budget`'s `maxCost` and `maxTokens` must be finite numbers of 0 or more");
   }
   return {
-    ...(maxCost !== undefined && { maxCost: maxCost as number }),
-    ...(maxTokens !== undefined && { maxTokens: maxTokens as number }),
+    ...(maxCost !== undefined && { maxCost }),
+    ...(maxTokens !== undefined && { maxTokens }),
   };
 }

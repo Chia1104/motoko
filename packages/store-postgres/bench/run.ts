@@ -17,7 +17,7 @@ import { agent, answer, benchModels, deltaTimings, gatedCall, Reader, threeLooku
 import { Meter, tally } from "./meter.ts";
 import type { Window } from "./meter.ts";
 import { DelayProxy } from "./proxy.ts";
-import { printReport } from "./report.ts";
+import { median, printReport, quantile } from "./report.ts";
 import type { Results, Sample } from "./report.ts";
 
 const env = process.env;
@@ -49,40 +49,25 @@ const { models, paced, fast } = benchModels(TPS);
 
 interface Target {
   readonly label: string;
-  readonly backend: "memory" | "sqlite" | "postgres";
   readonly rttMs: number | undefined;
   readonly host: MotokoHost;
   readonly prefix: string;
   readonly fixturePrefix: string;
 }
 
-const wants = (scenario: string) => ONLY === undefined || ONLY.some((prefix) => scenario.startsWith(prefix));
-
-const median = (values: readonly number[]) => {
-  if (values.length === 0) return Number.NaN;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1
-    ? (sorted[mid] as number)
-    : ((sorted[mid - 1] as number) + (sorted[mid] as number)) / 2;
-};
-
-const quantile = (values: readonly number[], q: number) => {
-  if (values.length === 0) return Number.NaN;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] as number;
-};
+/** Whether `BENCH_ONLY` asks for `scenario`, which is a scenario's name or the start of several. */
+const wants = (scenario: string) =>
+  ONLY === undefined || ONLY.some((prefix) => scenario.startsWith(prefix) || prefix.startsWith(scenario));
 
 function newRuntime(target: Target): PiRuntime {
-  const options = {
+  return createPiRuntime({
     agents: [agent],
     host: target.host,
     models,
     ports: {},
     defaultModel: paced.model,
     ...(PROGRESS !== undefined && { settings: { progress: PROGRESS } }),
-  };
-  return createPiRuntime(options as Parameters<typeof createPiRuntime>[0]);
+  });
 }
 
 const quietMs = (target: Target) => Math.max(40, 4 * (target.rttMs ?? 0));
@@ -95,16 +80,14 @@ function counts(window: Window) {
     storageCalls: window.storageCalls.length,
     commits: window.storageCalls.filter((call) => call.method === "commit").length,
     maxInFlight: window.maxInFlight,
-    byKind: Object.fromEntries(tally(statements, (statement) => statement.kind)),
     byCaller: Object.fromEntries(tally(statements, (statement) => `${statement.kind} ← ${statement.caller}`)),
-    callsByMethod: Object.fromEntries(tally(window.storageCalls, (call) => call.method)),
     callsByCaller: Object.fromEntries(
       tally(
         window.storageCalls,
         (call) => `${call.method} ← ${call.caller}${call.writes === undefined ? "" : ` [${call.writes}]`}`,
       ),
     ),
-    runtimeCalls: Object.fromEntries(tally(window.runtimeCalls, (call) => call.call)),
+    runtimeCalls: Object.fromEntries(tally(window.runtimeCalls, (call) => call)),
   };
 }
 
@@ -186,7 +169,7 @@ async function turn(
       lagMaxMs: lags.length === 0 ? Number.NaN : Math.max(...lags),
       answerToEndMs: lastRequest === undefined ? Number.NaN : end.at - lastRequest,
     });
-    if (kind !== "approval" && kind !== "plain") {
+    if (kind === "tools") {
       const second = paced.emissions[emitted + 1]?.requestedAt;
       if (firstRequest !== undefined && second !== undefined) metrics.toolRoundMs = second - firstRequest;
     }
@@ -210,7 +193,7 @@ async function sessionScenarios(target: Target, samples: Sample[], rep: number) 
     const start = performance.now();
     const calls = meter.runtimeCalls.length;
     reader = new Reader(session);
-    while (!meter.runtimeCalls.slice(calls).some((call) => call.call.endsWith("harness.observeConversation"))) {
+    while (!meter.runtimeCalls.slice(calls).some((call) => call.endsWith("harness.observeConversation"))) {
       await new Promise((resolve) => setTimeout(resolve, 1));
     }
     meter.touch();
@@ -442,7 +425,7 @@ async function main() {
         },
       });
       targets.push({
-        target: { label: "memory", backend: "memory", rttMs: undefined, host, prefix: "m", fixturePrefix: "m" },
+        target: { label: "memory", rttMs: undefined, host, prefix: "m", fixturePrefix: "m" },
       });
     }
     if (BACKENDS.has("sqlite")) {
@@ -454,7 +437,7 @@ async function main() {
         storage: async (scope, lease) => meter.storage(await open(scope, lease)),
       });
       targets.push({
-        target: { label: "sqlite", backend: "sqlite", rttMs: undefined, host, prefix: "q", fixturePrefix: "q" },
+        target: { label: "sqlite", rttMs: undefined, host, prefix: "q", fixturePrefix: "q" },
       });
     }
     if (DATABASE_URL !== undefined && (BACKENDS.has("postgres") || BACKENDS.has("direct"))) {
@@ -521,7 +504,6 @@ async function main() {
         targets.push({
           target: {
             label: "postgres direct",
-            backend: "postgres",
             rttMs: 0,
             host: hostOf(store),
             prefix: "pd",
@@ -535,7 +517,6 @@ async function main() {
         for (const rtt of RTTS) {
           const target: Target = {
             label: `postgres ${rtt}ms`,
-            backend: "postgres",
             rttMs: rtt,
             host,
             prefix: `p${rtt}`,
@@ -554,22 +535,16 @@ async function main() {
           });
         }
         if (wants("lease")) {
-          targets.push({
-            target: { label: "lease", backend: "postgres", rttMs: 10, host, prefix: "l", fixturePrefix: "l" },
-            setup: async () => {
-              await proxy.setRtt(10);
-              await idleLeases(pool, "lease", samples);
-            },
-          });
+          await proxy.setRtt(10);
+          await idleLeases(pool, "lease", samples);
         }
       }
     }
 
     for (const { target, setup } of targets) {
       const started = performance.now();
-      await setup?.();
-      if (target.label === "lease") continue;
-      if (target.backend !== "postgres" || target.label === "postgres direct") await buildFixtures(target);
+      if (setup) await setup();
+      else await buildFixtures(target);
       for (let rep = -1; rep < REPS; rep++) {
         if (wants("open") || wants("createSession") || wants("events.attach") || wants("turn")) {
           await sessionScenarios(target, samples, rep);

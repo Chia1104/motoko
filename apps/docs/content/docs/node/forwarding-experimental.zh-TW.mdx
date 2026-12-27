@@ -21,7 +21,7 @@ const cluster = nodeCluster({ self, peers });
 const handler = motokoHandler(runtime, { basePath: "/motoko", resolve, authorize, cluster });
 ```
 
-handler 自己不建立任何連線。instance 由 peer 持有的請求，handler 都交給它的 `cluster`，也就是一個 `MotokoCluster`。cluster 回應 home 的 response，或回應 `undefined`，handler 會以 503 `lease_held` 回應後者。`nodeCluster(options)` 就是在 Node 的 `http` 和 `https` 上實作的這個函式。它會驗證自己的選項。`self` 不是 http 或 https URL，或 `connectTimeoutMs` 不是有限的正數時，它會拋出 `TypeError`。選項如下：
+handler 自己不建立任何連線。instance 由 peer 持有的請求，handler 都交給它的 `cluster`，也就是一個 `MotokoCluster`。cluster 回應 home 的 response，或回應 `undefined`，handler 會以 503 `lease_held` 回應後者。`nodeCluster(options)` 就是在 Node 的 `http` 和 `https` 上實作的這個函式。它會驗證自己的選項。`self` 不是 http 或 https URL，或 `connectTimeoutMs` 不在 1 到 2 147 483 647 之間時，它會拋出 `TypeError`。選項如下：
 
 - `self` 是這個節點路由的 base URL，包含 `basePath`，位址必須是 peer 連得到的。store 的 `holder` 必須是相同的字串。`createPostgresStore` 和 `createMysqlStore` 的選項都接受 `holder`。沒有設定時，holder 是 `hostname:pid`。那不是 URL，所以沒有節點會轉送給它。
 - `peers` 是每個節點的 `self` 列表，或一個判斷單一 holder 的 predicate。它是必填的，因為轉送會帶著呼叫者的憑證。節點只轉送給 `peers` 列出的 holder。

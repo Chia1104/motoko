@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useThemeColor } from "../../lib/environment.ts";
-import { BLANK_GLYPH, GLYPH_CELL, GLYPH_FONT, glyphPaletteOf, inkGlyphAtlas } from "../../lib/glyphs.ts";
+import { GLYPH_CELL, GLYPH_FONT, inkGlyphAtlas } from "../../lib/glyphs.ts";
 import { portraitCells } from "../../lib/portrait.ts";
 import type { PortraitCell } from "../../lib/portrait.ts";
 
@@ -14,16 +14,15 @@ function columnsFor(width: number): number {
 
 /**
  * The portrait in glyphs, still: drawn by its darks on a 2D canvas, on the shared glyph grid and in the pixel face, so
- * it shows where WebGPU does not. Its red (the eyes) takes the atlas's lit row. The palette is read off a probe styled
- * with the theme's tokens at paint time, so a theme change repaints it.
+ * it shows where WebGPU does not. Its red (the eyes) takes the atlas's lit row.
  */
 export function GlyphPortrait({ className }: { className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const probeRef = useRef<HTMLSpanElement>(null);
   const [columns, setColumns] = useState(0);
   const [cells, setCells] = useState<PortraitCell[] | null>(null);
-  // Read only to repaint when the theme changes.
-  const background = useThemeColor("--color-fd-background");
+  const paper = useThemeColor("--color-fd-background");
+  const ink = useThemeColor("--color-glyph");
+  const accent = useThemeColor("--color-iris");
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -55,21 +54,20 @@ export function GlyphPortrait({ className }: { className?: string }) {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const probe = probeRef.current;
     const context = canvas?.getContext("2d");
 
-    if (!canvas || !probe || !context || !cells || cells.length !== columns * columns) return;
+    if (!canvas || !context || !cells || cells.length !== columns * columns || !paper || !ink || !accent) return;
 
     const cell = Math.round(GLYPH_CELL * Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
     const atlas = document.createElement("canvas");
 
     // Fill the cell vertically so the face stays legible even on a single-density screen.
-    inkGlyphAtlas(atlas, cell, glyphPaletteOf(getComputedStyle(probe)), 1.2);
+    inkGlyphAtlas(atlas, cell, { paper, ink, accent }, 1.2);
     canvas.width = columns * cell;
     canvas.height = columns * cell;
 
     for (const [index, { glyph, red }] of cells.entries()) {
-      const row = red && glyph !== BLANK_GLYPH ? 1 : 0;
+      const row = red ? 1 : 0;
       context.drawImage(
         atlas,
         glyph * cell,
@@ -82,14 +80,10 @@ export function GlyphPortrait({ className }: { className?: string }) {
         cell,
       );
     }
-  }, [cells, columns, background]);
+  }, [cells, columns, paper, ink, accent]);
 
   return (
     <div aria-hidden="true" className={className}>
-      <span
-        ref={probeRef}
-        className="bg-fd-background text-glyph outline-iris font-pixel pointer-events-none absolute size-0"
-      />
       <canvas ref={canvasRef} className="animate-fade-in block aspect-square w-full motion-reduce:animate-none" />
     </div>
   );

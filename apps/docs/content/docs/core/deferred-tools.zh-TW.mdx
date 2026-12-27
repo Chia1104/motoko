@@ -47,7 +47,7 @@ ask 是帶有 `replyTo` 的 submission。被詢問的 instance 會把 ask 開始
 
 - runtime 沒有 `deliverReply`；
 - ask 設定了 `whenBusy: "reject"` 或 `"steer"`，因為 ask 的回答是它自己那次 run 的回答，所以 ask 一律排入佇列；
-- ask 帶有 `metadata` 或 `images`；
+- ask 帶有 `metadata`、`details`、`requiresApproval`、`configure` 或 `images`；
 - `replyTo` 不是回覆地址。
 
 發問者會等待 ask 的回答，所以 `withdraw` 也會以 `InvalidRequestError` 拒絕 ask 的 submission。
@@ -75,4 +75,4 @@ runtime 的 `replyRetry` 選項決定信差如何重試：
 
 ### 聯絡發問者 [#reaching-the-asker]
 
-`deliverReply` 是 app 聯絡發問者的 home 的方式。它可以呼叫同一個 runtime 的 `session.reply`、叢集的用戶端，或 Durable Object 的 stub。叢集的話，[forwarding](/docs/node/forwarding-experimental) 會把呼叫送到 home。Durable Object 的話，請看 [asks between objects](/docs/cloudflare/asks-between-objects)。
+`deliverReply` 是 app 聯絡發問者的 home 的方式。它可以呼叫同一個 runtime 的 `session.reply`、叢集的用戶端，或 Durable Object 的 stub。叢集的話，[轉送](/docs/node/forwarding-experimental) 會把呼叫送到 home。Durable Object 的話，請看 [object 之間的 ask](/docs/cloudflare/asks-between-objects)。

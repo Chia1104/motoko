@@ -27,7 +27,7 @@ Never edit a released migration.
 
 ## Tests
 
-Without `TEST_MYSQL_URL`, `vp run test` checks only the migration files and the CLI's usage. With a server, they run
+Without `TEST_MYSQL_URL`, `vp run test` runs only the cases that need no server. With one, the tests run
 pi-durable's storage conformance suite unmodified, Motoko's host suite, and the shared-database store suite of
 `@chia1104/motoko-pi/store/testing`, with its other-process case. `test/runtime-conformance.test.ts` runs core's
 runtime, snapshot and recovery suites on the pi runtime over the store, and `test/sessions.test.ts` motoko-durable's

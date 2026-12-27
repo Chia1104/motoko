@@ -3,38 +3,33 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTask, GenerationTask, hook, hookTask } from "@earendil-works/pi-durable";
 import type { Extension, Task } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { defineAgent, SessionBusyError } from "@chia1104/motoko-core";
-import { foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime } from "../src/index.ts";
+import type { MotokoHost } from "../src/index.ts";
 
 import {
   committedOnly,
   durableMemoryHost,
   expectEveryResumeFolds,
   fauxModels,
+  fold,
   follow,
   memoryHost,
   memoryPlace,
+  openRuntime,
   readUntil,
   runEnds,
 } from "./helpers.ts";
 
 const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [] });
 
-const runtimes: PiRuntime[] = [];
-afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
-});
-
 function start(options: { host?: MotokoHost; extensions?: readonly Extension[]; answers: readonly string[] }) {
   const { faux, models, model } = fauxModels();
   faux.setResponses(options.answers.map((answer) => fauxAssistantMessage(answer)));
-  const runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [desk],
     host: options.host ?? memoryHost(),
     models,
@@ -42,7 +37,6 @@ function start(options: { host?: MotokoHost; extensions?: readonly Extension[]; 
     defaultModel: model,
     extensionsFor: () => (options.extensions ?? []).map((extension) => ({ extension })),
   });
-  runtimes.push(runtime);
   return { runtime, instance: runtime.get(desk, "alice") };
 }
 
@@ -94,8 +88,6 @@ const sleepingTitles = titles(
     },
   }),
 );
-
-const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
 
 const phases = (items: readonly StreamItem[]) =>
   items.map((item) => item.event.type).filter((type) => type.startsWith("run:") || type.startsWith("wrapup:"));

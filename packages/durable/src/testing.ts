@@ -37,12 +37,7 @@ function faulty(store: SessionStore, fault: Fault): SessionStore {
   const failed = new Set<string>();
   const once = (key: string) => !failed.has(key) && failed.add(key) !== undefined;
   return {
-    create: (scope, session) => store.create(scope, session),
-    import: (scope, sessions) => store.import(scope, sessions),
-    list: (scope) => store.list(scope),
-    read: (scope, id) => store.read(scope, id),
-    entries: (scope, id, after) => store.entries(scope, id, after),
-    delete: (scope, id) => store.delete(scope, id),
+    ...store,
     async commit(scope, id, change) {
       const key = `${id} ${change.version}`;
       if (fault === "failBeforeCommit" && once(key)) throw new InjectedFault(`before commit ${key}`);
@@ -64,16 +59,10 @@ async function retrying<T>(call: () => Promise<T>): Promise<T> {
 }
 
 async function foldUntil(instance: MotokoInstance, id: string, until: (event: MotokoEvent) => boolean) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   const events: MotokoEvent[] = [];
-  try {
-    for await (const { event } of instance.session(id).events({ signal: controller.signal })) {
-      events.push(event);
-      if (until(event)) return foldEvents(events);
-    }
-  } finally {
-    clearTimeout(timer);
+  for await (const { event } of instance.session(id).events({ signal: AbortSignal.timeout(TIMEOUT_MS) })) {
+    events.push(event);
+    if (until(event)) return foldEvents(events);
   }
   throw new Error(`The session never got there; it read ${JSON.stringify(events.map((event) => event.type))}`);
 }
@@ -670,6 +659,8 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
     await store.delete(scope, "gone");
     await store.delete(scope, "never");
     expectJson(await store.read(scope, "gone"), undefined, "the session deleted twice");
+    const again = await store.create(scope, { id: "again", doc: docWith(), requestId: "r-gone" });
+    expectJson(again.id, "again", "a create with the deleted session's requestId");
   },
 
   async "finds no session under an id it never created, whatever its code units"(store) {
@@ -732,9 +723,9 @@ const sessionStoreCases: Record<string, (store: SessionStore) => Promise<void>> 
  * Registers the guarantees of a `SessionStore` under `name`: a create is idempotent by its requestId within a scope,
  * also when two race, and every read returns the requestId; an import writes its sessions with their logs together,
  * or nothing when the scope holds a session, and of imports that race exactly one writes; a commit lands only at the
- * version it read, and of
- * commits racing at one version exactly one lands; scopes are kept apart; a delete takes the log with it; and
- * documents and entries come back as the JSON they were, whatever their strings hold.
+ * version it read, with the children it makes, and of commits racing at one version exactly one lands; scopes are kept
+ * apart; a delete takes the log with it; and documents and entries come back as the JSON they were, whatever their
+ * strings hold.
  */
 export function registerSessionStoreConformance(
   runner: ConformanceRunner,

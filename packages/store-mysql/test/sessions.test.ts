@@ -168,6 +168,21 @@ describe.skipIf(MYSQL_URL === undefined)("the session store on MySQL", () => {
     }
   });
 
+  it("refuses an import on a database an older release migrated, and writes nothing of it", async () => {
+    const opened = await open();
+    try {
+      // The database as the release before the import claim left it.
+      await opened.pool.query("ALTER TABLE motoko_durable_sessions DROP COLUMN import_claim");
+      await opened.pool.query(`DELETE FROM ${MIGRATIONS_TABLE} WHERE name = '20261215141824_durable_import_claim'`);
+      await expect(
+        opened.store.import({ kind: "agent", name: "older" }, [{ id: "s-1", doc, entries: [] }]),
+      ).rejects.toMatchObject({ name: "SchemaVersionError", state: "older" });
+      expect((await opened.pool.query("SELECT 1 FROM motoko_durable_sessions"))[0]).toEqual([]);
+    } finally {
+      await opened.close();
+    }
+  });
+
   it("refuses every call on an unmigrated database with a SchemaVersionError", async () => {
     const database = await temporaryDatabase(MYSQL_URL as string);
     const pool = newPool(database.url);

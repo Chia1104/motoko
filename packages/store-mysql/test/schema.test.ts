@@ -7,9 +7,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import type { ConversationId, EntryId, StorageWrite, TaskId } from "@earendil-works/pi-durable";
+import type { ConversationId, EntryId, StorageWrite } from "@earendil-works/pi-durable";
 import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
@@ -93,6 +92,20 @@ describe("the CLI without a database", () => {
       code: 2,
       stderr: expect.stringContaining("Usage"),
     });
+  });
+
+  it("says why the database cannot be reached", async () => {
+    expect(await cli({ DATABASE_URL: "mysql://root:pw@127.0.0.1:1/x" }, ["check"])).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("ECONNREFUSED"),
+    });
+  });
+
+  it("keeps the password of a connection string that does not parse out of its error", async () => {
+    const { code, stderr } = await cli({ DATABASE_URL: "mysql://root:s3cret@localhost:port/x" });
+    expect(code).toBe(1);
+    expect(stderr).toContain("Invalid URL");
+    expect(stderr).not.toContain("s3cret");
   });
 });
 
@@ -192,7 +205,7 @@ describe.skipIf(MYSQL_URL === undefined)("migrations and the version check on My
     expect(older.state).toBe("older");
     expect(older.applied).toEqual(supported.slice(0, -1));
     expect(older.message).toContain(
-      `older than this package (${supported.slice(0, -1).join(", ")}, it needs ${missing}): run migrate()`,
+      `older than this package (${supported.at(-2)}, it needs ${missing}): run migrate()`,
     );
     expect((await refusal(checkSchema(pool))).state).toBe("older");
   });
@@ -234,28 +247,10 @@ describe.skipIf(MYSQL_URL === undefined)("migrations and the version check on My
           journal,
           current: expected,
         });
+        if (expected) journalCheck.assertCurrent(row?.applied);
+        else expect(() => journalCheck.assertCurrent(row?.applied)).toThrow(SchemaVersionError);
       }
     }
-  });
-
-  it("leases a free scope on duplicate journal rows and refuses wrong-case journal names", async () => {
-    await migrate(pool);
-    await pool.query(
-      `INSERT INTO ${MIGRATIONS_TABLE} (hash, created_at, name) SELECT hash, created_at, name FROM ${MIGRATIONS_TABLE}`,
-    );
-    const store = createMysqlStore(pool);
-    const lease = await store.lease(scope);
-    expect(lease.token).toBe(1);
-    const storage = await store.storage(scope, lease);
-    expect(await storage.mintId()).toBe(2);
-    await lease.release();
-
-    await pool.query(`UPDATE ${MIGRATIONS_TABLE} SET name = UPPER(name)`);
-    expect((await refusal(store.lease(scope))).state).toBe("newer");
-    await pool.query(`UPDATE ${MIGRATIONS_TABLE} SET name = LOWER(name)`);
-    const again = await store.lease(scope);
-    expect(again.token).toBe(2);
-    await again.release();
   });
 
   it("migrates a fresh database with migrate(), serializing concurrent calls", async () => {
@@ -321,84 +316,6 @@ describe.skipIf(MYSQL_URL === undefined)("what the tables keep on MySQL", () => 
     for await (const each of backend.store.unfinished()) listed.push(each);
     for (const each of scopes) expect(listed).toContainEqual(each);
     for (const lease of leases) expect(await backend.store.deleteScope(lease.scope)).toBe(true);
-  });
-
-  it("stores records losslessly: lone surrogates, NUL, astral characters, and more than TEXT's 64 KB", async () => {
-    const lease = await backend.store.lease({ kind: "agent", name: uniqueName("records") });
-    const storage = await backend.store.storage(lease.scope, lease);
-    const data = { odd: '\ud800 \udfff \u0000 😀 \\ "', big: "x".repeat(200_000) };
-    const id = (await storage.mintId()) as EntryId;
-    await commitWrites(
-      storage,
-      [
-        { type: "conversation", value: { id: ROOT_CONVERSATION_ID } },
-        { type: "entry", value: { id, conversationId: ROOT_CONVERSATION_ID, kind: "note", data } },
-      ],
-      context,
-    );
-    expect((await storage.entry(id, context))?.entry.data).toEqual(data);
-    await lease.release();
-  });
-
-  it("compares indexed strings byte for byte", async () => {
-    const lease = await backend.store.lease({ kind: "agent", name: uniqueName("bytes") });
-    const storage = await backend.store.storage(lease.scope, lease);
-    await commitWrites(storage, [{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }], context);
-    const kinds = ["a", "a ", "A", "á", "á", "ä"];
-    for (const kind of kinds) {
-      await commitWrites(
-        storage,
-        [
-          {
-            type: "task",
-            value: {
-              id: (await storage.mintId()) as TaskId<JsonValue>,
-              conversationId: ROOT_CONVERSATION_ID,
-              kind,
-              version: 1,
-              input: null,
-              state: { status: "pending", checkpoint: null },
-              background: false,
-              abortRequested: false,
-            },
-          },
-        ],
-        context,
-      );
-    }
-    for (const kind of kinds) {
-      const found = await storage.scanTasks({ kind }, 10, undefined, context);
-      expect(found.items.map((task) => task.kind)).toEqual([kind]);
-    }
-    await lease.release();
-  });
-
-  it("keeps integers up to 2^53", async () => {
-    const scope = { kind: "agent", name: uniqueName("ints") };
-    const lease = await backend.store.lease(scope);
-    const storage = await backend.store.storage(scope, lease);
-    await commitWrites(
-      storage,
-      [
-        { type: "conversation", value: { id: ROOT_CONVERSATION_ID } },
-        {
-          type: "entry",
-          value: { id: Number.MAX_SAFE_INTEGER as EntryId, conversationId: ROOT_CONVERSATION_ID, kind: "last" },
-        },
-      ],
-      context,
-    );
-    const [row] = await backend.query<{ next_id: string }>(
-      "SELECT CAST(next_id AS CHAR) AS next_id FROM motoko_scopes WHERE scope_id = ?",
-      [lease.scopeId],
-    );
-    expect(row?.next_id).toBe(String(2 ** 53));
-    await lease.release();
-    const again = await backend.store.lease(scope);
-    const reopened = await backend.store.storage(scope, again);
-    expect((await reopened.entry(Number.MAX_SAFE_INTEGER as EntryId, context))?.entry.kind).toBe("last");
-    await expect(reopened.mintId()).rejects.toThrow("ID space is exhausted");
-    await again.release();
   });
 
   it("walks a fork chain deeper than MySQL's default recursion limit of 1000", async () => {

@@ -14,11 +14,20 @@ import type {
   TaskRecord,
 } from "@earendil-works/pi-durable";
 
-import { ConcurrentCommitError, LeaseLostError, ScopeDeletedError } from "./errors.ts";
+import { ConcurrentCommitError, ScopeDeletedError } from "./errors.ts";
 import type { FencedLease } from "./lease.ts";
 import { backoff, retry } from "./retry.ts";
-import { addressKey, addressParts, encodeJson, isCurrentOnly, partsKey, seqFromNumber } from "./rows.ts";
-import type { AddressParts } from "./rows.ts";
+import {
+  addressKey,
+  addressParts,
+  encodeJson,
+  isCurrentOnly,
+  parseJson,
+  partsKey,
+  seqFromNumber,
+  toNumber,
+} from "./rows.ts";
+import type { AddressParts, ScopeKind } from "./rows.ts";
 
 /** The table an ID is claimed for. */
 export type RecordTable = "conversation" | "entry" | "task" | "submission" | "document";
@@ -49,6 +58,42 @@ export interface CheckState {
   /** The current document at each queried address that has one. */
   readonly current: readonly (readonly [document: number, address: AddressParts])[];
 }
+
+/**
+ * A `CheckState` as a dialect reads it, its integers as the driver returns them. The version of a document without a
+ * revision is null.
+ */
+export interface CheckRow {
+  readonly next_id: unknown;
+  readonly next_seq: unknown;
+  readonly lease_token: unknown;
+  readonly ids: readonly (readonly [id: unknown, table: RecordTable])[];
+  readonly documents: readonly string[];
+  readonly versions: readonly (readonly [document: unknown, version: unknown])[];
+  readonly current: readonly (readonly [
+    document: unknown,
+    kind: string,
+    scopeKind: ScopeKind,
+    ownerId: unknown,
+    family: unknown,
+    keyValue: string,
+  ])[];
+}
+
+export const checkStateOf = (row: CheckRow): CheckState => ({
+  nextId: toNumber(row.next_id),
+  nextSeq: toNumber(row.next_seq),
+  leaseToken: toNumber(row.lease_token),
+  claims: row.ids.map(([id, table]) => [toNumber(id), table]),
+  documents: row.documents.map((text) => parseJson<DocumentRecord>(text)),
+  versions: row.versions
+    .filter(([, version]) => version !== null)
+    .map(([document, version]) => [toNumber(document), toNumber(version)]),
+  current: row.current.map(([document, kind, scopeKind, ownerId, family, keyValue]) => [
+    toNumber(document),
+    { kind, scopeKind, ownerId: toNumber(ownerId), family: toNumber(family) === 0 ? 0 : 1, keyValue },
+  ]),
+});
 
 /** What the write of a plan requires and advances. */
 export interface CommitGuard {
@@ -126,8 +171,8 @@ export interface CommitPort {
    * rows hold none to copy.
    */
   readSource(source: DocumentCopySource): Promise<() => StoredDocument | undefined>;
-  /** A failure of the connection, not of the statement, so an idempotent statement may be sent again. */
-  isTransientError(error: unknown): boolean;
+  /** A failure after which an idempotent statement may be sent again. */
+  readonly isTransientError: (error: unknown) => boolean;
 }
 
 const NOTHING: CheckQuery = { ids: [], documents: [], deltas: [], addresses: [] };
@@ -152,33 +197,32 @@ export async function commitBatches(
   batches: readonly (readonly StorageWrite[])[],
   unminted: () => number,
 ): Promise<{ seqs: Seq[]; refused: { error: unknown } | undefined; nextId: number }> {
-  if (lease.signal.aborted) throw lease.signal.reason ?? new LeaseLostError(lease.scope, "expired");
-  const transient = (error: unknown) => port.isTransientError(error);
-  const read = await CommitState.read(port, attempts, batches);
-  if (read === undefined) {
+  if (lease.signal.aborted) throw lease.signal.reason;
+  const stored = await retry(attempts, port.isTransientError, () => port.read(checkQuery(batches)));
+  if (stored === undefined) {
     lease.lose("deleted");
     throw new ScopeDeletedError(lease.scope);
   }
-  const { state, counters } = read;
-  if (counters.leaseToken !== lease.token) {
+  if (stored.leaseToken !== lease.token) {
     lease.lose("taken");
     throw lease.signal.reason;
   }
+  const state = new CommitState(stored);
   const seqs: Seq[] = [];
   let refused: { error: unknown } | undefined;
   let nextId = 0;
-  let written = counters.nextSeq;
-  let next = counters.nextSeq;
-  const pending = new PendingWrites();
+  let written = stored.nextSeq;
+  let next = stored.nextSeq;
+  let pending = new PendingWrites();
   const flush = async () => {
     if (next === written) return;
     await writePlan(port, lease, attempts, pending.plan(), {
       expectedSeq: written,
       nextSeq: next,
-      nextId: Math.max(counters.nextId, nextId, unminted()),
+      nextId: Math.max(stored.nextId, nextId, unminted()),
       leaseToken: lease.token,
     });
-    pending.clear();
+    pending = new PendingWrites();
     written = next;
   };
   for (const writes of batches) {
@@ -192,7 +236,9 @@ export async function commitBatches(
     }
     if ([...actions.values()].some((action) => action.copy !== undefined)) {
       await flush();
-      refused = await resolveCopies(actions, (source) => retry(attempts, transient, () => port.readSource(source)));
+      refused = await resolveCopies(actions, (source) =>
+        retry(attempts, port.isTransientError, () => port.readSource(source)),
+      );
       if (refused !== undefined) break;
     }
     const seq = seqFromNumber(next++);
@@ -215,33 +261,23 @@ async function writePlan(
   plan: CommitPlan,
   guard: CommitGuard,
 ): Promise<void> {
-  const transient = (error: unknown) => port.isTransientError(error);
   for (let attempt = 1; ; attempt++) {
     let outcome: WriteOutcome;
+    let cause: unknown;
     try {
       outcome = await port.write(guard, plan);
     } catch (error) {
-      if (!transient(error) || attempt >= attempts) throw error;
+      if (!port.isTransientError(error) || attempt >= attempts) throw error;
       await backoff(attempt);
       const settled = await outcomeOfUnknownWrite(port, attempts, lease.token, guard);
-      if (settled === "deleted") {
-        lease.lose("deleted", error);
-        throw new ScopeDeletedError(lease.scope);
-      }
-      if (settled === "taken") {
-        lease.lose("taken", error);
-        throw lease.signal.reason;
-      }
-      if (settled === "stored") return;
       if (settled === "resend") continue;
-      throw error;
+      if (settled === "unknown") throw error;
+      outcome = settled;
+      cause = error;
     }
     if (outcome === "stored") return;
-    if (outcome === "deleted") {
-      lease.lose("deleted");
-      throw new ScopeDeletedError(lease.scope);
-    }
-    if (outcome !== "concurrent") lease.lose(outcome);
+    if (outcome !== "concurrent") lease.lose(outcome, cause);
+    if (outcome === "deleted") throw new ScopeDeletedError(lease.scope);
     if (lease.signal.aborted) throw lease.signal.reason;
     throw new ConcurrentCommitError(lease.scope);
   }
@@ -253,11 +289,7 @@ async function outcomeOfUnknownWrite(
   leaseToken: number,
   guard: CommitGuard,
 ): Promise<"deleted" | "taken" | "stored" | "resend" | "unknown"> {
-  const now = await retry(
-    attempts,
-    (error) => port.isTransientError(error),
-    () => port.read(NOTHING),
-  );
+  const now = await retry(attempts, port.isTransientError, () => port.read(NOTHING));
   if (now === undefined) return "deleted";
   if (now.leaseToken !== leaseToken) return "taken";
   if (now.nextSeq === guard.nextSeq) return "stored";
@@ -295,6 +327,8 @@ async function resolveCopies(
   return undefined;
 }
 
+// The checks below, and `rows.ts`, follow pi-durable's `storage/sqlite/commit.js` and `rows.js`, which it does not
+// export. Compare them on a pi upgrade.
 const claimOf = (write: StorageWrite): { id: number; table: RecordTable } | undefined => {
   switch (write.type) {
     case "conversation":
@@ -335,25 +369,19 @@ function prepareDocumentActions(writes: readonly StorageWrite[]): Map<DocumentId
       action = { retire: false };
       actions.set(id, action);
     }
+    if (write.type !== "document.retire" && (action.content !== undefined || action.copy !== undefined)) {
+      throw new Error(`Document ${id} has more than one content command`);
+    }
     switch (write.type) {
       case "document.create":
-        if (action.create !== undefined || action.content !== undefined || action.copy !== undefined) {
-          throw new Error(`Document ${id} has more than one content command`);
-        }
         action.create = write.record;
         action.content = write.content;
         break;
       case "document.copy":
-        if (action.create !== undefined || action.content !== undefined || action.copy !== undefined) {
-          throw new Error(`Document ${id} has more than one content command`);
-        }
         action.create = write.record;
         action.copy = write.source;
         break;
       case "document.change":
-        if (action.content !== undefined || action.copy !== undefined) {
-          throw new Error(`Document ${id} has more than one content command`);
-        }
         action.content = write.content;
         break;
       case "document.retire":
@@ -365,88 +393,49 @@ function prepareDocumentActions(writes: readonly StorageWrite[]): Map<DocumentId
   return actions;
 }
 
-interface ScopeCounters {
-  readonly nextId: number;
-  readonly nextSeq: number;
-  readonly leaseToken: number;
+function checkQuery(batches: readonly (readonly StorageWrite[])[]): CheckQuery {
+  const ids = new Set<number>();
+  const documents = new Set<number>();
+  const deltas = new Set<number>();
+  const addresses = new Map<string, AddressParts>();
+  for (const write of batches.flat()) {
+    const claim = claimOf(write);
+    if (claim !== undefined) ids.add(claim.id);
+    switch (write.type) {
+      case "document.create":
+      case "document.copy":
+        documents.add(write.record.id);
+        addresses.set(addressKey(write.record), addressParts(write.record));
+        break;
+      case "document.change":
+        documents.add(write.id);
+        if (write.content.kind === "delta") deltas.add(write.id);
+        break;
+      case "document.retire":
+        documents.add(write.id);
+        break;
+      default:
+        break;
+    }
+  }
+  return { ids: [...ids], documents: [...documents], deltas: [...deltas], addresses: [...addresses.values()] };
 }
-
-type CurrentDocument = { readonly exists: false } | { readonly exists: true; readonly id: number };
-const NO_CURRENT_DOCUMENT: CurrentDocument = { exists: false };
 
 class CommitState {
   readonly #recordIds: Map<number, RecordTable>;
   readonly #documents: Map<number, DocumentRecord>;
   readonly #versions: Map<number, number>;
-  readonly #createdAddresses: Map<string, CurrentDocument>;
+  /**
+   * The current document at each address, without the address where none is. Only the addresses the batches create were
+   * read. Any other only loses documents, so it needs no check.
+   */
+  readonly #current: Map<string, number>;
 
-  private constructor(
-    recordIds: Map<number, RecordTable>,
-    documents: Map<number, DocumentRecord>,
-    versions: Map<number, number>,
-    createdAddresses: Map<string, CurrentDocument>,
-  ) {
-    this.#recordIds = recordIds;
-    this.#documents = documents;
-    this.#versions = versions;
-    this.#createdAddresses = createdAddresses;
-  }
-
-  static async read(
-    port: CommitPort,
-    attempts: number,
-    batches: readonly (readonly StorageWrite[])[],
-  ): Promise<{ state: CommitState; counters: ScopeCounters } | undefined> {
-    const ids = new Set<number>();
-    const documentIds = new Set<number>();
-    const deltaIds = new Set<number>();
-    const addresses = new Map<string, AddressParts>();
-    for (const writes of batches) {
-      for (const write of writes) {
-        const claim = claimOf(write);
-        if (claim !== undefined) ids.add(claim.id);
-        switch (write.type) {
-          case "document.create":
-          case "document.copy":
-            documentIds.add(write.record.id);
-            addresses.set(addressKey(write.record as DocumentRecord), addressParts(write.record as DocumentRecord));
-            break;
-          case "document.change":
-            documentIds.add(write.id);
-            if (write.content.kind === "delta") deltaIds.add(write.id);
-            break;
-          case "document.retire":
-            documentIds.add(write.id);
-            break;
-          default:
-            break;
-        }
-      }
-    }
-    const query: CheckQuery = {
-      ids: [...ids],
-      documents: [...documentIds],
-      deltas: [...deltaIds],
-      addresses: [...addresses.values()],
-    };
-    const row = await retry(
-      attempts,
-      (error) => port.isTransientError(error),
-      () => port.read(query),
-    );
-    if (row === undefined) return undefined;
-    const createdAddresses = new Map<string, CurrentDocument>();
-    for (const key of addresses.keys()) createdAddresses.set(key, NO_CURRENT_DOCUMENT);
-    for (const [id, address] of row.current) createdAddresses.set(partsKey(address), { exists: true, id });
-    return {
-      state: new CommitState(
-        new Map(row.claims),
-        new Map(row.documents.map((record) => [record.id, record])),
-        new Map(row.versions),
-        createdAddresses,
-      ),
-      counters: { nextId: row.nextId, nextSeq: row.nextSeq, leaseToken: row.leaseToken },
-    };
+  constructor(stored: CheckState) {
+    this.#recordIds = new Map(stored.claims);
+    this.#documents = new Map(stored.documents.map((record) => [record.id, record]));
+    this.#versions = new Map(stored.versions);
+    this.#current = new Map(stored.current.map(([id, address]) => [partsKey(address), id]));
   }
 
   check(writes: readonly StorageWrite[], actions: Map<DocumentId, DocumentAction>): void {
@@ -475,13 +464,12 @@ class CommitState {
           ...(action.retire ? { retiredAt: seq } : {}),
         } as DocumentRecord;
         this.#documents.set(id, record);
-        if (!action.retire) this.#createdAddresses.set(addressKey(record), { exists: true, id });
+        if (!action.retire) this.#current.set(addressKey(record), id);
       } else if (action.retire) {
         const record = { ...this.#documents.get(id), retiredAt: seq } as DocumentRecord;
         this.#documents.set(id, record);
         const key = addressKey(record);
-        const current = this.#createdAddresses.get(key);
-        if (current?.exists === true && current.id === id) this.#createdAddresses.set(key, NO_CURRENT_DOCUMENT);
+        if (this.#current.get(key) === id) this.#current.delete(key);
       }
       if (action.content !== undefined) this.#versions.set(id, action.content.version);
       records.set(id, this.#documents.get(id) as DocumentRecord);
@@ -524,10 +512,8 @@ class CommitState {
         if (previous !== action.content.version) throw new Error(`Document ${id} version transition requires a base`);
       }
       if (action.create === undefined && !action.retire) continue;
-      const key = addressKey((action.create as DocumentRecord | undefined) ?? (existing as DocumentRecord));
-      const current = this.#createdAddresses.get(key);
-      if (current === undefined) continue;
-      let live = liveCounts.get(key) ?? (current.exists ? 1 : 0);
+      const key = addressKey(action.create ?? existing!);
+      let live = liveCounts.get(key) ?? (this.#current.has(key) ? 1 : 0);
       if (action.retire && existing !== undefined) live--;
       if (action.create !== undefined && !action.retire) live++;
       liveCounts.set(key, live);
@@ -613,17 +599,5 @@ class PendingWrites {
       cleared: [...this.#cleared],
       revisions: [...this.#revisions.values()].flat(),
     };
-  }
-
-  clear(): void {
-    this.#recordIds.clear();
-    this.#conversations = [];
-    this.#entries = [];
-    this.#tasks.clear();
-    this.#submissions.clear();
-    this.#documents.clear();
-    this.#cleared.clear();
-    this.#created.clear();
-    this.#revisions.clear();
   }
 }

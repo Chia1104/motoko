@@ -24,8 +24,9 @@ export function chatRoutes(runtime: MotokoRuntime, assistant: AgentDefinition) {
     const instance = runtime.get(assistant, user);
 
     if (route === "messages" && request.method === "POST") {
-      const { params } = (await request.json()) as { params: unknown };
-      const input = callSchemas.submit.params.safeParse(params);
+      const body = (await request.json().catch(() => null)) as { params?: object } | null;
+      // The path names the session, whatever the body says, so an app may authorize the call by it.
+      const input = callSchemas.submit.params.safeParse({ ...body?.params, sessionId: chatId });
       if (!input.success) {
         return Response.json({ error: { code: "invalid_request", message: input.error.message } }, { status: 400 });
       }

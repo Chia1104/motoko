@@ -32,12 +32,13 @@ import { and, asc, desc, eq, gt, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { MySqlColumn } from "drizzle-orm/mysql-core";
 
-import type { StorageScope } from "@chia1104/motoko-core";
 import {
   addressParts,
   encodeIndexedString,
   materializeDocument,
+  page,
   parseJson,
+  scanStart,
   scopeColumns,
   seqFromNumber,
   StorageShell,
@@ -54,46 +55,6 @@ import { conversations, documentRevisions, documents, entries, scopes, submissio
 type Context = Parameters<Storage["close"]>[0];
 type AnyTask = TaskRecord<JsonValue, JsonValue, JsonValue>;
 
-const scanStart = (
-  requested: ScanOrder | undefined,
-  cursor: Cursor | undefined,
-  fallback: ScanOrder,
-): { order: ScanOrder; after: number | undefined } => {
-  if (requested !== undefined && requested !== "ascending" && requested !== "descending") {
-    throw new StorageRequestError(`Invalid scan order: ${String(requested)}`);
-  }
-  if (cursor === undefined) return { order: requested ?? fallback, after: undefined };
-  const { after, order: stored } = cursor;
-  if (typeof after !== "number" || !Number.isSafeInteger(after))
-    throw new StorageRequestError("Invalid storage cursor");
-  if (stored !== undefined && stored !== "ascending" && stored !== "descending") {
-    throw new StorageRequestError("Invalid storage cursor");
-  }
-  const order = (stored as ScanOrder | undefined) ?? fallback;
-  if (requested !== undefined && requested !== order) {
-    throw new StorageRequestError(`The cursor continues a ${order} scan; the query asks for ${requested}`);
-  }
-  return { order, after };
-};
-
-const cursorId = (cursor: Cursor | undefined): number | undefined => {
-  const after = cursor?.after;
-  if (after === undefined) return undefined;
-  if (typeof after !== "number" || !Number.isSafeInteger(after))
-    throw new StorageRequestError("Invalid storage cursor");
-  return after;
-};
-
-const page = <T extends { readonly id: number }>(
-  values: readonly T[],
-  limit: number,
-  order: ScanOrder = "ascending",
-): Page<T, Cursor> => {
-  const items = values.slice(0, limit);
-  if (values.length <= limit) return { items };
-  return { items, next: { after: (items.at(-1) as T).id, order } };
-};
-
 const scanBy = (column: MySqlColumn, start: { order: ScanOrder; after: number | undefined }) => ({
   where:
     start.after === undefined
@@ -104,9 +65,6 @@ const scanBy = (column: MySqlColumn, start: { order: ScanOrder; after: number | 
   orderBy: start.order === "ascending" ? asc(column) : desc(column),
 });
 
-// A type alias, not an interface, because Drizzle's `execute` rows must satisfy `Record<string, unknown>`. Only an
-// alias has the implicit index signature that this needs.
-// oxlint-disable-next-line typescript/consistent-type-definitions
 type RevisionRow = { record: string; kind: string | null; version: unknown; content: string | null };
 
 export async function openStorage(db: PoolDatabase, lease: FencedLease, attempts: number): Promise<MysqlStorage> {
@@ -131,14 +89,12 @@ export async function openStorage(db: PoolDatabase, lease: FencedLease, attempts
  * It does not own the database. `close()` waits for its own calls to settle and leaves the pool open.
  */
 class MysqlStorage implements Storage {
-  readonly scope: StorageScope;
   readonly scopeId: number;
   readonly #db: PoolDatabase;
   readonly #shell: StorageShell;
 
   constructor(db: PoolDatabase, lease: FencedLease, nextId: number, attempts: number) {
     this.#db = db;
-    this.scope = lease.scope;
     this.scopeId = lease.scopeId;
     const port = commitPort(db, lease.scopeId, (source) =>
       this.#documentRows(source.id, source.at).then((rows) => () => materializeDocument(rows, source.id, source.at)),
@@ -160,7 +116,6 @@ class MysqlStorage implements Storage {
     return this.#shell.commit(batches, receive);
   }
 
-  /** Runs in memory. See `StorageShell.mintId`. */
   mintId<I extends Id<string>>(): Promise<I> {
     return this.#shell.mintId<I>();
   }
@@ -438,11 +393,7 @@ class MysqlStorage implements Storage {
     });
   }
 
-  /**
-   * One statement reads the document's record and its content at the same point, as `document()` reads it. The shell
-   * keeps the content for the `document()` call that usually follows. A current address found empty is not read again
-   * until the next commit.
-   */
+  /** One statement reads the record and its content at the same point, which the shell keeps for `document()`. */
   findDocument(address: DocumentAddress, at: DocumentPoint, _context: Context): Promise<DocumentRecord | undefined> {
     return this.#shell.findDocument(address, at, () => {
       const parts = addressParts(address);
@@ -463,10 +414,6 @@ class MysqlStorage implements Storage {
     });
   }
 
-  /**
-   * Costs one statement, or none when `findDocument` just read the same document at the same point and nothing was
-   * committed since.
-   */
   document(id: DocumentId, at: DocumentPoint, _context: Context): Promise<StoredDocument | undefined> {
     return this.#shell.document(id, at, () => this.#documentRows(id, at));
   }
@@ -487,7 +434,7 @@ class MysqlStorage implements Storage {
             eq(documents.scopeId, this.scopeId),
             eq(documents.scopeKind, scope.scopeKind),
             eq(documents.ownerId, scope.ownerId),
-            gt(documents.id, cursorId(cursor) ?? -1),
+            scanBy(documents.id, scanStart("ascending", cursor, "ascending")).where,
             query.kind === undefined ? undefined : eq(documents.kind, encodeIndexedString(query.kind)),
             aliveAt(query.at),
           ),
@@ -501,7 +448,6 @@ class MysqlStorage implements Storage {
     });
   }
 
-  /** Stops accepting calls and resolves once the calls already running settled. Leaves the database open. */
   close(_context: Context): Promise<void> {
     return this.#shell.close();
   }

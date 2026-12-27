@@ -64,8 +64,7 @@ which is `queue` or `steer`, and the `details` it was submitted with ([A message
 server sends the whole list again whenever an input joins it or leaves it. An input leaves when a run takes it, and its
 `user` event comes first. It also leaves when `withdraw` takes it back, or when an aborted run drops it. The newest
 `queue` event is the queue, and a `queue` event with no items empties it. A stream resumed from a cursor it cannot
-continue exactly states the queue first, as it is then, because inputs the client saw waiting may have left meanwhile. A
-client that does not know `queue` skips it and folds every other event as before.
+continue exactly states the queue first, as it is then, because inputs the client saw waiting may have left meanwhile.
 
 ## A message's details
 

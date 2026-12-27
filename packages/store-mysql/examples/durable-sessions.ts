@@ -20,6 +20,6 @@ export const runtime = createDurableRuntime({
   agents: [defineAgent({ kind: "assistant", instructions: "You answer briefly.", tools: [] })],
   store: createMysqlSessionStore(pool),
   models,
-  defaultModel: { provider: "anthropic", modelId: "claude-sonnet-4-5" },
+  defaultModel: { provider: "anthropic", modelId: "claude-sonnet-5" },
   ports: {},
 });

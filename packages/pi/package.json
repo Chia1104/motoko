@@ -50,10 +50,10 @@
     "zod": "catalog:"
   },
   "peerDependencies": {
-    "@earendil-works/chord": "1.10.0",
-    "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-durable": "1.10.0",
-    "@earendil-works/pi-schema": "1.10.0"
+    "@earendil-works/chord": "catalog:pi",
+    "@earendil-works/pi-ai": "catalog:pi",
+    "@earendil-works/pi-durable": "catalog:pi",
+    "@earendil-works/pi-schema": "catalog:pi"
   },
   "devDependencies": {
     "@chia1104/motoko-durable": "workspace:*",

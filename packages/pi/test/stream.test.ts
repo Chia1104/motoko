@@ -1,36 +1,24 @@
-import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { fauxAssistantMessage, fauxText, fauxThinking } from "@earendil-works/pi-ai/providers/faux";
+import { describe, expect, it } from "vite-plus/test";
 
 import { defineAgent } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { PiRuntime } from "../src/index.ts";
-
-import { isRunEnd, memoryHost, readUntil } from "./helpers.ts";
+import { fauxModels, isRunEnd, memoryHost, openRuntime, readUntil } from "./helpers.ts";
 
 const chat = defineAgent({ kind: "chat", instructions: "Chat.", tools: [] });
 
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
-
 describe("streaming", () => {
   it("streams a reply as deltas that the stored reply replaces, as a replay shows it", async () => {
-    const faux = fauxProvider({ tokensPerSecond: 200, tokenSize: { min: 2, max: 2 } });
-    const models = createModels();
-    models.setProvider(faux.provider);
+    const { faux, models, model } = fauxModels({ tokensPerSecond: 200, tokenSize: { min: 2, max: 2 } });
     const text = "Streaming replies arrive in pieces before the whole reply is stored as one entry.";
     faux.setResponses([fauxAssistantMessage([fauxThinking("Let me think."), fauxText(text)])]);
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [chat],
       host: memoryHost(),
       models,
       ports: {},
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      defaultModel: model,
     });
     const instance = runtime.get(chat, "s");
     const { id } = await instance.createSession();

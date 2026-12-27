@@ -6,10 +6,9 @@ import type { LoggedEntry, SessionDoc, SessionStore, StoredSession } from "@chia
 
 import { errorCode, rowsOf, UNIQUE_VIOLATION } from "./database.ts";
 import type { Database } from "./database.ts";
+import { name } from "./expressions.ts";
 import { journalCheck, missingOrOlderSchemaAsVersionError } from "./migrations.ts";
 import { durableEntries, durableSessions } from "./schema.ts";
-
-const name = (column: { name: string }): SQL => sql`${sql.identifier(column.name)}`;
 
 /** An indexed string is its JSON encoding, so a NUL or a lone surrogate is kept and compared as it is. */
 const key = (value: string) => JSON.stringify(value);
@@ -159,18 +158,6 @@ export function createSessionStore(db: Database): SessionStore {
       const e = durableEntries;
       // The children's rows go in only where the update landed, after the scope's others and in their order, as their
       // positions keep.
-      const made =
-        children.length === 0
-          ? sql``
-          : sql`, made AS (
-          INSERT INTO ${t} (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.scopeKey)}, ${name(t.id)},
-              ${name(t.version)}, ${name(t.doc)})
-            SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, child.id, 1, child.doc
-              FROM committed, unnest(${sql.param(children.map((child) => key(child.id)))}::text[],
-                ${sql.param(children.map((child) => JSON.stringify(child.doc)))}::text[])
-                WITH ORDINALITY AS child (id, doc, place)
-              ORDER BY child.place
-        )`;
       const { committed } = await checkedWrite<{ committed: unknown }>(
         db,
         (current) => sql`, committed AS (
@@ -182,7 +169,15 @@ export function createSessionStore(db: Database): SessionStore {
             SELECT committed.position, logged.seq, logged.entry FROM committed,
               unnest(${sql.param(entries.map(({ seq }) => seq))}::bigint[],
                 ${sql.param(entries.map(({ entry }) => JSON.stringify(entry)))}::text[]) AS logged (seq, entry)
-        )${made}
+        ), made AS (
+          INSERT INTO ${t} (${name(t.scopeKind)}, ${name(t.scopeName)}, ${name(t.scopeKey)}, ${name(t.id)},
+              ${name(t.version)}, ${name(t.doc)})
+            SELECT ${scope.kind}::text, ${scope.name}::text, ${scopeKeyOf(scope)}, child.id, 1, child.doc
+              FROM committed, unnest(${sql.param(children.map((child) => key(child.id)))}::text[],
+                ${sql.param(children.map((child) => JSON.stringify(child.doc)))}::text[])
+                WITH ORDINALITY AS child (id, doc, place)
+              ORDER BY child.place
+        )
         SELECT journal.applied, (SELECT count(*) FROM committed) AS committed FROM journal`,
       );
       return Number(committed) === 1;

@@ -1,53 +1,46 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineTool } from "@chia1104/motoko-core";
+import { defineAgent, defineTool, ModelsUnavailableError } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, DurableUsage, SessionStore } from "../src/index.ts";
 
-import { long, noted, withNotes, read, runEnds } from "./helpers.ts";
+import {
+  fauxRuntime,
+  hangingUntilAborted,
+  long,
+  noted,
+  onFirst,
+  pollUntil,
+  withNotes,
+  read,
+  runEnds,
+} from "./helpers.ts";
 
 describe("the durable runtime", () => {
   it("ends a run as aborted when the abort lands while the model's answer commits", async () => {
     const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
-    const faux = fauxProvider();
-    faux.setResponses([fauxAssistantMessage("Hello there.")]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const memory = memorySessionStore();
-    let release: (() => void) | undefined;
     const { promise: atEnd, resolve: reached } = Promise.withResolvers<void>();
-    const store: SessionStore = {
-      ...memory,
-      async commit(scope, id, change) {
-        if (release === undefined && change.entries.some(({ entry }) => entry.type === "end")) {
-          await new Promise<void>((resolve) => {
-            release = resolve;
-            reached();
-          });
-        }
-        return memory.commit(scope, id, change);
-      },
-    };
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const store = onFirst(memorySessionStore(), "end", async (commit) => {
+      reached();
+      await released;
+      return commit();
     });
+    const { runtime } = fauxRuntime(agent, [fauxAssistantMessage("Hello there.")], { store });
     try {
       const instance = runtime.get(agent, "a");
       const session = instance.session((await instance.createSession()).id);
       await session.submit({ text: "Hi", requestId: "m1" });
       await atEnd;
       await session.abort();
-      release!();
+      release();
       const events: MotokoEvent[] = [];
       for await (const { event } of session.events()) {
         events.push(event);
@@ -73,11 +66,6 @@ describe("the durable runtime", () => {
       tools: [remove],
       policy: { requiresApproval: ["write"] },
     });
-    const faux = fauxProvider();
-    const call = (id: string) => fauxAssistantMessage(fauxToolCall("remove", {}, { id }), { stopReason: "toolUse" });
-    faux.setResponses([call("r-1"), call("r-2")]);
-    const models = createModels();
-    models.setProvider(faux.provider);
     const memory = memorySessionStore();
     const read: string[] = [];
     const store: SessionStore = {
@@ -87,13 +75,8 @@ describe("the durable runtime", () => {
         return memory.entries(scope, id, after);
       },
     };
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-    });
+    const call = (id: string) => fauxAssistantMessage(fauxToolCall("remove", {}, { id }), { stopReason: "toolUse" });
+    const { runtime } = fauxRuntime(agent, [call("r-1"), call("r-2")], { store });
     try {
       const instance = runtime.get(agent, "a");
       const ids: string[] = [];
@@ -120,21 +103,11 @@ describe("the durable runtime", () => {
 
   it("shows a reader who comes during a later run's retry that it waits, as a reader there all along sees", async () => {
     const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
-    const faux = fauxProvider();
-    faux.setResponses([
+    const replies = [
       fauxAssistantMessage("Hello there."),
       fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" }),
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store: memorySessionStore(),
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-      retry: { baseDelayMs: 60 * 60_000 },
-    });
+    ];
+    const { runtime } = fauxRuntime(agent, replies, { retry: { baseDelayMs: 60 * 60_000 } });
     const readUntilRetry = async (session: { events(): AsyncIterable<{ event: MotokoEvent }> }) => {
       const events: MotokoEvent[] = [];
       for await (const { event } of session.events()) {
@@ -161,21 +134,11 @@ describe("the durable runtime", () => {
 
   it("stops a run at the retry of its first request once the request that failed spent the budget", async () => {
     const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
-    const faux = fauxProvider();
-    faux.setResponses([
+    const replies = [
       fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" }),
       fauxAssistantMessage("Hello there."),
-    ]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store: memorySessionStore(),
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-      retry: { baseDelayMs: 1 },
-    });
+    ];
+    const { runtime, faux } = fauxRuntime(agent, replies, { retry: { baseDelayMs: 1 } });
     try {
       const instance = runtime.get(agent, "a");
       const { id } = await instance.createSession({ budget: { maxTokens: 1 } });
@@ -190,26 +153,14 @@ describe("the durable runtime", () => {
 
   it("runs a session that set no thinking level at the runtime's level as deployed, and keeps one a session set", async () => {
     const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
-    const faux = fauxProvider();
     const levels: unknown[] = [];
-    faux.setResponses(
-      [0, 1].map(() => (_context, options) => {
-        levels.push(options?.reasoning);
-        return fauxAssistantMessage("Hello there.");
-      }),
-    );
-    const models = createModels();
-    models.setProvider(faux.provider);
+    const reply: FauxResponseStep = (_context, options) => {
+      levels.push(options?.reasoning);
+      return fauxAssistantMessage("Hello there.");
+    };
     const store = memorySessionStore();
     const start = (thinkingLevel: "low" | "high") =>
-      createDurableRuntime({
-        agents: [agent],
-        store,
-        models,
-        defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-        ports: {},
-        thinkingLevel,
-      });
+      fauxRuntime(agent, [reply, reply], { store, thinkingLevel }).runtime;
     const first = start("low");
     const unset = await first.get(agent, "a").createSession();
     const set = await first.get(agent, "a").createSession({ thinkingLevel: "medium" });
@@ -247,7 +198,7 @@ describe("the durable runtime", () => {
           { kind: "notes", name: "a" },
           session.id,
           purpose,
-          "notes",
+          "faux-1",
         ]),
       );
       const shown = events.flatMap((event) => (event.type === "assistant:end" ? [event.usage] : []));
@@ -276,6 +227,163 @@ describe("the durable runtime", () => {
     });
   });
 
+  it("reports a step that throws as advance_failed, and calls it again", async () => {
+    const reports: DurableReport[] = [];
+    const broken = new Error("The database is down");
+    const memory = memorySessionStore();
+    let failing = false;
+    const store: SessionStore = {
+      ...memory,
+      async read(scope, id) {
+        if (failing) {
+          failing = false;
+          throw broken;
+        }
+        return memory.read(scope, id);
+      },
+      async commit(scope, id, change) {
+        const written = await memory.commit(scope, id, change);
+        // The first read after the input's commit is the first step's.
+        failing = reports.length === 0;
+        return written;
+      },
+    };
+    const options = { store, onReport: (report: DurableReport) => void reports.push(report) };
+    await withNotes([noted], options, async ({ session }) => {
+      const { submissionId } = await session.submit({ text: "Note apples", requestId: "m1" });
+      expect(await session.wait(submissionId, { signal: AbortSignal.timeout(5_000) })).toMatchObject({
+        status: "answered",
+      });
+      expect(reports).toEqual([
+        { scope: { kind: "notes", name: "a" }, sessionId: session.id, kind: "advance_failed", error: broken },
+      ]);
+    });
+  });
+
+  it("sends a failed request again maxRetries times, and refuses a retry whose numbers are not ones", async () => {
+    const unavailable = fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" });
+    for (const { maxRetries, requests } of [
+      { maxRetries: 0, requests: 1 },
+      { maxRetries: 2, requests: 3 },
+    ]) {
+      const replies = Array.from({ length: 5 }, () => unavailable);
+      await withNotes(replies, { retry: { maxRetries, baseDelayMs: 1 } }, async ({ session, requests: sent }) => {
+        await session.submit({ text: "Note apples", requestId: "m1" });
+        await read(session, runEnds(1)).done;
+        expect(sent).toHaveLength(requests);
+      });
+    }
+    const refused = async (retry: { maxRetries?: number; baseDelayMs?: number }) =>
+      withNotes([], { retry }, async () => undefined);
+    // `Number(process.env.MAX_RETRIES)` with the variable unset is NaN, which no attempt number passes.
+    await expect(refused({ maxRetries: Number.NaN })).rejects.toThrow(/`retry.maxRetries`/);
+    await expect(refused({ maxRetries: -1 })).rejects.toThrow(/`retry.maxRetries`/);
+    await expect(refused({ baseDelayMs: Number.NaN })).rejects.toThrow(/`retry.baseDelayMs`/);
+    await expect(refused({ baseDelayMs: -1 })).rejects.toThrow(/`retry.baseDelayMs`/);
+  });
+
+  it("refuses options with both or neither of a static value and a resolver", () => {
+    const models = createModels();
+    const base = { agents: [defineAgent({ kind: "notes", instructions: "", tools: [] })], store: memorySessionStore() };
+    // @ts-expect-error: neither `models` nor `modelsFor`
+    expect(() => createDurableRuntime({ ...base, ports: {} })).toThrow(/exactly one of `models`/);
+    // @ts-expect-error: both `models` and `modelsFor`
+    expect(() => createDurableRuntime({ ...base, models, modelsFor: () => models, ports: {} })).toThrow(
+      /exactly one of `models`/,
+    );
+    // @ts-expect-error: neither `ports` nor `portsFor`
+    expect(() => createDurableRuntime({ ...base, models })).toThrow(/exactly one of `ports`/);
+  });
+
+  it("ends the run as model_error when modelsFor gives no Models, and reports it once", async () => {
+    const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
+    const reports: DurableReport[] = [];
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      // SAFETY: what a caller that does not typecheck may give, such as a lookup that found no models.
+      modelsFor: async () => undefined as never,
+      defaultModel: { provider: "faux", modelId: "notes" },
+      ports: {},
+      onReport: (report) => void reports.push(report),
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      const { submissionId } = await session.submit({ text: "Hi", requestId: "m1" });
+      expect(await session.wait(submissionId, { signal: AbortSignal.timeout(2_000) })).toMatchObject({
+        status: "unanswered",
+        code: "model_error",
+      });
+      expect(reports.map(({ kind }) => kind)).toEqual(["models_failed"]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("ends a call whose ports fail with an error, and a run without its models or its model, reporting each throw", async () => {
+    const whoami = defineTool({
+      name: "whoami",
+      description: "Say who you are",
+      tier: "read",
+      parameters: z.object({}),
+      execute: async () => ({ text: "alice" }),
+    });
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [whoami] });
+    const faux = fauxProvider();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("whoami", {}, { id: "w-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("I cannot say."),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const noPorts = new Error("grants table unreachable");
+    const noModels = new Error("keys table unreachable");
+    let keysDown = false;
+    const reports: DurableReport[] = [];
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      modelsFor: async () => {
+        if (keysDown) throw noModels;
+        return models;
+      },
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      portsFor: async () => {
+        throw noPorts;
+      },
+      onReport: (report) => void reports.push(report),
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const session = instance.session((await instance.createSession()).id);
+      const outcomeOf = async (requestId: string) =>
+        session.wait((await session.submit({ text: "Who am I?", requestId })).submissionId);
+      expect(await outcomeOf("m1")).toEqual({ status: "answered", text: "I cannot say." });
+      const { events, done } = read(session, runEnds(1));
+      await done;
+      expect(events.find((event) => event.type === "tool:end")).toMatchObject({ toolCallId: "w-1", status: "error" });
+      keysDown = true;
+      const { message } = new ModelsUnavailableError(instance.scope, noModels);
+      expect(await outcomeOf("m2")).toEqual({
+        status: "unanswered",
+        reason: "error",
+        code: "model_error",
+        error: message,
+      });
+      const ref = { scope: instance.scope, sessionId: session.id };
+      expect(reports).toEqual([
+        { ...ref, kind: "ports_failed", toolCallId: "w-1", error: noPorts },
+        { ...ref, kind: "models_failed", error: noModels },
+      ]);
+      keysDown = false;
+      await session.configure({ model: { provider: "faux", modelId: "gone" } });
+      expect(await outcomeOf("m3")).toMatchObject({ code: "no_model", error: "No model faux/gone" });
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("refuses an agent whose tool takes options of another runtime", () => {
     const count = defineTool({
       name: "count_notes",
@@ -285,21 +393,33 @@ describe("the durable runtime", () => {
       execute: async () => ({ text: "3" }),
     });
     const notes = defineAgent({ kind: "notes", instructions: "You keep notes.", tools: [{ ...count, runtime: "pi" }] });
-    const faux = fauxProvider();
-    const models = createModels();
-    models.setProvider(faux.provider);
-    expect(() =>
-      createDurableRuntime({
-        agents: [notes],
-        store: memorySessionStore(),
-        models,
-        defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-        ports: {},
-      }),
-    ).toThrow(
+    expect(() => fauxRuntime(notes, [])).toThrow(
       new TypeError(
         "Tool `count_notes` of agent `notes` takes options of the `pi` runtime, which the durable runtime cannot run",
       ),
     );
+  });
+
+  it("reads no entries for a live reader when a commit changed the session's document alone", async () => {
+    const store = memorySessionStore();
+    let queries = 0;
+    const counted: SessionStore = {
+      ...store,
+      entries: (scope, id, after) => {
+        queries += 1;
+        return store.entries(scope, id, after);
+      },
+    };
+    const hanging = hangingUntilAborted();
+    await withNotes([hanging.reply], { store: counted }, async ({ session }) => {
+      await session.submit({ text: "Note apples", requestId: "m1" });
+      await hanging.requested;
+      const { events, done } = read(session, (seen) => seen.some((event) => event.type === "queue"));
+      await pollUntil(() => events.some((event) => event.type === "user"));
+      queries = 0;
+      await session.submit({ text: "Note pears", requestId: "m2" });
+      await done;
+      expect(queries).toBe(0);
+    });
   });
 });

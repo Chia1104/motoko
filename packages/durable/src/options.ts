@@ -20,16 +20,15 @@ import type { LiveChannel, SessionStore } from "./store.ts";
 
 /**
  * A failure that fails no call of the app's. `advance_failed` is a throw of `advance` that the in-process loop will
- * call again. `live_failed` is a live channel's `publish` or unsubscribe that threw or rejected. `image_missing` names
- * an image the image store no longer holds, which the model read as text instead, and `image_read_failed` one the store
- * failed to give after its retries, which the model read as text too. `state_invalid` names a state whose stored value
- * its schema refuses, which read as its `initial`, with the schema's `error`.
- * `ports_failed` and `models_failed` name a tool call or a model request that failed for it. `auto_approve_failed` is a
- * throw or rejection of `autoApprove`, whose call waits for an operator.
- * `usage_failed` is a throw of `onUsage`, which leaves that request unmetered. `cleanup_failed` is a throw of pi-ai's
- * `cleanupSessionResources`, which freed what this process kept for the session's provider session. `reply_failed`
- * names an ask whose answer `deliverReply` failed to deliver: the delivery from 1, where it went without its token, and
- * whether it was the last.
+ * call again. `live_failed` is a live channel's `publish` or unsubscribe that threw or rejected. `models_failed` and
+ * `ports_failed` name a model request or a tool call that failed for it. `auto_approve_failed` is a throw or rejection
+ * of `autoApprove`, whose call waits for an operator. `cancel_failed` is a throw of a deferred tool's `cancel`, after
+ * which the call ends all the same. `usage_failed` is a throw of `onUsage`, which leaves that request unmetered.
+ * `cleanup_failed` is a throw of pi-ai's `cleanupSessionResources`, which freed what this process kept for the
+ * session's provider session. `state_invalid` names a state whose stored value its schema refuses, which read as its
+ * `initial`, with the schema's `error`. `image_missing` names an image the image store no longer holds, and
+ * `image_read_failed` one the store failed to give after its retries. The model read either as text. `reply_failed`
+ * names an ask whose answer `deliverReply` failed to deliver at its `attempt`, from 1, the last once it `gaveUp`.
  */
 export type DurableReport =
   | {
@@ -115,7 +114,8 @@ interface DurableRuntimeCommonOptions<Ports> {
   readonly thinkingLevel?: ModelThinkingLevel;
   /**
    * How often a model request that failed for a passing reason, such as an overloaded provider, is sent again, and
-   * the wait before the first resend, which doubles each time. Default: 3 times, from 2000 ms.
+   * the wait before the first resend, which doubles each time, up to 60 s. Default: 3 times, from 2000 ms. Throws a
+   * TypeError unless `maxRetries` is a whole number of 0 or more and `baseDelayMs` a number of milliseconds.
    */
   readonly retry?: { readonly maxRetries?: number; readonly baseDelayMs?: number };
   /**

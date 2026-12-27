@@ -29,28 +29,11 @@ folded, and the run that entry is in. The run is named by the entry that started
 continue, its `motoko.continue` entry. A cursor stays valid across a restart, and in another process that opens the
 same storage. A cursor handed out from the live log also carries its place in that log, as `epoch` and `seq`.
 
-A reader that passes a cursor as `from` resumes in one of three ways:
-
-1. **Exact, from the log.** While the cursor's place is still in this process's log, the reader gets exactly the
-   events after it, live events included. It gets no duplicates and no gaps.
-2. **From committed state, anywhere else.** This covers a resume after a restart, in another process, or once the
-   cursor's run has left the log. The runtime first reads the entries of the client's run up to the cursor's position
-   without sending them. This rebuilds what the client knows, such as its open calls and whether it is in a run. The
-   runtime then sends the entries committed after the position. Last, it sends the current in-flight state as events
-   that the reducer applies idempotently:
-   - the run going on;
-   - the question of each call waiting for approval, and the decision of each call that left its wait;
-   - each deferred call's wait for its reply;
-   - running output, a retry wait, the reply streamed so far as one delta, and drafted calls;
-   - the compaction going on, or the newest compaction's failure, as `compaction:start` or `compaction:end`;
-   - after the run's end, its wrap-up going on or none, as `wrapup:start` or `wrapup:end`.
-
-   The reader then joins the live log where it continues. The last step runs in the session's commit chain, so no
-   commit lands between the catch-up and the log. The folded view equals the view of a client connected all along,
-   though the events need not be the same ones.
-
-3. **Reset.** The runtime sends `stream:reset` and a full replay only for a cursor that storage cannot honour. Such a
-   cursor names an entry the session does not hold, as after a restore from an older backup.
+A reader that passes a cursor as `from` gets the exact events after it, a catch-up or a reset, as wire's
+[Cursors](/docs/wire/events#cursors) describes. For a catch-up, the runtime first reads the entries of the client's run
+up to the cursor's position without sending them. This rebuilds what the client knows, such as its open calls and
+whether it is in a run. The catch-up's last step runs in the session's commit chain, so no commit lands between the
+catch-up and the live log.
 
 `events()` rejects with `InvalidCursorError` for a string that is not a cursor of this session. It also rejects a
 cursor whose place in this process's log lies past the log's end.

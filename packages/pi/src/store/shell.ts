@@ -13,11 +13,13 @@ import type {
   StoredDocument,
 } from "@earendil-works/pi-durable";
 
+import { idFromNumber } from "../ids.ts";
+
 import { commitBatches } from "./commit.ts";
 import type { CommitPort } from "./commit.ts";
 import type { FencedLease } from "./lease.ts";
 import { retry } from "./retry.ts";
-import { addressKey, idFromNumber, isCurrentOnly, parseJson } from "./rows.ts";
+import { addressKey, isCurrentOnly, parseJson } from "./rows.ts";
 
 /**
  * A document's stored rows at one point, read in one snapshot. They hold its record and what its content there is built
@@ -57,37 +59,6 @@ export function materializeDocument(rows: DocumentRows, id: number, at: Document
   return { record, version: base.version, value, deltasSinceBase: tail.length };
 }
 
-interface ReadSnapshot {
-  isStillValid(): boolean;
-}
-
-const NEVER_VALID: ReadSnapshot = { isStillValid: () => false };
-
-class Commits {
-  readonly #lease: FencedLease;
-  #started = 0;
-  #running = 0;
-
-  constructor(lease: FencedLease) {
-    this.#lease = lease;
-  }
-
-  start(): void {
-    this.#started++;
-    this.#running++;
-  }
-
-  end(): void {
-    this.#running--;
-  }
-
-  snapshot(): ReadSnapshot {
-    if (this.#running > 0) return NEVER_VALID;
-    const started = this.#started;
-    return { isStillValid: () => this.#started === started && !this.#lease.signal.aborted };
-  }
-}
-
 export interface StorageShellOptions {
   /** The storage's class name, as the error of a call after `close()` names it. */
   readonly name: string;
@@ -95,7 +66,6 @@ export interface StorageShellOptions {
   readonly lease: FencedLease;
   /** Attempts of a read or a commit's statement on a transient connection failure. */
   readonly attempts: number;
-  /** The storage's commit statements. */
   readonly port: CommitPort;
   /** The scope's `next_id`, as the storage's open read it. */
   readonly nextId: number;
@@ -116,9 +86,11 @@ export class StorageShell {
   #closing: Promise<void> | undefined;
   #active = 0;
   #drained: (() => void) | undefined;
-  readonly #commits: Commits;
-  readonly #prefetched = new Map<string, { readonly rows: DocumentRows; readonly snapshot: ReadSnapshot }>();
-  readonly #absent = new Map<string, ReadSnapshot>();
+  #commitsStarted = 0;
+  #commitsRunning = 0;
+  // Each commit empties both as it starts, and what a read that overlaps one found is never kept.
+  readonly #prefetched = new Map<string, DocumentRows>();
+  readonly #absent = new Map<string, true>();
 
   constructor(options: StorageShellOptions) {
     this.#name = options.name;
@@ -126,7 +98,6 @@ export class StorageShell {
     this.#attempts = options.attempts;
     this.#port = options.port;
     this.#nextId = options.nextId;
-    this.#commits = new Commits(options.lease);
   }
 
   /**
@@ -139,7 +110,8 @@ export class StorageShell {
     receive: (index: number, seq: Seq) => void,
   ): Promise<CommitResult> {
     return this.#admit(async () => {
-      this.#commits.start();
+      this.#commitsStarted++;
+      this.#commitsRunning++;
       this.#prefetched.clear();
       this.#absent.clear();
       try {
@@ -156,7 +128,7 @@ export class StorageShell {
           ? { kind: "stored", stored: seqs.length }
           : { kind: "refused", stored: seqs.length, refused: refused.error };
       } finally {
-        this.#commits.end();
+        this.#commitsRunning--;
       }
     });
   }
@@ -173,7 +145,7 @@ export class StorageShell {
 
   /** Runs one of the storage's reads while open, again after a transient connection failure. */
   read<T>(read: () => Promise<T>): Promise<T> {
-    return this.#admit(() => retry(this.#attempts, (error) => this.#port.isTransientError(error), read));
+    return this.#admit(() => retry(this.#attempts, this.#port.isTransientError, read));
   }
 
   /**
@@ -188,16 +160,16 @@ export class StorageShell {
   ): Promise<DocumentRecord | undefined> {
     return this.read(async () => {
       const absentKey = at === "current" ? addressKey(address) : undefined;
-      if (absentKey !== undefined && this.#absent.get(absentKey)?.isStillValid() === true) return undefined;
-      const snapshot = this.#commits.snapshot();
+      if (absentKey !== undefined && this.#absent.has(absentKey) && !this.#lease.signal.aborted) return undefined;
+      const started = this.#commitsRunning === 0 ? this.#commitsStarted : undefined;
       const rows = await find();
-      const fresh = snapshot.isStillValid();
+      const fresh = started === this.#commitsStarted;
       if (rows?.record === undefined) {
-        if (fresh && absentKey !== undefined) this.#remember(this.#absent, absentKey, snapshot);
+        if (fresh && absentKey !== undefined) this.#remember(this.#absent, absentKey, true);
         return undefined;
       }
       const record = parseJson<DocumentRecord>(rows.record);
-      if (fresh) this.#remember(this.#prefetched, `${record.id}@${at}`, { rows, snapshot });
+      if (fresh) this.#remember(this.#prefetched, `${record.id}@${at}`, rows);
       return record;
     });
   }
@@ -208,8 +180,8 @@ export class StorageShell {
       const key = `${id}@${at}`;
       const prefetched = this.#prefetched.get(key);
       this.#prefetched.delete(key);
-      if (prefetched?.snapshot.isStillValid() === true) return materializeDocument(prefetched.rows, id, at);
-      return materializeDocument(await read(), id, at);
+      const rows = prefetched === undefined || this.#lease.signal.aborted ? await read() : prefetched;
+      return materializeDocument(rows, id, at);
     });
   }
 

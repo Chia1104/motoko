@@ -1,14 +1,12 @@
-import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it, vi } from "vite-plus/test";
-import * as z from "zod";
 
-import { defineAgent, defineTool, InstanceClosedError, SessionNotFoundError } from "@chia1104/motoko-core";
+import { defineAgent, InstanceClosedError, SessionNotFoundError } from "@chia1104/motoko-core";
 
-import { createDurableRuntime, memoryLiveChannel, memorySessionStore } from "../src/index.ts";
-import type { LiveChannel, LoggedEntry, SessionStore } from "../src/index.ts";
+import { memoryLiveChannel, memorySessionStore } from "../src/index.ts";
+import type { LiveChannel, SessionStore } from "../src/index.ts";
 
-import { noted, withNotes, read, runEnds, withAsked } from "./helpers.ts";
+import { fauxRuntime, noted, withNotes, read, runEnds, recordingEntries, withAsked } from "./helpers.ts";
 
 describe("the durable runtime's wait", () => {
   it("rejects a wait with SessionNotFoundError for a session deleted while the wait read its entries", async () => {
@@ -62,17 +60,7 @@ describe("the durable runtime's wait", () => {
       },
     };
     const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
-    const faux = fauxProvider();
-    faux.setResponses([noted]);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const runtime = createDurableRuntime({
-      agents: [agent],
-      store: held,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-      ports: {},
-    });
+    const { runtime } = fauxRuntime(agent, [noted], { store: held });
     const instance = runtime.get(agent, "a");
     const session = instance.session((await instance.createSession()).id);
     const { submissionId } = await session.submit({ text: "Note apples", requestId: "m1" });
@@ -116,17 +104,7 @@ describe("the durable runtime's wait", () => {
         },
       };
       const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [] });
-      const faux = fauxProvider();
-      faux.setResponses([noted]);
-      const models = createModels();
-      models.setProvider(faux.provider);
-      const runtime = createDurableRuntime({
-        agents: [agent],
-        store: held,
-        models,
-        defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-        ports: {},
-      });
+      const { runtime } = fauxRuntime(agent, [noted], { store: held });
       const instance = runtime.get(agent, "a");
       const session = instance.session((await instance.createSession()).id);
       const { submissionId } = await session.submit({ text: "Note apples", requestId: "m1" });
@@ -165,79 +143,43 @@ describe("the durable runtime's wait", () => {
         publish: (topic, notice) => (deaf && notice.type === "changed" ? undefined : live.publish(topic, notice)),
         subscribe: (topic, listener) => live.subscribe(topic, listener),
       };
-      const remove = defineTool({
-        name: "remove",
-        description: "Delete a note",
-        tier: "write",
-        parameters: z.object({ key: z.string() }),
-        execute: async ({ key }) => ({ text: `deleted ${key}` }),
-      });
-      const agent = defineAgent({
-        kind: "notes",
-        instructions: "You take notes.",
-        tools: [remove],
-        policy: { requiresApproval: ["write"] },
-      });
-      const faux = fauxProvider();
-      faux.setResponses([
+      const replies = [
         fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "rm-1" }), { stopReason: "toolUse" }),
-      ]);
-      const models = createModels();
-      models.setProvider(faux.provider);
-      const runtime = createDurableRuntime({
-        agents: [agent],
-        store: memorySessionStore(),
-        live: lossy,
-        models,
-        defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-        ports: {},
-        ...option,
+      ];
+      await withAsked({ replies, live: lossy, ...option }, async ({ session }) => {
+        try {
+          await session.submit({ text: "Remove a", requestId: "m1" });
+          await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
+          const queued = await session.submit({ text: "Later", requestId: "m2" });
+          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+          const waiting = session.wait(queued.submissionId);
+          await vi.advanceTimersByTimeAsync(0);
+          deaf = true;
+          await session.withdraw(queued.submissionId);
+          const now = () => Promise.race([waiting, new Promise((resolve) => setImmediate(resolve, "still waiting"))]);
+          await vi.advanceTimersByTimeAsync(recheckMs - 1);
+          expect(await now()).toBe("still waiting");
+          await vi.advanceTimersByTimeAsync(1);
+          expect(await now()).toEqual({ status: "unanswered", reason: "withdrawn" });
+        } finally {
+          vi.useRealTimers();
+        }
       });
-      try {
-        const instance = runtime.get(agent, "a");
-        const session = instance.session((await instance.createSession()).id);
-        await session.submit({ text: "Remove a", requestId: "m1" });
-        await read(session, (events) => events.some((event) => event.type === "approval:request")).done;
-        const queued = await session.submit({ text: "Later", requestId: "m2" });
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        const waiting = session.wait(queued.submissionId);
-        await vi.advanceTimersByTimeAsync(0);
-        deaf = true;
-        await session.withdraw(queued.submissionId);
-        const now = () => Promise.race([waiting, new Promise((resolve) => setImmediate(resolve, "still waiting"))]);
-        await vi.advanceTimersByTimeAsync(recheckMs - 1);
-        expect(await now()).toBe("still waiting");
-        await vi.advanceTimersByTimeAsync(1);
-        expect(await now()).toEqual({ status: "unanswered", reason: "withdrawn" });
-      } finally {
-        vi.useRealTimers();
-        await runtime.close();
-      }
     },
   );
 
   it("reads a wait's entries from the one its input became, not from the log's start", async () => {
     const store = memorySessionStore();
-    const reads: LoggedEntry[][] = [];
-    let counting = false;
-    const counted: SessionStore = {
-      ...store,
-      entries: async (scope, id, after) => {
-        const entries = await store.entries(scope, id, after);
-        if (counting) reads.push(entries);
-        return entries;
-      },
-    };
-    await withNotes([noted, noted, noted], { store: counted }, async ({ session }) => {
+    const { recorded, reads } = recordingEntries(store);
+    await withNotes([noted, noted, noted], { store: recorded }, async ({ session }) => {
       await session.submit({ text: "Note apples", requestId: "m1" });
       await session.submit({ text: "Note pears", requestId: "m2" });
       const third = await session.submit({ text: "Note plums", requestId: "m3" });
       await read(session, runEnds(3)).done;
       const { doc } = (await store.read({ kind: "notes", name: "a" }, session.id))!;
       const placed = Object.values(doc.submissions).find((known) => known.submissionId === third.submissionId)?.placed;
-      counting = true;
+      reads.length = 0;
       expect(await session.wait(third.submissionId)).toEqual({ status: "answered", text: "Noted." });
-      counting = false;
       expect(placed).toBeGreaterThan(1);
       expect(reads.flat().filter(({ seq }) => seq < placed!)).toEqual([]);
     });

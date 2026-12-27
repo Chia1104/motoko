@@ -22,7 +22,7 @@ export interface Lease {
  * - `alarm` is for an evictable host, such as a Durable Object. The runtime passes pi-durable's `onWake` through to
  *   `arm`. From before every call that can start work until the call is done, it arms only `{ active: true }`, also
  *   while other calls end and runs finish, so a host that dies is woken to recover that work. Once no such call is
- *   under way, it arms what is due. The host calls `MotokoInstance.resume()` when its alarm fires.
+ *   under way, it arms what is due. The host calls `PiInstance.resume()` when its alarm fires.
  */
 export type HostWake =
   | { readonly kind: "process" }

@@ -29,13 +29,13 @@ export interface SphereGlyph {
  * its centre is turned from the light, so the lit side thins to blanks and the far side fills with the ramp's densest
  * glyphs, which are its shadow. Cells outside the sphere, and those too lit to ink, have no glyph.
  */
-export function sphereGlyphs(cells = SPHERE_CELLS): SphereGlyph[] {
+export function sphereGlyphs(): SphereGlyph[] {
   const glyphs: SphereGlyph[] = [];
 
-  for (let row = 0; row < cells; row++) {
-    for (let column = 0; column < cells; column++) {
-      const x = ((column + 0.5) / cells) * 2 - 1;
-      const y = ((row + 0.5) / cells) * 2 - 1;
+  for (let row = 0; row < SPHERE_CELLS; row++) {
+    for (let column = 0; column < SPHERE_CELLS; column++) {
+      const x = ((column + 0.5) / SPHERE_CELLS) * 2 - 1;
+      const y = ((row + 0.5) / SPHERE_CELLS) * 2 - 1;
       const outward = x * x + y * y;
 
       if (outward > 1) continue;

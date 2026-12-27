@@ -1,7 +1,8 @@
 import { LeaseHeldError as RuntimeLeaseHeldError } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
-import { describeScope } from "./scope.ts";
+export const describeScope = (scope: StorageScope): string =>
+  `${JSON.stringify(scope.kind)}/${JSON.stringify(scope.name)}`;
 
 /**
  * Another holder has the scope's lease, and it has not expired. It is the runtime's `LeaseHeldError`, so a host built

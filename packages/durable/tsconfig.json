@@ -1,7 +1,8 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    // Runtime-agnostic: web platform globals (AbortSignal, crypto.randomUUID), never Node's.
+    // Runtime-agnostic: web platform globals (AbortSignal, crypto.randomUUID). The root's lint keeps Node's out, since
+    // pi-ai's types load them.
     "lib": ["es2023", "es2024.promise", "es2024.string", "dom"]
   },
   "include": ["src", "test", "examples", "*.ts"]

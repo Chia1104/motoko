@@ -61,9 +61,9 @@ the server ended is neither subscribed again nor unsubscribed. When the client s
 
 `httpTransport` makes each call a `POST {baseUrl}/call` with a JSON body `{ method, params }`. It drops trailing
 slashes from `baseUrl`. The call resolves with the answer's `{ result }`, or rejects with its `{ error }`. A call whose
-request fails before the answer arrives, as when the server cannot be reached, rejects with `connection_closed`. An
-answer that is not the handler's rejects with `forbidden` for a 401 or 403, and with `internal` otherwise. The app's
-own refusal in `resolve` and a proxy's error page are such answers.
+request fails before the answer arrives, as when the server cannot be reached, rejects with `connection_closed`, whose
+`cause` is what `fetch` threw. An answer that is not the handler's rejects with `forbidden` for a 401 or 403, and with
+`internal` otherwise. The app's own refusal in `resolve` and a proxy's error page are such answers.
 
 A follow is a `GET {baseUrl}/sessions/:sessionId/events`. The transport reads its server-sent events through
 `fetch`'s streaming body rather than `EventSource`, so it sends `headers`, such as an `Authorization` header, as a call

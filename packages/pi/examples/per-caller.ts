@@ -98,5 +98,3 @@ export async function handleMessage(userId: string, sessionId: string, text: str
 // call reads the tables.
 apiKeys.set("user-42", "sk-ant-...");
 webGrants.add("user-42/1");
-
-console.log("open instances:", runtime.inspect().open);

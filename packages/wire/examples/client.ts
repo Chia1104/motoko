@@ -14,10 +14,10 @@ export class SessionClient {
     this.cursor = item.cursor;
   }
 
-  /** The calls an operator should decide now. */
+  /** The calls an operator should decide now, the ones a running call made itself included. */
   pendingCalls() {
-    return this.view.items.filter(
-      (item) => item.kind === "tool" && this.view.pendingApprovals.includes(item.toolCallId),
-    );
+    return this.view.items
+      .flatMap((item) => (item.kind === "tool" ? [item, ...(item.nestedApprovals ?? [])] : []))
+      .filter((call) => this.view.pendingApprovals.includes(call.toolCallId));
   }
 }

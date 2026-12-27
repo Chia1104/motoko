@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { DrizzleQueryError } from "drizzle-orm";
 import pg from "pg";
 
 import { checkSchema, migrate } from "./pool.ts";
@@ -46,7 +47,9 @@ async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Promise<nu
     }
     return 0;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
+    // Drizzle's own message is the statement's text. A refused `localhost` has no message, so the error prints whole.
+    const failure = error instanceof DrizzleQueryError ? error.cause : error;
+    console.error((failure instanceof Error && failure.message) || failure);
     return 1;
   } finally {
     await pool.end();

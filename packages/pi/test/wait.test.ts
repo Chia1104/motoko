@@ -1,20 +1,13 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import type { Storage } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { defineAgent, InstanceClosedError } from "@chia1104/motoko-core";
 
-import { createPiRuntime, inProcessLeases } from "../src/index.ts";
-import type { PiRuntime } from "../src/index.ts";
+import { inProcessLeases } from "../src/index.ts";
 
-import { fauxModels } from "./helpers.ts";
-
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
+import { fauxModels, openRuntime } from "./helpers.ts";
 
 /** A Storage that holds back the first call of `method` after `hold()` until `release()`. */
 function holding(method: string) {
@@ -53,7 +46,7 @@ async function answered(storage: Storage) {
   const { faux, models, model } = fauxModels();
   faux.setResponses([fauxAssistantMessage("Noted.")]);
   const agent = defineAgent({ kind: "notes", instructions: "You take notes.", tools: [], model });
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host: { wake: { kind: "process" }, lease: inProcessLeases(), storage: async () => storage },
     models,

@@ -11,10 +11,9 @@ earliest sleep. The host keeps one Lifecycle job for the wake:
 - While nothing runs and a sleep waits until `at`, the job is due at `at`.
 - While there is nothing to do, the job is cancelled.
 
-Before every call that can start work, the runtime arms `active`, and it keeps `active` armed until the call is done.
-That holds while other calls end too. Once no such call is under way, the runtime arms what is due. So a call that
-started nothing leaves no job behind, and no job is cancelled under a call that is starting work. The host wakes only
-the capability's own scope, and it refuses to arm any other scope with a `TypeError`.
+The runtime keeps `active` armed while a call that can start work is under way
+([An alarm host](/docs/pi/the-host-contract#an-alarm-host)), so no job is cancelled under it. The host wakes only the
+capability's own scope, and it refuses to arm any other scope with a `TypeError`.
 
 ## When the job runs
 

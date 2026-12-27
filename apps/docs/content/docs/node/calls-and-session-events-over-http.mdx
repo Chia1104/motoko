@@ -52,7 +52,8 @@ The handler refuses four more requests on its own, each with the code `invalid_r
   preflight.
 - A call whose body is longer than `maxBodyBytes` is 413. The default is 1 MiB. The handler refuses a longer
   `Content-Length` before it reads any of the body. A body sent without `Content-Length` is refused once it streams
-  past the cap, and the handler cancels the rest unread.
+  past the cap, and the handler cancels the rest unread. `motokoHandler` throws a `TypeError` for a `maxBodyBytes`
+  that is not a whole number of 1 or more, such as `NaN` from an unset variable.
 
 The handler checks the route and the method before it calls `resolve`.
 
@@ -140,13 +141,13 @@ Without a second argument, `context` is `undefined`, and the handler takes the r
 it. A forwarded request reaches the home as a request. The home's route builds its own context from it, as for any
 other request, and the home runs `resolve` again.
 
-The server also chooses what a session runs with. A `createSession` call carries only its request ID.
-`sessionOptions(target)` answers the options of each session that `createSession` makes. They are the options core's
-`createSession` takes, without `requestId`: `model`, `thinkingLevel`, `maxTurns`, `tools`, `requiresApproval` and
-`metadata`. The app might pick a model by the user's plan, or put the project that the request's route names into the
-metadata. The handler asks `sessionOptions` at each `createSession`, a retry's too. A retry's first session stands as
-it was made. A throw in `sessionOptions` is answered `internal` and goes to `onError`, and no session is made. Without
-`sessionOptions`, a session runs with the agent's and the runtime's defaults.
+The server also chooses what a session runs with, since a `createSession` call carries only its request ID. For each
+such call, `sessionOptions(target)` answers the
+[options of core's `createSession`](/docs/core/what-a-session-runs-with), without `requestId`. The app might pick a
+model by the user's plan, or put the project that the request's route names into the metadata.
+[Running a call](/docs/core/calls#running-a-call) says what a retry gets. A throw in `sessionOptions` is answered
+`internal` and goes to `onError`, and no session is made. Without `sessionOptions`, a session runs with the agent's and
+the runtime's defaults.
 
 <Callout type="warn" title="CORS is the app's">
   Answer preflight requests before the handler. The handler answers `OPTIONS` with 405.

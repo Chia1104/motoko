@@ -1,13 +1,10 @@
 import { BLANK_GLYPH, GLYPH_CELL, GLYPH_RAMP, glyphOfDensity, unit } from "./glyphs.ts";
 
-/** A glyph cell's side, in CSS pixels: the grid every ASCII surface shares. */
-export const TIDE_CELL = GLYPH_CELL;
-
 /** The tide's height, in CSS pixels. */
 const TIDE_HEIGHT = 100;
 
 /** Rows of glyphs the tide stands in. */
-export const TIDE_ROWS = Math.round(TIDE_HEIGHT / TIDE_CELL);
+export const TIDE_ROWS = Math.round(TIDE_HEIGHT / GLYPH_CELL);
 
 /** Frames a second: the tide steps from one frame to the next, as a pixel screen would, rather than gliding. */
 export const TIDE_FPS = 8;
@@ -17,7 +14,7 @@ export const TIDE_FPS = 8;
  * measured in pixels so the cell can change without changing the sea.
  */
 function surfaceAt(column: number, tick: number): number {
-  const x = column * TIDE_CELL;
+  const x = column * GLYPH_CELL;
   const seconds = tick / TIDE_FPS;
 
   return (
@@ -36,12 +33,12 @@ function surfaceAt(column: number, tick: number): number {
  */
 export function tideColumn(column: number, tick: number): number[] {
   const surface = surfaceAt(column, tick);
-  const depthOfWater = Math.max(TIDE_CELL, TIDE_HEIGHT - surface);
+  const depthOfWater = Math.max(GLYPH_CELL, TIDE_HEIGHT - surface);
 
   return Array.from({ length: TIDE_ROWS }, (_, row) => {
-    const depth = (row + 0.5) * TIDE_CELL - surface;
+    const depth = (row + 0.5) * GLYPH_CELL - surface;
 
-    if (depth < 0) return depth > -TIDE_CELL && unit(column, tick) < 0.12 ? GLYPH_RAMP.length - 1 : BLANK_GLYPH;
+    if (depth < 0) return depth > -GLYPH_CELL && unit(column, tick) < 0.12 ? GLYPH_RAMP.length - 1 : BLANK_GLYPH;
 
     // The texture under the surface shimmers four times slower than the frames.
     const shimmer = (unit(column * TIDE_ROWS + row, tick >> 2) - 0.5) * 0.14;

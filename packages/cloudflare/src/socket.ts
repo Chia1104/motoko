@@ -40,7 +40,7 @@ export interface MotokoSocketOptions {
 
 const STATE_KEY = "motoko";
 
-/** The most sessions one connection may follow. This keeps its state well inside the attachment's 2 KiB. */
+/** The most sessions one connection may follow. This keeps its state well inside the attachment's 16 KiB. */
 export const MAX_SUBSCRIPTIONS = 8;
 
 const followedSchema = z.record(z.string(), cursorSchema.nullable());
@@ -82,7 +82,6 @@ export class MotokoSockets {
   readonly #authorize: MotokoAuthorize | undefined;
   readonly #sessionOptions: MotokoSessionOptions | undefined;
   readonly #readers = new Map<Connection, Map<string, Reader>>();
-  #disposed = false;
 
   constructor(
     connections: MotokoConnections,
@@ -113,10 +112,11 @@ export class MotokoSockets {
     const call = callFrameSchema.safeParse(raw);
     if (!call.success) {
       const id = typeof raw.id === "string" ? raw.id : undefined;
-      if (id !== undefined) send(connection, { type: "motoko:error", id, error: invalid(call.error) });
+      const error: MotokoErrorBody = { code: "invalid_request", message: z.prettifyError(call.error) };
+      if (id !== undefined) send(connection, { type: "motoko:error", id, error });
       return true;
     }
-    this.#answer(connection, call.data.id, call.data.method, call.data.params);
+    void this.#answer(connection, call.data.id, call.data.method, call.data.params);
     return true;
   }
 
@@ -128,7 +128,6 @@ export class MotokoSockets {
   }
 
   dispose(): void {
-    this.#disposed = true;
     for (const readers of this.#readers.values()) for (const reader of readers.values()) reader.stop.abort();
     this.#readers.clear();
   }
@@ -147,43 +146,23 @@ export class MotokoSockets {
     return readers;
   }
 
-  #answer(connection: Connection, id: string, method: MotokoMethod, params: unknown) {
-    const reply = (result: unknown) => void send(connection, { type: "motoko:result", id, result });
-    const fail = (error: unknown) => void send(connection, { type: "motoko:error", id, error: this.#errorOf(error) });
-    const call = parsedCall(method, params);
-    if (call instanceof z.ZodError) {
-      send(connection, { type: "motoko:error", id, error: invalid(call) });
-      return;
-    }
-    if (motokoCalls[method].writes && this.#isReadonly(connection)) {
-      fail(new RequestError("forbidden", "A readonly connection only follows sessions"));
-      return;
-    }
-    const run = (allowed: boolean) => {
-      if (connection.readyState !== WebSocket.OPEN) return;
-      if (allowed !== true) {
-        fail(new RequestError("forbidden", `This connection may not ${method}`));
-        return;
-      }
-      let outcome: unknown;
-      try {
-        outcome = this.#run(connection, call);
-      } catch (error) {
-        fail(error);
-        return;
-      }
-      if (outcome instanceof Promise) outcome.then(reply, fail);
-      else reply(outcome);
-    };
-    let allowed: boolean | Promise<boolean>;
+  async #answer(connection: Connection, id: string, method: MotokoMethod, params: unknown): Promise<void> {
     try {
-      allowed = this.#authorize?.(connection, call) ?? true;
+      const call = parsedCall(method, params);
+      if (call instanceof z.ZodError) throw new RequestError("invalid_request", z.prettifyError(call));
+      if (motokoCalls[method].writes && this.#isReadonly(connection)) {
+        throw new RequestError("forbidden", "A readonly connection only follows sessions");
+      }
+      const allowed = this.#authorize === undefined || (await this.#authorize(connection, call)) === true;
+      if (connection.readyState !== WebSocket.OPEN) return;
+      if (!allowed) throw new RequestError("forbidden", `This connection may not ${method}`);
+      const outcome = this.#run(connection, call);
+      // `subscribe`'s result is no promise, and goes out in this turn, before the first event of the reader it started.
+      const result = outcome instanceof Promise ? await outcome : outcome;
+      send(connection, { type: "motoko:result", id, result });
     } catch (error) {
-      fail(error);
-      return;
+      send(connection, { type: "motoko:error", id, error: this.#errorOf(error) });
     }
-    if (allowed instanceof Promise) allowed.then(run, fail);
-    else run(allowed);
   }
 
   #isReadonly(connection: Connection): boolean {
@@ -235,7 +214,6 @@ export class MotokoSockets {
   }
 
   #follow(connection: Connection, sessionId: string, from: Cursor | null) {
-    if (this.#disposed) return;
     const reader: Reader = { stop: new AbortController(), cursor: from };
     this.#readersOf(connection).set(sessionId, reader);
     this.#store(connection);
@@ -302,10 +280,6 @@ function parsedCall<M extends MotokoMethod>(method: M, raw: unknown): MotokoCall
   if (!params.success) return params.error;
   const call: MotokoCall<M> = { method, params: params.data };
   return call;
-}
-
-function invalid(error: z.ZodError): MotokoErrorBody {
-  return { code: "invalid_request", message: z.prettifyError(error) };
 }
 
 function closeAfterTwoEmptyReads(scope: StorageScope): (sent: boolean) => void {

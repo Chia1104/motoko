@@ -2,20 +2,13 @@ export {
   motokoEventSchema,
   childSessionSchema,
   compactionReasonSchema,
-  deltaChannelSchema,
   IMAGE_REF_PATTERN,
   IMAGE_TYPES,
-  imageRefSchema,
   imageSchema,
-  inputDetailsSchema,
-  queuedInputSchema,
   runEndReasonSchema,
   spentSchema,
-  storedImageSchema,
   toolEndStatusSchema,
   UNKNOWN_TIER,
-  usageSchema,
-  usageTotalsSchema,
 } from "./events.ts";
 export type {
   MotokoEvent,
@@ -23,7 +16,6 @@ export type {
   MotokoEventType,
   ChildSession,
   CompactionReason,
-  DeltaChannel,
   Image,
   ImageRef,
   InputDetails,
@@ -52,7 +44,6 @@ export type {
   ToolStatus,
 } from "./view.ts";
 export {
-  callErrorCodeSchema,
   callErrorSchema,
   callSchemas,
   followedEventSchema,

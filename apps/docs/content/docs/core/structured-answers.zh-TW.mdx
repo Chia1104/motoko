@@ -17,7 +17,7 @@ description: "有 output schema 的 agent 如何用它的 answer 工具回答、
 - **從不把關。** 它的 tier 是 `answer`。不論核准規則或 policy 指定哪些 tier，都不會讓它的呼叫等待。
 - **告知模型。** system prompt 會在 agent 的 instructions 之後加上一行：
   ``Give your final answer by calling the `answer` tool, alone, with the answer as its arguments, never as text. The run ends with it.``
-- **檢查參數。** runtime 檢查它的參數的方式，和檢查任何工具的參數一樣（[Definitions](/docs/core/definitions#tools)）。它先用 output 的 JSON Schema 檢查，再用 output 自己的驗證檢查。沒通過檢查的呼叫會以說明原因的錯誤結果結束。模型會讀到這個結果；只要 run 的 `maxTurns` 還容許下一輪，模型就可以再呼叫一次 `answer`。
+- **檢查參數。** runtime 檢查它的參數的方式，和檢查任何工具的參數一樣（[工具](/docs/core/definitions#tools)）。它先用 output 的 JSON Schema 檢查，再用 output 自己的驗證檢查。沒通過檢查的呼叫會以說明原因的錯誤結果結束。模型會讀到這個結果；只要 run 的 `maxTurns` 還容許下一輪，模型就可以再呼叫一次 `answer`。
 - **回應呼叫。** 通過檢查的呼叫回傳 `Answered.`，模型把它讀成呼叫的結果。
 - **用戶端看得到。** 用戶端看 `answer` 的呼叫，和看任何呼叫一樣。stream 先顯示以回答為 `args` 的 `tool:start`，再顯示 `tool:end`。
 

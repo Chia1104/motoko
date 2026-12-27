@@ -1,6 +1,6 @@
 export { agentsOf, assertRunnable, defineAgent } from "./agent.ts";
 export { ANSWER_INSTRUCTIONS, ANSWER_TOOL, endsAnswered, instructionsOf, replyAnswer } from "./answer.ts";
-export { backoffMs, backoffOption, countOption, MAX_TIMEOUT_MS, msOption, untilAborted } from "./async.ts";
+export { assertOneOf, backoffMs, backoffOption, countOption, MAX_TIMEOUT_MS, msOption, untilAborted } from "./async.ts";
 export type { Backoff } from "./async.ts";
 export type {
   AgentDefinition,
@@ -120,11 +120,13 @@ export {
   refusedDetails,
   refusedImages,
   refusedInputRule,
+  refusedMetadata,
   inputRule,
   refusedTitle,
   resultImages,
   sessionModel,
   storedInputChange,
+  storedMetadata,
   storedRule,
   storedTools,
   submittedImages,
@@ -157,7 +159,7 @@ export type {
   ToolResult,
   ToolSpec,
 } from "./tool.ts";
-export { changedState, defineState, readState, stateReader, toolState } from "./state.ts";
+export { changedState, defineState, stateReader, toolState } from "./state.ts";
 export type { StateDefinition, StateReader, StateRefused, StateUpdate, StoredState, ToolState } from "./state.ts";
 export { JSON_SCHEMA_TARGET, omitOfferedNulls, validated } from "./schema.ts";
 export type { Schema, SchemaInput, SchemaOutput, ToolJsonSchema } from "./schema.ts";
@@ -166,10 +168,10 @@ export {
   entryMessages,
   historyEvents,
   historyMessage,
-  resultText,
   snapshotHistory,
   storedChildren,
   storedHistory,
+  userContent,
   withChildren,
 } from "./history.ts";
 export type { HistoryEntry, MissingImage, ResultPart, SnapshotImage } from "./history.ts";

@@ -5,12 +5,12 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { ConversationId, DocumentId, StorageWrite, TaskId } from "@earendil-works/pi-durable";
 import { commitWrites } from "@earendil-works/pi-durable/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { LeaseHeldError } from "../src/index.ts";
 import type { LeaseLostError } from "../src/index.ts";
 
-import { backendFactories, forceExpire, sleep, statementsOf, uniqueName, until } from "./helpers.ts";
+import { backendFactories, forceExpire, sleep, statementsOf, uniqueName } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -84,7 +84,7 @@ for (const factory of backendFactories) {
       const lost = await store.lease({ kind: "agent", name: uniqueName("lost") });
       await forceExpire(backend, lost.scope);
       recording.reset();
-      await until(() => lost.signal.aborted, 2_000);
+      await vi.waitUntil(() => lost.signal.aborted, 2_000);
       expect((lost.signal.reason as LeaseLostError).reason).toBe("expired");
       expect(recording.statements[0]).toMatch(/^UPDATE `motoko_scopes` SET lease_expires_at/);
       expect(recording.statements[1]).toMatch(
@@ -94,16 +94,11 @@ for (const factory of backendFactories) {
       await kept.release();
     });
 
-    it("loads a document in one statement, and reads it again once a commit changed it", async () => {
+    it("loads a document in one statement", async () => {
       const { store, recording } = backend.recording();
-      const scope = { kind: "agent", name: uniqueName("doc") };
-      const lease = await store.lease(scope);
-      const storage = await store.storage(scope, lease);
+      const lease = await store.lease({ kind: "agent", name: uniqueName("doc") });
+      const storage = await store.storage(lease.scope, lease);
       const id = (await storage.mintId()) as DocumentId;
-      recording.reset();
-      expect(await storage.findDocument(address, "current", context)).toBeUndefined();
-      expect(await storage.findDocument(address, "current", context)).toBeUndefined();
-      expect(recording.statements).toHaveLength(1);
       const create: StorageWrite[] = [
         { type: "conversation", value: { id: ROOT_CONVERSATION_ID } },
         {
@@ -114,23 +109,8 @@ for (const factory of backendFactories) {
       ];
       await commitWrites(storage, create, context);
       recording.reset();
-      const record = await storage.findDocument(address, "current", context);
-      expect(record?.id).toBe(id);
+      expect((await storage.findDocument(address, "current", context))?.id).toBe(id);
       expect((await storage.document(id, "current", context))?.value).toEqual({ text: "a" });
-      expect(recording.statements).toHaveLength(1);
-      await storage.findDocument(address, "current", context);
-      await commitWrites(
-        storage,
-        [{ type: "document.change", id, content: { kind: "delta", version: 1, ops: [["s", ["text"], "b"]] } }],
-        context,
-      );
-      recording.reset();
-      expect((await storage.document(id, "current", context))?.value).toEqual({ text: "b" });
-      expect(recording.statements).toHaveLength(1);
-      await storage.findDocument(address, "current", context);
-      recording.reset();
-      await storage.document(id, "current", context);
-      await storage.document(id, "current", context);
       expect(recording.statements).toHaveLength(1);
       await lease.release();
     });

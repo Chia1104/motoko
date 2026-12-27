@@ -1,10 +1,7 @@
-export async function eventually(condition: () => Promise<boolean>, timeoutMs = 10_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await condition())) {
-    if (Date.now() > deadline) throw new Error("Condition never held");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
+import { vi } from "vite-plus/test";
+
+export const eventually = (condition: () => Promise<boolean>, timeout = 10_000) =>
+  vi.waitUntil(condition, { timeout, interval: 20 });
 
 export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

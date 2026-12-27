@@ -11,61 +11,28 @@ import {
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
+  HistoryEntry,
   InputApprovalRule,
-  JsonObject,
   JsonValue,
-  ResultPart,
   StartedDelegate,
 } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
-import type {
-  ChildSession,
-  MotokoEvent,
-  CompactionReason,
-  StoredImage,
-  RunEndReason,
-  ToolEndStatus,
-  Usage,
-} from "@chia1104/motoko-wire";
+import type { MotokoEvent, CompactionReason, StoredImage } from "@chia1104/motoko-wire";
+
+/** A history entry's fields as core declares them, which the log's entry of the same type holds as they are. */
+type HistoryOf<T extends HistoryEntry["type"]> = Extract<HistoryEntry<StoredImage>, { readonly type: T }>;
 
 /** An input the session took. A run starts at it, unless it joined the run going on. */
-export interface UserEntry {
-  readonly type: "user";
-  readonly text: string;
-  /** The images submitted with the text, which the model reads before it: by reference with an image store. */
-  readonly images?: readonly StoredImage[];
-  readonly at: number;
+export interface UserEntry extends HistoryOf<"user"> {
   /** The `submissionId` of the input it came from. */
   readonly submissionId: string;
-  /**
-   * How it joined the run going on: with the input the run started at, or after one of the run's tool rounds, as a
-   * steer. Absent for the input a run started at.
-   */
-  readonly joined?: "start" | "round";
-  /** The app's, from `submit`. */
-  readonly metadata?: JsonObject;
-  /** The app's view model of the input for clients, from `submit`, which its `user` event carries. */
-  readonly details?: JsonObject;
-  /** The tiers the input gates in its run, from `submit`. */
-  readonly requiresApproval?: InputApprovalRule;
-  /**
-   * What the model reads after the input and the stream does not show: the context the runtime an import carried it
-   * from kept with it.
-   */
-  readonly context?: readonly string[];
   /** Set for an ask, whose asker waits for the answer of the run it is in. */
   readonly ask?: true;
 }
 
 /** A run started on the context as it is, without a new message. */
-export interface ContinueEntry {
-  readonly type: "continue";
-  readonly at: number;
+export interface ContinueEntry extends HistoryOf<"continue"> {
   readonly submissionId: string;
-  /** The reply the runtime an import carried it from gave the model in place of a request, which the model reads. */
-  readonly answered?: AssistantMessage;
-  /** The tiers the continue gates in its run besides those it carries on, from `continue`. */
-  readonly requiresApproval?: InputApprovalRule;
   /** The tiers the run it carries on gated, which its run gates too. */
   readonly carried?: InputApprovalRule;
 }
@@ -132,15 +99,8 @@ export interface AskEntry {
   readonly args: ToolCall["arguments"];
 }
 
-/** The operator's decision on a call that waited. */
-export interface DecisionEntry {
-  readonly type: "decision";
-  readonly toolCallId: string;
-  readonly approved: boolean;
-  readonly comment?: string;
-  /** The app's `autoApprove` decided it, and no question came before it. */
-  readonly auto?: true;
-}
+/** A decision on a call: an operator's, or, with `auto`, the app's `autoApprove`, which no question came before. */
+export type DecisionEntry = HistoryOf<"decision">;
 
 /**
  * A deferred call's reply address and deadline, fixed before its `start` runs, so every run of `start` hands out the
@@ -165,10 +125,7 @@ export interface WaitEntry {
  * A delegate's call made its child sessions, owned by the call, in the order of its tasks. The call's later steps find
  * the children and what they were handed through it.
  */
-export interface DelegateEntry {
-  readonly type: "delegate";
-  readonly toolCallId: string;
-  readonly children: readonly ChildSession[];
+export interface DelegateEntry extends HistoryOf<"delegate"> {
   /** What the call started. An import leaves it out, as every call of a history ended. */
   readonly started?: StartedDelegate;
 }
@@ -182,16 +139,7 @@ export interface ReplyEntry {
 }
 
 /** How a call ended, and the text and images the model reads for it, in order. */
-export interface ResultEntry {
-  readonly type: "result";
-  readonly toolCallId: string;
-  readonly toolName: string;
-  readonly status: ToolEndStatus;
-  /** Images by reference with an image store. */
-  readonly content: readonly ResultPart<StoredImage>[];
-  readonly details?: JsonValue;
-  readonly at: number;
-}
+export type ResultEntry = HistoryOf<"result">;
 
 /**
  * A summary took the place of the entries before `firstKept` in what the model reads. The log keeps them, and a later
@@ -207,13 +155,7 @@ export interface CompactionEntry {
 }
 
 /** The run ended. */
-export interface EndEntry {
-  readonly type: "end";
-  readonly reason: RunEndReason;
-  readonly code?: string;
-  readonly error?: string;
-  readonly at: number;
-}
+export type EndEntry = HistoryOf<"end">;
 
 export type Entry =
   | UserEntry
@@ -375,23 +317,6 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
   return { kind: "model", run, rounds, afterTools: true, steeredThisRound, continued };
 }
 
-/**
- * Whether the run's last round called the agent's `answer` alone, and every call of it ended `ok`: such a round ends the
- * run, as pi-durable ends one whose every call asks to terminate.
- */
-export function answeredRound(agent: AgentDefinition, log: readonly LoggedEntry[], run: number): boolean {
-  const name = agent.answer?.name;
-  if (name === undefined) return false;
-  const entries = log.filter(({ seq }) => seq >= run).map(({ entry }) => entry);
-  const reply = entries.findLast((entry): entry is AssistantEntry => entry.type === "assistant");
-  const calls = reply === undefined ? [] : callsOf(reply.message);
-  if (calls.length === 0 || calls.some((call) => call.name !== name)) return false;
-  const after = entries.slice(entries.lastIndexOf(reply!) + 1);
-  return calls.every((call) =>
-    after.some((entry) => entry.type === "result" && entry.toolCallId === call.id && entry.status === "ok"),
-  );
-}
-
 export const summaryMessage = ({ summary, at }: CompactionEntry): UserMessage => ({
   role: "user",
   content: [{ type: "text", text: summaryText(summary) }],
@@ -502,17 +427,6 @@ export function systemChange(
 }
 
 export const clip = (text: string, max = 500) => (text.length > max ? `${text.slice(0, max)}…` : text);
-
-export function usageOf({ usage }: AssistantMessage): Usage | undefined {
-  if (usage === undefined) return undefined;
-  return {
-    input: usage.input,
-    output: usage.output,
-    cacheRead: usage.cacheRead,
-    cacheWrite: usage.cacheWrite,
-    ...(usage.cost?.total !== undefined && { cost: usage.cost.total }),
-  };
-}
 
 /** The answer of the run that took `submissionId`, by `agent`, as the model or agent that waits for it reads it. */
 export function answerOf(

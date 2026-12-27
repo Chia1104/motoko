@@ -5,6 +5,7 @@ import type { Image, RunStatus } from "@chia1104/motoko-wire";
 
 import type { AgentDefinition, ModelRef } from "./agent.ts";
 import { isJsonObject } from "./json.ts";
+import type { JsonObject } from "./json.ts";
 import type {
   ApprovalRule,
   ContinueInput,
@@ -126,9 +127,9 @@ export interface StoredInputChange {
 }
 
 /**
- * Checks an input's `configure` as `configure` checks a change, and copies it, or `undefined` for one that changes
- * nothing. Throws a `TypeError` for a model or tools `configure` refuses, and a `RangeError` for a `maxTurns` that is
- * not an integer of 1 or more.
+ * Checks a change of a session's model, thinking level, turn limit and tools, as an input's `configure`, `configure`
+ * and `createSession` name it, and copies it, or `undefined` for one that changes nothing. Throws a `TypeError` for a
+ * model or tools it refuses, and a `RangeError` for a `maxTurns` that is not an integer of 1 or more.
  */
 export function storedInputChange(
   agent: AgentDefinition,
@@ -206,7 +207,7 @@ export function gateOf(
 function ruled(agent: AgentDefinition, tier: string, name: string, rule: ApprovalRule | undefined): boolean {
   if (rule === undefined) return agent.policy.requiresApproval(tier, name);
   if (isList(rule)) return rule.includes(tier);
-  const { add, remove } = rule as Exclude<ApprovalRule, readonly string[]>;
+  const { add, remove } = rule;
   if (remove?.includes(tier)) return false;
   return add?.includes(tier) === true || agent.policy.requiresApproval(tier, name);
 }
@@ -227,7 +228,7 @@ export function isGated(
 /**
  * Why `submit` refuses an ask (`replyTo`), or `undefined` for one it takes. `canReply` says the runtime has a
  * `deliverReply`. An ask always queues, since its answer is the answer of a run of its own, and takes no `metadata`,
- * `details`, `requiresApproval` or `images`.
+ * `details`, `requiresApproval`, `configure` or `images`.
  */
 export function refusedAsk(input: SubmitInput, canReply: boolean): string | undefined {
   if (input.metadata !== undefined) return "An ask takes no `metadata`";
@@ -280,6 +281,18 @@ export function refusedDetails({ details }: SubmitInput): string | undefined {
   return details === undefined || isJsonObject(details) ? undefined : "`details` is not a JSON object";
 }
 
+/** Why `submit` refuses its `metadata`, or `undefined` for none or a JSON object. */
+export function refusedMetadata({ metadata }: Pick<SubmitInput, "metadata">): string | undefined {
+  return metadata === undefined || isJsonObject(metadata) ? undefined : "`metadata` is not a JSON object";
+}
+
+/** A session's `metadata` as given. Throws a `TypeError` unless it is a JSON object. */
+export function storedMetadata(metadata: JsonObject): JsonObject {
+  const refused = refusedMetadata({ metadata });
+  if (refused !== undefined) throw new TypeError(refused);
+  return metadata;
+}
+
 /** Each image as the schema parses it, `{ mimeType, data }` and nothing else, or `undefined` for anything else. */
 function parsedImages(value: unknown): Image[] | undefined {
   if (!isList(value)) return undefined;
@@ -299,11 +312,11 @@ export function refusedImages({ images }: SubmitInput): string | undefined {
 }
 
 /**
- * The images `submit` stores, as their schema parses them: `{ mimeType, data }` alone, so no other field of the app's
- * reaches the model, the log or a client. Call it once `refusedImages` took them.
+ * The images `submit` stores, once `refusedImages` took them: `{ mimeType, data }` alone, so no other field of the app's
+ * reaches the model, the log or a client.
  */
 export function submittedImages({ images }: SubmitInput): Image[] {
-  return images === undefined ? [] : (parsedImages(images) ?? []);
+  return (images ?? []).map(({ mimeType, data }) => ({ mimeType, data }));
 }
 
 /**

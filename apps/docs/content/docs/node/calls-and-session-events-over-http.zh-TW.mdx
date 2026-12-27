@@ -38,7 +38,7 @@ handler 還會自行拒絕另外四種請求，錯誤碼都是 `invalid_request`
 - 不是路由的路徑回應 404。
 - 錯誤的 method 回應 405，並帶上 `Allow` header。
 - body 不是 `application/json` 的呼叫回應 415。因此跨站表單沒有 CORS preflight，就無法送出呼叫。
-- body 超過 `maxBodyBytes` 的呼叫回應 413。預設值是 1 MiB。`Content-Length` 超過上限時，handler 在讀取任何 body 之前就拒絕。沒有 `Content-Length` 的 body，handler 會在它串流超過上限時拒絕，並取消剩下沒讀的部分。
+- body 超過 `maxBodyBytes` 的呼叫回應 413。預設值是 1 MiB。`Content-Length` 超過上限時，handler 在讀取任何 body 之前就拒絕。沒有 `Content-Length` 的 body，handler 會在它串流超過上限時拒絕，並取消剩下沒讀的部分。`maxBodyBytes` 不是 1 以上的整數時，例如未設定的變數產生的 `NaN`，`motokoHandler` 會拋出 `TypeError`。
 
 handler 會先檢查路由和 method，再呼叫 `resolve`。
 
@@ -95,7 +95,7 @@ app.all("/motoko/*", requireUser, (c) => handler(c.req.raw, { user: c.get("user"
 
 沒有第二個參數時，`context` 是 `undefined`，handler 只接收請求，就像 `nodeListener` 呼叫它的方式。轉送的請求以請求的形式抵達 home。home 的路由和處理其他請求一樣，從請求建立自己的 context，home 也會再執行一次 `resolve`。
 
-session 用什麼設定執行，也由伺服器決定。`createSession` 呼叫只帶它的 request ID。`sessionOptions(target)` 回應 `createSession` 建立的每個 session 的選項。這些是 core 的 `createSession` 接受的選項，但不含 `requestId`：`model`、`thinkingLevel`、`maxTurns`、`tools`、`requiresApproval` 和 `metadata`。app 可以依使用者的方案挑選模型，或把請求路由指定的專案放進 metadata。handler 在每次 `createSession` 時都會詢問 `sessionOptions`，重試也一樣。重試時，第一次建立的 session 維持原樣。`sessionOptions` 拋出錯誤時，handler 回應 `internal` 並把錯誤交給 `onError`，不會建立任何 session。沒有 `sessionOptions` 時，session 以 agent 和 runtime 的預設值執行。
+`createSession` 呼叫只帶它的 request ID，所以 session 用什麼設定執行，也由伺服器決定。對每個這樣的呼叫，`sessionOptions(target)` 回應 [core 的 `createSession` 接受的選項](/docs/core/what-a-session-runs-with)，但不含 `requestId`。app 可以依使用者的方案挑選模型，或把請求路由指定的專案放進 metadata。[執行呼叫](/docs/core/calls#running-a-call)說明重試會得到什麼。`sessionOptions` 拋出錯誤時，handler 回應 `internal` 並把錯誤交給 `onError`，不會建立任何 session。沒有 `sessionOptions` 時，session 以 agent 和 runtime 的預設值執行。
 
 <Callout type="warn" title="CORS 由 app 負責">
   在 handler 之前回應 preflight 請求。handler 對 `OPTIONS` 回應 405。

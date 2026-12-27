@@ -70,7 +70,7 @@ type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
     },
     maxBodyBytes: {
       type: "number",
-      description: "handler 讀取呼叫 body 的位元組上限。更長的 body 會得到 413。",
+      description: "handler 讀取呼叫 body 的位元組上限，是 1 以上的整數。更長的 body 會得到 413。",
       default: "1 MiB",
     },
     cluster: {
@@ -99,7 +99,7 @@ type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
     },
     connectTimeoutMs: {
       type: "number",
-      description: "轉送時等待連上 home 的時間，以毫秒計。",
+      description: "轉送時等待連上 home 的時間，以毫秒計，範圍是 1 到 2 147 483 647。",
       default: "2 000",
     },
   }}

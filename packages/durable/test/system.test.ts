@@ -2,20 +2,20 @@
 // model of the agent's instructions and the session's tools, and the log's system entries it reads them from.
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import type { Message, Tool } from "@earendil-works/pi-ai";
-import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
 
-import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
+import { memorySessionStore } from "../src/index.ts";
 import type { SessionStore } from "../src/index.ts";
 import { current, messagesOf, systemChange } from "../src/log.ts";
 import type { Entry, LoggedEntry } from "../src/log.ts";
 
-import { overflowed, read, runEnds } from "./helpers.ts";
+import { fauxRuntime, overflowed, read, runEnds } from "./helpers.ts";
+import type { FauxOptions, Session } from "./helpers.ts";
 
 const lookup = defineTool({
   name: "lookup",
@@ -36,29 +36,15 @@ const reader = defineAgent({ kind: "reader", instructions: "You look things up."
 /** Runs a session of `agent` on `replies`, with every request's messages as the provider got them, as JSON. */
 async function withReader(
   replies: readonly FauxResponseStep[],
-  body: (reader: {
-    session: ReturnType<ReturnType<ReturnType<typeof createDurableRuntime>["get"]>["session"]>;
-    requests: string[][];
-  }) => Promise<void>,
-  { store = memorySessionStore(), agent = reader }: { store?: SessionStore; agent?: typeof reader } = {},
+  body: (reader: { session: Session; requests: string[][] }) => Promise<void>,
+  { agent = reader, ...options }: FauxOptions & { agent?: typeof reader } = {},
 ): Promise<void> {
-  const faux = fauxProvider();
   const requests: string[][] = [];
-  faux.setResponses(
-    replies.map((reply): FauxResponseStep => (context, options, state, model) => {
-      requests.push(context.messages.map((message) => JSON.stringify(message)));
-      return typeof reply === "function" ? reply(context, options, state, model) : reply;
-    }),
-  );
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const runtime = createDurableRuntime({
-    agents: [agent],
-    store,
-    models,
-    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    ports: {},
+  const recorded = replies.map((reply): FauxResponseStep => (context, options, state, model) => {
+    requests.push(context.messages.map((message) => JSON.stringify(message)));
+    return typeof reply === "function" ? reply(context, options, state, model) : reply;
   });
+  const { runtime } = fauxRuntime(agent, recorded, options);
   try {
     const instance = runtime.get(agent, "a");
     const { id } = await instance.createSession();
@@ -265,7 +251,6 @@ describe("a durable session whose tools keep changing", () => {
    * entries, and the reasons of the session's compactions.
    */
   async function swap(rounds: number, { contextWindow, overflowAt }: { contextWindow: number; overflowAt?: number }) {
-    const faux = fauxProvider({ models: [{ id: "swap", contextWindow }] });
     const requests: { offered: string; tools: string[]; systems: number; compacted: boolean }[] = [];
     let offered = "";
     const step: FauxResponseStep = (context) => {
@@ -279,17 +264,9 @@ describe("a durable session whose tools keep changing", () => {
       });
       return requests.length === overflowAt ? overflowed : fauxAssistantMessage("Done.");
     };
-    faux.setResponses(Array.from({ length: rounds * 3 }, () => step));
-    const models = createModels();
-    models.setProvider(faux.provider);
     const store = memorySessionStore();
-    const runtime = createDurableRuntime({
-      agents: [swapper],
-      store,
-      models,
-      defaultModel: { provider: faux.provider.id, modelId: "swap" },
-      ports: {},
-    });
+    const replies = Array.from({ length: rounds * 3 }, () => step);
+    const { runtime } = fauxRuntime(swapper, replies, { store, contextWindow });
     try {
       const instance = runtime.get(swapper, "a");
       const { id } = await instance.createSession();

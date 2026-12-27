@@ -1,6 +1,7 @@
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 
 import {
+  assertOneOf,
   assertRunnable,
   assertScope,
   BudgetExceededError,
@@ -14,6 +15,7 @@ import {
   refusedDetails,
   refusedImages,
   refusedInputRule,
+  refusedMetadata,
   refusedTitle,
   SessionNotFoundError,
   SessionOwnedError,
@@ -53,6 +55,7 @@ import {
 } from "./engine/calls.ts";
 import { familySpent, infoOf, ownSubmission, statusOf } from "./engine/doc.ts";
 import { Engine } from "./engine/engine.ts";
+import { providerSessions } from "./engine/provider-sessions.ts";
 import { events, wait } from "./engine/readers.ts";
 import { advance } from "./engine/step.ts";
 import { messagesOf } from "./log.ts";
@@ -99,7 +102,8 @@ async function submit(
 ): Promise<SubmitResult> {
   const refused =
     input.replyTo === undefined
-      ? (refusedDetails(input) ??
+      ? (refusedMetadata(input) ??
+        refusedDetails(input) ??
         refusedImages(input) ??
         refusedInputRule(agent.kind, agent.tiers, input) ??
         refusedConfigure(input))
@@ -109,12 +113,11 @@ async function submit(
   // A retry of a request admitted already returns the first submission, whatever its `configure` says now.
   const change = admitted ? undefined : changeOf(engine, agent, input);
   const images = submittedImages(input);
-  // A retry of a request admitted already returns the first submission, which keeps its images, so it puts none.
-  if (admitted || engine.images === undefined || images.length === 0) {
-    return engine.mutate(ref, submitted(input, false, images, change));
-  }
-  // The images go to the store first, so no commit refers to an image the store does not hold.
-  const kept = await storeImages(engine.images, ref.scope, ref.sessionId, images);
+  // The images go to the store first, so no commit refers to an image the store does not hold. A retry puts none.
+  const kept =
+    admitted || engine.images === undefined
+      ? images
+      : await storeImages(engine.images, ref.scope, ref.sessionId, images);
   return engine.mutate(ref, submitted(input, false, kept, change));
 }
 
@@ -129,7 +132,7 @@ async function remove(engine: Engine, ref: SessionRef): Promise<void> {
     await engine.store.delete(ref.scope, sessionId);
     engine.publish({ scope: ref.scope, sessionId }, { type: "changed" });
     const provider = sessions.find(({ id }) => id === sessionId)?.doc.providerSessionId;
-    engine.deleted({ scope: ref.scope, sessionId }, provider);
+    providerSessions.deleted(engine, { scope: ref.scope, sessionId }, provider);
   };
   await removeWithChildren(ref.sessionId);
 }
@@ -192,7 +195,7 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
     reply: (input) => engine.mutate(ref, replied(input)),
     abort: () => engine.mutate(ref, aborted),
     compact: (options = {}) => engine.mutate(ref, compactionStarted(options)),
-    configure: (change) => engine.mutate(ref, configured(agent, change, engine.options.defaultModel)),
+    configure: async (change) => engine.mutate(ref, configured(agent, change, engine.options.defaultModel)),
     settings: async (): Promise<SessionSettings> => {
       const { doc } = await read();
       return {
@@ -241,9 +244,9 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
  * process when `start` is left out.
  */
 export function createDurableRuntime<Ports>(options: DurableRuntimeOptions<Ports>): DurableRuntime {
-  const engine = new Engine(options as DurableRuntimeOptions<unknown>, (ref) =>
-    options.start === undefined ? driver?.start(ref) : options.start(ref),
-  );
+  assertOneOf(options, "models", "modelsFor");
+  assertOneOf(options, "ports", "portsFor");
+  const engine = new Engine(options, (ref) => (options.start === undefined ? driver?.start(ref) : options.start(ref)));
   assertRunnable(engine.agents.values(), "durable");
   const roots = new Map<string, AgentDefinition>(options.agents.map((agent) => [agent.kind, agent]));
   const driver =
@@ -309,7 +312,7 @@ export function createDurableRuntime<Ports>(options: DurableRuntimeOptions<Ports
     async close(): Promise<void> {
       // Each provider session no other runtime holds is freed at once, or once its request in flight returns, which the
       // close then stops.
-      engine.releaseAll();
+      providerSessions.closed(engine);
       engine.closing.abort();
       await driver?.close();
     },

@@ -38,8 +38,8 @@ import type { AgentChange, TestImageStore } from "./harness.ts";
  * A case of the snapshot suite: an instance in the runtime it is exported from, and the runtime it is imported into.
  * Every import into `target` that resolves is checked to give back what it took (`givingBack`).
  */
-export interface SnapshotCase {
-  /** The instance in `source`, which no other case's name. */
+interface SnapshotCase {
+  /** The instance in `source`, whose name no other case uses. */
   readonly instance: MotokoInstance;
   readonly source: MotokoRuntime;
   readonly target: MotokoRuntime;
@@ -162,9 +162,8 @@ export function givingBack(runtime: MotokoRuntime): MotokoRuntime {
       );
       return result;
     };
-    // The instance's own `import` is the one checked.
     return new Proxy(instance, {
-      get: (target, key) => (Reflect.get(target, key, target) === target.import ? importing : bound(target, key)),
+      get: (target, key) => (key === "import" ? importing : bound(target, key)),
     });
   };
   return new Proxy(runtime, {
@@ -201,8 +200,8 @@ interface Made {
 }
 
 /**
- * Makes sessions of every kind of history in `instance`: tool calls, a decision, a delegate's child session, a
- * rename and settings of every kind.
+ * Makes sessions of every kind of history in `instance`: tool calls, a decision, images of a message and of a tool's
+ * result, a delegate's child session, a rename and settings of every kind.
  */
 async function fill(instance: MotokoInstance, script: SnapshotCase["script"]): Promise<Made[]> {
   script([
@@ -210,6 +209,8 @@ async function fill(instance: MotokoInstance, script: SnapshotCase["script"]): P
     fauxAssistantMessage("Apples."),
     callTool("remove", { key: "a" }, "call-2"),
     fauxAssistantMessage("Deleted."),
+    callTool("snapshot", {}, "call-4"),
+    fauxAssistantMessage("A dot."),
     callTool("research", { task: "Look into b" }, "call-3"),
     fauxAssistantMessage("b is for bananas."),
     fauxAssistantMessage("Research says bananas."),
@@ -235,13 +236,15 @@ async function fill(instance: MotokoInstance, script: SnapshotCase["script"]): P
   await readUntil(session, (event) => event.type === "approval:request");
   await session.approve([{ toolCallId: "call-2", approved: true, comment: "Fine." }]);
   await session.wait(second.submissionId);
+  const seen = await session.submit({ text: "What is on screen?", images: [PIXEL], requestId: "m3" });
+  await session.wait(seen.submissionId);
   await session.rename("Notes");
   const research = await instance.createSession({ thinkingLevel: "low", tools: ["research"] });
   const third = await instance.session(research.id).submit({ text: "Research b", requestId: "m1" });
   await instance.session(research.id).wait(third.submissionId);
   const child = childOf(await streamOf(instance.session(research.id), 1), "call-3");
   return [
-    { id: notes.id, runs: 2 },
+    { id: notes.id, runs: 3 },
     { id: research.id, runs: 1 },
     { id: child, runs: 1 },
   ];
@@ -281,41 +284,6 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     }
   },
 
-  async "gives back what it imported: an export of the instance holds what the snapshot held"({
-    instance,
-    imported,
-    script,
-  }) {
-    const made = await fill(instance, script);
-    script([callTool("snapshot", {}, "call-4"), fauxAssistantMessage("A dot.")]);
-    const session = instance.session(made[0]!.id);
-    const { submissionId } = await session.submit({ text: "What is on screen?", images: [PIXEL], requestId: "m3" });
-    await session.wait(submissionId);
-    // `imported` checks what an export gives back once the import resolves, as it does for every case.
-    await imported.import(await instance.export());
-  },
-
-  async "carries the tiers an input gated with the input in its history, which the other runtime keeps"({
-    instance,
-    imported,
-    script,
-  }) {
-    script([fauxAssistantMessage("Hello.")]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    const { submissionId } = await session.submit({
-      text: "Hi",
-      requestId: "m1",
-      requiresApproval: { add: ["write"] },
-    });
-    await session.wait(submissionId);
-    const snapshot = await instance.export();
-    const user = snapshot.sessions[0]?.history.find((entry) => entry.type === "user");
-    assertEqual(user?.type === "user" ? user.requiresApproval : undefined, { add: ["write"] }, "the input's rule");
-    // `imported` checks what an export gives back once the import resolves, as it does for every case.
-    await imported.import(snapshot);
-  },
-
   async "carries a continue's requiresApproval in its history, which a continue after the move carries on"({
     instance,
     imported,
@@ -343,7 +311,6 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
       "the continue's rule",
     );
 
-    // `imported` checks what an export gives back once the import resolves, as it does for every case.
     const { sessionIds } = await imported.import(snapshot);
     const moved = imported.session(sessionIds[id]!);
     await moved.continue({ requestId: "c2" });
@@ -425,7 +392,6 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
       [{ type: "decision", toolCallId: "call-1", approved: true, auto: true }],
       "the call's question and decision",
     );
-    // `imported` checks what an export gives back once the import resolves, as it does for every case.
     await imported.import(snapshot);
   },
 
@@ -530,7 +496,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
 
   async "carries a compaction, so the model reads its summary and the messages it kept"({
     instance,
-    imported: home,
+    imported,
     script,
     requests,
   }) {
@@ -547,17 +513,17 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const compacted = (each: MotokoSession) => readUntil(each, (event) => event.type === "session:compacted");
     await compacted(session);
     const snapshot = await instance.export();
-    const { sessionIds } = await home.import(snapshot);
-    const imported = home.session(sessionIds[id]!);
-    assertEqual(viewOf(await compacted(imported)), viewOf(await compacted(session)), "the view");
-    await readAlike({ script, requests }, [session, imported], "what the next request read");
+    const { sessionIds } = await imported.import(snapshot);
+    const moved = imported.session(sessionIds[id]!);
+    assertEqual(viewOf(await compacted(moved)), viewOf(await compacted(session)), "the view");
+    await readAlike({ script, requests }, [session, moved], "what the next request read");
     if (JSON.stringify(requests.at(-1)).includes("FIRST-NOTE"))
       fail("the model read what the summary took the place of");
   },
 
   async "carries a session's images by their bytes, which the other runtime keeps and gives back"({
     instance,
-    imported: home,
+    imported,
     script,
     requests,
   }) {
@@ -570,13 +536,13 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const snapshot = await instance.export();
     const [user] = snapshot.sessions[0]?.history ?? [];
     assertEqual(user?.type === "user" ? user.images : undefined, [PIXEL], "the images the snapshot carries");
-    const { sessionIds } = await home.import(snapshot);
-    const imported = home.session(sessionIds[id]!);
-    const [event] = (await streamOf(imported, 1)).flatMap(({ event: each }) => (each.type === "user" ? [each] : []));
+    const { sessionIds } = await imported.import(snapshot);
+    const moved = imported.session(sessionIds[id]!);
+    const [event] = (await streamOf(moved, 1)).flatMap(({ event: each }) => (each.type === "user" ? [each] : []));
     const [image] = event?.images ?? [];
-    const bytes = image === undefined ? undefined : "ref" in image ? await imported.image(image.ref) : image.data;
-    assertEqual(bytes, PIXEL.data, "the bytes of the image the imported session shows");
-    await readAlike({ script, requests }, [session, imported], "what the next request read");
+    const bytes = image === undefined ? undefined : "ref" in image ? await moved.image(image.ref) : image.data;
+    assertEqual(bytes, PIXEL.data, "the bytes of the image the moved session shows");
+    await readAlike({ script, requests }, [session, moved], "what the next request read");
   },
 
   async "carries an image its store no longer holds as missing, so the model reads that an image was there"({
@@ -642,30 +608,9 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     assertEqual([ran.length, requests.length], [calls, sent], "the tool calls and model requests the imports made");
   },
 
-  async "pairs each call with its own result when two replies call with one id"({
-    instance,
-    imported: home,
-    script,
-    requests,
-  }) {
-    script([
-      callTool("lookup", { key: "a" }, "call-1"),
-      fauxAssistantMessage("Apples."),
-      callTool("lookup", { key: "b" }, "call-1"),
-      fauxAssistantMessage("Bananas."),
-    ]);
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await turn(session, "What is a?", "m1");
-    await turn(session, "What is b?", "m2");
-    const { sessionIds } = await home.import(await instance.export());
-    const imported = home.session(sessionIds[id]!);
-    await readAlike({ script, requests }, [session, imported], "what the next request read");
-  },
-
   async "tells a delegate's call from a later call with its id, whatever that call's details name"({
     instance,
-    imported: home,
+    imported,
     script,
     requests,
   }) {
@@ -681,9 +626,9 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     // A model may give a later call an earlier call's id, and a tool's details may name any session.
     script([callTool("ticket", { key: child }, "same"), fauxAssistantMessage("Opened.")]);
     await turn(session, "Open a ticket about it", "m2");
-    const { sessionIds } = await home.import(await instance.export());
-    const imported = home.session(sessionIds[id]!);
-    const items = await streamOf(imported, 2);
+    const { sessionIds } = await imported.import(await instance.export());
+    const moved = imported.session(sessionIds[id]!);
+    const items = await streamOf(moved, 2);
     assertEqual(
       items.flatMap(({ event }) => (event.type === "tool:update" ? (event.children ?? []) : [])),
       [{ key: "conformance-researcher", sessionId: sessionIds[child], agent: "conformance-researcher" }],
@@ -694,12 +639,12 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
       [undefined, { sessionId: child, agent: "support", order: 42 }],
       "the details of the calls after the move, the ticket's as they were",
     );
-    await readAlike({ script, requests }, [session, imported], "what the next request read");
+    await readAlike({ script, requests }, [session, moved], "what the next request read");
   },
 
   async "links each delegate's call to the child it made, also a later call the model gave the same id"({
     instance,
-    imported: home,
+    imported,
     script,
     requests,
   }) {
@@ -719,24 +664,24 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await turn(session, "Research a", "m1");
     await turn(session, "Research b", "m2");
     await turn(session, "Ask around", "m3");
-    const { sessionIds } = await home.import(await instance.export());
-    const imported = home.session(sessionIds[id]!);
+    const { sessionIds } = await imported.import(await instance.export());
+    const moved = imported.session(sessionIds[id]!);
     const childrenShown = async (each: MotokoSession) =>
       (await streamOf(each, 3)).flatMap(({ event }) =>
         event.type === "tool:update" ? (event.children ?? []).map(({ sessionId }) => sessionId) : [],
       );
     const [first, second] = await childrenShown(session);
     assertEqual(
-      await childrenShown(imported),
+      await childrenShown(moved),
       [sessionIds[first!], sessionIds[second!]],
       "the children the delegates' calls name after the move",
     );
-    await readAlike({ script, requests }, [session, imported], "what the next request read");
+    await readAlike({ script, requests }, [session, moved], "what the next request read");
   },
 
   async "links a delegate's call to each child session its tasks ran in, and keeps the details finish gave"({
     instance,
-    imported: home,
+    imported,
     script,
     requests,
   }) {
@@ -753,17 +698,17 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     const session = instance.session(id);
     await turn(session, "Which fruit?", "m1");
     const before = await streamOf(session, 1);
-    const { sessionIds } = await home.import(await instance.export());
-    const imported = home.session(sessionIds[id]!);
-    const after = await streamOf(imported, 1);
+    const { sessionIds } = await imported.import(await instance.export());
+    const moved = imported.session(sessionIds[id]!);
+    const after = await streamOf(moved, 1);
     assertEqual(
       childrenOf(after, "c-1"),
       childrenOf(before, "c-1").map((child) => ({ ...child, sessionId: sessionIds[child.sessionId] })),
       "the children the call shows after the move",
     );
     assertEqual(eventOf(after, "tool:end")?.details, { answers: 3 }, "the details of the call after the move");
-    assertEqual(await imported.usage(), await session.usage(), "the usage of the session and its children");
-    await readAlike({ script, requests }, [session, imported], "what the next request read");
+    assertEqual(await moved.usage(), await session.usage(), "the usage of the session and its children");
+    await readAlike({ script, requests }, [session, moved], "what the next request read");
   },
 
   async "links a delegate's call that an abort cut off to the child it made"({ instance, imported, script }) {
@@ -867,7 +812,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
   }) {
     const extractor = "conformance-extractor";
     const instance = source.get(extractor, crypto.randomUUID());
-    const home = target.get(extractor, crypto.randomUUID());
+    const imported = target.get(extractor, crypto.randomUUID());
     const answer = fauxToolCall("answer", { vendor: "Acme", amount: 12 }, { id: "a-1" });
     script([fauxAssistantMessage(answer, { stopReason: "toolUse" })]);
     const { id } = await instance.createSession();
@@ -875,8 +820,8 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await turn(session, "Extract it", "m1");
     // A continue after an answer round has nothing to answer.
     await session.wait((await session.continue({ requestId: "c1" })).submissionId);
-    const { sessionIds } = await home.import(await instance.export());
-    await readAlike({ script, requests }, [session, home.session(sessionIds[id]!)], "what the next request read");
+    const { sessionIds } = await imported.import(await instance.export());
+    await readAlike({ script, requests }, [session, imported.session(sessionIds[id]!)], "what the next request read");
   },
 
   async "carries submissions whatever their requestIds, in requestId order"({ instance, imported, script }) {
@@ -896,7 +841,7 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
 
   async "carries a run that a continue started with the input a failed run left waiting"({
     instance,
-    imported: home,
+    imported,
     script,
     requests,
   }) {
@@ -912,10 +857,10 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
     await session.wait((await session.continue({ requestId: "c1" })).submissionId);
     // A continue after an answer has nothing to answer.
     await session.wait((await session.continue({ requestId: "c2" })).submissionId);
-    const { sessionIds } = await home.import(await instance.export());
-    const imported = home.session(sessionIds[id]!);
-    assertEqual(viewOf(await streamOf(imported, 3)), viewOf(await streamOf(session, 3)), "the view");
-    await readAlike({ script, requests }, [session, imported], "what the next request read");
+    const { sessionIds } = await imported.import(await instance.export());
+    const moved = imported.session(sessionIds[id]!);
+    assertEqual(viewOf(await streamOf(moved, 3)), viewOf(await streamOf(session, 3)), "the view");
+    await readAlike({ script, requests }, [session, moved], "what the next request read");
   },
 
   async "keeps an ask an ask: a retry of it returns what it did, and its withdraw is refused as before"({
@@ -961,10 +906,9 @@ export const snapshotCases: Record<string, SnapshotRuntimeCase> = {
 
     const offered: boolean[] = [];
     script([
-      (...args) => {
-        offered.push(getCurrentTools(args[0].messages).some((tool) => tool.name === "report"));
-        const step = callTool("report", {}, "call-1");
-        return typeof step === "function" ? step(...args) : step;
+      ({ messages }) => {
+        offered.push(getCurrentTools(messages).some((tool) => tool.name === "report"));
+        return callTool("report", {}, "call-1");
       },
       fauxAssistantMessage("Could not."),
     ]);

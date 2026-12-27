@@ -96,6 +96,11 @@ describe("applyEvent", () => {
     expect(applyEvent(twice, { type: "stream:reset" })).toEqual(emptySessionView());
   });
 
+  it("leaves the view as it is for an event of a newer server", () => {
+    const view = foldEvents(live);
+    expect(applyEvent(view, { type: "later" } as unknown as MotokoEvent)).toBe(view);
+  });
+
   it("validates every event with the zod schema", () => {
     const queued: MotokoEvent[] = [
       {

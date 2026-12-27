@@ -1,5 +1,5 @@
 import type { Message } from "@earendil-works/pi-ai";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { defineExtension, defineTool as definePiDurableTool } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vite-plus/test";
@@ -14,7 +14,17 @@ import { createDurableRuntime, memorySessionStore } from "@chia1104/motoko-durab
 import { createPiRuntime, defineContext } from "../src/index.ts";
 import type { AppExtension, MotokoHost } from "../src/index.ts";
 
-import { durableMemoryHost, fauxModels, isRunEnd, memoryPlace, readUntil } from "./helpers.ts";
+import {
+  call,
+  countingHost,
+  durableMemoryHost,
+  fauxModels,
+  isRunEnd,
+  memoryPlace,
+  openRuntime,
+  readUntil,
+  recorded,
+} from "./helpers.ts";
 
 const pi: RuntimeConformanceProvider = async (use) => {
   const place = memoryPlace();
@@ -31,13 +41,39 @@ registerSnapshotConformance({ describe, it }, "a snapshot of the pi runtime, int
 registerSnapshotConformance({ describe, it }, "a snapshot of the pi runtime, into the durable runtime", pi, durable);
 registerSnapshotConformance({ describe, it }, "a snapshot of the durable runtime, into the pi runtime", durable, pi);
 
+const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [] });
+const PIXEL = {
+  mimeType: "image/png",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+} as const;
+
+describe("an export of the pi runtime", () => {
+  /** How many scans of a session's entries its export makes, once it has taken `turns` inputs. */
+  async function exportScans(turns: number): Promise<number | undefined> {
+    const { host, calls } = countingHost();
+    const { faux, models, model } = fauxModels();
+    const runtime = openRuntime({ agents: [desk], host, models, ports: {}, defaultModel: model });
+    faux.setResponses(Array.from({ length: turns }, (_, index) => fauxAssistantMessage(`Noted ${index}.`)));
+    const instance = runtime.get(desk, "alice");
+    const session = instance.session((await instance.createSession()).id);
+    for (let index = 0; index < turns; index += 1) {
+      await session.wait((await session.submit({ text: "Note", requestId: `m${index}` })).submissionId);
+    }
+    calls.clear();
+    const [exported] = (await instance.export()).sessions;
+    expect(exported?.submissions.map(({ outcome }) => outcome)).toEqual(
+      Array.from({ length: turns }, (_, index) => ({ status: "answered", text: `Noted ${index}.` })),
+    );
+    return calls.get("scanEntries");
+  }
+
+  it("reads a session's entries as often however many submissions it admitted", async () => {
+    expect(await exportScans(8)).toBe(await exportScans(2));
+  });
+});
+
 describe("an import into the pi runtime", () => {
-  const agent = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [] });
-  const scope = { kind: agent.kind, name: "alice" };
-  const PIXEL = {
-    mimeType: "image/png",
-    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  } as const;
+  const scope = { kind: desk.kind, name: "alice" };
 
   it("gives the calls of the session it makes requestIds of their own, though its id is the first session's", async () => {
     const requestIds: string[] = [];
@@ -70,10 +106,7 @@ describe("an import into the pi runtime", () => {
           : Object.values((await instance.import(moved)).sessionIds)[0]!;
       const session = instance.session(id);
       // Some providers give the calls of every turn the same ids.
-      faux.setResponses([
-        fauxAssistantMessage(fauxToolCall("save", {}, { id: "call-0" }), { stopReason: "toolUse" }),
-        fauxAssistantMessage("Saved."),
-      ]);
+      faux.setResponses([call("save", {}, "call-0"), fauxAssistantMessage("Saved.")]);
       await session.wait((await session.submit({ text: "Save it", requestId })).submissionId);
       runs.push({ id, snapshot: await instance.export() });
       await runtime.close();
@@ -125,41 +158,32 @@ describe("an import into the pi runtime", () => {
         return undefined;
       },
     };
-    const runtime = createPiRuntime({
-      agents: [agent],
+    const runtime = openRuntime({
+      agents: [desk],
       host,
       models,
       ports: {},
       defaultModel: model,
       images: { store: images, retry: { tries: 1 } },
     });
-    try {
-      await expect(runtime.get(agent, scope.name).import(snapshot)).rejects.toBeInstanceOf(ImageStoreError);
-      await runtime.get(agent, scope.name).close();
-      expect(erased).toHaveLength(1);
-      const left = erased[0];
+    await expect(runtime.get(desk, scope.name).import(snapshot)).rejects.toBeInstanceOf(ImageStoreError);
+    await runtime.get(desk, scope.name).close();
+    expect(erased).toHaveLength(1);
+    const left = erased[0];
 
-      failing.puts = false;
-      const { sessionIds } = await runtime.get(agent, scope.name).import(snapshot);
-      await runtime.get(agent, scope.name).close();
-      // This host keeps what it is asked to erase, so it is asked again at every close.
-      expect(new Set(erased)).toEqual(new Set([left]));
-      const instance = runtime.get(agent, scope.name);
-      expect((await instance.listSessions()).map(({ id }) => id)).toEqual([sessionIds["s-1"]]);
-      const items = await readUntil(instance.session(sessionIds["s-1"]!), isRunEnd);
-      expect(items.map(({ event }) => event.type)).toContain("assistant:end");
-    } finally {
-      await runtime.close();
-    }
+    failing.puts = false;
+    const { sessionIds } = await runtime.get(desk, scope.name).import(snapshot);
+    await runtime.get(desk, scope.name).close();
+    // This host keeps what it is asked to erase, so it is asked again at every close.
+    expect(new Set(erased)).toEqual(new Set([left]));
+    const instance = runtime.get(desk, scope.name);
+    expect((await instance.listSessions()).map(({ id }) => id)).toEqual([sessionIds["s-1"]]);
+    const items = await readUntil(instance.session(sessionIds["s-1"]!), isRunEnd);
+    expect(items.map(({ event }) => event.type)).toContain("assistant:end");
   });
 });
 
 describe("a snapshot of what a pi instance's app extensions put before the model", () => {
-  const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [] });
-  const PIXEL = {
-    mimeType: "image/png",
-    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  } as const;
   // A tool of pi-durable's own returns any content, such as an image between two texts.
   const shot = definePiDurableTool({
     name: "shot",
@@ -180,8 +204,6 @@ describe("a snapshot of what a pi instance's app extensions put before the model
     { extension: defineExtension({ name: "camera", tools: [shot] }), tier: () => "read" },
   ];
   const answer = (text: string) => fauxAssistantMessage(text);
-  const call = (name: string, id: string) =>
-    fauxAssistantMessage(fauxToolCall(name, {}, { id }), { stopReason: "toolUse" });
   /** What a provider sends of a request but its system prompt, without any message's time or a runtime's own fields. */
   const read = (messages: readonly Message[]) =>
     messages.flatMap((message): object[] => {
@@ -196,13 +218,7 @@ describe("a snapshot of what a pi instance's app extensions put before the model
     async (into) => {
       const { faux, models, model } = fauxModels();
       const requests: (readonly Message[])[] = [];
-      const script = (steps: readonly FauxResponseStep[]) =>
-        faux.setResponses(
-          steps.map((step) => (request, options, state, at) => {
-            requests.push(request.messages);
-            return typeof step === "function" ? step(request, options, state, at) : step;
-          }),
-        );
+      const script = (steps: readonly FauxResponseStep[]) => faux.setResponses(recorded(steps, requests).respond);
       const setup = { agents: [desk], models, ports: {}, defaultModel: model };
       const source = createPiRuntime({
         ...setup,
@@ -214,7 +230,7 @@ describe("a snapshot of what a pi instance's app extensions put before the model
           ? createPiRuntime({ ...setup, host: durableMemoryHost(memoryPlace()) })
           : createDurableRuntime({ ...setup, store: memorySessionStore() });
       try {
-        script([answer("Noted."), call("shot", "call-1"), answer("A dot between two texts.")]);
+        script([answer("Noted."), call("shot", {}, "call-1"), answer("A dot between two texts.")]);
         const instance = source.get(desk, "alice");
         const { id } = await instance.createSession();
         const session = instance.session(id);

@@ -25,20 +25,4 @@ export type {
   StoredSession,
   StoredSubmission,
 } from "./store.ts";
-export type {
-  AskEntry,
-  AssistantEntry,
-  CheckEntry,
-  ClaimEntry,
-  CompactionEntry,
-  ContinueEntry,
-  DecisionEntry,
-  DeferEntry,
-  EndEntry,
-  Entry,
-  LoggedEntry,
-  ReplyEntry,
-  ResultEntry,
-  UserEntry,
-  WaitEntry,
-} from "./log.ts";
+export type { Entry, LoggedEntry } from "./log.ts";

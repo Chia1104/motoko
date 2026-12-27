@@ -1,10 +1,7 @@
 import * as z from "zod";
 
-export const deltaChannelSchema = z.enum(["text", "thinking"]);
-export type DeltaChannel = z.infer<typeof deltaChannelSchema>;
-
 /** A reply's token counts as its provider reported them; `cost` is in the provider's currency units. */
-export const usageSchema = z.object({
+const usageSchema = z.object({
   input: z.number(),
   output: z.number(),
   cacheRead: z.number().optional(),
@@ -14,13 +11,7 @@ export const usageSchema = z.object({
 export type Usage = z.infer<typeof usageSchema>;
 
 /** Token counts and cost summed over model requests, every counter present. */
-export const usageTotalsSchema = z.object({
-  input: z.number(),
-  output: z.number(),
-  cacheRead: z.number(),
-  cacheWrite: z.number(),
-  cost: z.number(),
-});
+const usageTotalsSchema = usageSchema.required();
 export type UsageTotals = z.infer<typeof usageTotalsSchema>;
 
 /**
@@ -44,11 +35,11 @@ export type Image = z.infer<typeof imageSchema>;
 export const IMAGE_REF_PATTERN = /^[0-9a-f]{64}\/[0-9a-f]{64}$/;
 
 /** An image kept in the app's image store, by its reference. A session's `image(ref)` reads its bytes. */
-export const imageRefSchema = z.object({ mimeType: z.enum(IMAGE_TYPES), ref: z.string().regex(IMAGE_REF_PATTERN) });
+const imageRefSchema = z.object({ mimeType: z.enum(IMAGE_TYPES), ref: z.string().regex(IMAGE_REF_PATTERN) });
 export type ImageRef = z.infer<typeof imageRefSchema>;
 
 /** An image as a session keeps it: its bytes, or a reference to them in the app's image store. */
-export const storedImageSchema = z.union([imageSchema, imageRefSchema]);
+const storedImageSchema = z.union([imageSchema, imageRefSchema]);
 export type StoredImage = z.infer<typeof storedImageSchema>;
 
 /** How a tool call ended. An `aborted` call never produced a result, because it was stopped or cut off by a restart. */
@@ -74,22 +65,23 @@ export const compactionReasonSchema = z.enum(["manual", "threshold", "overflow"]
 export type CompactionReason = z.infer<typeof compactionReasonSchema>;
 
 /**
- * The app's view model of an input for clients, such as the files it attached, as `submit` took it: a JSON object. Its
- * values are typed `unknown`, as a tool's `details` are, since a recursive JSON type is more than some RPC types take.
+ * The app's view model of an input for clients, such as the files it attached: a JSON object that the server's
+ * `session.submit` takes and the `submit` call does not. Its values are typed `unknown`, as a tool's `details` are,
+ * since a recursive JSON type is more than some RPC types take.
  */
-export const inputDetailsSchema = z.record(z.string(), z.unknown());
+const inputDetailsSchema = z.record(z.string(), z.unknown());
 export type InputDetails = z.infer<typeof inputDetailsSchema>;
 
 /**
  * An input waiting for a run. A `steer` input, submitted with `whenBusy: "steer"`, joins the run going on after its
  * current tool round. A `queue` input starts a run once the run going on has answered.
  */
-export const queuedInputSchema = z.object({
+const queuedInputSchema = z.object({
   /** The `submissionId` its `submit` gave, which `withdraw` takes. */
   submissionId: z.string(),
   text: z.string(),
   whenBusy: z.enum(["queue", "steer"]),
-  /** The app's view model of the input, from `submit`. */
+  /** The app's view model of the input. */
   details: inputDetailsSchema.optional(),
 });
 export type QueuedInput = z.infer<typeof queuedInputSchema>;
@@ -111,7 +103,7 @@ export const motokoEventSchema = z.discriminatedUnion("type", [
      * the session's `image` call reads.
      */
     images: z.array(storedImageSchema).optional(),
-    /** The app's view model of the input for clients, from `submit`, which the model never reads. */
+    /** The app's view model of the input for clients, which the model never reads. */
     details: inputDetailsSchema.optional(),
     /** Epoch milliseconds. */
     at: z.number().optional(),
@@ -123,7 +115,7 @@ export const motokoEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("assistant:delta"),
     messageId: z.string(),
-    channel: deltaChannelSchema,
+    channel: z.enum(["text", "thinking"]),
     delta: z.string(),
   }),
   /**

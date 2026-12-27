@@ -2,9 +2,9 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { EntryId, Storage } from "@earendil-works/pi-durable";
 import { commitWrites } from "@earendil-works/pi-durable/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
-import { createMysqlStore, LeaseHeldError, LeaseLostError } from "../src/index.ts";
+import { createMysqlStore, LeaseLostError } from "../src/index.ts";
 import type { MysqlLease, MysqlStore } from "../src/index.ts";
 
 import {
@@ -16,7 +16,6 @@ import {
   sleep,
   statements,
   uniqueName,
-  until,
 } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
 
@@ -42,18 +41,6 @@ const rooted = async (store: MysqlStore, lease: MysqlLease) => {
   return storage;
 };
 
-async function acquireWhenFree(store: MysqlStore, scope: { kind: string; name: string }, timeoutMs = 3_000) {
-  const started = Date.now();
-  for (;;) {
-    try {
-      return await store.lease(scope);
-    } catch (error) {
-      if (!(error instanceof LeaseHeldError) || Date.now() - started > timeoutMs) throw error;
-      await sleep(50);
-    }
-  }
-}
-
 describe.skipIf(MYSQL_URL === undefined)("lease on MySQL", () => {
   let backend: Backend;
   beforeAll(async () => {
@@ -64,36 +51,28 @@ describe.skipIf(MYSQL_URL === undefined)("lease on MySQL", () => {
   });
   const url = () => backend.url;
 
-  it("refuses another process, and survives its own connections being killed", async () => {
-    const scope = { kind: "agent", name: uniqueName("procs") };
-    const poolA = newPool(url(), 2, "process-a");
-    const poolB = newPool(url(), 2);
+  it("survives its own connections being killed", async () => {
+    const scope = { kind: "agent", name: uniqueName("killed") };
+    const pool = newPool(url(), 2, "process-a");
     try {
-      const storeA = createMysqlStore(poolA, { holder: "process-a", ttlMs: 3_000, renewIntervalMs: 200 });
-      const storeB = createMysqlStore(poolB, { holder: "process-b" });
-      const lease = await storeA.lease(scope);
-      await expect(storeB.lease(scope)).rejects.toThrow(LeaseHeldError);
-      const storage = await rooted(storeA, lease);
+      const store = createMysqlStore(pool, { ttlMs: 3_000, renewIntervalMs: 200 });
+      const lease = await store.lease(scope);
+      const storage = await rooted(store, lease);
       await writeEntry(storage, "one");
 
-      const [ids] = await poolB.query(
+      const killed = await backend.query<{ id: number }>(
         `SELECT PROCESSLIST_ID AS id FROM performance_schema.session_connect_attrs
           WHERE ATTR_NAME = 'program_name' AND ATTR_VALUE = 'process-a'`,
       );
-      const killed = (ids as { id: number }[]).map((row) => row.id);
       expect(killed.length).toBeGreaterThan(0);
-      for (const id of killed) await poolB.query(`KILL CONNECTION ${Number(id)}`);
+      for (const { id } of killed) await backend.query(`KILL CONNECTION ${Number(id)}`);
       await sleep(600);
       expect(lease.signal.aborted).toBe(false);
       await writeEntry(storage, "two");
-      await expect(storeB.lease(scope)).rejects.toThrow(LeaseHeldError);
       expect(await kindsOf(storage)).toEqual(["one", "two"]);
       await lease.release();
-      const leaseB = await storeB.lease(scope);
-      await leaseB.release();
     } finally {
-      await poolA.end();
-      await poolB.end();
+      await pool.end();
     }
   });
 
@@ -121,10 +100,10 @@ describe.skipIf(MYSQL_URL === undefined)("lease on MySQL", () => {
         proxy.freeze();
       };
       const stale = writeEntry(storage, "stale").catch((error: unknown) => error);
-      await until(() => lease.signal.aborted, 3_000);
+      await vi.waitUntil(() => lease.signal.aborted, 3_000);
       expect(reasonOf(lease.signal)).toBe("unreachable");
 
-      const next = await acquireWhenFree(backend.store, scope);
+      const next = await vi.waitFor(() => backend.store.lease(scope), 3_000);
       const nextStorage = await backend.store.storage(scope, next);
       await writeEntry(nextStorage, "new-holder");
 

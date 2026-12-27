@@ -31,7 +31,7 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
     outputLimits: {
       type: '{ maxBytes?, maxLines?, retain?: "head" | "tail" }',
       description: "模型讀取它多少輸出，以及輸出較長時保留哪一端。",
-      default: "pi-durable's",
+      default: "pi-durable 的限制",
     },
     structuredOutput: {
       type: "Schema",

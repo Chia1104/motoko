@@ -21,9 +21,9 @@ every call on its instance's sessions, and an object serves one instance.
 
 ## Readonly connections
 
-A connection the SDK marks readonly only reads. `subscribe`, `unsubscribe`, `listSessions`, `usage` and `image` run on
-it. The capability answers `forbidden` to `createSession`, `submit`, `continue`, `approve`, `reply`, `abort`,
-`withdraw`, `compact`, `renameSession` and `deleteSession`, before it asks `authorize`.
+A connection the SDK marks readonly only reads. It may make `subscribe`, `unsubscribe` and every call that
+[the call protocol](/docs/wire/the-call-protocol) lists with `writes` as no. The capability answers any other call
+`forbidden`, before it asks `authorize`.
 
 Motoko reads the mark off `connections`. On an `Agent`, it calls `isConnectionReadonly`, which the app sets with
 `shouldConnectionBeReadonly` or `setConnectionReadonly`. On the `WebSockets` capability, it calls `isReadonly`, which
@@ -32,14 +32,13 @@ need nothing more.
 
 ## What a session runs with
 
-The object chooses what a session runs with. A `createSession` call carries only its request ID. The app's
-`sessionOptions(connection)` returns the options of each session that a `createSession` on the socket makes. They are
-the options core's `createSession` takes, without `requestId`: `model`, `thinkingLevel`, `maxTurns`, `tools`,
-`requiresApproval`, `budget` and `metadata`. A turn limit by the user's plan is one example. The app keeps the plan in
-the connection's state or in its own storage.
+The object chooses what a session runs with, since a `createSession` call carries only its request ID. For each such
+call on the socket, the app's `sessionOptions(connection)` returns the
+[options of core's `createSession`](/docs/core/what-a-session-runs-with), without `requestId`. A turn limit by the
+user's plan is one example. The app keeps the plan in the connection's state or in its own storage.
+[Running a call](/docs/core/calls#running-a-call) says what a retry gets.
 
-The capability asks `sessionOptions` for each such call, a retry's too. A retry's session stays as the first call made
-it. When `sessionOptions` throws, the capability reports the error, answers the call `internal` and makes no session.
+When `sessionOptions` throws, the capability reports the error, answers the call `internal` and makes no session.
 Without `sessionOptions`, a session runs with the agent's and the runtime's defaults. An RPC method of the app's that
 calls `instance.createSession` passes its options itself.
 

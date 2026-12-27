@@ -1,4 +1,4 @@
-import { isRetryableAssistantError } from "@earendil-works/pi-ai";
+import { contentText, isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Message, UserMessage } from "@earendil-works/pi-ai";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 
@@ -97,21 +97,16 @@ export function planCompaction(
   };
 }
 
-const textOf = (content: UserMessage["content"]) =>
-  typeof content === "string"
-    ? content
-    : content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-
 function serialize(messages: readonly Message[]): string {
   return messages
     .flatMap((message): string[] => {
       switch (message.role) {
         case "user": {
-          const text = textOf(message.content);
+          const text = contentText(message.content);
           return text.length > 0 ? [`[User]: ${text}`] : [];
         }
         case "assistant": {
-          const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+          const text = contentText(message.content);
           const calls = message.content.flatMap((part) =>
             part.type === "toolCall"
               ? [
@@ -127,7 +122,7 @@ function serialize(messages: readonly Message[]): string {
           ];
         }
         case "toolResult": {
-          const text = textOf(message.content);
+          const text = contentText(message.content);
           if (text.length === 0) return [];
           const cut = text.length - TOOL_RESULT_CHARS;
           return [
@@ -170,9 +165,6 @@ export function summaryOf(
   if (message.content.some((part) => part.type === "toolCall")) {
     return { error: "Summarization attempted to call a tool", retryable: false };
   }
-  const summary = message.content
-    .flatMap((part) => (part.type === "text" ? [part.text] : []))
-    .join("\n")
-    .trim();
+  const summary = contentText(message.content).trim();
   return summary.length === 0 ? { error: "Summarization produced no text", retryable: false } : { summary };
 }

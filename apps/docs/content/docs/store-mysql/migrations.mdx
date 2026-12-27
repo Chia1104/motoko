@@ -6,14 +6,12 @@ description: "How an app creates and upgrades the MySQL store's tables at deploy
 The app creates and upgrades the store's tables with the SQL files this package ships in `migrations/`. drizzle-kit
 generates them from `src/schema.ts`, and Drizzle's migrator applies them. The migrator keeps its journal in a table of
 its own, `motoko_migrations`, apart from the app's. The root entry exports that table's name as `MIGRATIONS_TABLE`.
-This release ships two migrations, `20261204061929_init` and `20261215141824_durable_import_claim`.
 
 ## Migrating
 
 At deploy time, the app runs the CLI:
 
 ```bash
-# reads MOTOKO_DATABASE_URL or DATABASE_URL
 pnpm exec motoko-store-mysql migrate
 pnpm exec motoko-store-mysql check
 ```

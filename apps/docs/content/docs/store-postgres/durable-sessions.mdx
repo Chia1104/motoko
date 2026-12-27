@@ -47,8 +47,8 @@ with it too.
 - `import` inserts every session's row and every entry of their logs in one statement, only while the scope holds no
   session. Its first row takes the scope's import claim. When imports race into an empty scope, the later ones wait for
   the first to commit, then fail on the claim's unique index and write nothing.
-- `commit` updates the row at the version it read. The same statement inserts the entries, and the row of the
-  session's child if it has one. Postgres checks the version again on the row it locks. So when commits race at one
+- `commit` updates the row at the version it read. The same statement inserts the entries, and the rows of the
+  child sessions the commit makes. Postgres checks the version again on the row it locks. So when commits race at one
   version, one lands and the rest change nothing.
 - `delete` removes the session's row, and its log with it.
 
@@ -59,7 +59,3 @@ with it too.
 | `read`, `list`, `entries` | 1                                                      |
 | `commit`                  | 1, whatever it appends or makes                        |
 | `delete`                  | 1                                                      |
-
-The package's tests run the [store conformance suite](/docs/durable/writing-a-session-store#testing-a-store) on this store, on
-PGlite and on Postgres. They also run three of core's suites on the durable runtime over the store. Those suites check
-[the session contract](/docs/core/writing-a-runtime#testing-a-runtime), recovery across a crash, and snapshots.

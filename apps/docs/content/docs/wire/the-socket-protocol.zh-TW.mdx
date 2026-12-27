@@ -52,4 +52,4 @@ Motoko 的 frame 無法解析，而 frame 有字串 `id` 可以回應時，伺�
 
 `MotokoMethod`、`MotokoParams<M>`、`MotokoResult<M>`、`MotokoCall` 和 `MotokoErrorCode` 是它們的型別。`CallFrame`、`ServerFrame` 和 `MotokoErrorBody` 分別是呼叫 frame、伺服器 frame 和錯誤內容的型別。
 
-[Serving the socket](/docs/cloudflare/serving-the-socket) 說明伺服器如何在這些 frame 上執行 follow，並跨越重新連線和物件的 hibernation。[用戶端的頁面](/docs/client/the-client-and-its-transports#over-a-websocket)說明用戶端如何把呼叫排入佇列，並在每次 `open` 時重新 follow。
+[提供 socket 服務](/docs/cloudflare/serving-the-socket) 說明伺服器如何在這些 frame 上執行 follow，並跨越重新連線和物件的 hibernation。[用戶端的頁面](/docs/client/the-client-and-its-transports#over-a-websocket)說明用戶端如何把呼叫排入佇列，並在每次 `open` 時重新 follow。

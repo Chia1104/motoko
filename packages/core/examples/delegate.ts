@@ -32,7 +32,7 @@ const researcher = defineAgent<NotesPorts>({
   kind: "researcher",
   instructions: "You find what the user's notes say about a topic, and answer in one paragraph.",
   tools: [readNote],
-  model: { provider: "anthropic", modelId: "claude-haiku-5" },
+  model: { provider: "anthropic", modelId: "claude-haiku-5-5" },
 });
 
 const research = defineDelegate({

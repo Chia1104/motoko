@@ -2,6 +2,8 @@ import { request as httpRequest } from "node:http";
 import type { IncomingMessage, OutgoingHttpHeaders } from "node:http";
 import { request as httpsRequest } from "node:https";
 
+import { msOption } from "@chia1104/motoko-core";
+
 import type { MotokoCluster } from "./http.ts";
 
 /**
@@ -20,7 +22,10 @@ export interface ClusterOptions {
    * own nodes.
    */
   readonly peers: readonly string[] | ((holder: string) => boolean);
-  /** How long a forward waits to connect to the home before it answers 503 `lease_held`. Default: 2 000 ms. */
+  /**
+   * How long a forward waits to connect to the home before it answers 503 `lease_held`, in ms: from 1 to
+   * 2 147 483 647, or `nodeCluster` throws a `TypeError`. Default: 2 000.
+   */
   readonly connectTimeoutMs?: number;
 }
 
@@ -56,10 +61,7 @@ export function nodeCluster(options: ClusterOptions): MotokoCluster {
   if (!isHttp(URL.parse(self))) throw new TypeError("`nodeCluster`'s `self` is an http(s) URL");
   const isPeer = typeof peers === "function" ? peers : (holder: string) => peers.includes(holder);
   const isStaleLeaseOfThisNode = (holder: string) => holder === self;
-  const connectTimeoutMs = options.connectTimeoutMs ?? 2_000;
-  if (!(Number.isFinite(connectTimeoutMs) && connectTimeoutMs > 0)) {
-    throw new TypeError("`nodeCluster`'s `connectTimeoutMs` must be a positive number of milliseconds");
-  }
+  const connectTimeoutMs = msOption("connectTimeoutMs", options.connectTimeoutMs, 2_000, 1);
 
   return async (error, request, path, body) => {
     if (request.headers.has(FORWARDED_BY)) return undefined;

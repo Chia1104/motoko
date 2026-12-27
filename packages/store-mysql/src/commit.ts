@@ -1,25 +1,24 @@
 // MySQL has no data-modifying CTEs or RETURNING, so the tables cannot share a statement, but they can share a round
 // trip.
 
-import type { DocumentCopySource, DocumentRecord, StoredDocument } from "@earendil-works/pi-durable";
+import type { DocumentCopySource, StoredDocument } from "@earendil-works/pi-durable";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { MySqlColumn, MySqlTable } from "drizzle-orm/mysql-core";
 
-import { addressParts, encodeIndexedString, encodeJson, parseJson, toNumber } from "@chia1104/motoko-pi/store";
+import { addressParts, checkStateOf, encodeIndexedString, encodeJson } from "@chia1104/motoko-pi/store";
 import type {
   AddressParts,
   CheckQuery,
+  CheckRow,
   CheckState,
   CommitGuard,
   CommitPlan,
   CommitPort,
-  RecordTable,
-  ScopeKind,
   WriteOutcome,
 } from "@chia1104/motoko-pi/store";
 
-import { fencedTransaction, isTransientError, now, rowsOf } from "./database.ts";
+import { fencedTransaction, isTransientError, jsonValue, now, rowsOf } from "./database.ts";
 import type { Database, PoolDatabase } from "./database.ts";
 import { assertFits } from "./expressions.ts";
 import {
@@ -46,10 +45,6 @@ export function commitPort(
     isTransientError,
   };
 }
-
-/** mysql2 parses a JSON column. A pool with `jsonStrings` returns its text instead. */
-const jsonValue = <T>(value: unknown, empty: T): T =>
-  value === null || value === undefined ? empty : typeof value === "string" ? (JSON.parse(value) as T) : (value as T);
 
 /** `scalar` when `values` is not empty, else NULL, because MySQL has no empty `IN ()`. */
 const unlessEmpty = (values: readonly unknown[], scalar: () => SQL): SQL =>
@@ -93,46 +88,20 @@ async function readCheckState(db: Database, scopeId: number, query: CheckQuery):
         ),
       )})`,
   );
-  const [row] = await rowsOf<{
-    next_id: unknown;
-    next_seq: unknown;
-    lease_token: unknown;
-    ids: unknown;
-    documents: unknown;
-    versions: unknown;
-    current: unknown;
-  }>(
+  const [row] = await rowsOf<Record<keyof CheckRow, unknown>>(
     db,
     sql`SELECT s.next_id, s.next_seq, s.lease_token, ${ids} AS ids, ${records} AS documents,
         ${versions} AS versions, ${current} AS current
       FROM ${scopes} AS s WHERE s.scope_id = ${scopeId}`,
   );
   if (row === undefined) return undefined;
-  const claims = jsonValue<[number, RecordTable][]>(row.ids, []);
-  const versionRows = jsonValue<[number, number | null][]>(row.versions, []);
-  const currentRows = jsonValue<[number, string, ScopeKind, number, number, string][]>(row.current, []);
-  const versionList: (readonly [number, number])[] = [];
-  for (const [document, version] of versionRows) {
-    if (version !== null) versionList.push([toNumber(document), toNumber(version)]);
-  }
-  return {
-    nextId: toNumber(row.next_id),
-    nextSeq: toNumber(row.next_seq),
-    leaseToken: toNumber(row.lease_token),
-    claims: claims.map(([claimed, table]) => [toNumber(claimed), table] as const),
-    documents: jsonValue<string[]>(row.documents, []).map((text) => parseJson<DocumentRecord>(text)),
-    versions: versionList,
-    current: currentRows.map(([document, kind, scopeKind, ownerId, family, keyValue]) => {
-      const parts: AddressParts = {
-        kind,
-        scopeKind,
-        ownerId: toNumber(ownerId),
-        family: toNumber(family) === 0 ? 0 : 1,
-        keyValue,
-      };
-      return [toNumber(document), parts] as const;
-    }),
-  };
+  return checkStateOf({
+    ...row,
+    ids: jsonValue(row.ids, []),
+    documents: jsonValue(row.documents, []),
+    versions: jsonValue(row.versions, []),
+    current: jsonValue(row.current, []),
+  });
 }
 
 type ScopedTable = MySqlTable & { scopeId: MySqlColumn };
@@ -166,17 +135,6 @@ function insertRows<R>(
   return sql`INSERT INTO ${table} (${names}) SELECT * FROM (VALUES ${values}) AS v (${names}) WHERE ${fence}${upsert}`;
 }
 
-const WRITE_ORDER = [
-  "recordIds",
-  "conversations",
-  "entries",
-  "tasks",
-  "submissions",
-  "documents",
-  "clearedRevisions",
-  "revisions",
-] as const;
-
 function planStatements(scopeId: number, plan: CommitPlan, fence: SQL): SQL[] {
   for (const task of plan.tasks) assertFits(encodeIndexedString(task.kind), INDEXED_LENGTHS.taskKind, "A task's kind");
   for (const submission of plan.submissions) {
@@ -189,8 +147,8 @@ function planStatements(scopeId: number, plan: CommitPlan, fence: SQL): SQL[] {
     assertFits(part.kind, INDEXED_LENGTHS.documentKind, "A document's kind");
     assertFits(part.keyValue, INDEXED_LENGTHS.documentKey, "A document's key");
   }
-  const writes: Record<(typeof WRITE_ORDER)[number], SQL | undefined> = {
-    recordIds: insertRows(
+  const statements = [
+    insertRows(
       recordIds,
       scopeId,
       [
@@ -200,7 +158,7 @@ function planStatements(scopeId: number, plan: CommitPlan, fence: SQL): SQL[] {
       plan.claims,
       fence,
     ),
-    conversations: insertRows(
+    insertRows(
       conversations,
       scopeId,
       [
@@ -214,7 +172,7 @@ function planStatements(scopeId: number, plan: CommitPlan, fence: SQL): SQL[] {
       plan.conversations,
       fence,
     ),
-    entries: insertRows(
+    insertRows(
       entries,
       scopeId,
       [
@@ -227,7 +185,7 @@ function planStatements(scopeId: number, plan: CommitPlan, fence: SQL): SQL[] {
       plan.entries,
       fence,
     ),
-    tasks: insertRows(
+    insertRows(
       tasks,
       scopeId,
       [
@@ -243,7 +201,7 @@ function planStatements(scopeId: number, plan: CommitPlan, fence: SQL): SQL[] {
       fence,
       [tasks.conversationId, tasks.kind, tasks.status, tasks.abortRequested, tasks.background, tasks.record],
     ),
-    submissions: insertRows(
+    insertRows(
       submissions,
       scopeId,
       [
@@ -260,7 +218,7 @@ function planStatements(scopeId: number, plan: CommitPlan, fence: SQL): SQL[] {
       fence,
       [submissions.conversationId, submissions.requestId, submissions.status, submissions.record],
     ),
-    documents: insertRows(
+    insertRows(
       documents,
       scopeId,
       [
@@ -278,13 +236,13 @@ function planStatements(scopeId: number, plan: CommitPlan, fence: SQL): SQL[] {
       fence,
       [documents.retiredAt, documents.record],
     ),
-    clearedRevisions:
-      plan.cleared.length === 0
-        ? undefined
-        : sql`DELETE FROM ${documentRevisions}
+    // Before the new revisions go in, since it deletes every one the document has.
+    plan.cleared.length === 0
+      ? undefined
+      : sql`DELETE FROM ${documentRevisions}
         WHERE ${and(eq(documentRevisions.scopeId, scopeId), inArray(documentRevisions.documentId, [...plan.cleared]))}
           AND ${fence}`,
-    revisions: insertRows(
+    insertRows(
       documentRevisions,
       scopeId,
       [
@@ -297,8 +255,8 @@ function planStatements(scopeId: number, plan: CommitPlan, fence: SQL): SQL[] {
       plan.revisions,
       fence,
     ),
-  };
-  return WRITE_ORDER.map((phase) => writes[phase]).filter((statement) => statement !== undefined);
+  ];
+  return statements.filter((statement) => statement !== undefined);
 }
 
 async function writePlan(

@@ -29,7 +29,7 @@ npm i -E @earendil-works/pi-ai@1.10.0
 
 - `create` 插入那一列，除非 scope 已經有用它的 `requestId` 建立的 session。這時它會用第二個陳述式讀取那個 session。多個帶同一個 `requestId` 的 create 競爭時，後來的會等第一個 commit，再讀取它的 session。
 - `import` 用一個陳述式插入每個 session 的列，以及它們日誌的每個 entry，但只在 scope 沒有任何 session 時才這麼做。它的第一列取得 scope 的匯入認領。多個 import 競爭寫入空的 scope 時，後來的會等第一個 commit，接著因認領的唯一索引而失敗，什麼都不寫入。
-- `commit` 以它讀到的版本更新那一列。同一個陳述式插入 entry，session 若有 child，也插入 child 的那一列。Postgres 會在它鎖住的列上再檢查一次版本。所以多個 commit 在同一個版本競爭時，只有一個成功，其餘什麼都不改變。
+- `commit` 以它讀到的版本更新那一列。同一個陳述式插入 entry，以及這次 commit 建立的 child session 的列。Postgres 會在它鎖住的列上再檢查一次版本。所以多個 commit 在同一個版本競爭時，只有一個成功，其餘什麼都不改變。
 - `delete` 移除 session 的列，連同它的日誌。
 
 | 操作                      | 陳述式                                            |
@@ -39,5 +39,3 @@ npm i -E @earendil-works/pi-ai@1.10.0
 | `read`、`list`、`entries` | 1 個                                              |
 | `commit`                  | 1 個，不論它附加或建立什麼                        |
 | `delete`                  | 1 個                                              |
-
-這個套件的測試在 PGlite 和 Postgres 上，對這個 store 執行 [store conformance suite](/docs/durable/writing-a-session-store#testing-a-store)。測試也在建於這個 store 的 durable runtime 上執行 core 的三個 suite。這些 suite 檢查 [session 契約](/docs/core/writing-a-runtime#testing-a-runtime)、跨越當機的復原和 snapshot。

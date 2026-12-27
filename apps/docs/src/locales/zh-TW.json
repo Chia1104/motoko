@@ -1,8 +1,7 @@
 {
   "meta": {
     "title": "Motoko",
-    "description": "Motoko 是給互動式 AI agent 用的可攜、durable 執行環境。同一個 agent 可以跑在 Electron、Node.js 或 Cloudflare Durable Object 上。",
-    "page-title": "{{title}} · Motoko"
+    "description": "Motoko 是給互動式 AI agent 用的可攜、durable 執行環境。同一個 agent 可以跑在 Electron、Node.js 或 Cloudflare Durable Object 上。"
   },
   "nav": {
     "docs": "文件",

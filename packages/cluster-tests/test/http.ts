@@ -88,11 +88,3 @@ export async function readUntil(
 }
 
 export const isRunEnd = (event: MotokoEvent): boolean => event.type === "run:end";
-
-export async function eventually(condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await condition())) {
-    if (Date.now() > deadline) throw new Error("Condition never held");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}

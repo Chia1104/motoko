@@ -20,7 +20,6 @@ export const uniqueName = (prefix: string): string => `${prefix}_${randomBytes(6
 export class Recording<C extends object> {
   readonly statements: string[] = [];
   before: ((sql: string) => void | Promise<void>) | undefined;
-  after: ((sql: string) => void | Promise<void>) | undefined;
   readonly client: C;
   constructor(inner: C) {
     this.client = new Proxy(inner, {
@@ -33,9 +32,7 @@ export class Recording<C extends object> {
           const text = typeof first === "string" ? first : String((first as { text?: unknown }).text);
           this.statements.push(text);
           await this.before?.(text);
-          const result: unknown = await value.apply(target, args);
-          await this.after?.(text);
-          return result;
+          return value.apply(target, args) as unknown;
         };
       },
     });
@@ -48,7 +45,6 @@ export class Recording<C extends object> {
 export type AppDatabase = PgAsyncDatabase<PgQueryResultHKT>;
 
 export interface Backend {
-  readonly name: "PGlite" | "Postgres";
   readonly store: PostgresStore;
   storeWith(options: PostgresStoreOptions): PostgresStore;
   recording(options?: PostgresStoreOptions): { store: PostgresStore; recording: Recording<object> };
@@ -80,7 +76,6 @@ export async function migratedPGlite(): Promise<PGlite> {
 export async function pgliteBackend(): Promise<Backend> {
   const pglite = await migratedPGlite();
   return {
-    name: "PGlite",
     store: createPGliteStore(pglite),
     storeWith: (options) => createPGliteStore(pglite, options),
     recording(options) {
@@ -142,7 +137,6 @@ export async function postgresBackend(url: string): Promise<Backend> {
     throw error;
   }
   return {
-    name: "Postgres",
     store: createPostgresStore(pool),
     storeWith: (options) => createPostgresStore(pool, options),
     recording(options) {
@@ -174,7 +168,7 @@ export const connectionReset = (): Error => Object.assign(new Error("read ECONNR
 export const statements = {
   commitRead: /^SELECT "s"\."next_id"/,
   commitWrite: /^WITH guard AS/,
-  documentRead: /^WITH b AS/,
+  documentRead: /^WITH d AS/,
   guardDiagnosis: /^select "lease_token", "lease_expires_at" > clock_timestamp\(\)/,
 } as const;
 
@@ -228,11 +222,3 @@ export class FreezableProxy {
 }
 
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-export async function until(condition: () => boolean, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("Timed out waiting for condition");
-    await sleep(10);
-  }
-}

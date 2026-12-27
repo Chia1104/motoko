@@ -43,6 +43,15 @@ const refusal = async (promise: Promise<unknown>): Promise<SchemaVersionError> =
   return error as SchemaVersionError;
 };
 
+const cli = (env: Record<string, string>, args: string[] = []) =>
+  run(process.execPath, ["--conditions=@chia1104/motoko-source", "src/cli.ts", ...args], {
+    cwd: PACKAGE,
+    env: { PATH: process.env.PATH ?? "", ...env },
+  }).then(
+    ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+    (error: { code: number; stdout: string; stderr: string }) => error,
+  );
+
 describe("the shipped migrations", () => {
   it("are the SQL drizzle-kit generates from the schema module: no pending diff", async () => {
     const out = await mkdtemp(join(tmpdir(), "motoko-migrations-"));
@@ -155,7 +164,7 @@ describe("migrations and the version check on PGlite", () => {
     expect(older.state).toBe("older");
     expect(older.applied).toEqual(supported.slice(0, -1));
     expect(older.message).toContain(
-      `older than this package (${supported.slice(0, -1).join(", ")}, it needs ${missing}): run migrate()`,
+      `older than this package (${supported.at(-2)}, it needs ${missing}): run migrate()`,
     );
     expect((await refusal(checkPGlite(pglite))).state).toBe("older");
   });
@@ -192,6 +201,8 @@ describe("migrations and the version check on PGlite", () => {
         sql`SELECT ${journalCheck.applied} AS applied, ${journalCheck.current(journalCheck.applied)} AS current`,
       );
       expect({ journal, current: row?.current }).toEqual({ journal, current: expected });
+      if (expected) journalCheck.assertCurrent(row?.applied);
+      else expect(() => journalCheck.assertCurrent(row?.applied)).toThrow(SchemaVersionError);
     }
   });
 });
@@ -214,14 +225,6 @@ describe.skipIf(DATABASE_URL === undefined)("migrations on Postgres", () => {
 
   it("migrates a fresh database with the CLI, from MOTOKO_DATABASE_URL or DATABASE_URL", async () => {
     const database = await temporaryDatabase(DATABASE_URL as string);
-    const cli = (env: Record<string, string>, args: string[] = []) =>
-      run(process.execPath, ["--conditions=@chia1104/motoko-source", "src/cli.ts", ...args], {
-        cwd: PACKAGE,
-        env: { PATH: process.env.PATH ?? "", ...env },
-      }).then(
-        ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
-        (error: { code: number; stdout: string; stderr: string }) => error,
-      );
     try {
       const unmigrated = await cli({ DATABASE_URL: database.url }, ["check"]);
       expect(unmigrated.code).toBe(1);
@@ -233,6 +236,7 @@ describe.skipIf(DATABASE_URL === undefined)("migrations on Postgres", () => {
       expect(first.code).toBe(0);
       expect(first.stdout).toContain(`Applied ${supportedMigrations().length} migration(s)`);
       expect(first.stdout).toContain(latest);
+      expect(first.stdout).not.toContain(":pw@");
       const second = await cli({ DATABASE_URL: database.url });
       expect(second).toMatchObject({ code: 0, stdout: expect.stringContaining("up to date") });
       expect(await cli({ DATABASE_URL: database.url }, ["check"])).toMatchObject({ code: 0 });
@@ -250,18 +254,17 @@ describe.skipIf(DATABASE_URL === undefined)("migrations on Postgres", () => {
 
 describe("the CLI without a database", () => {
   it("exits 2 with its usage when no connection string or an unknown command is given", async () => {
-    const cli = (env: Record<string, string>, args: string[] = []) =>
-      run(process.execPath, ["--conditions=@chia1104/motoko-source", "src/cli.ts", ...args], {
-        cwd: PACKAGE,
-        env: { PATH: process.env.PATH ?? "", ...env },
-      }).then(
-        () => ({ code: 0, stderr: "" }),
-        (error: { code: number; stderr: string }) => error,
-      );
     expect(await cli({})).toMatchObject({ code: 2, stderr: expect.stringContaining("MOTOKO_DATABASE_URL") });
     expect(await cli({ DATABASE_URL: "postgres://localhost/x" }, ["drop"])).toMatchObject({
       code: 2,
       stderr: expect.stringContaining("Usage"),
+    });
+  });
+
+  it("says why the database cannot be reached", async () => {
+    expect(await cli({ DATABASE_URL: "postgres://root:pw@127.0.0.1:1/x" }, ["check"])).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("ECONNREFUSED"),
     });
   });
 });

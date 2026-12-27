@@ -19,6 +19,8 @@ models.setProvider(openaiProvider()); // reads OPENAI_API_KEY
 const leaseTtlMs = 30_000;
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? "postgres://localhost/app", max: 10 });
+// A connection the server drops while idle; without a listener, it would end the process.
+pool.on("error", (error) => console.error(error));
 await migrate(pool);
 
 const runtime = createPiRuntime({
@@ -30,7 +32,13 @@ const runtime = createPiRuntime({
 });
 
 await runtime.recover();
-const recovering = setInterval(() => void runtime.recover(), leaseTtlMs);
+// It rejects while the database cannot be reached; the next one tries again.
+const recovering = setInterval(() => void runtime.recover().catch((error) => console.error(error)), leaseTtlMs);
+
+process.on("SIGTERM", () => {
+  clearInterval(recovering);
+  void runtime.close().then(() => pool.end());
+});
 
 const instance = runtime.get(assistant, "user-42");
 try {
@@ -48,8 +56,3 @@ for await (const { event } of session.events()) {
   if (event.type === "assistant:delta") process.stdout.write(event.delta);
   if (event.type === "run:end") break;
 }
-
-process.on("SIGTERM", () => {
-  clearInterval(recovering);
-  void runtime.close().then(() => pool.end());
-});

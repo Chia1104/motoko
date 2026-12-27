@@ -1,28 +1,38 @@
-import type { CredentialStore } from "@earendil-works/pi-ai";
+import { getCurrentTools } from "@earendil-works/pi-ai";
+import type { CredentialStore, Message } from "@earendil-works/pi-ai";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
-import { createFauxCore, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import type { RegisterFauxProviderOptions } from "@earendil-works/pi-ai/providers/faux";
-import { MemoryStorage } from "@earendil-works/pi-durable";
-import type { Storage, StorageWrite } from "@earendil-works/pi-durable";
-import { expect } from "vite-plus/test";
+import { createFauxCore, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type {
+  FauxResponseFactory,
+  FauxResponseStep,
+  RegisterFauxProviderOptions,
+} from "@earendil-works/pi-ai/providers/faux";
+import { defineTool as definePiDurableTool, MemoryStorage } from "@earendil-works/pi-durable";
+import type { ConversationId, JsonObject, Storage, StorageWrite, ToolRegistration } from "@earendil-works/pi-durable";
+import { expect, onTestFinished, vi } from "vite-plus/test";
+import * as z from "zod";
 
-import { scopeKey } from "@chia1104/motoko-core";
-import type { MotokoSession, StorageScope } from "@chia1104/motoko-core";
+import { defineTool, scopeKey } from "@chia1104/motoko-core";
+import type { MotokoSession, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import { decodeCursor, encodeCursor, foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
+import type { MotokoEvent, MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
-import { inProcessLeases } from "../src/index.ts";
-import type { MotokoHost, Lease } from "../src/index.ts";
+import type { Instance } from "../src/engine/instance.ts";
+import { createPiRuntime, inProcessLeases, processHost } from "../src/index.ts";
+import type { MotokoHost, Lease, PiInstance, PiRuntime, PiRuntimeOptions } from "../src/index.ts";
 
-export function memoryHost(): MotokoHost {
-  return {
-    wake: { kind: "process" },
-    lease: inProcessLeases(),
-    async storage() {
-      return new MemoryStorage();
-    },
-  };
+/** The sessions, events and readers `instance` holds for its streams. */
+export const heldStreams = (instance: PiInstance) => (instance as Instance).heldStreams();
+
+/** A runtime that closes as the test that opened it ends. */
+export function openRuntime<Ports>(options: PiRuntimeOptions<Ports>): PiRuntime {
+  const runtime = createPiRuntime(options);
+  onTestFinished(() => runtime.close());
+  return runtime;
 }
+
+export const memoryHost = (): MotokoHost =>
+  processHost({ lease: inProcessLeases(), storage: async () => new MemoryStorage() });
 
 export interface MemoryPlace {
   readonly storages: Map<string, MemoryStorage>;
@@ -84,10 +94,48 @@ export function durableMemoryHost(
   };
 }
 
-/** A host whose storage fails the first commit that `crashes` picks by its writes, as a process that dies in it does. */
-export function crashingHost(place: MemoryPlace, crashes: (writes: readonly StorageWrite[]) => boolean): MotokoHost {
+/** A host that counts the calls of each method of its storages. */
+export function countingHost(): { host: MotokoHost; calls: Map<string, number> } {
+  const base = durableMemoryHost();
+  const calls = new Map<string, number>();
+  const host: MotokoHost = {
+    ...base,
+    async storage(scope, lease) {
+      return new Proxy(await base.storage(scope, lease), {
+        get(object, property) {
+          const value: unknown = Reflect.get(object, property, object);
+          if (typeof value !== "function") return value;
+          return (...args: unknown[]) => {
+            calls.set(String(property), (calls.get(String(property)) ?? 0) + 1);
+            return Reflect.apply(value, object, args);
+          };
+        },
+      });
+    },
+  };
+  return { host, calls };
+}
+
+/** A host that keeps what it is asked to erase in `asked`, and fails to erase it while `failing.now`. */
+export function erasingHost(place = memoryPlace(), failing: { now: boolean } = { now: false }) {
+  const asked: ConversationId[][] = [];
+  const host: MotokoHost = {
+    ...durableMemoryHost(place),
+    async erase(_scope: StorageScope, lease, conversations) {
+      if (lease.signal.aborted) throw new Error("erase without the lease");
+      asked.push([...conversations]);
+      if (failing.now) throw new Error("disk full");
+    },
+  };
+  return { host, asked };
+}
+
+/** A host that runs `before` ahead of each commit of its storage, which fails the commit by throwing. */
+export function beforeCommits(
+  place: MemoryPlace,
+  before: (writes: readonly StorageWrite[]) => Promise<void>,
+): MotokoHost {
   const base = durableMemoryHost(place);
-  let crashed = false;
   return {
     ...base,
     async storage(scope, lease) {
@@ -96,10 +144,7 @@ export function crashingHost(place: MemoryPlace, crashes: (writes: readonly Stor
         get(object, property) {
           if (property === "commit") {
             return async (...args: Parameters<typeof storage.commit>) => {
-              if (!crashed && crashes(args[0].flat())) {
-                crashed = true;
-                throw new Error("The process died");
-              }
+              await before(args[0].flat());
               return object.commit(...args);
             };
           }
@@ -109,6 +154,16 @@ export function crashingHost(place: MemoryPlace, crashes: (writes: readonly Stor
       });
     },
   };
+}
+
+/** A host whose storage fails the first commit that `crashes` picks by its writes, as a process that dies in it does. */
+export function crashingHost(place: MemoryPlace, crashes: (writes: readonly StorageWrite[]) => boolean): MotokoHost {
+  let crashed = false;
+  return beforeCommits(place, async (writes) => {
+    if (crashed || !crashes(writes)) return;
+    crashed = true;
+    throw new Error("The process died");
+  });
 }
 
 /** Picks the first commit after the one `first` picks. */
@@ -167,26 +222,108 @@ export function fauxModels(options?: RegisterFauxProviderOptions) {
   return { faux, models, model: { provider: faux.provider.id, modelId: faux.getModel().id } };
 }
 
+/** The ports of `remove`, which notes each key it deletes. */
+export interface Ports {
+  readonly deleted: string[];
+}
+
+export const remove = defineTool({
+  name: "remove",
+  description: "Delete a note",
+  tier: "write",
+  parameters: z.object({ key: z.string() }),
+  async execute({ key }, { ports }: ToolContext<Ports>) {
+    ports.deleted.push(key);
+    return { text: `deleted ${key}` };
+  },
+});
+
+export const lookup = defineTool({
+  name: "lookup",
+  description: "Look up a note",
+  tier: "read",
+  parameters: z.object({ key: z.string() }),
+  async execute({ key }) {
+    return { text: `note ${key}` };
+  },
+});
+
+/** The names of the tools a request offers the model, sorted. */
+export const offered = (messages: readonly Message[]) =>
+  getCurrentTools(messages)
+    .map((tool) => tool.name)
+    .sort();
+
+export const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
+
+export const toolItem = (view: MotokoSessionView, toolCallId: string) =>
+  view.items.find((item): item is ToolItem => item.kind === "tool" && item.toolCallId === toolCallId);
+
+export const isAsked = (event: MotokoEvent) => event.type === "approval:request";
+export const asked = (items: readonly StreamItem[]) =>
+  items.flatMap(({ event }) => (event.type === "approval:request" ? [event] : []));
+
+export const call = (name: string, args: JsonObject, id: string) =>
+  fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
+
+/** Faux responses that keep the messages of each request they answer. */
+export function recorded(steps: readonly FauxResponseStep[], requests: (readonly Message[])[] = []) {
+  const respond = steps.map((step): FauxResponseFactory => (request, options, state, model) => {
+    requests.push(request.messages);
+    return typeof step === "function" ? step(request, options, state, model) : step;
+  });
+  return { requests, respond };
+}
+
+/** A faux response that waits for `release()`, or for its request to be stopped. */
+export function held(text: string) {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  const { promise: started, resolve: start } = Promise.withResolvers<void>();
+  const step: FauxResponseFactory = async (_request, options) => {
+    start();
+    await new Promise<void>((resolve) => {
+      void released.then(resolve);
+      options?.signal?.addEventListener("abort", () => resolve(), { once: true });
+    });
+    return fauxAssistantMessage(text);
+  };
+  return { step, started, release };
+}
+
+export const text = (value: string) => [{ type: "text" as const, text: value }];
+
+/** A pi-durable tool that an app extension brings, answering `answer`. */
+export const appTool = (name: string, answer: string, more: Partial<ToolRegistration> = {}): ToolRegistration =>
+  definePiDurableTool({
+    name,
+    description: `The ${name} tool`,
+    parameters: { type: "object", properties: { city: { type: "string" } } },
+    async execute() {
+      return { output: text(answer) };
+    },
+    ...more,
+  });
+
 export async function readUntil(
   session: MotokoSession,
   until: (event: MotokoEvent, items: readonly StreamItem[]) => boolean,
   options: { from?: string; timeoutMs?: number } = {},
 ): Promise<StreamItem[]> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 5_000);
   const items: StreamItem[] = [];
-  try {
-    for await (const item of session.events({
-      ...(options.from !== undefined && { from: options.from }),
-      signal: controller.signal,
-    })) {
-      items.push(item);
-      if (until(item.event, items)) return items;
-    }
-  } finally {
-    clearTimeout(timer);
+  const signal = AbortSignal.timeout(options.timeoutMs ?? 5_000);
+  for await (const item of session.events({ ...(options.from !== undefined && { from: options.from }), signal })) {
+    items.push(item);
+    if (until(item.event, items)) return items;
   }
   throw new Error(`Stream ended before the expected event; read: ${items.map((item) => item.event.type).join(", ")}`);
+}
+
+export async function nextUntil(
+  reader: AsyncIterator<StreamItem>,
+  stop: (result: IteratorResult<StreamItem>) => boolean,
+): Promise<void> {
+  let result = await reader.next();
+  while (!stop(result)) result = await reader.next();
 }
 
 export const settledTypes = (items: readonly StreamItem[]) =>
@@ -239,20 +376,10 @@ export function follow(session: MotokoSession, from?: string) {
   };
 }
 
-export async function eventually(condition: () => boolean, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("Condition never held");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
+export const eventually = (condition: () => boolean, timeout = 5_000) =>
+  vi.waitUntil(condition, { timeout, interval: 5 });
 
 export const runEnds = (items: readonly StreamItem[]) => items.filter((item) => isRunEnd(item.event)).length;
-
-export function deferred() {
-  const { promise: promise, resolve: resolve } = Promise.withResolvers<void>();
-  return { promise, resolve };
-}
 
 export function committedOnly(cursor: string): string {
   const position = decodeCursor(cursor);
@@ -262,7 +389,6 @@ export function committedOnly(cursor: string): string {
 }
 
 export async function expectEveryResumeFolds(session: MotokoSession, live: readonly StreamItem[]): Promise<void> {
-  const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
   const view = fold(live);
   const last = live.at(-1)!.cursor;
   for (const [index, { cursor, event }] of live.slice(0, -1).entries()) {

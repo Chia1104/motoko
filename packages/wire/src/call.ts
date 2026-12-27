@@ -1,7 +1,7 @@
 import * as z from "zod";
 
-import { cursorSchema } from "./cursor.ts";
-import { IMAGE_REF_PATTERN, imageSchema, motokoEventSchema, spentSchema } from "./events.ts";
+import { streamItemSchema } from "./cursor.ts";
+import { IMAGE_REF_PATTERN, imageSchema, spentSchema } from "./events.ts";
 
 export const sessionIdSchema = z.string().min(1).max(64);
 
@@ -235,11 +235,7 @@ export const callErrorSchema = z.object({ code: callErrorCodeSchema, message: z.
 export type CallError = z.output<typeof callErrorSchema>;
 
 /** One event of a session the client follows, with the cursor right after it. */
-export const followedEventSchema = z.object({
-  sessionId: sessionIdSchema,
-  cursor: cursorSchema,
-  event: motokoEventSchema,
-});
+export const followedEventSchema = streamItemSchema.extend({ sessionId: sessionIdSchema });
 
 /** The server stopped following a session for the client, because the session was deleted or cannot be read. */
 export const followEndedSchema = z.object({ sessionId: sessionIdSchema, error: callErrorSchema });

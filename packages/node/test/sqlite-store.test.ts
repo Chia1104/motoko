@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -75,6 +75,24 @@ describe("sqliteScopes", () => {
     ]);
   });
 
+  it("lists a scope whose name starts with a byte order mark", async () => {
+    const { runtime } = runtimeOn();
+    await runtime.get(agent, "\uFEFFalice").open();
+    await runtime.close();
+    expect(await scopesIn(directory)).toEqual([{ kind: "chat", name: "\uFEFFalice" }]);
+  });
+
+  it("lists a scope again once an open rewrote the side file a crash left empty", async () => {
+    const long = "Alice-".repeat(40);
+    const side = `${scopeFile(directory, { kind: "chat", name: long }).slice(0, -".sqlite".length)}.scope.json`;
+    await mkdir(join(directory, "chat"));
+    await writeFile(side, "");
+    const { runtime } = runtimeOn();
+    await runtime.get(agent, long).open();
+    await runtime.close();
+    expect(await scopesIn(directory)).toEqual([{ kind: "chat", name: long }]);
+  });
+
   it("lists nothing for a directory that does not exist yet", async () => {
     expect(await scopesIn(join(directory, "missing"))).toEqual([]);
   });
@@ -107,8 +125,7 @@ describe("deleting a session on sqliteStore", () => {
       await eventually(() => faux.state.callCount === (session === kept ? 1 : 2));
     }
     await eventually(() => runtime.inspect().instances.every((held) => held.operations === 0));
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
     faux.setResponses([
       async () => {
         await released;
@@ -151,5 +168,19 @@ describe("deleting a session on sqliteStore", () => {
     await expect(
       eraseSqliteConversations(join(directory, "none.sqlite"), [2 as ConversationId]),
     ).resolves.toBeUndefined();
+  });
+
+  it("rejects for a file it cannot reach, whose content it did not erase", async () => {
+    const locked = join(directory, "locked");
+    await mkdir(locked);
+    await writeFile(join(locked, "a.sqlite"), "");
+    await chmod(locked, 0);
+    try {
+      await expect(eraseSqliteConversations(join(locked, "a.sqlite"), [2 as ConversationId])).rejects.toMatchObject({
+        code: "EACCES",
+      });
+    } finally {
+      await chmod(locked, 0o700);
+    }
   });
 });

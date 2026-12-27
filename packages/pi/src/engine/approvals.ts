@@ -1,6 +1,8 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
+import { formatThrownValue } from "@earendil-works/pi-ai";
 import type { JsonValue as ModelJsonValue } from "@earendil-works/pi-ai";
+import { operationSignal } from "@earendil-works/pi-ai/utils/abort";
 import { defineDoc, defineSignal, hook, LiveDoc, ToolTask } from "@earendil-works/pi-durable";
 import type {
   ConversationId,
@@ -43,9 +45,6 @@ const ApprovalSignal = defineSignal({
   schema: obj({ approved: bool(), comment: opt(str()) }),
 });
 
-// This is a type alias, not an interface, because the decisions document must be a pi `JsonObject`, and only an alias
-// has the implicit index signature that `JsonObject` takes.
-// oxlint-disable-next-line typescript/consistent-type-definitions
 type StoredDecision = {
   approved: boolean;
   comment?: string;
@@ -90,8 +89,6 @@ export function ruleOf(
 const GATE_ARGS = "motoko.gate.args";
 
 const GATE_UNTIL = "motoko.gate.until";
-
-const NEVER = new AbortController().signal;
 
 /** Set when the call goes to the app's `autoApprove` before an operator is asked. */
 const GATE_CHECK = "motoko.gate.check";
@@ -163,11 +160,8 @@ export interface GateAuto {
 /** Blocks a call whose decision is that it may not run: one an operator declined, or one no decision reached in time. */
 function refusalOf(
   state: SignalState<{ approved: boolean; comment?: string }> | undefined,
-  call: ToolHookCall,
 ): { block: string } | undefined {
-  if (state?.kind === "expired") {
-    return { block: call.parent === undefined ? "No decision arrived for this call." : NO_DECISION_IN_TIME };
-  }
+  if (state?.kind === "expired") return { block: NO_DECISION_IN_TIME };
   return state?.value.approved === false ? { block: declinedText(state.value.comment) } : undefined;
 }
 
@@ -192,7 +186,7 @@ export function approvalGate(
     async beforeTool(call, api, context) {
       const tool = toolOf(call.name);
       let state = await api.readSignal(ApprovalSignal, call.id, context);
-      let refusal = refusalOf(state, call);
+      let refusal = refusalOf(state);
       if (refusal !== undefined) return refusal;
       const refused = await api.memo<string>(GATE_REFUSED, context);
       if (refused !== undefined) return { block: refused };
@@ -205,12 +199,12 @@ export function approvalGate(
           checked = await checkedCall(tool.check, { ...call, arguments: args }, api, context);
         } catch (error) {
           if (context.abortSignal?.aborted === true) throw error;
-          const reason = error instanceof Error ? error.message : String(error);
+          const reason = formatThrownValue(error);
           return { block: await api.memo(GATE_REFUSED, reason, context) };
         }
         // A decision may arrive while the check runs, and a declined call stays declined whatever the check answered.
         state = await api.readSignal(ApprovalSignal, call.id, context);
-        refusal = refusalOf(state, call);
+        refusal = refusalOf(state);
         if (refusal !== undefined) return refusal;
         // An answered call passes the gate, since its tool only hands back the answer.
         if (checked.answer !== null) return undefined;
@@ -240,7 +234,7 @@ export function approvalGate(
             {
               scope: auto.scope,
               sessionId: String(api.conversationId),
-              // SAFETY: the runtime checked the metadata was a JSON object. A copy, as a document is pi-durable's proxy.
+              // SAFETY: the runtime checked the metadata was a JSON object. A copy, so the app cannot change it.
               ...(metadata !== undefined && { metadata: JSON.parse(JSON.stringify(metadata)) as JsonObject }),
               toolCallId: call.id,
               toolName: call.name,
@@ -248,7 +242,7 @@ export function approvalGate(
               args: JSON.parse(JSON.stringify(held)) as JsonObject,
               ...(call.parent !== undefined && { parentToolCallId: call.parent.callId }),
               state: sessionState(api, context, auto.stateRefused(String(api.conversationId))),
-              signal: context.abortSignal ?? NEVER,
+              signal: operationSignal(context.abortSignal),
             },
             api,
             context,
@@ -279,14 +273,6 @@ export function approvalGate(
   });
 }
 
-class Refused extends Error {
-  readonly toolCallId: string;
-  constructor(toolCallId: string) {
-    super(toolCallId);
-    this.toolCallId = toolCallId;
-  }
-}
-
 export async function decide(
   harness: Harness,
   conversationId: ConversationId,
@@ -313,40 +299,41 @@ export async function decide(
     if (!waiting || slot.taskId === undefined) throw new ApprovalNotPendingError(decision.toolCallId);
     return slot.taskId;
   });
-  try {
-    return await harness.commit(async (tx) => {
-      const outcomes: ApprovalOutcome[] = [];
-      const doc = await tx.doc(ApprovalsDoc, conversationId);
-      // Read before any write, because a transaction reads no table after its first write.
-      const asked = await Promise.all(tasks.map(async (task) => (await tx.task(task))?.memos?.[GATE_ARGS]));
-      for (const [index, decision] of decisions.entries()) {
-        const comment = decision.comment;
-        const delivered = await tx.signal(tasks[index]!, ApprovalSignal, decision.toolCallId, {
-          approved: decision.approved,
+  return harness.commit(async (tx) => {
+    const outcomes: ApprovalOutcome[] = [];
+    const doc = await tx.doc(ApprovalsDoc, conversationId);
+    // Read before any write, because a transaction reads no table after its first write.
+    const asked = await Promise.all(tasks.map(async (task) => (await tx.task(task))?.memos?.[GATE_ARGS]));
+    // All at once, because a delivery reads its task's table and then writes it.
+    const deliveries = await Promise.all(
+      decisions.map(({ toolCallId, approved, comment }, index) =>
+        tx.signal(tasks[index]!, ApprovalSignal, toolCallId, {
+          approved,
           ...(comment !== undefined && { comment }),
-        });
-        if (delivered === "duplicate") {
-          outcomes.push({ toolCallId: decision.toolCallId, outcome: "already_decided" });
-          continue;
-        }
-        if (delivered !== "delivered") throw new Refused(decision.toolCallId);
-        const args = asked[index];
-        const stored: StoredDecision = {
-          approved: decision.approved,
-          ...(comment !== undefined && { comment }),
-          ...(isObject(args) && { args }),
-          taskId: tasks[index]!,
-          at: Date.now(),
-        };
-        doc.decisions[decision.toolCallId] = stored;
-        outcomes.push({ toolCallId: decision.toolCallId, outcome: "applied" });
+        }),
+      ),
+    );
+    for (const [index, decision] of decisions.entries()) {
+      const comment = decision.comment;
+      const delivered = deliveries[index];
+      if (delivered === "duplicate") {
+        outcomes.push({ toolCallId: decision.toolCallId, outcome: "already_decided" });
+        continue;
       }
-      return outcomes;
-    }, context);
-  } catch (error) {
-    if (error instanceof Refused) throw new ApprovalNotPendingError(error.toolCallId);
-    throw error;
-  }
+      if (delivered !== "delivered") throw new ApprovalNotPendingError(decision.toolCallId);
+      const args = asked[index];
+      const stored: StoredDecision = {
+        approved: decision.approved,
+        ...(comment !== undefined && { comment }),
+        ...(isObject(args) && { args }),
+        taskId: tasks[index]!,
+        at: Date.now(),
+      };
+      doc.decisions[decision.toolCallId] = stored;
+      outcomes.push({ toolCallId: decision.toolCallId, outcome: "applied" });
+    }
+    return outcomes;
+  }, context);
 }
 
 /**

@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import { AgentDoc, AssistantEntry, CompactionEntry, configure, ToolResultEntry } from "@earendil-works/pi-durable";
-import type { Conversation, ConversationId, Cursor, EntryId, EntryRecord, Tx } from "@earendil-works/pi-durable";
+import type { Conversation, ConversationId, EntryId, EntryRecord, Tx } from "@earendil-works/pi-durable";
 
 import {
   carriedRules,
@@ -35,8 +35,9 @@ import type { ChildSession, MotokoEvent, StoredImage } from "@chia1104/motoko-wi
 import { idFromString } from "../ids.ts";
 
 import { extensionName } from "./bind.ts";
+import { toolsChangeOf } from "./changes.ts";
 import { historyOfRecord, HistoryRecord, ImportedDoc, recordOf } from "./history.ts";
-import { detailsOf, inputContent, inputRuleOf } from "./inputs.ts";
+import { detailsOf, inputContent, inputRuleOf, metadataOf, pagesOf } from "./inputs.ts";
 import type { Opened } from "./opened.ts";
 import { outcomeOf } from "./outcomes.ts";
 import { keySession, SessionsDoc, TitlesDoc } from "./sessions.ts";
@@ -45,6 +46,7 @@ import { exportedState, importState } from "./state.ts";
 import { AnsweredEntry, ContinueEntry } from "./transcriber.ts";
 import type { Transcribed } from "./transcriber.ts";
 import { sessionsSpent } from "./usage.ts";
+import { entryAt } from "./watch.ts";
 
 const context = BACKGROUND_CONTEXT;
 const PAGE = 256;
@@ -53,8 +55,6 @@ const PAGE = 256;
 export interface SnapshotHome {
   readonly scope: StorageScope;
   readonly agent: AgentDefinition;
-  /** The instance's agent and its sub-agents, by kind. */
-  readonly agents: ReadonlyMap<string, AgentDefinition>;
   readonly images: RuntimeImages | undefined;
   /** The events a reader from the session's start reads up to its newest commit, each with the entry it came from. */
   transcript(opened: Opened, conversation: Conversation): Promise<Transcribed[]>;
@@ -62,12 +62,10 @@ export interface SnapshotHome {
 
 async function entriesOf(conversation: Conversation): Promise<EntryRecord[]> {
   const entries: EntryRecord[] = [];
-  let cursor: Cursor | undefined;
-  do {
-    const { items, next } = await conversation.entries({ order: "ascending" }, PAGE, cursor, context);
+  const query = { order: "ascending" } as const;
+  for await (const items of pagesOf((cursor) => conversation.entries(query, PAGE, cursor, context))) {
     entries.push(...items);
-    cursor = next;
-  } while (cursor !== undefined);
+  }
   return entries;
 }
 
@@ -75,14 +73,6 @@ async function entriesOf(conversation: Conversation): Promise<EntryRecord[]> {
 function timeOf(entry: HistoryEntry<StoredImage>): number | undefined {
   if (entry.type === "assistant") return entry.message.timestamp;
   return "at" in entry ? entry.at : undefined;
-}
-
-function metadataOf(entry: EntryRecord): JsonObject | undefined {
-  const data = entry.data;
-  if (typeof data !== "object" || data === null || Array.isArray(data) || !("metadata" in data)) return undefined;
-  const { metadata } = data;
-  // SAFETY: `submit` keeps an input's metadata as the JSON object the app gave.
-  return typeof metadata === "object" && metadata !== null ? (metadata as JsonObject) : undefined;
 }
 
 /** The context the runtime kept with an input after its own content: what the model reads that the stream hides. */
@@ -309,28 +299,30 @@ function historyOf(
 /** The conversations a conversation's tasks own, by the task that owns each: the child sessions its delegates made. */
 async function childrenByTask(opened: Opened, conversationId: ConversationId): Promise<Map<number, string[]>> {
   const owned = new Map<number, string[]>();
-  let cursor: Cursor | undefined;
-  do {
-    const query = { ownerConversationId: conversationId };
-    const { items, next } = await opened.storage.scanConversations(query, PAGE, cursor, context);
+  const query = { ownerConversationId: conversationId };
+  for await (const items of pagesOf((cursor) => opened.storage.scanConversations(query, PAGE, cursor, context))) {
     for (const { id, owner } of items) {
       if (owner !== undefined) owned.set(owner.taskId, [...(owned.get(owner.taskId) ?? []), String(id)]);
     }
-    cursor = next;
-  } while (cursor !== undefined);
+  }
   return owned;
 }
 
 /**
- * The submissions a session admitted, settled each, with those an import carried. Throws `SessionUnsettledError` for
+ * The submissions a session admitted, settled each, with those an import carried. `entries` are the session's as the
+ * export read them. Throws `SessionUnsettledError` for
  * one that has not settled, as one admitted since the export found the instance settled: its run is not waited for.
  */
 async function submissionsOf(
   opened: Opened,
   conversation: Conversation,
   agent: AgentDefinition,
+  entries: readonly EntryRecord[],
 ): Promise<SnapshotSubmission[]> {
   const { harness, storage } = opened;
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  // A run that came since `entries` were read has its answer after them.
+  const read = async (id: EntryId) => byId.get(id) ?? entryAt(conversation, id);
   const out: SnapshotSubmission[] = [];
   const carried = await harness.snapshot(ImportedDoc, conversation.id, context);
   for (const { requestId, title, ask, outcome } of carried?.submissions ?? []) {
@@ -339,24 +331,22 @@ async function submissionsOf(
     out.push({ requestId, ...(title !== undefined && { title }), ...(ask === true && { ask }), outcome: settled });
   }
   const titles = (await harness.snapshot(TitlesDoc, conversation.id, context))?.titles ?? {};
-  let cursor: Cursor | undefined;
-  do {
-    const { items, next } = await storage.scanSubmissions({ conversationId: conversation.id }, PAGE, cursor, context);
+  const query = { conversationId: conversation.id };
+  for await (const items of pagesOf((cursor) => storage.scanSubmissions(query, PAGE, cursor, context))) {
     for (const item of items) {
       if (item.requestId === undefined || item.type === "write") continue;
       if (item.status !== "done" && item.status !== "unanswered") {
         const waiting = item.status === "queued" ? "an input waits for a run" : "a run is going on";
         throw new SessionUnsettledError(String(conversation.id), waiting);
       }
-      const outcome = await outcomeOf(harness, conversation, agent, item);
+      const outcome = await outcomeOf(harness, agent, item, read);
       // A `submit` returns the title the session had as it admitted the input, which a continue and an ask do not.
       const title = titles[String(item.id)];
       // An ask's submission notifies its courier as it settles.
       const ask = item.notify !== undefined;
       out.push({ requestId: item.requestId, ...(title !== undefined && { title }), ...(ask && { ask }), outcome });
     }
-    cursor = next;
-  } while (cursor !== undefined);
+  }
   return out.sort((a, b) => (a.requestId < b.requestId ? -1 : a.requestId > b.requestId ? 1 : 0));
 }
 
@@ -372,7 +362,6 @@ async function sessionOf(
   const conversationId = idFromString<ConversationId>(id);
   const conversation = conversationId === undefined ? undefined : await harness.conversation(conversationId, context);
   if (conversation === undefined) throw new InvalidRequestError(`Session ${id} has no conversation`);
-  const agent = record.agent === undefined ? home.agent : (home.agents.get(record.agent) ?? home.agent);
   const state = await harness.snapshot(AgentDoc, conversation.id, context);
   if (state?.model === undefined) throw new InvalidRequestError(`Session ${id} has no model`);
   // A record from before the runtime kept a selection has pi-durable's filter, which is the tools to remove.
@@ -391,6 +380,7 @@ async function sessionOf(
           : [{ key: child.parent?.key ?? child.agent, sessionId, agent: child.agent }];
       });
   const transcribed = await home.transcript(opened, conversation);
+  const entries = await entriesOf(conversation);
   const states = await exportedState(harness, conversation.id, context);
   return {
     id,
@@ -416,13 +406,9 @@ async function sessionOf(
         ...(record.budget !== undefined && { budget: record.budget }),
       }),
     ),
-    history: await snapshotHistory(
-      home.images,
-      home.scope,
-      historyOf(transcribed, await entriesOf(conversation), madeBy),
-    ),
+    history: await snapshotHistory(home.images, home.scope, historyOf(transcribed, entries, madeBy)),
     // A child session's one submission is its delegate's, by a requestId of the runtime's own, which stays behind.
-    submissions: record.parent === undefined ? await submissionsOf(opened, conversation, agent) : [],
+    submissions: record.parent === undefined ? await submissionsOf(opened, conversation, home.agent, entries) : [],
     ownUsage: await sessionsSpent(harness, [id]),
   };
 }
@@ -486,9 +472,7 @@ const heldOf = (home: SnapshotHome, prepared: PreparedSnapshot, sessions: Readon
  * Makes the sessions of a snapshot in the instance, which holds no session, so that they land together or not at all.
  * One commit makes a conversation for each, with its settings, and marks each to be erased, so a conversation an import
  * that fails or is refused leaves goes once the instance lets go. Once their images are in the image store, a second
- * commit writes every session's record and history and takes the marks off. An instance that holds the snapshot's
- * sessions already, as an import run again or one that raced this one made them, resolves their ids, and one that
- * holds another session is refused before anything is written.
+ * commit writes every session's record and history and takes the marks off.
  */
 export async function importSessions(
   home: SnapshotHome,
@@ -524,7 +508,7 @@ export async function importSessions(
           extensions: opened.app.current.selectionOf(agent.kind, extension),
           tools: null,
         }),
-        ...(settings.tools !== undefined && opened.toolsChange(agent, settings.tools)),
+        ...(settings.tools !== undefined && toolsChangeOf(opened.tools, agent, settings.tools)),
       });
       await keySession(tx, id);
       doc.erasing.push(id);

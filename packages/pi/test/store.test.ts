@@ -1,10 +1,11 @@
 import { MemoryStorage, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { EntryId, StorageWrite } from "@earendil-works/pi-durable";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { processLeases } from "../src/index.ts";
-import { commitBatches, createSharedStore, LeaseLostError, retry } from "../src/store/index.ts";
+import { commitBatches, createSharedStore, LeaseLostError } from "../src/store/index.ts";
 import type { CommitGuard, CommitPlan, CommitPort, FencedLease, StoreDialect } from "../src/store/index.ts";
+import { retry } from "../src/store/retry.ts";
 
 function fakeDialect(): StoreDialect<MemoryStorage> {
   let nextToken = 0;
@@ -52,6 +53,8 @@ describe("createSharedStore validation", () => {
   it("validates its options and the lease a storage is opened with", async () => {
     const dialect = fakeDialect();
     expect(() => createSharedStore(dialect, { ttlMs: 50 })).toThrow(/ttlMs/);
+    // `setTimeout` runs a longer delay at once, so the lease would be lost as soon as it is taken.
+    expect(() => createSharedStore(dialect, { ttlMs: 30 * 24 * 60 * 60 * 1_000 })).toThrow(/ttlMs/);
     expect(() => createSharedStore(dialect, { ttlMs: 1_000, renewIntervalMs: 1_000 })).toThrow(/renewIntervalMs/);
     expect(() => createSharedStore(dialect, { attempts: 0 })).toThrow(/attempts/);
 
@@ -71,6 +74,45 @@ describe("createSharedStore validation", () => {
     } finally {
       await lease.release();
     }
+  });
+});
+
+describe("lease renewal", () => {
+  const TTL = 30_000;
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("goes on for every lease while one renewal hangs, and takes nothing back when that one returns late", async () => {
+    const dialect = fakeDialect();
+    const hung = Promise.withResolvers<void>();
+    let renewals = 0;
+    const store = createSharedStore(
+      {
+        ...dialect,
+        async renew(leases, ttlMs) {
+          renewals += 1;
+          if (renewals === 1) await hung.promise;
+          return dialect.renew(leases, ttlMs);
+        },
+      },
+      { ttlMs: TTL },
+    );
+    const before = await store.lease({ kind: "notes", name: "before" });
+    await vi.advanceTimersByTimeAsync(TTL / 2);
+    const during = await store.lease({ kind: "notes", name: "during" });
+    await vi.advanceTimersByTimeAsync(TTL * 2);
+    hung.resolve();
+    await vi.advanceTimersByTimeAsync(TTL / 6);
+    expect([before.signal.aborted, during.signal.aborted]).toEqual([false, false]);
+    await Promise.all([before.release(), during.release()]);
+  });
+
+  it("ends a lease it never reached the database for with its last error as the cause", async () => {
+    const refused = new Error("password authentication failed");
+    const store = createSharedStore({ ...fakeDialect(), renew: () => Promise.reject(refused) }, { ttlMs: TTL });
+    const lease = await store.lease({ kind: "notes", name: "a" });
+    await vi.advanceTimersByTimeAsync(TTL);
+    expect(lease.signal.reason).toMatchObject({ reason: "unreachable", cause: refused });
   });
 });
 

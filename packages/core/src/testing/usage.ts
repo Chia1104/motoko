@@ -14,9 +14,9 @@ import {
   childOf,
   eventually,
   fail,
+  inputsOf,
   isRunEnd,
   readUntil,
-  replayedEvents,
   runEnds,
   runEndsOf,
 } from "./harness.ts";
@@ -127,7 +127,7 @@ export const usageCases: Record<string, RuntimeCase> = {
       "the runs' ends",
     );
     assertEqual(
-      replayedEvents(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      inputsOf(items).map(({ text }) => text),
       ["One", "Two"],
       "the inputs the runs took",
     );

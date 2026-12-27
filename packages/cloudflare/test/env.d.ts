@@ -1,10 +1,5 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
-declare module "*?raw" {
-  const text: string;
-  export default text;
-}
-
 declare namespace Cloudflare {
   interface Env {
     MOTOKO: DurableObjectNamespace<import("./worker.ts").MotokoTestAgent>;

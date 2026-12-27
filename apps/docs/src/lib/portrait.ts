@@ -1,7 +1,7 @@
 import { darknessRanks, densityOfDarkness, glyphOfDensity, isRed } from "./glyphs.ts";
 
 /** The portrait the ASCII surfaces draw, a square. */
-export const PORTRAIT_URL = "/portrait.jpg";
+const PORTRAIT_URL = "/portrait.jpg";
 
 /** One cell of the portrait in glyphs: which glyph, and whether it is the portrait's red. */
 export interface PortraitCell {
@@ -9,8 +9,8 @@ export interface PortraitCell {
   red: boolean;
 }
 
-async function pixelsOf(url: string, size: number): Promise<ImageData | null> {
-  const response = await fetch(url);
+async function pixelsOf(size: number): Promise<ImageData | null> {
+  const response = await fetch(PORTRAIT_URL);
 
   if (!response.ok) return null;
 
@@ -36,11 +36,7 @@ async function pixelsOf(url: string, size: number): Promise<ImageData | null> {
 /** The portrait as `columns` by `columns` glyph cells, drawn by its darks; `null` when it cannot be read. */
 export async function portraitCells(columns: number): Promise<PortraitCell[] | null> {
   // A picture that cannot be fetched leaves the surface on what it shows without it.
-  return cellsOf(columns).catch(() => null);
-}
-
-async function cellsOf(columns: number): Promise<PortraitCell[] | null> {
-  const pixels = await pixelsOf(PORTRAIT_URL, columns);
+  const pixels = await pixelsOf(columns).catch(() => null);
 
   if (!pixels) return null;
 
@@ -52,7 +48,7 @@ async function cellsOf(columns: number): Promise<PortraitCell[] | null> {
   }));
 }
 
-/** The red's brightness, from which the field picks the ramp's densest glyph. */
+/** The red's brightness, from which the field picks a dense glyph. */
 const RED_TONE = 235;
 /** How far, in the picture's pixels, the red reaches past the red pixels, so an eye covers whole glyph cells. */
 const RED_REACH = 3;
@@ -90,11 +86,7 @@ function redAround(pixels: ImageData): Uint8Array {
  */
 export async function portraitPicture(size: number): Promise<ImageData | null> {
   // A picture that cannot be fetched leaves the field on its noise.
-  return pictureOf(size).catch(() => null);
-}
-
-async function pictureOf(size: number): Promise<ImageData | null> {
-  const pixels = await pixelsOf(PORTRAIT_URL, size);
+  const pixels = await pixelsOf(size).catch(() => null);
 
   if (!pixels) return null;
 

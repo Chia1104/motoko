@@ -54,4 +54,3 @@ const reading = (async () => {
 })();
 await session.submit({ text: scenario === "tool" ? "Index /srv" : "Publish launch", requestId: "crash-1" });
 await reading;
-await new Promise(() => undefined);

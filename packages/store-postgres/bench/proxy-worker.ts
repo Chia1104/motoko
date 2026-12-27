@@ -56,10 +56,8 @@ class Pipe {
 }
 
 const sockets = new Set<Socket>();
-let connections = 0;
 
 const server = createServer((client) => {
-  connections++;
   client.setNoDelay(true);
   const acceptedAt = performance.now();
   const upstream = connect(targetPort, targetHost);
@@ -90,8 +88,6 @@ parentPort?.on("message", (message: { type: string; oneWayMs?: number; id?: numb
   if (message.type === "delay") {
     oneWayMs = message.oneWayMs ?? 0;
     parentPort?.postMessage({ type: "ack", id: message.id });
-  } else if (message.type === "stats") {
-    parentPort?.postMessage({ type: "ack", id: message.id, connections, open: sockets.size / 2 });
   } else if (message.type === "close") {
     for (const socket of sockets) socket.destroy();
     server.close(() => parentPort?.postMessage({ type: "ack", id: message.id }));

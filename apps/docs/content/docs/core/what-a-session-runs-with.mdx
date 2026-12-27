@@ -74,8 +74,7 @@ await instance.session(id).configure({
 - `maxTurns` bounds the tool rounds of one run. The round that reaches the limit runs its tools. The run then ends
   without an answer, as a `run:end` with `reason: "error"`, `code: "turn_limit"` and `error: "1 turn"` or `"N turns"`.
   [`continue`](/docs/core/continuing-a-run) carries the run on. `maxTurns` is an integer of 1 or more. Any other value
-  rejects with a `RangeError` and changes nothing, the call's other fields included. On motoko-pi, the `RangeError`
-  comes from pi-durable. `null` takes the limit away.
+  rejects with a `RangeError` and changes nothing, the call's other fields included. `null` takes the limit away.
 - `tools` is either a list of the agent's tool names, which selects exactly those, or `{ remove }`, which selects every
   tool but those. The model is offered only the session's tools. A call of any other tool ends with an error result
   and does not run. This holds for a call the model made before the change, too.

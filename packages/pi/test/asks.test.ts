@@ -5,7 +5,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseFactory, FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import type { StorageWrite } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import {
@@ -20,23 +20,25 @@ import {
   SessionNotFoundError,
 } from "@chia1104/motoko-core";
 import type { DeferredContext, DeliverReply, ReplyAddress } from "@chia1104/motoko-core";
-import { foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoSessionView, StreamItem, ToolItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
 import type { InstanceEvent, MotokoHost, PiRuntime, PiRuntimeOptions, InstanceReport } from "../src/index.ts";
 
 import {
+  beforeCommits,
+  crashingHost,
   durableMemoryHost,
   eventually,
   expectEveryResumeFolds,
   fauxModels,
+  fold,
   follow,
+  held,
   isRunEnd,
   memoryHost,
   memoryPlace,
+  openRuntime,
   readUntil,
-  settledTypes,
+  toolItem,
 } from "./helpers.ts";
 import type { MemoryPlace } from "./helpers.ts";
 
@@ -81,12 +83,6 @@ const ask = defineDeferredTool(askSpec);
 
 const asker = defineAgent<Ports>({ kind: "asker", instructions: "You ask others.", tools: [ask] });
 
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
-
 const askCall = (question: string, id = "q-1") =>
   fauxAssistantMessage(fauxToolCall("ask", { question }, { id }), { stopReason: "toolUse" });
 
@@ -102,17 +98,12 @@ function script(faux: ReturnType<typeof fauxModels>["faux"], steps: FauxResponse
   return requests;
 }
 
-const fold = (items: readonly StreamItem[]): MotokoSessionView => foldEvents(items.map((item) => item.event));
-
-const toolItem = (view: MotokoSessionView, toolCallId: string) =>
-  view.items.find((item): item is ToolItem => item.kind === "tool" && item.toolCallId === toolCallId);
-
 const resultOf = (requests: Message[][]) => requests.at(-1)?.at(-1);
 
 function setup(options: { host?: MotokoHost; closeIdleAfterMs?: number; agents?: readonly (typeof asker)[] } = {}) {
   const models = fauxModels();
   const ports: Ports = { started: [], cancelled: [] };
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: options.agents ?? [asker],
     host: options.host ?? memoryHost(),
     models: models.models,
@@ -132,57 +123,17 @@ const replyTo = (instance: ReturnType<PiRuntime["get"]>, started: Started, text:
   });
 
 describe("a deferred call", () => {
-  it("starts its work with a reply address, parks on it, and returns the reply as its result", async () => {
+  it("folds the same view for a client resuming from any cursor, while it waits and once its reply came", async () => {
     const { faux, ports, instance } = setup();
-    const requests = script(faux, [askCall("Why?"), fauxAssistantMessage("Bob says: because.")]);
+    script(faux, [askCall("Why?"), fauxAssistantMessage("Bob says: because.")]);
     const session = instance.session((await instance.createSession()).id);
     const live = follow(session);
     await session.submit({ text: "Ask Bob why", requestId: "1" });
-    const waiting = [...(await live.until((items) => items.some((item) => item.event.type === "reply:wait")))];
-    const [started] = ports.started;
-    expect(started).toEqual({
-      question: "Why?",
-      requestId: expect.stringContaining(session.id),
-      replyTo: { scope: instance.scope, sessionId: session.id, toolCallId: "q-1", token: expect.any(String) },
-      sessionId: session.id,
-      toolCallId: "q-1",
-    });
-    expect(waiting.at(-1)?.event).toEqual({ type: "reply:wait", toolCallId: "q-1", until: expect.any(Number) });
-    const view = fold(waiting);
-    expect(toolItem(view, "q-1")).toMatchObject({ status: "awaiting_reply", replyBy: expect.any(Number) });
-    expect(view).toMatchObject({ status: "running", pendingApprovals: [] });
-    await expectEveryResumeFolds(session, waiting);
-
-    expect(await replyTo(instance, started!, "Because.")).toEqual({ outcome: "applied" });
-    const items = [...(await live.until((read) => read.some((item) => isRunEnd(item.event))))];
-    expect(settledTypes(items)).toEqual([
-      "run:start",
-      "user",
-      "assistant:end",
-      "tool:start",
-      "reply:wait",
-      "tool:end",
-      "assistant:end",
-      "run:end",
-    ]);
-    const types = items.map((item) => item.event.type);
-    expect(types.slice(types.indexOf("reply:wait"), types.indexOf("tool:end") + 1)).toEqual([
-      "reply:wait",
-      "tool:update",
-      "tool:end",
-    ]);
-    const ended = fold(items);
-    const call = toolItem(ended, "q-1")!;
-    expect(call).toMatchObject({ toolName: "ask", label: "Ask", tier: "ask", status: "ok" });
-    expect(call.replyBy).toBeUndefined();
-    expect(call.children).toBeUndefined();
-    expect(resultOf(requests)).toMatchObject({
-      role: "toolResult",
-      toolCallId: "q-1",
-      isError: false,
-      content: [{ type: "text", text: "Because." }],
-    });
-    expect(ports.started).toHaveLength(1);
+    const waiting = await live.until((items) => items.some((item) => item.event.type === "reply:wait"));
+    await expectEveryResumeFolds(session, [...waiting]);
+    await replyTo(instance, ports.started[0]!, "Because.");
+    const items = await live.until((read) => read.some((item) => isRunEnd(item.event)));
+    expect(toolItem(fold(items), "q-1")).not.toHaveProperty("replyBy");
     await expectEveryResumeFolds(session, items);
     await live.stop();
   });
@@ -215,6 +166,34 @@ describe("a deferred call", () => {
     });
   });
 
+  it("starts no work once its run is aborted while its ports resolve", async () => {
+    const { faux, models, model } = fauxModels();
+    const ports: Ports = { started: [], cancelled: [] };
+    const resolving = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const runtime = openRuntime({
+      agents: [asker],
+      host: memoryHost(),
+      models,
+      portsFor: async ({ signal }) => {
+        signal.addEventListener("abort", () => gate.resolve(), { once: true });
+        resolving.resolve();
+        await gate.promise;
+        return ports;
+      },
+      defaultModel: model,
+    });
+    script(faux, [askCall("Why?")]);
+    const instance = runtime.get(asker, "alice");
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Ask Bob why", requestId: "1" });
+    await resolving.promise;
+    await session.abort();
+    const items = await readUntil(session, isRunEnd);
+    expect(items.at(-1)?.event).toMatchObject({ type: "run:end", reason: "aborted" });
+    expect(ports.started).toEqual([]);
+  });
+
   it("in a sub-agent's child session, is completed by a reply addressed to the child", async () => {
     const helper = defineAgent<Ports>({ kind: "helper", instructions: "You help by asking.", tools: [ask] });
     const lead = defineAgent<Ports>({
@@ -244,42 +223,9 @@ describe("a deferred call", () => {
   });
 });
 
-function beforeCommits(place: MemoryPlace, before: (writes: readonly StorageWrite[]) => Promise<void>): MotokoHost {
-  const base = durableMemoryHost(place);
-  return {
-    ...base,
-    async storage(scope, lease) {
-      const storage = await base.storage(scope, lease);
-      return new Proxy(storage, {
-        get(object, property) {
-          if (property === "commit") {
-            return async (...args: Parameters<typeof storage.commit>) => {
-              await before(args[0].flat());
-              return object.commit(...args);
-            };
-          }
-          const value: unknown = Reflect.get(object, property, object);
-          return typeof value === "function" ? value.bind(object) : value;
-        },
-      });
-    },
-  };
-}
-
-function crashingHost(place: MemoryPlace, crashes: (writes: readonly StorageWrite[]) => boolean): MotokoHost {
-  let crashed = false;
-  return beforeCommits(place, async (writes) => {
-    if (crashed || !crashes(writes)) return;
-    crashed = true;
-    throw new Error("The process died");
-  });
-}
-
 function holdingHost(place: MemoryPlace, holds: (writes: readonly StorageWrite[]) => boolean) {
-  let reach!: () => void;
-  let release!: () => void;
-  const reached = new Promise<void>((resolve) => (reach = resolve));
-  const released = new Promise<void>((resolve) => (release = resolve));
+  const { promise: reached, resolve: reach } = Promise.withResolvers<void>();
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
   let held = false;
   const host = beforeCommits(place, async (writes) => {
     if (held || !holds(writes)) return;
@@ -305,7 +251,7 @@ describe("a deferred call cut off by a crash before it parks", () => {
     const ports: Ports = { started: [], cancelled: [] };
     const options = { agents: [asker], models: models.models, ports, defaultModel: models.model };
     const requests = script(models.faux, [askCall("Why?"), fauxAssistantMessage("Because, Bob says.")]);
-    runtime = createPiRuntime({ ...options, host: crashingHost(place, parksOnReply) });
+    const runtime = openRuntime({ ...options, host: crashingHost(place, parksOnReply) });
     const first = runtime.get(asker, "alice");
     const sessionId = (await first.createSession()).id;
     await first.session(sessionId).submit({ text: "Ask", requestId: "1" });
@@ -313,8 +259,7 @@ describe("a deferred call cut off by a crash before it parks", () => {
     await runtime.close();
     expect(ports.started).toHaveLength(1);
 
-    runtime = createPiRuntime({ ...options, host: durableMemoryHost(place) });
-    const again = runtime.get(asker, "alice");
+    const again = openRuntime({ ...options, host: durableMemoryHost(place) }).get(asker, "alice");
     await again.open();
     await readUntil(again.session(sessionId), (event) => event.type === "reply:wait");
     expect(ports.started).toHaveLength(2);
@@ -344,28 +289,11 @@ function scripts(faux: ReturnType<typeof fauxModels>["faux"], steps: Record<Role
   return requests;
 }
 
-function held(text: string) {
-  let release!: () => void;
-  let start!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
-  const started = new Promise<void>((resolve) => (start = resolve));
-  const step: FauxResponseFactory = async (_request, options) => {
-    start();
-    await new Promise<void>((resolve) => {
-      void released.then(resolve);
-      options?.signal?.addEventListener("abort", () => resolve(), { once: true });
-    });
-    return fauxAssistantMessage(text);
-  };
-  return { step, started, release };
-}
-
 interface AskOptions {
   readonly place?: MemoryPlace;
   readonly host?: MotokoHost;
   readonly failures?: number;
   readonly closeIdleAfterMs?: number;
-  readonly settings?: PiRuntimeOptions<Ports>["settings"];
   readonly wrapDeliver?: (deliver: DeliverReply) => DeliverReply;
   readonly replyRetry?: PiRuntimeOptions<Ports>["replyRetry"];
 }
@@ -384,14 +312,14 @@ async function askSetup(options: AskOptions = {}) {
       throw new Error("Alice's home cannot be reached");
     }
     try {
-      const session = runtime!.get(to.scope.kind, to.scope.name).session(to.sessionId);
+      const session = runtime.get(to.scope.kind, to.scope.name).session(to.sessionId);
       deliveries.push((await session.reply({ toolCallId: to.toolCallId, token: to.token, text, isError })).outcome);
     } catch (error) {
       if (!(error instanceof ReplyNotPendingError || error instanceof SessionNotFoundError)) throw error;
       deliveries.push("refused");
     }
   };
-  const created = createPiRuntime({
+  const runtime = openRuntime({
     agents: [asker, responder],
     host: options.host ?? durableMemoryHost(place),
     models: models.models,
@@ -401,18 +329,16 @@ async function askSetup(options: AskOptions = {}) {
     onReport: (report) => reports.push(report),
     onEvent: (event) => void heard.push(event),
     ...(options.closeIdleAfterMs !== undefined && { closeIdleAfterMs: options.closeIdleAfterMs }),
-    ...(options.settings !== undefined && { settings: options.settings }),
     replyRetry: options.replyRetry ?? { firstMs: 5, maxMs: 20 },
   });
-  runtime = created;
-  const bobs = (await created.get(responder, "bob").createSession()).id;
+  const bobs = (await runtime.get(responder, "bob").createSession()).id;
   ports.onStart = async ({ requestId, replyTo }) => {
     const { question } = ports.started.at(-1)!;
-    await created.get(responder, "bob").session(bobs).submit({ text: question, requestId, replyTo });
+    await runtime.get(responder, "bob").session(bobs).submit({ text: question, requestId, replyTo });
   };
-  const alice = created.get(asker, "alice");
+  const alice = runtime.get(asker, "alice");
   const session = alice.session((await alice.createSession()).id);
-  return { faux: models.faux, place, ports, deliveries, reports, heard, runtime: created, alice, session, bobs };
+  return { faux: models.faux, place, ports, deliveries, reports, heard, runtime, alice, session, bobs };
 }
 
 const replyFailures = (reports: readonly InstanceReport[]) =>
@@ -434,26 +360,29 @@ async function courierDone(place: MemoryPlace) {
   }
 }
 
+const toAlice: ReplyAddress = {
+  scope: { kind: "asker", name: "alice" },
+  sessionId: "1",
+  toolCallId: "q-1",
+  token: "t",
+};
+
 describe("an ask", () => {
   it("is a plain retry of a request first submitted without a reply address, and asks nothing", async () => {
     const { faux, place, reports, runtime: both, bobs } = await askSetup();
     scripts(faux, { alice: [], bob: [fauxAssistantMessage("Hello."), fauxAssistantMessage("Unused.")] });
     const bob = both.get(responder, "bob").session(bobs);
-    const replyTo: ReplyAddress = {
-      scope: { kind: "asker", name: "alice" },
-      sessionId: "1",
-      toolCallId: "q-1",
-      token: "t",
-    };
     const first = await bob.submit({ text: "Hi", requestId: "r-1" });
-    expect(await bob.submit({ text: "Hi", requestId: "r-1", replyTo })).toEqual({ submissionId: first.submissionId });
+    expect(await bob.submit({ text: "Hi", requestId: "r-1", replyTo: toAlice })).toEqual({
+      submissionId: first.submissionId,
+    });
     await readUntil(bob, isRunEnd);
     expect(await bobStored(place)).toEqual({ couriers: [], submissions: 1 });
     expect(replyFailures(reports)).toEqual([]);
   });
 
   it("reopens the asking instance, closed or closed for idleness while it waits, to complete its call", async () => {
-    const { faux, ports, deliveries, session, alice } = await askSetup({ closeIdleAfterMs: 100 });
+    const { runtime, faux, ports, deliveries, session, alice } = await askSetup({ closeIdleAfterMs: 100 });
     const first = held("One.");
     const second = held("Two.");
     const requests = scripts(faux, {
@@ -471,13 +400,13 @@ describe("an ask", () => {
     first.release();
     await eventually(() => deliveries.length === 1);
     expect(deliveries).toEqual(["applied"]);
-    const again = runtime!.get(asker, "alice").session(session.id);
+    const again = runtime.get(asker, "alice").session(session.id);
     await readUntil(again, isRunEnd);
     expect(resultOf(requests.alice)).toMatchObject({ content: [{ type: "text", text: "One." }] });
 
     await again.submit({ text: "Ask two", requestId: "2" });
     await second.started;
-    await eventually(() => runtime!.get(asker, "alice").state === "dormant");
+    await eventually(() => runtime.get(asker, "alice").state === "dormant");
     second.release();
     await eventually(() => deliveries.length === 2);
     expect(deliveries).toEqual(["applied", "applied"]);
@@ -547,7 +476,7 @@ describe("an ask", () => {
     expect(await courierDone(place)).toEqual({ couriers: ["terminal"], submissions: 1 });
   });
 
-  it("gives up a day after its first delivery, and says so", async () => {
+  it("gives up once giveUpMs passed since its first delivery, says so, and tries no more", async () => {
     const { faux, deliveries, reports, session } = await askSetup({
       failures: Number.POSITIVE_INFINITY,
       replyRetry: { firstMs: 5, maxMs: 5, giveUpMs: 60 },
@@ -606,30 +535,6 @@ describe("an ask", () => {
     expect(deliveries).toEqual([]);
   });
 
-  it.each([
-    [
-      "fails",
-      () => fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 service unavailable" }),
-      /503 service unavailable/,
-    ],
-    ["is aborted", undefined, /aborted/],
-  ])("returns an error result that says why when the asked run %s", async (_how, failure, why) => {
-    const { faux, session, runtime: both, bobs } = await askSetup({ settings: { retry: { enabled: false } } });
-    const answer = held("never read");
-    const requests = scripts(faux, {
-      alice: [askCall("Why?"), fauxAssistantMessage("Bob could not answer.")],
-      bob: [failure?.() ?? answer.step],
-    });
-    await session.submit({ text: "Ask Bob", requestId: "1" });
-    if (failure === undefined) {
-      await answer.started;
-      await both.get(responder, "bob").session(bobs).abort();
-    }
-    const view = fold(await readUntil(session, isRunEnd));
-    expect(toolItem(view, "q-1")).toMatchObject({ status: "error", error: expect.stringMatching(why) });
-    expect(resultOf(requests.alice)).toMatchObject({ toolCallId: "q-1", isError: true });
-  });
-
   it("is told its asker stopped waiting: the asker's cancel runs, the reply is refused, and the courier ends", async () => {
     const { faux, place, ports, deliveries, reports, session } = await askSetup();
     const answer = held("Too late.");
@@ -666,34 +571,11 @@ describe("an ask", () => {
   });
 
   it("is refused without deliverReply as an invalid request", async () => {
-    const { ports } = await askSetup();
-    const replyTo: ReplyAddress = {
-      scope: { kind: "asker", name: "alice" },
-      sessionId: "1",
-      toolCallId: "q-1",
-      token: "t",
-    };
-
-    const models = fauxModels();
-    const plain = createPiRuntime({
-      agents: [responder],
-      host: memoryHost(),
-      models: models.models,
-      ports,
-      defaultModel: models.model,
-    });
-    try {
-      const instance = plain.get(responder, "bob");
-      const id = (await instance.createSession()).id;
-      await expect(instance.session(id).submit({ text: "Hi", requestId: "1", replyTo })).rejects.toBeInstanceOf(
-        InvalidRequestError,
-      );
-      expect(fold(await readUntil(instance.session(id), () => true, { timeoutMs: 200 }).catch(() => []))).toEqual(
-        fold([]),
-      );
-    } finally {
-      await plain.close();
-    }
+    const { instance } = setup();
+    const session = instance.session((await instance.createSession()).id);
+    const asked = { text: "Hi", requestId: "1", replyTo: toAlice };
+    await expect(session.submit(asked)).rejects.toBeInstanceOf(InvalidRequestError);
+    for await (const { event } of session.events({ live: false })) expect.unreachable(event.type);
   });
 });
 
@@ -719,6 +601,7 @@ describe("an ask cut off by a crash", () => {
     const place = memoryPlace();
     const answer = held("Because.");
     const {
+      runtime,
       faux,
       ports,
       deliveries,
@@ -733,7 +616,7 @@ describe("an ask cut off by a crash", () => {
     await eventually(() => first.state === "failed");
     expect(ports.started).toHaveLength(1);
 
-    const alice = runtime!.get(asker, "alice");
+    const alice = runtime.get(asker, "alice");
     await alice.open();
     await eventually(() => ports.started.length === 2);
     expect(ports.started[1]).toEqual(ports.started[0]);

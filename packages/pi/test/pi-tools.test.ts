@@ -1,12 +1,12 @@
 // Each test expects what the pi docs' "Tools for pi" says.
 
-import type { Message, SystemMessage } from "@earendil-works/pi-ai";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import type { FauxResponseFactory, FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
+import type { Message } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import { afterAll, afterEach, describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { afterAll, describe, expect, expectTypeOf, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineDeferredTool, defineDelegate, defineTool } from "@chia1104/motoko-core";
@@ -17,41 +17,29 @@ import type { AppExtension, PiRuntime } from "../src/index.ts";
 import { definePiTool } from "../src/tools.ts";
 import type { PiToolDefinition, PiToolSpec } from "../src/tools.ts";
 
-import { durableMemoryHost, fauxModels, memoryHost, memoryPlace } from "./helpers.ts";
+import {
+  call,
+  durableMemoryHost,
+  fauxModels,
+  memoryHost,
+  memoryPlace,
+  offered,
+  openRuntime,
+  recorded,
+} from "./helpers.ts";
 
 const sandbox = new CodemodeSandbox();
 afterAll(async () => {
   await sandbox.close();
 });
 
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
-
-const call = (name: string, args: Parameters<typeof fauxToolCall>[1], id: string) =>
-  fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
-
-function offered(messages: readonly Message[]): string[] {
-  const tools = new Set<string>();
-  for (const message of messages.filter((each): each is SystemMessage => each.role === "system")) {
-    for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
-    for (const tool of message.toolsAdded ?? []) tools.add(tool.name);
-  }
-  return [...tools].sort();
-}
+let runtime: PiRuntime;
 
 async function answer(agent: AgentDefinition, extensions: AppExtension[], steps: readonly FauxResponseStep[]) {
   const { faux, models, model } = fauxModels();
-  const requests: Message[][] = [];
-  faux.setResponses(
-    steps.map((step): FauxResponseFactory => (request, options, state, faux) => {
-      requests.push(request.messages);
-      return typeof step === "function" ? step(request, options, state, faux) : step;
-    }),
-  );
-  runtime = createPiRuntime({
+  const { requests, respond } = recorded(steps);
+  faux.setResponses(respond);
+  runtime = openRuntime({
     agents: [agent],
     host: memoryHost(),
     models,
@@ -67,6 +55,18 @@ async function answer(agent: AgentDefinition, extensions: AppExtension[], steps:
 
 const codemode: AppExtension = { extension: createCodemodeExtension({ sandbox, models: false }), tier: () => "exec" };
 const lastText = (messages: readonly Message[]) => JSON.stringify(messages.at(-1));
+
+const countNotes = definePiTool({
+  name: "count_notes",
+  description: "Count the notes.",
+  tier: "read",
+  callers: ["tools"],
+  parameters: z.object({}),
+  structuredOutput: z.object({ notes: z.number() }),
+  async execute() {
+    return { text: "There are 3 notes.", structuredOutput: { notes: 3 } };
+  },
+});
 
 describe("Tools for pi", () => {
   it("offers a lazy tool to the model only once tool_search loads it", async () => {
@@ -99,18 +99,7 @@ describe("Tools for pi", () => {
   });
 
   it("keeps a tool for other tools from the model, and hands a script that calls it its structured output", async () => {
-    const count = definePiTool({
-      name: "count_notes",
-      description: "Count the notes.",
-      tier: "read",
-      callers: ["tools"],
-      parameters: z.object({}),
-      structuredOutput: z.object({ notes: z.number() }),
-      async execute() {
-        return { text: "There are 3 notes.", structuredOutput: { notes: 3 } };
-      },
-    });
-    const notes = defineAgent({ kind: "notes", instructions: "You keep notes.", tools: [count] });
+    const notes = defineAgent({ kind: "notes", instructions: "You keep notes.", tools: [countNotes] });
     const script = "const { notes } = await tools.count_notes({}); text(`twice: ${notes * 2}`);";
     const { outcome, requests } = await answer(
       notes,
@@ -144,7 +133,7 @@ describe("Tools for pi", () => {
     const { faux, models, model } = fauxModels();
     const script = 'for (const id of ["1", "3"]) text(await tools.close_issue({ id }));';
     faux.setResponses([call("codemode", { code: script }, "cm-1"), fauxAssistantMessage("Closed both.")]);
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [triage],
       host: memoryHost(),
       models,
@@ -276,7 +265,7 @@ describe("Tools for pi", () => {
       parameters: z.object({ question: z.string() }),
       async start({ question }, { scope, replyTo: { sessionId, toolCallId, token } }) {
         started.push(question);
-        await runtime!.get(desk, scope.name).session(sessionId).reply({ toolCallId, token, text: "At noon." });
+        await runtime.get(desk, scope.name).session(sessionId).reply({ toolCallId, token, text: "At noon." });
       },
     });
     const desk: AgentDefinition = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [ask] });
@@ -311,17 +300,6 @@ describe("Tools for pi", () => {
         return { text: `Sunny in ${city}.` };
       },
     });
-    const count = definePiTool({
-      name: "count_notes",
-      description: "Count the notes.",
-      tier: "read",
-      callers: ["tools"],
-      parameters: z.object({}),
-      structuredOutput: z.object({ notes: z.number() }),
-      async execute() {
-        return { text: "There are 3 notes.", structuredOutput: { notes: 3 } };
-      },
-    });
     const clock = defineTool({
       name: "clock",
       description: "The time",
@@ -331,12 +309,12 @@ describe("Tools for pi", () => {
         return { text: "Noon." };
       },
     });
-    const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [weather, count, clock] });
+    const desk = defineAgent({ kind: "desk", instructions: "You run the desk.", tools: [weather, countNotes, clock] });
     const place = memoryPlace();
     const { faux, models, model } = fauxModels();
     const requests: Message[][] = [];
     const start = () =>
-      createPiRuntime({
+      openRuntime({
         agents: [desk],
         host: durableMemoryHost(place),
         models,
@@ -345,18 +323,13 @@ describe("Tools for pi", () => {
         extensionsFor: () => [{ extension: createToolSearchExtension(), tier: () => "read" }, codemode],
       });
     const ask = async (text: string, steps: readonly FauxResponseStep[]) => {
-      faux.setResponses(
-        steps.map((step): FauxResponseFactory => (request, options, state, faux) => {
-          requests.push(request.messages);
-          return typeof step === "function" ? step(request, options, state, faux) : step;
-        }),
-      );
-      const session = runtime!.get(desk, "alice").session(id);
+      faux.setResponses(recorded(steps, requests).respond);
+      const session = runtime.get(desk, "alice").session(id);
       return session.wait((await session.submit({ text, requestId: text })).submissionId);
     };
     runtime = start();
     const { id } = await runtime.get(desk, "alice").createSession();
-    const settings = () => runtime!.get(desk, "alice").session(id).settings();
+    const settings = () => runtime.get(desk, "alice").session(id).settings();
     expect((await settings()).tools).toEqual(["weather", "count_notes", "clock"]);
     await ask("Find the weather tool", [
       call("tool_search", { query: "weather" }, "ts-1"),
@@ -570,10 +543,8 @@ describe("definePiTool", () => {
     expectTypeOf(definePiTool(plain)).toEqualTypeOf<
       PiToolDefinition<Ports, typeof spec.parameters, JsonValue, undefined>
     >();
-    const unheld = { ...counted, structuredOutput: undefined };
-    // @ts-expect-error A spec of a tool with a schema holds it.
-    const held: Counted = unheld;
-    expect(held).toBeDefined();
+    // A spec of a tool with a schema holds it.
+    expectTypeOf({ ...counted, structuredOutput: undefined }).not.toExtend<Counted>();
   });
 
   it.each([[[]], [["agents"]]])("refuses callers %j", (callers) => {

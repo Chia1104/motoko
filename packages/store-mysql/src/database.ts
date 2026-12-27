@@ -43,6 +43,10 @@ export function rowsOf<Row extends Record<string, unknown>>(db: Database, query:
   return db.execute<Row>(query, "objects");
 }
 
+/** mysql2 parses a JSON column. A pool with `jsonStrings` returns its text instead. */
+export const jsonValue = <T>(value: unknown, empty: T): T =>
+  value === null || value === undefined ? empty : typeof value === "string" ? (JSON.parse(value) as T) : (value as T);
+
 export async function run(db: Database, query: SQL): Promise<ResultSetHeader> {
   const [header] = (await db.execute(query)) as unknown as [ResultSetHeader];
   return header;
@@ -150,7 +154,8 @@ const TRANSIENT_ERRNOS = new Set([
 const TRANSIENT_MESSAGE = /Connection lost|connection is in closed state|server closed the connection/i;
 
 /**
- * True for a failure of the connection, not of the statement. The statement may then be retried if it is idempotent.
+ * True for a failure of the connection, a deadlock or an interrupted query, after which an idempotent statement may be
+ * sent again.
  */
 export function isTransientError(error: unknown): boolean {
   for (const link of causes(error)) {

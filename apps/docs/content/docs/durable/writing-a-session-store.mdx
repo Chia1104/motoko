@@ -27,18 +27,19 @@ The suite checks what the runtime relies on:
 - A `commit` lands only while the session is at the version it read, and a new version never repeats an earlier one.
   Of commits that race at one version, exactly one lands. A refused commit writes neither its document nor its
   entries.
-- A commit that lands makes its `child` at version 1 with an empty log, after the scope's other sessions. A refused
-  commit makes none. Of commits that race at one version, only the one that lands makes its child.
+- A commit that lands makes its `children` in order, each at version 1 with an empty log, after the scope's other
+  sessions. A refused commit makes none. Of commits that race at one version, only the one that lands makes its
+  children.
 - `list` returns a scope's sessions oldest first. Two scopes are kept apart, even for one session id.
 - A scope whose kind and name are as long as a scope allows keeps its sessions. Its kind and name are 1,024 random
   ideographs each, about 6 KB that do not compress, which is more than an index entry holds on some databases.
-- `delete` takes the session's log with it, and the store refuses a commit to a deleted session.
+- `delete` takes the session's log with it, and the store refuses a commit to a deleted session. A `create` with the
+  deleted session's `requestId` makes a new one.
 - A session id the store never created reads as no session instead of an error, whatever its code units.
 - Documents and entries come back as the JSON they were. The suite checks strings with NUL, lone surrogates and
   astral characters, numbers, and a string of 100,000 characters.
 
-Each case makes its own scopes, so the store may hold other sessions. `memorySessionStore` passes the suite in the
-package's tests.
+Each case makes its own scopes, so the store may hold other sessions.
 
 ### Across a crash
 

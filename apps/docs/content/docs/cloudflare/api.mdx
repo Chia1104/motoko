@@ -60,13 +60,47 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
       type: "(report: InstanceReport) => void",
       description: <>As <code>createPiRuntime</code> takes it. It receives the failures that fail no call of the app's.</>,
     },
+    onEvent: {
+      type: "(event: InstanceEvent) => void | Promise<void>",
+      description: <>As <code>createPiRuntime</code> takes it. It hears every session's events as they are committed, whether or not a session has a reader.</>,
+      default: "none",
+      typeDescriptionLink: "/docs/pi/events-from-committed-state#every-sessions-events",
+    },
+    nestedApprovalTimeoutMs: {
+      type: "number",
+      description: <>As <code>createPiRuntime</code> takes it. How long a nested call waits for a decision, in ms.</>,
+      default: "an hour",
+      typeDescriptionLink: "/docs/pi/durable-approval#how-long-a-nested-call-waits",
+    },
     settings: {
       type: 'HarnessOptions["settings"]',
       description: <>As <code>createPiRuntime</code> takes it. The runtime sets <code>extensions</code> itself.</>,
     },
+    extensionsFor: {
+      type: "(scope) => AppExtension[]",
+      description: <>As <code>createPiRuntime</code> takes it. The app's pi-durable extensions for the instance.</>,
+      default: "none",
+      typeDescriptionLink: "/docs/pi/app-extensions",
+    },
+    telemetryFor: {
+      type: "(scope) => TelemetryContext",
+      description: <>As <code>createPiRuntime</code> takes it. The instance's pi-telemetry.</>,
+      default: "pi's, which records nothing",
+    },
+    envFor: {
+      type: "(scope) => HarnessOptions['env']",
+      description: <>As <code>createPiRuntime</code> takes it. It builds the instance's <code>ExecutionEnv</code>.</>,
+      default: "none",
+    },
     deliverReply: {
       type: "DeliverReply",
       description: <>As <code>createPiRuntime</code> takes it. It carries an ask's answer to its asker.</>,
+    },
+    autoApprove: {
+      type: "(call, api, context) => boolean | Promise<boolean>",
+      description: <>As <code>createPiRuntime</code> takes it. It decides a call the session's rule or the agent's policy gates, before an operator is asked.</>,
+      default: "none: an operator decides every gated call",
+      typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",
     },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
@@ -121,11 +155,8 @@ The options are those of `createPiRuntime` for one agent. `@chia1104/motoko-pi` 
 [the runtime page](/docs/pi/the-runtime) describes, with this object's scope.
 [Authorization](/docs/cloudflare/authorization) covers `authorize` and `sessionOptions`.
 
-`instance()` resolves to motoko-pi's `PiInstance`. It has `createSession`, `listSessions`, `usage`, `export`, `import`
-and `session(id)`, as [the session contract](/docs/core/the-session-contract) describes them. A session has `submit`,
-`continue`, `withdraw`, `wait`, `events`, `approve`, `reply`, `abort`, `compact`, `configure`, `settings`, `usage`,
-`image`, `rename` and `delete`. `PiInstance` adds motoko-pi's `state`, `open`, `resume`, `refreshModels`,
-`refreshExtensions` and `close`.
+`instance()` resolves to motoko-pi's `PiInstance`. That is [the session contract](/docs/core/the-session-contract)'s
+instance with [motoko-pi's lifecycle](/docs/pi/the-runtime#an-instances-lifecycle) on top.
 
 ## Installing it
 
@@ -146,11 +177,3 @@ changes, so a pending wake-up outlives a deploy.
 
 `dispose()` closes the runtime, with its instance's Harness, its lease and the wake job's wait on its work. The stored
 data and the wake job stay. A later call, or the job, opens a new runtime.
-
-## The browser's side
-
-The client and the hook come from [`@chia1104/motoko-client`](/docs/client). The browser makes the client with
-`motokoClient(webSocketTransport(socket))` over the SDK's socket, and follows a session with
-`useMotokoSession(client, sessionId)`. [The client's API](/docs/client/api) lists them.
-[Over a WebSocket](/docs/client/the-client-and-its-transports#over-a-websocket) says how the socket transport queues
-calls, fails the calls a close cut off, and follows again on every `open`.

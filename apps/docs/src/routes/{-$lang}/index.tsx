@@ -1,7 +1,6 @@
 import { Link, createFileRoute, notFound } from "@tanstack/react-router";
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 import { BookOpen, ChevronRight, Terminal } from "lucide-react";
-import { useTranslation } from "react-i18next";
 
 import { GlyphStage } from "../../components/ascii/glyph-stage.tsx";
 import { PortraitField } from "../../components/ascii/portrait-field.tsx";
@@ -9,7 +8,7 @@ import { button } from "../../components/button.ts";
 import { SessionDemo } from "../../components/session-demo.tsx";
 import { Panel, Sheet } from "../../components/sheet.tsx";
 import { SiteFooter } from "../../components/site-footer.tsx";
-import { translators, useLocale } from "../../lib/i18n.ts";
+import { catalogs, useCatalog, useLocale } from "../../lib/i18n.ts";
 import { baseOptions } from "../../lib/layout.tsx";
 import { DEFAULT_LOCALE, langParam, localeOf } from "../../lib/locale.ts";
 
@@ -54,14 +53,14 @@ export const Route = createFileRoute("/{-$lang}/")({
     if (!localeOf(params.lang)) throw notFound();
   },
   head: ({ params }) => {
-    const { t } = translators[localeOf(params.lang) ?? DEFAULT_LOCALE];
+    const t = catalogs[localeOf(params.lang) ?? DEFAULT_LOCALE];
 
     return {
       meta: [
-        { title: t("meta.title") },
-        { name: "description", content: t("meta.description") },
-        { property: "og:title", content: t("meta.title") },
-        { property: "og:description", content: t("meta.description") },
+        { title: t.meta.title },
+        { name: "description", content: t.meta.description },
+        { property: "og:title", content: t.meta.title },
+        { property: "og:description", content: t.meta.description },
       ],
     };
   },
@@ -69,7 +68,7 @@ export const Route = createFileRoute("/{-$lang}/")({
 });
 
 function Home() {
-  const { t } = useTranslation();
+  const t = useCatalog();
   const locale = useLocale();
   const lang = langParam(locale);
 
@@ -82,23 +81,21 @@ function Home() {
             <div className="grid items-center md:grid-cols-[minmax(0,1fr)_44%]">
               <div className="px-5 py-9 sm:px-8 lg:px-12 lg:py-12">
                 <h1 className="flex items-baseline gap-[0.12em] text-[min(20vw,5rem)] leading-none md:text-8xl lg:text-9xl">
-                  {t("home.title")}
+                  {t.home.title}
                   <span className="bg-fd-primary h-[0.68em] w-[0.32em]" aria-hidden="true" />
                 </h1>
                 <p className="mt-5 max-w-[22em] text-2xl leading-tight font-medium text-balance lg:text-[1.75rem]">
-                  {t("home.tagline")}
+                  {t.home.tagline}
                 </p>
-                <p className="text-fd-muted-foreground mt-4 max-w-[28em] leading-relaxed text-pretty">
-                  {t("home.lede")}
-                </p>
+                <p className="text-fd-muted-foreground mt-4 max-w-[28em] leading-relaxed text-pretty">{t.home.lede}</p>
                 <div className="mt-7 flex flex-wrap gap-3 max-[360px]:[&_svg]:hidden">
                   <Link to="/{-$lang}/docs/$" params={{ lang, _splat: "quickstart" }} className={button.primary}>
                     <Terminal size={16} aria-hidden="true" />
-                    {t("home.start")}
+                    {t.home.start}
                   </Link>
                   <Link to="/{-$lang}/docs/$" params={{ lang, _splat: "" }} className={button.outline}>
                     <BookOpen size={16} aria-hidden="true" />
-                    {t("home.docs")}
+                    {t.home.docs}
                   </Link>
                 </div>
               </div>
@@ -106,7 +103,7 @@ function Home() {
                 <PortraitField className="aspect-square w-full shrink-0" />
               </div>
             </div>
-            <nav aria-label={t("home.hosts")} className="border-fd-border grid grid-cols-2 border-t md:grid-cols-4">
+            <nav aria-label={t.home.hosts} className="border-fd-border grid grid-cols-2 border-t md:grid-cols-4">
               {HOSTS.map(({ name, page, path }) => (
                 <Link
                   key={name}
@@ -118,8 +115,8 @@ function Home() {
                     <path fillRule="evenodd" d={path} />
                   </svg>
                   <span>
-                    <span className="font-pixel block text-lg leading-tight">{t(`home.host.${name}.name`)}</span>
-                    <span className="text-fd-muted-foreground block text-xs">{t(`home.host.${name}.detail`)}</span>
+                    <span className="font-pixel block text-lg leading-tight">{t.home.host[name].name}</span>
+                    <span className="text-fd-muted-foreground block text-xs">{t.home.host[name].detail}</span>
                   </span>
                 </Link>
               ))}
@@ -127,19 +124,19 @@ function Home() {
           </Panel>
           <Panel className="grid items-center gap-6 px-5 py-9 sm:px-8 md:grid-cols-[2fr_3fr] lg:gap-14 lg:p-12">
             <div>
-              <h2 className="text-3xl lg:text-4xl">{t("home.demo.title")}</h2>
-              <p className="text-fd-muted-foreground mt-3 leading-relaxed text-pretty">{t("home.demo.lede")}</p>
+              <h2 className="text-3xl lg:text-4xl">{t.home.demo.title}</h2>
+              <p className="text-fd-muted-foreground mt-3 leading-relaxed text-pretty">{t.home.demo.lede}</p>
               <Link to="/{-$lang}/docs/$" params={{ lang, _splat: "core/the-session-contract" }} className={GUIDE}>
-                {t("home.demo.guide")}
+                {t.home.demo.guide}
               </Link>
             </div>
             <SessionDemo />
           </Panel>
           <Panel>
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 px-5 py-6 sm:px-8 lg:px-12">
-              <h2 className="text-3xl lg:text-4xl">{t("home.packages")}</h2>
+              <h2 className="text-3xl lg:text-4xl">{t.home.packages}</h2>
               <Link to="/{-$lang}/docs/$" params={{ lang, _splat: "choosing-packages" }} className={GUIDE}>
-                {t("home.choose")}
+                {t.home.choose}
               </Link>
             </div>
             {GROUPS.map(({ group, packages }) => (
@@ -147,7 +144,7 @@ function Home() {
                 key={group}
                 className="border-fd-border grid border-t md:grid-cols-[11rem_1fr] lg:grid-cols-[15rem_1fr]"
               >
-                <h3 className="bg-fd-muted px-5 py-3 text-lg sm:px-8 lg:ps-12">{t(`home.group.${group}`)}</h3>
+                <h3 className="bg-fd-muted px-5 py-3 text-lg sm:px-8 lg:ps-12">{t.home.group[group]}</h3>
                 <ul className="divide-fd-border divide-y">
                   {packages.map((name) => (
                     <li key={name}>
@@ -160,7 +157,7 @@ function Home() {
                           @chia1104/motoko-{name}
                         </span>
                         <span className="text-fd-muted-foreground text-sm max-lg:col-start-1">
-                          {t(`home.package.${name}`)}
+                          {t.home.package[name]}
                         </span>
                         <ChevronRight
                           size={16}

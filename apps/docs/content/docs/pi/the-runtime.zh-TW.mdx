@@ -38,7 +38,7 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
           把訊息和工具結果裡圖片的位元組存在 <code>store</code>。entry 改用參照持有這些圖片。
         </>
       ),
-      default: "none, so the entries hold the images",
+      default: "無，圖片存在 entry 裡",
       typeDescriptionLink: "/docs/core/images#an-image-store",
     },
     models: {
@@ -75,19 +75,19 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       type: "(event: InstanceEvent) => void | Promise<void>",
       typeDescription: "({ scope, sessionId, event }) => void | Promise<void>",
       description: "每個 session 的 event 一 commit 就聽到，不論 session 有沒有讀取者。",
-      default: "none",
+      default: "無",
       typeDescriptionLink: "/docs/pi/events-from-committed-state#every-sessions-events",
     },
     closeIdleAfterMs: {
       type: "number",
       description: "instance 閒置這麼久之後就關閉它，單位是 ms。",
-      default: "never",
+      default: "永不",
       typeDescriptionLink: "/docs/pi/closing-idle-instances",
     },
     nestedApprovalTimeoutMs: {
       type: "number",
       description: "巢狀呼叫等待決定的時間，單位是 ms。",
-      default: "an hour",
+      default: "一小時",
       typeDescriptionLink: "/docs/pi/durable-approval",
     },
     settings: {
@@ -101,13 +101,13 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
     extensionsFor: {
       type: "(scope) => AppExtension[]",
       description: "app 給一個 instance 的 pi-durable extension。",
-      default: "none",
+      default: "無",
       typeDescriptionLink: "/docs/pi/app-extensions",
     },
     telemetryFor: {
       type: "(scope) => TelemetryContext",
       description: "一個 instance 的 pi-telemetry。",
-      default: "pi's, which records nothing",
+      default: "pi 的，不記錄任何東西",
     },
     envFor: {
       type: "(scope) => HarnessOptions['env']",
@@ -116,7 +116,7 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
           pi-durable 的 env，用來建構 instance 的 <code>ExecutionEnv</code>。
         </>
       ),
-      default: "none",
+      default: "無",
     },
     deliverReply: {
       type: "(reply, signal) => Promise<void>",
@@ -132,7 +132,7 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
       description: "ask 的回答送達失敗時，runtime 如何重試送達。",
-      default: "REPLY_RETRY, from 1 s up to 5 min, for a day",
+      default: "REPLY_RETRY，從 1 s 到最多 5 分鐘，持續一天",
       typeDescriptionLink: "/docs/core/deferred-tools#asks",
     },
   }}
@@ -143,7 +143,8 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
 - 某個 agent 有一個工具，它的 `runtime` 指定 `"pi"` 以外的 runtime；
 - 兩個 agent 定義有相同的 kind，delegate 能到達的 sub-agent 也算在內；
 - 選項同時有或都沒有 `models` 和 `modelsFor`，或同時有或都沒有 `ports` 和 `portsFor`；
-- `closeIdleAfterMs` 或 `nestedApprovalTimeoutMs` 不是正的毫秒數。
+- `closeIdleAfterMs` 或 `nestedApprovalTimeoutMs` 不是正的毫秒數；
+- `replyRetry` 或 `images` 的某個值超出範圍，或 `images.store` 沒有 `put` 或 `get`。
 
 `models` 是 `ModelsSource`，也就是 pi-ai 的 `Models`，或回傳目前那個 `Models` 的函式。runtime 原樣把它傳給 pi-durable。runtime 依選項的名稱分辨靜態選項和解析函式，從不依 `typeof` 判斷。`ports` 物件本身可以是可呼叫的，`models` 也可以是 pi 的函式。
 
@@ -171,7 +172,7 @@ app 呼叫這些方法來操控生命週期：
 - `resume()` 用於 alarm 已觸發的 `alarm` host。它執行到期的工作，以及已消失的行程留下的工作。
 - `refreshModels()` 立刻重新解析 `modelsFor`，讓進行中的 run 在下一次模型請求就使用新結果。instance 沒有開啟時，它什麼都不做；`models` 是靜態的時候，它也什麼都不做。
 - `refreshExtensions()` 重新解析 `extensionsFor`，並換上結果（[重新整理](/docs/pi/app-extensions#refreshing)）。
-- `close()` 永久結束 instance。`runtime.close()` 結束 runtime 的每個 instance。
+- `close()` 永久結束 instance。`runtime.close()` 結束 runtime 的每個 instance。兩者都在 lease 釋放之後才 resolve，instance 已經在結束時也一樣。
 
 設定 `closeIdleAfterMs` 時，instance 閒置後會關閉，並在下一次呼叫時重新開啟（[關閉閒置的 instance](/docs/pi/closing-idle-instances)）。重啟之後，`runtime.recover()` 會開啟上一個行程留下工作的 instance（[重啟後的復原](/docs/pi/recovering-after-a-restart)）。
 
@@ -187,7 +188,7 @@ session 是一段 pi-durable 對話。app 對忙碌的 session 送出 input 時�
 
 `withdraw` 依 `submit` 回傳的 `submissionId`，收回仍在等待的 input。session 沒有這個 submission 時，或它是 ask 的 input 時，`withdraw` 以 `InvalidRequestError` reject。`abort` 丟棄所有等待中的 input，和 pi-durable 的 abort 一樣。
 
-runtime 把 steer 存成 `motoko.steer` entry，而不是 `pi.user`，不論這個 steer 落在哪一次 run。這樣 stream 就能分辨加入 run 的 input，和失敗的 run 交給下一次 run 的 input。其他帶有 `metadata` 的 input，runtime 存成 `motoko.input`（[Input 的 metadata](/docs/pi/app-extensions#input-metadata)）。`settings` 裡 pi-durable 的 `steeringMode` 和 `followUpMode` 決定一個邊界只取用第一個等待中的 steer 或 follow-up，還是全部取用。
+runtime 把 steer 存成 `motoko.steer` entry，而不是 `pi.user`，不論這個 steer 落在哪一次 run。這樣 stream 就能分辨加入 run 的 input，和失敗的 run 交給下一次 run 的 input。其他帶有 `metadata` 的 input，runtime 存成 `motoko.input`（[Input metadata](/docs/pi/app-extensions#input-metadata)）。`settings` 裡 pi-durable 的 `steeringMode` 和 `followUpMode` 決定一個邊界只取用第一個等待中的 steer 或 follow-up，還是全部取用。
 
 等待中 input 的 `configure`（[訊息帶的變更](/docs/core/what-a-session-runs-with#a-messages-change)）存在 `runtime.input-changes` 文件裡等待。帶有變更的 input 在等待時，run 一回答，agent 的 `onYield` hook 就會要求一個 `runtime.input-changes` task。這個 task 的 commit 在 pi-durable 放入接下來的 input 之前，套用它們的變更，而 `followUpMode` 決定接下來是哪些 input。stream 把這個 task 顯示為收尾（[`afterRun`](/docs/pi/app-extensions#afterrun)）。app 的 `onYield` hook 以 task 做出決定時，runtime 把自己的 task 加進去。app 的 hook 決定讓 run 繼續時，runtime 改為要求自己的 task，由這個 task 把 continuation 交回去。pi-durable 在這個 task 之後的 commit 採用 continuation，除非那時有訊息在等待，這時它改為放入這則訊息。agent 的 `answer` 那一輪也會結束 run，這時由 `afterTools` hook 要求這個 task，stream 不為它顯示收尾。以其他方式結束的 run 會把它的 input 留給下一次 `submit`、`continue` 或 ask，由那次的 commit 在放入它們時套用它們的變更。
 
@@ -237,7 +238,7 @@ type InstanceReport =
 
 `state_invalid` 以 `state` 指名一個狀態，它保存的值被 schema 拒絕，`error` 是 schema 的錯誤。這個狀態讀成了它的 `initial`（[Session 狀態](/docs/core/session-state#changing-its-shape)）。
 
-`image_missing` 指出 image store 已經不再保有的圖片。模型改以文字讀取它。`image_read_failed` 指出 store 在 `retry` 允許的嘗試次數之後，仍無法提供的圖片。模型同樣改以文字讀取這張圖片（[image store](/docs/core/images#an-image-store)）。
+`image_missing` 指出 image store 已經不再保有的圖片。模型改以文字讀取它。`image_read_failed` 指出 store 在 `retry` 允許的嘗試次數之後，仍無法提供的圖片。模型同樣改以文字讀取這張圖片（[圖片 store](/docs/core/images#an-image-store)）。
 
 `reply_failed` 指出一個 ask，`deliverReply` 沒能送達它的回覆。除非 `gaveUp` 為 true，否則 runtime 會重試。一個 ask 的請求最初送出時沒有回覆地址，runtime 也會回報 `reply_failed`，並帶有 `gaveUp` 和 `attempt: 0`。那次 run 的回答不會送到任何人手上。
 

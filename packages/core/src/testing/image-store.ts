@@ -1,12 +1,7 @@
 import type { ImageStore } from "../images.ts";
+import type { ConformanceRunner } from "../testing.ts";
 
 import { assertEqual, fail } from "./harness.ts";
-
-/** The test runner's `describe` and `it`, such as Vitest's. */
-interface Runner {
-  readonly describe: (name: string, body: () => void) => void;
-  readonly it: (name: string, body: () => Promise<void>) => void;
-}
 
 /** Calls `use` once with an image store, then cleans up whatever it holds. */
 export type ImageStoreProvider = (use: (store: ImageStore) => Promise<void>) => Promise<void>;
@@ -33,7 +28,7 @@ const cases: Record<string, (store: ImageStore) => Promise<void>> = {
     assertEqual(await store.get(keyIn(hex(64))), undefined, "a key it never held");
   },
 
-  async "takes the same key again, as a retry puts it, and keeps one object"(store) {
+  async "takes the same key again, as a retry puts it"(store) {
     const key = keyIn(hex(64));
     const bytes = Uint8Array.of(1, 2, 3);
     await store.put(key, bytes, "image/png");
@@ -53,7 +48,11 @@ const cases: Record<string, (store: ImageStore) => Promise<void>> = {
  * Registers what every image store must do under `name`: give back exactly the bytes it was given, and take a key
  * again. Each case works on keys no other case uses, so one store, such as a shared bucket, may serve them all.
  */
-export function registerImageStoreConformance(runner: Runner, name: string, withStore: ImageStoreProvider): void {
+export function registerImageStoreConformance(
+  runner: ConformanceRunner,
+  name: string,
+  withStore: ImageStoreProvider,
+): void {
   runner.describe(name, () => {
     for (const [title, run] of Object.entries(cases)) runner.it(title, () => withStore(run));
   });

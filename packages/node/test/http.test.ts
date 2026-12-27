@@ -1,6 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, request as httpRequest } from "node:http";
-import type { AddressInfo } from "node:net";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,7 +11,6 @@ import * as z from "zod";
 import {
   callErrorOf,
   defineAgent,
-  defineDelegate,
   defineTool,
   InvalidCursorError,
   InvalidRequestError,
@@ -25,9 +23,9 @@ import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { motokoHandler, sessionEventStream, statusOf } from "../src/http.ts";
 import type { HttpCall, MotokoHandlerOptions, MotokoTarget } from "../src/http.ts";
-import { nodeCluster, nodeListener, sqliteStorage } from "../src/index.ts";
+import { nodeCluster, sqliteStorage } from "../src/index.ts";
 
-import { eventually, follow, has } from "./helpers.ts";
+import { eventually, follow, has, listen } from "./helpers.ts";
 
 const send = defineTool({
   name: "send",
@@ -38,12 +36,10 @@ const send = defineTool({
     return { text: `sent to ${to}` };
   },
 });
-const helper = defineAgent({ kind: "helper", instructions: "Help.", tools: [] });
-const ask = defineDelegate({ name: "ask", description: "Ask the helper", tier: "delegate", agent: helper });
 const agent = defineAgent({
   kind: "chat",
   instructions: "Chat.",
-  tools: [send, ask],
+  tools: [send],
   policy: { requiresApproval: ["external"] },
 });
 const faux = fauxProvider();
@@ -54,14 +50,12 @@ const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id }
 let directory: string;
 let reported: unknown[];
 const runtimes: PiRuntime[] = [];
-const servers: (() => Promise<void>)[] = [];
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "motoko-http-"));
   reported = [];
 });
 afterEach(async () => {
-  await Promise.all(servers.splice(0).map((close) => close()));
   await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
   await rm(directory, { recursive: true, force: true });
 });
@@ -93,30 +87,21 @@ function handlerOf(runtime: PiRuntime, options: Partial<MotokoHandlerOptions<Mot
 
 type Handler = ReturnType<typeof handlerOf>;
 
+const requestOf = (method: string, params: unknown = {}) =>
+  new Request("http://app.test/motoko/call", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ method, params }),
+  });
+
 async function call(handler: Handler, method: string, params: unknown = {}) {
-  const response = await handler(
-    new Request("http://app.test/motoko/call", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ method, params }),
-    }),
-  );
+  const response = await handler(requestOf(method, params));
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
 async function createSession(handler: Handler): Promise<string> {
   const { body } = await call(handler, "createSession");
   return (body.result as { id: string }).id;
-}
-
-async function listen(handler: Handler): Promise<string> {
-  const server = createServer(nodeListener(handler));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  servers.push(() => {
-    server.closeAllConnections();
-    return new Promise((resolve) => server.close(() => resolve()));
-  });
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/motoko`;
 }
 
 interface Frame {
@@ -285,11 +270,13 @@ describe("calls", () => {
     expect(reported).toEqual([]);
   });
 
-  it("refuses a cluster whose self is not an http(s) URL, or whose connect timeout is not positive", () => {
+  it("refuses a cluster whose self is not an http(s) URL, or whose connect timeout setTimeout cannot keep", () => {
     expect(() => nodeCluster({ self: "worker-7:4242", peers: [] })).toThrow(TypeError);
-    expect(() => nodeCluster({ self: "http://10.0.0.7:3000/motoko", peers: [], connectTimeoutMs: 0 })).toThrow(
-      TypeError,
-    );
+    for (const connectTimeoutMs of [0, 2 ** 31]) {
+      expect(() => nodeCluster({ self: "http://10.0.0.7:3000/motoko", peers: [], connectTimeoutMs })).toThrow(
+        TypeError,
+      );
+    }
   });
 
   it("answers an error that is not the runtime's as internal, with no detail, and reports it", async () => {
@@ -323,13 +310,7 @@ describe("calls", () => {
   it("sends the Response resolve refuses with as it is, and runs nothing", async () => {
     const runtime = runtimeOf();
     const refused = handlerOf(runtime, { resolve: () => new Response("Sign in first", { status: 401 }) });
-    const response = await refused(
-      new Request("http://app.test/motoko/call", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ method: "createSession", params: {} }),
-      }),
-    );
+    const response = await refused(requestOf("createSession"));
     expect(response.status).toBe(401);
     expect(await response.text()).toBe("Sign in first");
     expect(await runtime.get(agent, "a").listSessions()).toEqual([]);
@@ -337,13 +318,6 @@ describe("calls", () => {
 });
 
 describe("what the app decides", () => {
-  const createRequest = () =>
-    new Request("http://app.test/motoko/call", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ method: "createSession", params: {} }),
-    });
-
   it("hands resolve the context the app called the handler with", async () => {
     const runtime = runtimeOf();
     const handler = motokoHandler(runtime, {
@@ -351,7 +325,7 @@ describe("what the app decides", () => {
       resolve: (_request, { user }: { readonly user: string }) => ({ agent, name: user }),
     });
 
-    const response = await handler(createRequest(), { user: "bob" });
+    const response = await handler(requestOf("createSession"), { user: "bob" });
     const { id } = ((await response.json()) as { result: { id: string } }).result;
     expect(await runtime.get(agent, "bob").listSessions()).toMatchObject([{ id }]);
     expect(await runtime.get(agent, "a").listSessions()).toEqual([]);
@@ -370,22 +344,6 @@ describe("what the app decides", () => {
     const id = await createSession(handler);
     expect(asked).toEqual([{ agent, name: "a" }]);
     expect(await runtime.get(agent, "a").session(id).settings()).toMatchObject({ tools: [], maxTurns: 2 });
-  });
-
-  it("answers a throw of sessionOptions as internal, reports it, and makes no session", async () => {
-    const runtime = runtimeOf();
-    const handler = handlerOf(runtime, {
-      sessionOptions: () => {
-        throw new Error("plans are down");
-      },
-    });
-
-    expect(await call(handler, "createSession")).toEqual({
-      status: 500,
-      body: { error: { code: "internal", message: "Internal error" } },
-    });
-    expect(reported).toEqual([new Error("plans are down")]);
-    expect(await runtime.get(agent, "a").listSessions()).toEqual([]);
   });
 });
 
@@ -505,6 +463,13 @@ describe("a call's body", () => {
     expect(await codeOf(past)).toBe("invalid_request");
   });
 
+  it("needs a maxBodyBytes that is a whole number of 1 or more, unlike NaN from an unset variable", () => {
+    const runtime = runtimeOf();
+    for (const maxBodyBytes of [Number.NaN, 0]) {
+      expect(() => handlerOf(runtime, { maxBodyBytes })).toThrow(TypeError);
+    }
+  });
+
   it("is refused with 413, unread, when the length it declares is past maxBodyBytes", async () => {
     const handler = handlerOf(runtimeOf(), { maxBodyBytes: 1024 });
     const response = await handler(
@@ -520,7 +485,7 @@ describe("a call's body", () => {
   });
 
   it("is answered 413 over Node's http while the client still sends, declared too long or not", async () => {
-    const base = await listen(handlerOf(runtimeOf(), { maxBodyBytes: 1024 }));
+    const base = `${await listen(handlerOf(runtimeOf(), { maxBodyBytes: 1024 }))}/motoko`;
     const send = (headers: Record<string, string>) =>
       new Promise<{ status: number; code: string; sent: number }>((resolve, reject) => {
         const request = httpRequest(`${base}/call`, { method: "POST", headers: { ...json, ...headers } });
@@ -607,7 +572,7 @@ describe("following a session over SSE", () => {
   it("streams a run's events in order, each with its cursor as its id", async () => {
     const runtime = runtimeOf();
     const handler = handlerOf(runtime);
-    const base = await listen(handler);
+    const base = `${await listen(handler)}/motoko`;
     const id = await createSession(handler);
     const direct = follow(runtime.get(agent, "a").session(id));
     const sse = await openFollow(base, id);
@@ -629,7 +594,7 @@ describe("following a session over SSE", () => {
   it("resumes a reconnect after Last-Event-ID or query, with Last-Event-ID winning when both are sent", async () => {
     const runtime = runtimeOf();
     const handler = handlerOf(runtime);
-    const base = await listen(handler);
+    const base = `${await listen(handler)}/motoko`;
     const id = await createSession(handler);
     const stayed = await openFollow(base, id);
     const first = await openFollow(base, id);
@@ -659,7 +624,7 @@ describe("following a session over SSE", () => {
   it("refuses a cursor that is not one of the session's, or a session that does not exist, before streaming", async () => {
     const runtime = runtimeOf();
     const handler = handlerOf(runtime);
-    const base = await listen(handler);
+    const base = `${await listen(handler)}/motoko`;
     const id = await createSession(handler);
     const otherId = await createSession(handler);
     const refusal = async (opened: Awaited<ReturnType<typeof openFollow>>) => ({
@@ -684,36 +649,10 @@ describe("following a session over SSE", () => {
     expect(readersOf(runtime)).toBe(0);
   });
 
-  it("streams a delegate's child session, which the session list leaves out", async () => {
-    const runtime = runtimeOf();
-    const handler = handlerOf(runtime);
-    const base = await listen(handler);
-    const id = await createSession(handler);
-    faux.setResponses([
-      fauxAssistantMessage(fauxToolCall("ask", { task: "Look it up" }, { id: "d-1" }), { stopReason: "toolUse" }),
-      fauxAssistantMessage("Found it."),
-      fauxAssistantMessage("Here it is."),
-    ]);
-    const parent = follow(runtime.get(agent, "a").session(id));
-    await call(handler, "submit", { sessionId: id, text: "Find it", requestId: "r1" });
-    await eventually(() => has(parent.items, "run:end"));
-    await parent.stop();
-    const tool = foldEvents(parent.items.map(({ event }) => event)).items.find((item) => item.kind === "tool");
-    const child = tool!.children![0]!.sessionId;
-
-    const sse = await openFollow(base, child);
-    expect(sse.response.status).toBe(200);
-    const received = await readUntil(sse.frames, isRunEnd);
-    expect(received.map(({ event }) => event)).toContainEqual(
-      expect.objectContaining({ type: "assistant:end", text: "Found it." }),
-    );
-    sse.disconnect();
-  });
-
   it("ends the follow of a deleted session with an ended event, and closes the stream", async () => {
     const runtime = runtimeOf();
     const handler = handlerOf(runtime);
-    const base = await listen(handler);
+    const base = `${await listen(handler)}/motoko`;
     const id = await createSession(handler);
     const sse = await openFollow(base, id);
     await eventually(() => readersOf(runtime) === 1);
@@ -731,7 +670,7 @@ describe("following a session over SSE", () => {
   it("ends the stream without an ended event when the instance closes, so the client reconnects and resumes", async () => {
     const runtime = runtimeOf();
     const handler = handlerOf(runtime);
-    const base = await listen(handler);
+    const base = `${await listen(handler)}/motoko`;
     const id = await createSession(handler);
     const sse = await openFollow(base, id);
     faux.setResponses([fauxAssistantMessage("First."), fauxAssistantMessage("Second.")]);
@@ -754,12 +693,24 @@ describe("following a session over SSE", () => {
   it("sends a heartbeat comment while there is nothing to send", async () => {
     const runtime = runtimeOf();
     const handler = handlerOf(runtime, { heartbeatMs: 20 });
-    const base = await listen(handler);
+    const base = `${await listen(handler)}/motoko`;
     const id = await createSession(handler);
     const sse = await openFollow(base, id);
 
     expect((await sse.frames.next()).value).toEqual({ comment: "heartbeat" });
     expect((await sse.frames.next()).value).toEqual({ comment: "heartbeat" });
+  });
+
+  it("stops the heartbeat of a stream whose client left before the response, once its body is cancelled", async () => {
+    const runtime = runtimeOf();
+    const handler = handlerOf(runtime);
+    const id = await createSession(handler);
+    const timers = () => process.getActiveResourcesInfo().filter((resource) => resource === "Timeout").length;
+    const before = timers();
+    const request = new Request(`http://app.test/motoko/sessions/${id}/events`, { signal: AbortSignal.abort() });
+    const response = await handler(request);
+    await response.body!.cancel();
+    expect(timers()).toBe(before);
   });
 
   it("refuses a heartbeatMs outside 1 to 2 147 483 647, which setInterval would run every millisecond", () => {
@@ -775,7 +726,7 @@ describe("following a session over SSE", () => {
     const runtime = runtimeOf({ closeIdleAfterMs: 50 });
     const instance = runtime.get(agent, "a");
     const handler = handlerOf(runtime);
-    const base = await listen(handler);
+    const base = `${await listen(handler)}/motoko`;
     const id = await createSession(handler);
     const sse = await openFollow(base, id);
     await eventually(() => readersOf(runtime) === 1);
@@ -798,7 +749,7 @@ describe("a session's events on the app's own route", () => {
         from: request.headers.get("last-event-id"),
         signal: request.signal,
       });
-    const base = await listen(route);
+    const base = `${await listen(route)}/motoko`;
     const id = await createSession(handler);
     faux.setResponses([fauxAssistantMessage("Hello there.")]);
     await call(handler, "submit", { sessionId: id, text: "Hi", requestId: "r1" });

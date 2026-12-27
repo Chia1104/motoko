@@ -23,10 +23,11 @@ export interface AsciiFieldProps {
   color: string;
   /** `#rrggbb` the glyphs under the pointer, and the picture's own red, are lit in. */
   lit: string;
-  /** Inks every glyph in full and leaves the darkest cells blank, for a picture; otherwise each is as bright as its cell. */
+  /**
+   * Inks every glyph in full and leaves the darkest cells blank: for a picture, which the field's own shading, each
+   * glyph as bright as its cell, would fade.
+   */
   solid?: boolean;
-  /** Most canvas pixels drawn per CSS pixel. */
-  maxDensity?: number;
   /** Told once the shader either paints or cannot run here, so the consumer can show a fallback. */
   onStatusChange?: (status: AsciiFieldStatus) => void;
   className?: string;
@@ -38,15 +39,7 @@ export interface AsciiFieldProps {
  * nothing until the page is idle, and nothing at all where WebGPU is missing. Under reduced motion, and on a device
  * that cannot hover, it holds still: no drift, no trail, no fades.
  */
-export function AsciiField({
-  picture = null,
-  color,
-  lit,
-  solid = false,
-  maxDensity = 1.5,
-  onStatusChange,
-  className,
-}: AsciiFieldProps) {
+export function AsciiField({ picture = null, color, lit, solid = false, onStatusChange, className }: AsciiFieldProps) {
   const idle = useIdle();
   const reduceEffects = useReducedEffects();
   const [status, setStatus] = useState<AsciiFieldStatus>(AsciiFieldStatus.Pending);
@@ -64,7 +57,6 @@ export function AsciiField({
             color={color}
             lit={lit}
             solid={solid}
-            maxDensity={maxDensity}
             animating={!reduceEffects}
             onReady={() => report(AsciiFieldStatus.Ready)}
             onUnavailable={() => report(AsciiFieldStatus.Unavailable)}

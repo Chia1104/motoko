@@ -18,7 +18,7 @@ app 把它已有的 `pg` `Pool` 傳給 store。store 不擁有這個連線池，
 
 | Entry                                     | 內容                                                                                                                  |
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `@chia1104/motoko-store-postgres`         | store、`createPostgresStore`、它的 [migration](/docs/store-postgres/migrations) 和錯誤類別                            |
+| `@chia1104/motoko-store-postgres`         | store（`createPostgresStore`）、它的 [migration](/docs/store-postgres/migrations) 和錯誤類別                          |
 | `@chia1104/motoko-store-postgres/schema`  | Drizzle 資料表，讓 app 用自己的 Drizzle 實例讀取 runtime 的資料                                                       |
 | `@chia1104/motoko-store-postgres/pglite`  | 建在 PGlite 實例上的同一個 store、`migrate` 和 `checkSchema`，供測試和本機開發使用                                    |
 | `@chia1104/motoko-store-postgres/durable` | `@chia1104/motoko-durable` runtime 的 `SessionStore`，[Durable session](/docs/store-postgres/durable-sessions) 說明它 |
@@ -54,7 +54,7 @@ store 的 lease 和 storage 只能成對使用。storage 用 lease 的那一列�
     ttlMs: {
       type: "number",
       default: "30_000",
-      description: "lease 沒有續約時能維持多久，也就是當機的持有者會擋住它的 scope 多久。至少為 100。",
+      description: "lease 沒有續約時能維持多久，也就是當機的持有者會擋住它的 scope 多久。範圍是 100 到 2 147 483 647。",
     },
     renewIntervalMs: {
       type: "number",
@@ -98,6 +98,7 @@ store 的 lease 和 storage 只能成對使用。storage 用 lease 的那一列�
 | `store.erase()`                           | 每個對話 1 個                                               |
 | `store.deleteScope()`                     | 1 個 schema 檢查，接著 1 個，同時指出持有者                 |
 | 一次 commit，不論內容為何                 | 2 個，一個讀取和一個帶守衛的寫入，每複製一份文件再加 1 個   |
+| 一次守衛拒絕的 commit                     | 3 個，最後一個用來查明原因                                  |
 | 載入文件，先 `findDocument` 再 `document` | 1 個，因為 find 也會讀取內容                                |
 | lease 續約                                | 每個 store 每個 `renewIntervalMs` 1 個                      |
 

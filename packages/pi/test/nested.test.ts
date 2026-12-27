@@ -3,28 +3,32 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
-import { afterAll, afterEach, describe, expect, it } from "vite-plus/test";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { ApprovalNotPendingError, defineAgent } from "@chia1104/motoko-core";
 import type { ApprovedBy, ToolContext } from "@chia1104/motoko-core";
-import { foldEvents } from "@chia1104/motoko-wire";
-import type { MotokoEvent, MotokoEventOf, StreamItem, ToolItem } from "@chia1104/motoko-wire";
+import type { MotokoEventOf, StreamItem } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime } from "../src/index.ts";
+import type { MotokoHost } from "../src/index.ts";
 import { definePiTool } from "../src/tools.ts";
 
 import {
+  asked,
   durableMemoryHost,
   eventually,
   expectEveryResumeFolds,
   fauxModels,
+  fold,
   follow,
+  isAsked,
   isRunEnd,
   memoryPlace,
+  openRuntime,
   readUntil,
   settledTypes,
+  toolItem,
 } from "./helpers.ts";
 
 interface Ports {
@@ -71,12 +75,6 @@ afterAll(async () => {
   await sandbox.close();
 });
 
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
-
 function start(
   host: MotokoHost,
   ports: Ports,
@@ -86,7 +84,7 @@ function start(
     nestedApprovalTimeoutMs,
   }: { models?: ReturnType<typeof fauxModels>; closeIdleAfterMs?: number; nestedApprovalTimeoutMs?: number } = {},
 ) {
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [notes],
     host,
     models: models.models,
@@ -107,13 +105,27 @@ const deleteByScript = [
 ];
 
 type Question = MotokoEventOf<"approval:request">;
-const isAsked = (event: MotokoEvent) => event.type === "approval:request";
-const questions = (items: readonly StreamItem[]) =>
-  items.flatMap(({ event }) => (event.type === "approval:request" ? [event] : []));
-const codemodeItem = (items: readonly StreamItem[]) =>
-  foldEvents(items.map((item) => item.event)).items.find(
-    (item): item is ToolItem => item.kind === "tool" && item.toolCallId === "cm-1",
-  );
+const codemodeItem = (items: readonly StreamItem[]) => toolItem(fold(items), "cm-1");
+
+describe("a call of the model's the gate holds", () => {
+  it("waits past nestedApprovalTimeoutMs, and a batch that decides it twice decides nothing", async () => {
+    const deleted: string[] = [];
+    const { faux, instance } = start(durableMemoryHost(), { deleted }, { nestedApprovalTimeoutMs: 20 });
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id: "rm-1" }), { stopReason: "toolUse" }),
+      fauxAssistantMessage("Deleted a."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Delete a", requestId: "1" });
+    await readUntil(session, isAsked);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const approval = { toolCallId: "rm-1", approved: true };
+    await expect(session.approve([approval, { ...approval, approved: false }])).rejects.toBeInstanceOf(TypeError);
+    expect(await session.approve([approval])).toEqual([{ toolCallId: "rm-1", outcome: "applied" }]);
+    await readUntil(session, isRunEnd);
+    expect(deleted).toEqual(["a"]);
+  });
+});
 
 describe("a nested call the gate holds", () => {
   it("is asked about under the script's call, decided after a restart, and the script carries on", async () => {
@@ -127,7 +139,7 @@ describe("a nested call the gate holds", () => {
     let reader = follow(instance.session(id));
     await instance.session(id).submit({ text: "Delete a", requestId: "1" });
     const live = [...(await reader.until((items) => items.some(({ event }) => isAsked(event))))];
-    const [question] = questions(live);
+    const [question] = asked(live);
     expect(question).toEqual<Question>({
       type: "approval:request",
       toolCallId: expect.stringMatching(/^cm-1\//) as string,
@@ -136,7 +148,7 @@ describe("a nested call the gate holds", () => {
       args: { key: "a" },
       parentToolCallId: "cm-1",
     });
-    expect(foldEvents(live.map((item) => item.event))).toMatchObject({
+    expect(fold(live)).toMatchObject({
       status: "awaiting_approval",
       pendingApprovals: [question!.toolCallId],
     });
@@ -148,12 +160,12 @@ describe("a nested call the gate holds", () => {
     expect(deleted).toEqual([]);
     await expectEveryResumeFolds(instance.session(id), live);
     await reader.stop();
-    await runtime!.close();
+    await instance.close();
 
     ({ instance } = start(durableMemoryHost(place), { deleted, approvedBy }, { models }));
     reader = follow(instance.session(id));
-    await reader.until((items) => questions(items).length > 0);
-    expect(questions(reader.items)).toEqual([question]);
+    await reader.until((items) => asked(items).length > 0);
+    expect(asked(reader.items)).toEqual([question]);
     expect((await instance.listSessions()).map((info) => info.status)).toEqual(["awaiting_approval"]);
     expect(await instance.session(id).approve([{ toolCallId: question!.toolCallId, approved: true }])).toEqual([
       { toolCallId: question!.toolCallId, outcome: "applied" },
@@ -182,7 +194,7 @@ describe("a nested call the gate holds", () => {
     expect(end).toMatchObject({ type: "tool:end", toolName: "codemode", status: "ok" });
     expect(items.at(-1)?.event).toEqual({ type: "run:end", reason: "done" });
     expect(codemodeItem(items)).not.toHaveProperty("nestedApprovals");
-    expect(foldEvents(items.map((item) => item.event))).toMatchObject({ status: "idle", pendingApprovals: [] });
+    expect(fold(items)).toMatchObject({ status: "idle", pendingApprovals: [] });
     expect((await instance.listSessions()).map((info) => info.status)).toEqual(["idle"]);
     await expectEveryResumeFolds(instance.session(id), items);
     await reader.stop();
@@ -195,8 +207,8 @@ describe("a nested call the gate holds", () => {
     const { id } = await instance.createSession();
     const reader = follow(instance.session(id));
     await instance.session(id).submit({ text: "Delete a", requestId: "1" });
-    await reader.until((items) => questions(items).length > 0);
-    const [question] = questions(reader.items);
+    await reader.until((items) => asked(items).length > 0);
+    const [question] = asked(reader.items);
     await instance.session(id).approve([{ toolCallId: question!.toolCallId, approved: false, comment: "Keep a." }]);
     const items = [...(await reader.until((read) => read.some(({ event }) => isRunEnd(event))))];
 
@@ -223,7 +235,7 @@ describe("a nested call the gate holds", () => {
     faux.setResponses(deleteByScript);
     const { id } = await instance.createSession();
     await instance.session(id).submit({ text: "Delete a", requestId: "1" });
-    const [question] = questions(await readUntil(instance.session(id), isAsked));
+    const [question] = asked(await readUntil(instance.session(id), isAsked));
     await new Promise((resolve) => setTimeout(resolve, idle * 5));
     expect(instance.state).toBe("open");
 
@@ -235,10 +247,8 @@ describe("a nested call the gate holds", () => {
 
   it("fails the script's call with no decision by its deadline, and its question ends then", async () => {
     const deleted: string[] = [];
-    let paused!: () => void;
-    let resume!: () => void;
-    const pausing = new Promise<void>((resolve) => (paused = resolve));
-    const resumed = new Promise<void>((resolve) => (resume = resolve));
+    const { promise: pausing, resolve: paused } = Promise.withResolvers<void>();
+    const { promise: resumed, resolve: resume } = Promise.withResolvers<void>();
     const ports: Ports = {
       deleted,
       pause: () => {
@@ -268,14 +278,14 @@ describe("a nested call the gate holds", () => {
       const lapsed = { approved: false, comment: "No decision arrived in time." };
       const ended = (items: readonly StreamItem[]) => items.some(({ event }) => event.type === "approval:resolved");
       const live = [...(await reader.until(ended, 2_000))];
-      const [question] = questions(live);
+      const [question] = asked(live);
       expect(question).toMatchObject({ toolName: "remove", args: { key: "a" }, parentToolCallId: "cm-1" });
       expect(live.find(({ event }) => event.type === "approval:resolved")?.event).toEqual({
         type: "approval:resolved",
         toolCallId: question!.toolCallId,
         ...lapsed,
       });
-      expect(foldEvents(live.map((item) => item.event))).toMatchObject({ status: "running", pendingApprovals: [] });
+      expect(fold(live)).toMatchObject({ status: "running", pendingApprovals: [] });
       expect((await instance.listSessions()).map((info) => info.status)).toEqual(["running"]);
       expect(codemodeItem(live)).toMatchObject({
         status: "running",

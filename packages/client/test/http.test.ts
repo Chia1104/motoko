@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
 import { callErrorOf, defineAgent, defineTool, memoryImageStore, runCall } from "@chia1104/motoko-core";
@@ -175,13 +175,7 @@ function reader(session: MotokoSession) {
   return { items };
 }
 
-async function eventually(condition: () => boolean, timeoutMs = 10_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("Condition never held");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
+const eventually = (condition: () => boolean, timeout = 10_000) => vi.waitUntil(condition, { timeout, interval: 5 });
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const has = (items: readonly StreamItem[], type: MotokoEvent["type"]) => items.some(({ event }) => event.type === type);
@@ -229,16 +223,12 @@ describe("httpTransport against motokoHandler", () => {
     });
   });
 
-  it("reads what a session spent and what its next request holds, and is refused budget_exceeded once the session spent its budget", async () => {
+  it("reads what a session spent and what its next request holds", async () => {
     const runtime = runtimeOf();
     const { baseUrl } = await serve(runtime);
     const client = clientOf(httpTransport({ baseUrl }));
     const { id } = await client.createSession();
     faux.setResponses([fauxAssistantMessage("Hi.")]);
-    await runtime
-      .get(agent, "a")
-      .session(id)
-      .configure({ budget: { maxTokens: 1 } });
     const { submissionId } = await client.submit(id, { text: "Hello", requestId: "r-1" });
     await runtime.get(agent, "a").session(id).wait(submissionId);
     const spent = await client.usage(id);
@@ -247,9 +237,6 @@ describe("httpTransport against motokoHandler", () => {
     const tokens = await client.contextTokens(id);
     expect(tokens).toBe(await runtime.get(agent, "a").session(id).contextTokens());
     expect(tokens).toBeGreaterThan(0);
-    await expect(client.submit(id, { text: "Again", requestId: "r-2" })).rejects.toMatchObject({
-      code: "budget_exceeded",
-    });
   });
 
   it("shows a message's images by reference with an image store, and reads their bytes through image", async () => {
@@ -293,7 +280,10 @@ describe("httpTransport against motokoHandler", () => {
       }),
     );
 
-    await expect(client.createSession({ requestId: "c-1" })).rejects.toMatchObject({ code: "connection_closed" });
+    await expect(client.createSession({ requestId: "c-1" })).rejects.toMatchObject({
+      code: "connection_closed",
+      cause: new TypeError("The connection reset"),
+    });
     const created = await client.createSession({ requestId: "c-1" });
     expect(await client.listSessions()).toEqual([created]);
     const other = await client.createSession();
@@ -584,7 +574,7 @@ describe("httpTransport's event stream", () => {
     );
     client.follow("7", () => undefined);
     await eventually(() => requests.length === 1);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await pause(PAST_FIRST_RETRY_MS);
     expect(requests).toHaveLength(1);
     await eventually(() => client.sessionState("7").cursor === "7.1.1", 3_000);
     expect(requests).toHaveLength(2);

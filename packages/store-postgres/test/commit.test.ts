@@ -5,10 +5,9 @@ import type { DocumentId, EntryId, StorageWrite, TaskId } from "@earendil-works/
 import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { ConcurrentCommitError, isTransientError } from "../src/index.ts";
-import type { PostgresStoreOptions } from "../src/index.ts";
+import { isTransientError, LeaseLostError } from "../src/index.ts";
 
-import { backendFactories, connectionReset, statements, uniqueName } from "./helpers.ts";
+import { backendFactories, connectionReset, forceExpire, statements, uniqueName } from "./helpers.ts";
 import type { Backend } from "./helpers.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -23,9 +22,9 @@ for (const factory of backendFactories) {
       await backend?.close();
     });
 
-    async function streaming(options: PostgresStoreOptions = {}) {
+    async function streaming() {
       const scope = { kind: "agent", name: uniqueName("rt") };
-      const { store, recording } = backend.recording(options);
+      const { store, recording } = backend.recording();
       const lease = await backend.store.lease(scope);
       const storage = await store.storage(scope, lease);
       const taskId = (await storage.mintId()) as TaskId<JsonValue>;
@@ -161,33 +160,10 @@ for (const factory of backendFactories) {
     });
 
     it("explains a write its guard refused in one more statement", async () => {
-      const scope = { kind: "agent", name: uniqueName("two-writers") };
-      const lease = await backend.store.lease(scope);
-      const first = await backend.store.storage(scope, lease);
-      await commitWrites(first, [{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } }], context);
-      const { store, recording } = backend.recording();
-      const second = await store.storage(scope, lease);
-      recording.before = async (sql) => {
-        if (!statements.commitWrite.test(sql)) return;
-        recording.before = undefined;
-        await commitWrites(
-          first,
-          [
-            {
-              type: "entry",
-              value: { id: (await first.mintId()) as EntryId, conversationId: ROOT_CONVERSATION_ID, kind: "first" },
-            },
-          ],
-          context,
-        );
-      };
-      await expect(
-        commitWrites(
-          second,
-          [{ type: "entry", value: { id: 1000 as EntryId, conversationId: ROOT_CONVERSATION_ID, kind: "second" } }],
-          context,
-        ),
-      ).rejects.toThrow(ConcurrentCommitError);
+      const { scope, storage, recording, chunk, lease } = await streaming();
+      await forceExpire(backend, scope);
+      recording.reset();
+      await expect(commitWrites(storage, chunk(1), context)).rejects.toThrow(LeaseLostError);
       const [write, diagnosis] = recording.statements.slice(-2);
       expect(write).toMatch(statements.commitWrite);
       expect(diagnosis).toMatch(statements.guardDiagnosis);

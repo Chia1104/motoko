@@ -1,6 +1,6 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import type { PortsResolver } from "@chia1104/motoko-core";
 
@@ -13,9 +13,13 @@ describe("the durable runtime's time limit", () => {
       fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-2" }), { stopReason: "toolUse" }),
       fauxAssistantMessage("Done."),
     ];
+    // On a real clock a busy machine may take the 50 ms the first call leaves of the limit.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    onTestFinished(() => void vi.useRealTimers());
     await withLimit(200, replies, {}, async ({ session, requests }) => {
       await session.submit({ text: "Go slow", requestId: "m1" });
       const { events, done } = read(session, runEnds(1));
+      await vi.advanceTimersByTimeAsync(200);
       await done;
       expect(events.flatMap((event) => (event.type === "tool:end" ? [[event.toolCallId, event.status]] : []))).toEqual([
         ["s-1", "ok"],

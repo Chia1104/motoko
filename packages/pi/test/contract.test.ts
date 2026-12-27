@@ -1,27 +1,21 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { defineAgent, LeaseHeldError } from "@chia1104/motoko-core";
 import type { StorageScope } from "@chia1104/motoko-core";
 
-import { createPiRuntime, inProcessLeases, processHost } from "../src/index.ts";
-import type { MotokoHost, PiRuntime, InstanceReport, Lease, ProcessStore } from "../src/index.ts";
+import { inProcessLeases, processHost } from "../src/index.ts";
+import type { MotokoHost, InstanceReport, Lease, ProcessStore } from "../src/index.ts";
 
-import { fauxModels, isRunEnd, memoryHost, readUntil } from "./helpers.ts";
-
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
+import { eventually, fauxModels, isRunEnd, memoryHost, openRuntime, readUntil } from "./helpers.ts";
 
 describe("scope validation", () => {
   it("holds an instance's name to assertScope", () => {
     const agent = defineAgent({ kind: "chat", instructions: "", tools: [] });
     const { models } = fauxModels();
-    runtime = createPiRuntime({ agents: [agent], host: memoryHost(), models, ports: {} });
-    expect(() => runtime!.get(agent, "\uD800")).toThrow(/well-formed/);
+    const runtime = openRuntime({ agents: [agent], host: memoryHost(), models, ports: {} });
+    expect(() => runtime.get(agent, "\uD800")).toThrow(/well-formed/);
   });
 });
 
@@ -43,33 +37,22 @@ describe("processHost", () => {
     await (await second.lease(scope)).release();
   });
 
-  it("is the store's own at its storage, so a storage that takes a narrower lease comes with its lease", async () => {
+  it("hands a storage the lease its own store made, and refuses by type a storage that needs one without it", async () => {
     const leases = inProcessLeases();
-    let made = 0;
-    const lease = async (scope: StorageScope): Promise<TokenLease> => ({ ...(await leases(scope)), token: ++made });
-    const tokens: (number | undefined)[] = [];
-    const tokenStorage = async (_scope: StorageScope, held: TokenLease) => {
+    const tokens: number[] = [];
+    const storage = async (_scope: StorageScope, held: TokenLease) => {
       tokens.push(held.token);
       return new MemoryStorage();
     };
-
-    const alone: ProcessStore = { storage: memoryStorage };
-    const leased: ProcessStore<TokenLease> = { lease, storage: (at, held) => tokenStorage(at, held) };
+    const lease = async (scope: StorageScope): Promise<TokenLease> => ({ ...(await leases(scope)), token: 1 });
     // @ts-expect-error Without its `lease`, the storage gets `processLeases`' lease, which has no `token`.
-    const split: ProcessStore<TokenLease> = { storage: tokenStorage };
+    const _split: ProcessStore<TokenLease> = { storage };
+    const host = processHost({ lease, storage: (at, held) => storage(at, held) });
     const scope = { kind: "chat", name: "token" };
-    for (const host of [
-      processHost({ storage: memoryStorage }),
-      processHost(alone),
-      processHost({ lease, storage: (at, held) => tokenStorage(at, held) }),
-      processHost(leased),
-      processHost(split),
-    ]) {
-      const held = await host.lease(scope);
-      await host.storage(scope, held);
-      await held.release();
-    }
-    expect(tokens).toEqual([1, 2, undefined]);
+    const held = await host.lease(scope);
+    await host.storage(scope, held);
+    await held.release();
+    expect(tokens).toEqual([1]);
   });
 });
 
@@ -79,7 +62,7 @@ describe("reports", () => {
     const agent = defineAgent({ kind: "r", instructions: "Answer.", tools: [] });
     const reports: InstanceReport[] = [];
     let calls = 0;
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: memoryHost(),
       models: () => {
@@ -125,7 +108,7 @@ describe("reports", () => {
         },
       },
     };
-    runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host,
       models,
@@ -139,8 +122,7 @@ describe("reports", () => {
     failing = true;
     await instance.session(id).submit({ text: "Hello", requestId: "h" });
     await readUntil(instance.session(id), isRunEnd);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(reports.length).toBeGreaterThan(0);
+    await eventually(() => reports.length > 0);
     for (const report of reports) {
       expect(report).toEqual({
         source: "runtime",

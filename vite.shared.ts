@@ -6,10 +6,14 @@ import { defineConfig } from "vite-plus";
 const SOURCE = "@chia1104/motoko-source";
 
 export default defineConfig({
-  resolve: { conditions: [SOURCE, "module", "node", "development|production"] },
+  run: { tasks: { typecheck: { command: "tsc -p tsconfig.json" } } },
+  // Declarations from the sources alone: the tsconfig that also checks a package's vite.config.ts would pull in this file
+  // and write its declaration beside it.
+  pack: { dts: { tsconfig: "tsconfig.src.json" } },
   ssr: { resolve: { conditions: [SOURCE, "module", "node", "development|production"] } },
   test: {
     include: ["test/**/*.test.ts"],
-    server: { deps: { inline: [/@chia1104\/runtime-/] } },
+    // A conformance case waits 10 s for an event before it says what it read instead.
+    testTimeout: 30_000,
   },
 });

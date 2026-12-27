@@ -20,7 +20,7 @@ defineTool({ ..., async execute() { return { text, images?, details? }; } })
 - **被拒絕的情況。** `images` 不是圖片清單、有圖片是其他類型，或圖片的 `data` 不是 base64 時，`submit` 會以 `InvalidRequestError` reject，什麼都不接受。ask 不接受圖片，所以同時帶有 `replyTo` 和 `images` 的 `submit` 也會這樣被拒絕。
 - **模型。** 不接受圖片的模型，會在每張圖片的位置讀到 pi-ai 的佔位文字。runtime 每次請求時才決定這件事，所以 session 換成接受圖片的模型後，圖片仍會送到那個模型。
 
-佇列只以文字顯示排隊中的 input（[Steering 和佇列](/docs/wire/events#steering-and-the-queue)）。app 的 [context](/docs/pi/context) 讀取訊息的文字。
+佇列只以文字顯示排隊中的 input（[Steer 和佇列](/docs/wire/events#steering-and-the-queue)）。app 的 [context](/docs/pi/context) 讀取訊息的文字。
 
 ## 工具的圖片 [#a-tools-images]
 
@@ -84,7 +84,7 @@ runtime 啟動時如果沒有它的 session 當初用的圖片 store，就會把
 - **不見時。** 在 store 已經沒有的圖片的位置，模型會讀到 `IMAGE_UNAVAILABLE` 文字。這段文字請模型在需要時請使用者再送一次圖片。runtime 把這張圖片回報為 `image_missing`，session 繼續進行。
 - **失敗時。** 在 store 嘗試完 `retry` 設定的次數仍給不出的圖片的位置，模型會讀到 `IMAGE_UNREADABLE` 文字。runtime 把它回報為 `image_read_failed`，附上圖片的 `ref` 和錯誤。請求仍會送出，所以停擺的 store 不會卡住任何 run。下一次請求會再讀一次 store。
 
-[`@chia1104/motoko-cloudflare`](/docs/cloudflare/the-store#images-in-r2) 的 `r2ImageStore` 是建立在 R2 binding 上的圖片 store。要用 S3、GCS 或 Vercel Blob 時，app 在自己的 client 上寫兩個方法，以 key 對單一物件 `put` 和 `get`。app 用 `registerImageStoreConformance` 檢查這種 store（[測試圖片 store](/docs/core/writing-a-runtime#testing-an-image-store)）。
+[`@chia1104/motoko-cloudflare`](/docs/cloudflare/the-store#images-in-r2) 的 `r2ImageStore` 是建立在 R2 binding 上的圖片 store。要用 S3、GCS 或 Vercel Blob 時，app 在自己的 client 上寫兩個方法，以 key 對單一物件 `put` 和 `get`。app 用 `registerImageStoreConformance` 檢查這種 store（[測試 image store](/docs/core/writing-a-runtime#testing-an-image-store)）。
 
 ### 誰刪除圖片 [#who-deletes-an-image]
 

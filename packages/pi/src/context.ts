@@ -1,3 +1,4 @@
+import { operationSignal } from "@earendil-works/pi-ai/utils/abort";
 import { defineExtension, section } from "@earendil-works/pi-durable";
 
 import type { AppExtension, ContextInput, ContextSession } from "./engine/extensions.ts";
@@ -34,7 +35,6 @@ export interface ContextSpec {
 const NAME = /^[a-z][a-z0-9_-]*$/;
 /** pi-durable renders a conversation's own instructions as the section `instructions`. */
 const RESERVED = "instructions";
-const NEVER = new AbortController().signal;
 
 const tagged = (name: string, text: string | undefined) =>
   text === undefined || text === "" ? undefined : `<${name}>\n${text}\n</${name}>`;
@@ -62,7 +62,7 @@ export function defineContext(spec: ContextSpec): AppExtension {
             const metadata = (await read.snapshot(SessionsDoc, context))?.sessions[sessionId]?.metadata;
             const text = await system({
               session: contextSession(sessionId, metadata),
-              signal: context.abortSignal ?? NEVER,
+              signal: operationSignal(context.abortSignal),
             });
             return text === "" ? undefined : text;
           }),

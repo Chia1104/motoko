@@ -33,12 +33,13 @@ import type { SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { PgColumn } from "drizzle-orm/pg-core";
 
-import type { StorageScope } from "@chia1104/motoko-core";
 import {
   addressParts,
   encodeIndexedString,
   materializeDocument,
+  page,
   parseJson,
+  scanStart,
   scopeColumns,
   seqFromNumber,
   StorageShell,
@@ -57,46 +58,6 @@ type AnyTask = TaskRecord<JsonValue, JsonValue, JsonValue>;
 
 const MAX_BIGINT = sql.raw("9223372036854775807");
 
-const scanStart = (
-  requested: ScanOrder | undefined,
-  cursor: Cursor | undefined,
-  fallback: ScanOrder,
-): { order: ScanOrder; after: number | undefined } => {
-  if (requested !== undefined && requested !== "ascending" && requested !== "descending") {
-    throw new StorageRequestError(`Invalid scan order: ${String(requested)}`);
-  }
-  if (cursor === undefined) return { order: requested ?? fallback, after: undefined };
-  const { after, order: stored } = cursor;
-  if (typeof after !== "number" || !Number.isSafeInteger(after))
-    throw new StorageRequestError("Invalid storage cursor");
-  if (stored !== undefined && stored !== "ascending" && stored !== "descending") {
-    throw new StorageRequestError("Invalid storage cursor");
-  }
-  const order = (stored as ScanOrder | undefined) ?? fallback;
-  if (requested !== undefined && requested !== order) {
-    throw new StorageRequestError(`The cursor continues a ${order} scan; the query asks for ${requested}`);
-  }
-  return { order, after };
-};
-
-const cursorId = (cursor: Cursor | undefined): number | undefined => {
-  const after = cursor?.after;
-  if (after === undefined) return undefined;
-  if (typeof after !== "number" || !Number.isSafeInteger(after))
-    throw new StorageRequestError("Invalid storage cursor");
-  return after;
-};
-
-const page = <T extends { readonly id: number }>(
-  values: readonly T[],
-  limit: number,
-  order: ScanOrder = "ascending",
-): Page<T, Cursor> => {
-  const items = values.slice(0, limit);
-  if (values.length <= limit) return { items };
-  return { items, next: { after: (items.at(-1) as T).id, order } };
-};
-
 const scanBy = (column: PgColumn, start: { order: ScanOrder; after: number | undefined }) => ({
   where:
     start.after === undefined
@@ -107,9 +68,6 @@ const scanBy = (column: PgColumn, start: { order: ScanOrder; after: number | und
   orderBy: start.order === "ascending" ? asc(column) : desc(column),
 });
 
-// A type alias, not an interface, because Drizzle's `execute` rows must satisfy `Record<string, unknown>`. Only an
-// alias has the implicit index signature that this needs.
-// oxlint-disable-next-line typescript/consistent-type-definitions
 type DocumentRow = {
   record: string | null;
   base_version: unknown;
@@ -132,39 +90,32 @@ const documentRows = (row: DocumentRow): DocumentRows => ({
 export async function openStorage(db: Database, lease: FencedLease, attempts: number): Promise<PostgresStorage> {
   if (lease.signal.aborted) throw lease.signal.reason;
   const rows = await missingOrOlderSchemaAsVersionError(db, () =>
-    rowsOf<{ applied: string[]; scope_id: unknown; next_id: unknown }>(
+    rowsOf<{ applied: string[]; next_id: unknown }>(
       db,
-      sql`SELECT ${journalCheck.applied} AS applied, s.${sql.identifier(scopes.scopeId.name)} AS scope_id,
-          s.${sql.identifier(scopes.nextId.name)} AS next_id
-        FROM (SELECT 1) AS one LEFT JOIN ${scopes} AS s
-          ON s.${sql.identifier(scopes.kind.name)} = ${lease.scope.kind}::text AND s.${sql.identifier(scopes.name.name)} = ${lease.scope.name}::text`,
+      sql`SELECT ${journalCheck.applied} AS applied, s.next_id
+        FROM (SELECT 1) AS one LEFT JOIN ${scopes} AS s ON s.scope_id = ${lease.scopeId}::bigint`,
     ),
   );
   const row = rows[0];
   journalCheck.assertCurrent(row?.applied);
-  if (row === undefined || deletedSinceLeased(row.scope_id, lease)) {
+  if (row === undefined || row.next_id === null) {
     lease.lose("deleted");
     throw lease.signal.reason;
   }
   return new PostgresStorage(db, lease, toNumber(row.next_id), attempts);
 }
 
-const deletedSinceLeased = (scopeIdNow: unknown, lease: FencedLease): boolean =>
-  scopeIdNow === null || toNumber(scopeIdNow) !== lease.scopeId;
-
 /**
  * pi-durable Storage over one scope of the shared tables, fenced by the scope's lease. Open it with `store.storage()`.
  * It does not own the database. `close()` waits for its own calls to settle and leaves the pool open.
  */
 class PostgresStorage implements Storage {
-  readonly scope: StorageScope;
   readonly scopeId: number;
   readonly #db: Database;
   readonly #shell: StorageShell;
 
   constructor(db: Database, lease: FencedLease, nextId: number, attempts: number) {
     this.#db = db;
-    this.scope = lease.scope;
     this.scopeId = lease.scopeId;
     const port = commitPort(db, lease.scopeId, (source) =>
       this.#documentRows(source.id, source.at).then((rows) => () => materializeDocument(rows, source.id, source.at)),
@@ -186,7 +137,6 @@ class PostgresStorage implements Storage {
     return this.#shell.commit(batches, receive);
   }
 
-  /** Runs in memory. See `StorageShell.mintId`. */
   mintId<I extends Id<string>>(): Promise<I> {
     return this.#shell.mintId<I>();
   }
@@ -458,55 +408,27 @@ class PostgresStorage implements Storage {
     });
   }
 
-  /**
-   * One statement reads the document's record and its content at the same point, as `document()` reads it. The shell
-   * keeps the content for the `document()` call that usually follows. A current address found empty is not read again
-   * until the next commit.
-   */
+  /** One statement reads the record and its content at the same point, which the shell keeps for `document()`. */
   findDocument(address: DocumentAddress, at: DocumentPoint, _context: Context): Promise<DocumentRecord | undefined> {
-    return this.#shell.findDocument(address, at, async () => {
+    return this.#shell.findDocument(address, at, () => {
       const parts = addressParts(address);
-      const scopeId = sql`${this.scopeId}::bigint`;
-      const upTo = at === "current" ? MAX_BIGINT : sql`${at}::bigint`;
-      const r = alias(documentRevisions, "r");
-      const rows = await rowsOf<DocumentRow>(
-        this.#db,
-        sql`WITH d AS (
-            SELECT ${documents.id} AS id, ${documents.record} AS record FROM ${documents}
-              WHERE ${and(
-                eq(documents.scopeId, this.scopeId),
-                eq(documents.kind, parts.kind),
-                eq(documents.scopeKind, parts.scopeKind),
-                eq(documents.ownerId, parts.ownerId),
-                eq(documents.family, parts.family),
-                eq(documents.keyValue, parts.keyValue),
-                aliveAt(at),
-              )}
-              ORDER BY ${documents.createdAt} DESC LIMIT 1
-          ), b AS (
-            SELECT ${r.seq} AS seq, ${r.version} AS version, ${r.content} AS content FROM ${documentRevisions} AS ${r}, d
-              WHERE ${r.scopeId} = ${scopeId} AND ${r.documentId} = d.id AND ${r.kind} = 'base' AND ${r.seq} <= ${upTo}
-              ORDER BY ${r.seq} DESC LIMIT 1
-          ), tail AS (
-            SELECT ${r.seq} AS seq, ${r.kind} AS kind, ${r.version} AS version, ${r.content} AS content
-              FROM ${documentRevisions} AS ${r}, d, b
-              WHERE ${r.scopeId} = ${scopeId} AND ${r.documentId} = d.id AND ${r.seq} > b.seq AND ${r.seq} <= ${upTo}
-          )
-          SELECT (SELECT record FROM d) AS record,
-            (SELECT version FROM b) AS base_version, (SELECT content FROM b) AS base_content,
-            ARRAY(SELECT kind FROM tail ORDER BY seq) AS tail_kinds,
-            ARRAY(SELECT version FROM tail ORDER BY seq) AS tail_versions,
-            ARRAY(SELECT content FROM tail ORDER BY seq) AS tail_contents`,
+      return this.#documentAt(
+        sql`SELECT ${documents.id}, ${documents.record} FROM ${documents}
+          WHERE ${and(
+            eq(documents.scopeId, this.scopeId),
+            eq(documents.kind, parts.kind),
+            eq(documents.scopeKind, parts.scopeKind),
+            eq(documents.ownerId, parts.ownerId),
+            eq(documents.family, parts.family),
+            eq(documents.keyValue, parts.keyValue),
+            aliveAt(at),
+          )}
+          ORDER BY ${documents.createdAt} DESC LIMIT 1`,
+        at,
       );
-      const row = rows[0];
-      return row === undefined ? undefined : documentRows(row);
     });
   }
 
-  /**
-   * Costs one statement, or none when `findDocument` just read the same document at the same point and nothing was
-   * committed since.
-   */
   document(id: DocumentId, at: DocumentPoint, _context: Context): Promise<StoredDocument | undefined> {
     return this.#shell.document(id, at, () => this.#documentRows(id, at));
   }
@@ -527,7 +449,7 @@ class PostgresStorage implements Storage {
             eq(documents.scopeId, this.scopeId),
             eq(documents.scopeKind, scope.scopeKind),
             eq(documents.ownerId, scope.ownerId),
-            gt(documents.id, cursorId(cursor) ?? -1),
+            scanBy(documents.id, scanStart("ascending", cursor, "ascending")).where,
             query.kind === undefined ? undefined : eq(documents.kind, encodeIndexedString(query.kind)),
             aliveAt(query.at),
           ),
@@ -541,7 +463,6 @@ class PostgresStorage implements Storage {
     });
   }
 
-  /** Stops accepting calls and resolves once the calls already running settled. Leaves the database open. */
   close(_context: Context): Promise<void> {
     return this.#shell.close();
   }
@@ -562,25 +483,29 @@ class PostgresStorage implements Storage {
       )`;
   }
 
-  async #documentRows(id: number, at: DocumentPoint): Promise<DocumentRows> {
+  #documentRows(id: number, at: DocumentPoint): Promise<DocumentRows> {
+    return this.#documentAt(
+      sql`SELECT ${documents.id}, ${documents.record} FROM ${documents}
+        WHERE ${and(eq(documents.scopeId, this.scopeId), eq(documents.id, id))}`,
+      at,
+    );
+  }
+
+  async #documentAt(selected: SQL, at: DocumentPoint): Promise<DocumentRows> {
     const r = alias(documentRevisions, "r");
-    const scopeId = sql`${this.scopeId}::bigint`;
-    const document = sql`${id}::bigint`;
-    const upTo = at === "current" ? MAX_BIGINT : sql`${at}::bigint`;
+    // The ID as a scalar, not a join with `d`: the latest base is then one index row, not a sort of every base.
+    const revisions = sql`${documentRevisions} AS ${r}
+      WHERE ${r.scopeId} = ${this.scopeId}::bigint AND ${r.documentId} = (SELECT id FROM d)
+        AND ${r.seq} <= ${at === "current" ? MAX_BIGINT : sql`${at}::bigint`}`;
     const rows = await rowsOf<DocumentRow>(
       this.#db,
-      sql`WITH b AS (
-          SELECT ${documentRevisions.seq}, ${documentRevisions.version}, ${documentRevisions.content}
-            FROM ${documentRevisions}
-            WHERE ${documentRevisions.scopeId} = ${scopeId} AND ${documentRevisions.documentId} = ${document}
-            AND ${documentRevisions.kind} = 'base' AND ${documentRevisions.seq} <= ${upTo}
-            ORDER BY ${documentRevisions.seq} DESC LIMIT 1
+      sql`WITH d AS (${selected}), b AS (
+          SELECT ${r.seq}, ${r.version}, ${r.content} FROM ${revisions} AND ${r.kind} = 'base'
+            ORDER BY ${r.seq} DESC LIMIT 1
         ), tail AS (
-          SELECT ${r.seq}, ${r.kind}, ${r.version}, ${r.content} FROM ${documentRevisions} AS ${r}, b
-            WHERE ${r.scopeId} = ${scopeId} AND ${r.documentId} = ${document} AND ${r.seq} > b.seq AND ${r.seq} <= ${upTo}
+          SELECT ${r.seq}, ${r.kind}, ${r.version}, ${r.content} FROM ${revisions} AND ${r.seq} > (SELECT seq FROM b)
         )
-        SELECT (SELECT ${documents.record} FROM ${documents}
-            WHERE ${documents.scopeId} = ${scopeId} AND ${documents.id} = ${document}) AS record,
+        SELECT (SELECT record FROM d) AS record,
           (SELECT version FROM b) AS base_version, (SELECT content FROM b) AS base_content,
           ARRAY(SELECT kind FROM tail ORDER BY seq) AS tail_kinds,
           ARRAY(SELECT version FROM tail ORDER BY seq) AS tail_versions,

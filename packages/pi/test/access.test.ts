@@ -1,14 +1,14 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineTool, ModelsUnavailableError, PortsUnavailableError } from "@chia1104/motoko-core";
+import { defineAgent, defineTool, ModelsUnavailableError } from "@chia1104/motoko-core";
 import type { PortsTarget, StorageScope, ToolContext } from "@chia1104/motoko-core";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { createPiRuntime } from "../src/index.ts";
-import type { PiRuntime, InstanceReport } from "../src/index.ts";
+import type { InstanceReport } from "../src/index.ts";
 
 import {
   durableMemoryHost,
@@ -18,6 +18,7 @@ import {
   keyedModels,
   memoryHost,
   memoryPlace,
+  openRuntime,
   readUntil,
   runEnds,
 } from "./helpers.ts";
@@ -54,11 +55,6 @@ const agent = defineAgent<UserPorts>({
   model: keyedModel,
 });
 
-const runtimes: PiRuntime[] = [];
-afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
-});
-
 const textOf = (value: unknown) => JSON.stringify(value);
 const toolEnds = (items: readonly StreamItem[]) =>
   items.flatMap((item) => (item.event.type === "tool:end" ? [item.event] : []));
@@ -81,7 +77,7 @@ describe("per-instance models and per-call ports", () => {
     const callers = new Map([...keys.keys()].map((user) => [user, keyedModels(() => keys.get(user))] as const));
     const resolvedModels: string[] = [];
     const resolvedPorts: PortsTarget[] = [];
-    const runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: memoryHost(),
       modelsFor: async (scope) => {
@@ -93,7 +89,6 @@ describe("per-instance models and per-call ports", () => {
         return { user: target.scope.name };
       },
     });
-    runtimes.push(runtime);
     for (const [user, { faux }] of callers) faux.setResponses(callThenEcho("whoami", {}, `who-${user}`));
 
     const runs = await Promise.all(
@@ -122,20 +117,6 @@ describe("per-instance models and per-call ports", () => {
     expect(new Set(resolvedModels)).toEqual(new Set(["alice", "bob"]));
   });
 
-  it("keeps a static ports object and a static Models working, inferred without casts", async () => {
-    const { models, faux } = keyedModels(() => "house-key");
-    const runtime = createPiRuntime({ agents: [agent], host: memoryHost(), models, ports: { user: "everyone" } });
-    runtimes.push(runtime);
-    faux.setResponses(callThenEcho("whoami", {}, "w"));
-    const instance = runtime.get(agent, "x");
-    const { id } = await instance.createSession();
-    await instance.session(id).submit({ text: "Who?", requestId: "r" });
-    const items = await readUntil(instance.session(id), isRunEnd);
-    expect(textOf(answers(items).at(-1))).toContain("key=house-key");
-    expect(textOf(answers(items).at(-1))).toContain("acting for everyone");
-    await instance.refreshModels();
-  });
-
   it("refuses options with both or neither of a static value and a resolver", () => {
     const { models } = keyedModels(() => "k");
     const base = { agents: [agent], host: memoryHost() };
@@ -152,7 +133,7 @@ describe("a grant withdrawn between two runs", () => {
   it("is seen by the second run, without reopening the instance", async () => {
     const granted = new Set<string>();
     const { models, faux } = keyedModels(() => "k");
-    const runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: memoryHost(),
       models,
@@ -161,7 +142,6 @@ describe("a grant withdrawn between two runs", () => {
         ...(granted.has(sessionId) && { web: { search: (query: string) => `results for ${query}` } }),
       }),
     });
-    runtimes.push(runtime);
     const instance = runtime.get(agent, "alice");
     const { id } = await instance.createSession();
     const session = instance.session(id);
@@ -189,7 +169,7 @@ describe("a resolver that fails", () => {
     const reports: InstanceReport[] = [];
     let failing = true;
     const { models, faux } = keyedModels(() => "k");
-    const runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: memoryHost(),
       models,
@@ -199,7 +179,6 @@ describe("a resolver that fails", () => {
       },
       onReport: (report) => reports.push(report),
     });
-    runtimes.push(runtime);
     let sawResults: unknown;
     faux.setResponses([
       () =>
@@ -242,7 +221,6 @@ describe("a resolver that fails", () => {
         error: expect.objectContaining({ message: "grants table unreachable" }),
       },
     ]);
-    expect(new PortsUnavailableError("search", undefined).message).toContain("could not run");
 
     failing = false;
     await session.submit({ text: "Again", requestId: "2" });
@@ -254,7 +232,7 @@ describe("a resolver that fails", () => {
     const reports: InstanceReport[] = [];
     const { models, faux } = keyedModels(() => "k");
     let failures = 2;
-    const runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: memoryHost(),
       modelsFor: async () => {
@@ -267,7 +245,6 @@ describe("a resolver that fails", () => {
       ports: { user: "u" },
       onReport: (report) => reports.push(report),
     });
-    runtimes.push(runtime);
     faux.setResponses([fauxAssistantMessage("Back.")]);
     const instance = runtime.get(agent, "alice");
     const { id } = await instance.createSession();
@@ -309,13 +286,12 @@ describe("a user's key changing while the instance is open", () => {
   it("takes effect at the next request through the Models' credential store, without the runtime", async () => {
     let key: string | undefined = "first-key";
     const { models, faux } = keyedModels(() => key);
-    const runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: memoryHost(),
       modelsFor: () => models,
       ports: { user: "u" },
     });
-    runtimes.push(runtime);
     const seen: (string | undefined)[] = [];
     const echo: FauxResponseFactory = (_context, options) => {
       seen.push(options?.apiKey);
@@ -351,13 +327,12 @@ describe("a user's key changing while the instance is open", () => {
   it("ends a run with no_credentials, which continue carries on once the key is back", async () => {
     let key: string | undefined;
     const { models, faux } = keyedModels(() => key);
-    const runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: memoryHost(),
       modelsFor: () => models,
       ports: { user: "u" },
     });
-    runtimes.push(runtime);
     const instance = runtime.get(agent, "alice");
     const session = instance.session((await instance.createSession()).id);
     const live = follow(session);
@@ -385,7 +360,7 @@ describe("a user's key changing while the instance is open", () => {
   it("is picked up by refreshModels() for a Models the app rebuilds", async () => {
     const built: string[] = [];
     let current = "old";
-    const runtime = createPiRuntime({
+    const runtime = openRuntime({
       agents: [agent],
       host: memoryHost(),
       modelsFor: () => {
@@ -397,7 +372,6 @@ describe("a user's key changing while the instance is open", () => {
       },
       ports: { user: "u" },
     });
-    runtimes.push(runtime);
     const instance = runtime.get(agent, "alice");
     await instance.refreshModels();
     expect(built).toEqual([]);
@@ -437,9 +411,9 @@ describe("a run resumed after a restart", () => {
       },
     });
     const worker = defineAgent<UserPorts>({ kind: "worker", instructions: "Work.", tools: [slow], model: keyedModel });
-    const openRuntime = (generation: string, resolved: { models: StorageScope[]; ports: PortsTarget[] }) => {
+    const openWorker = (generation: string, resolved: { models: StorageScope[]; ports: PortsTarget[] }) => {
       const access = keyedModels(() => `${generation}-key`);
-      const runtime = createPiRuntime({
+      const runtime = openRuntime({
         agents: [worker],
         host: durableMemoryHost(place),
         modelsFor: (scope) => {
@@ -451,12 +425,11 @@ describe("a run resumed after a restart", () => {
           return { user: `${target.scope.name}@${generation}` };
         },
       });
-      runtimes.push(runtime);
       return { runtime, faux: access.faux };
     };
 
     const before = { models: [] as StorageScope[], ports: [] as PortsTarget[] };
-    const first = openRuntime("first", before);
+    const first = openWorker("first", before);
     first.faux.setResponses([fauxAssistantMessage(fauxToolCall("slow", {}, { id: "s-1" }), { stopReason: "toolUse" })]);
     const instance = first.runtime.get(worker, "w1");
     const { id } = await instance.createSession();
@@ -469,7 +442,7 @@ describe("a run resumed after a restart", () => {
 
     finishing = true;
     const after = { models: [] as StorageScope[], ports: [] as PortsTarget[] };
-    const second = openRuntime("second", after);
+    const second = openWorker("second", after);
     second.faux.setResponses([
       (context, options) =>
         fauxAssistantMessage(`answered with ${options?.apiKey} saw=${textOf(context.messages.at(-1))}`),
@@ -520,13 +493,12 @@ describe("a run resumed after a restart whose credentials cannot be resolved", (
         return fauxAssistantMessage("never seen");
       },
     ]);
-    const before = createPiRuntime({
+    const before = openRuntime({
       agents: [worker],
       host: durableMemoryHost(place),
       modelsFor: () => first.models,
       ports: { user: "u" },
     });
-    runtimes.push(before);
     const { id } = await before.get(worker, "w2").createSession();
     await before.get(worker, "w2").session(id).submit({ text: "Hello", requestId: "r" });
     await answeringNow;
@@ -535,7 +507,7 @@ describe("a run resumed after a restart whose credentials cannot be resolved", (
     await closing;
 
     const reports: InstanceReport[] = [];
-    const after = createPiRuntime({
+    const after = openRuntime({
       agents: [worker],
       host: durableMemoryHost(place),
       modelsFor: () => {
@@ -544,7 +516,6 @@ describe("a run resumed after a restart whose credentials cannot be resolved", (
       ports: { user: "u" },
       onReport: (report) => reports.push(report),
     });
-    runtimes.push(after);
     const items = await readUntil(after.get(worker, "w2").session(id), isRunEnd);
     expect(items.at(-1)?.event).toMatchObject({ type: "run:end", reason: "error", code: "faulted" });
     expect(

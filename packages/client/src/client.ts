@@ -45,8 +45,8 @@ export interface StartSessionResult {
 export class MotokoError extends Error {
   override readonly name = "MotokoError";
   readonly code: MotokoErrorCode | "connection_closed";
-  constructor(code: MotokoErrorCode | "connection_closed", message: string) {
-    super(message);
+  constructor(code: MotokoErrorCode | "connection_closed", message: string, options?: ErrorOptions) {
+    super(message, options);
     this.code = code;
   }
 }
@@ -101,8 +101,8 @@ export interface MotokoSessionState {
 /** The instance's sessions as this client knows them, which `watchSessions` tells. */
 export interface MotokoSessionsState {
   /**
-   * Oldest first: what the last listing answered, with the sessions this client created or deleted since, as their
-   * calls answered. Absent until a listing answers.
+   * Oldest first: what the last listing answered, with this client's own creates, renames, titles and deletes since.
+   * Absent until a listing answers.
    */
   readonly sessions?: readonly SessionInfo[];
   /** A listing is under way. */
@@ -114,8 +114,8 @@ export interface MotokoSessionsState {
 export interface MotokoClient {
   /**
    * Follows a session. `listener` hears each new state until the returned function is called. Every follower of a
-   * session shares one follow. Once the last one leaves, the follow is kept, with its state, for five seconds before
-   * it stops. A follower who comes back meanwhile, such as a remounted component, picks it up where it is instead of
+   * session shares one follow. Once the last one leaves, the follow is kept, with its state, for `lingerMs` before it
+   * stops. A follower who comes back meanwhile, such as a remounted component, picks it up where it is instead of
    * replaying the session. A follow the server ended is not kept. A listener that throws is reported as uncaught, as an
    * `EventTarget`'s listener is, and the others still hear the state.
    */
@@ -292,8 +292,7 @@ class TransportClient implements MotokoClient {
   readonly #closing = new AbortController();
   #sessions = NOT_LISTED;
   readonly #sessionWatchers = new Set<(state: MotokoSessionsState) => void>();
-  #changeCount = 0;
-  #changes: { readonly at: number; readonly change: SessionChange }[] = [];
+  #changes: SessionChange[] = [];
   #listings = 0;
   #listingsSent = 0;
   #shownListing = -1;
@@ -353,7 +352,7 @@ class TransportClient implements MotokoClient {
   }
 
   async listSessions(): Promise<SessionInfo[]> {
-    const sentAt = this.#changeCount;
+    const sentAt = this.#changes.length;
     const listing = this.#listingsSent++;
     this.#listings += 1;
     this.#setSessions({ loading: true });
@@ -362,8 +361,7 @@ class TransportClient implements MotokoClient {
       const sessions = await this.#call("listSessions", {});
       if (listing > this.#shownListing) {
         this.#shownListing = listing;
-        const since = this.#changes.filter(({ at }) => at >= sentAt);
-        const shown = since.reduce<readonly SessionInfo[]>((list, { change }) => changed(list, change), sessions);
+        const shown = this.#changes.slice(sentAt).reduce<readonly SessionInfo[]>(changed, sessions);
         answered = { sessions: shown, error: undefined };
       }
       return sessions;
@@ -453,7 +451,7 @@ class TransportClient implements MotokoClient {
 
   /** Keeps `image`, then drops the images read longest ago until what the client keeps fits `imageCacheBytes`. */
   #keepImage(key: string, sessionId: string, image: Image) {
-    if (image.data.length > this.#imageCacheBytes || this.#images.has(key)) return;
+    if (image.data.length > this.#imageCacheBytes) return;
     this.#images.set(key, { sessionId, image });
     this.#imageBytes += image.data.length;
     for (const [oldest, kept] of this.#images) {
@@ -507,8 +505,7 @@ class TransportClient implements MotokoClient {
   }
 
   #change(change: SessionChange) {
-    if (this.#listings > 0) this.#changes.push({ at: this.#changeCount, change });
-    this.#changeCount += 1;
+    if (this.#listings > 0) this.#changes.push(change);
     const { sessions } = this.#sessions;
     if (sessions !== undefined) this.#setSessions({ sessions: changed(sessions, change) });
   }

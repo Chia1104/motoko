@@ -133,7 +133,7 @@ host 用 `crashablePi(open, expire)` 執行 core 的[復原 suite](/docs/core/wr
 - 同一個資料庫裡的 scope 互相隔離。
 - `erase()` 和 `deleteScope()` 遵守它們的規則。
 - 同一個 lease 下的兩個 storage 不能都 commit。
-- store 拒絕文字欄位無法儲存的 scope。
+- 紀錄保留它們所含的任何文字，有索引的字串依位元組比較，最大到 2^53 的 ID 在重新開啟後仍然保留。
 
 沒有 `otherProcess` 的 target，例如只有一個連線的資料庫，不執行需要另一個行程的案例，直接算通過。
 

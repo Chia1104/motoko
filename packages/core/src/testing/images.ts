@@ -3,7 +3,8 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
 
-import { foldEvents, IMAGE_REF_PATTERN } from "@chia1104/motoko-wire";
+import { IMAGE_REF_PATTERN } from "@chia1104/motoko-wire";
+import type { StreamItem } from "@chia1104/motoko-wire";
 
 import { SessionNotFoundError } from "../errors.ts";
 import { IMAGE_UNAVAILABLE, IMAGE_UNREADABLE, imageKey, imageScopePrefix, ImageStoreError } from "../images.ts";
@@ -17,10 +18,10 @@ import {
   childrenOf,
   eventOf,
   fail,
+  foldItems,
   isRunEnd,
   PIXEL,
   readUntil,
-  replayedEvents,
   runEnds,
   show,
   showsChild,
@@ -45,6 +46,12 @@ const userIn = (messages: readonly Message[] | undefined) => messages?.find((mes
 const resultIn = (messages: readonly Message[] | undefined) =>
   messages?.find((message) => message.role === "toolResult");
 
+/** The reference of the first image that the first user event of `items` holds. */
+function refIn(items: readonly StreamItem[]): string {
+  const image = eventOf(items, "user")?.images?.[0];
+  return image !== undefined && "ref" in image ? image.ref : fail(`the user event holds ${show(image)}`);
+}
+
 /** The session contract with an image store: what the runtime keeps there, and how it reads it back. */
 export const imagesCases: Record<string, RuntimeCase> = {
   async "keeps a message's images in the image store: the model reads their bytes, the events hold references"({
@@ -63,13 +70,11 @@ export const imagesCases: Record<string, RuntimeCase> = {
     const message = [{ image: PIXEL.data }, { text: "What is this?" }];
     assertEqual(partsOf(userIn(read[0])), message, "the message the first request read");
     assertEqual(partsOf(userIn(read[1])), message, "the message the next request read");
-    const user = replayedEvents(items).find((event) => event.type === "user");
-    const shown = user?.type === "user" ? user.images : undefined;
-    const first = shown?.[0];
-    const ref = first !== undefined && "ref" in first ? first.ref : fail(`the user event holds ${show(shown)}`);
+    const shown = eventOf(items, "user")?.images;
+    const ref = refIn(items);
     if (!IMAGE_REF_PATTERN.test(ref)) fail(`${ref} is not an image reference`);
     assertEqual(shown, [{ mimeType: "image/png", ref }], "the user event's images");
-    const view = foldEvents(items.map((item) => item.event));
+    const view = foldItems(items);
     const item = view.items.find((one) => one.kind === "user");
     assertEqual(item?.kind === "user" ? item.images : undefined, shown, "the view's first message");
     assertEqual([...images.objects.keys()], [await imageKey(instance.scope, ref)], "what the image store holds");
@@ -131,7 +136,6 @@ export const imagesCases: Record<string, RuntimeCase> = {
     images.failPuts = 99;
     const retried = await session.submit(input);
     assertEqual(retried.submissionId, first.submissionId, "the retried submit's submission");
-    images.failPuts = 0;
   },
 
   async "ends a tool call with an error result the model reads when the image store cannot keep its images"({
@@ -223,9 +227,7 @@ export const imagesCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m1" });
     const items = await readUntil(session, isRunEnd);
-    const user = replayedEvents(items).find((event) => event.type === "user");
-    const first = user?.type === "user" ? user.images?.[0] : undefined;
-    const ref = first !== undefined && "ref" in first ? first.ref : fail(`the user event holds ${show(first)}`);
+    const ref = refIn(items);
     assertEqual(await session.image(ref), PIXEL.data, "the image by its reference");
     assertEqual(await instance.session(other.id).image(ref), undefined, "the image read through another session");
     const unknown = `${ref.slice(0, 65)}${"0".repeat(64)}`;
@@ -244,9 +246,7 @@ export const imagesCases: Record<string, RuntimeCase> = {
     const session = instance.session(id);
     await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m1" });
     const items = await readUntil(session, isRunEnd);
-    const user = replayedEvents(items).find((event) => event.type === "user");
-    const first = user?.type === "user" ? user.images?.[0] : undefined;
-    const ref = first !== undefined && "ref" in first ? first.ref : fail(`the user event holds ${show(first)}`);
+    const ref = refIn(items);
     await session.delete();
     assertEqual([...images.objects.keys()], [await imageKey(instance.scope, ref)], "what the image store holds");
     await assertRejects(() => session.image(ref), SessionNotFoundError, "the deleted session's image");
@@ -286,7 +286,6 @@ export const imagesCases: Record<string, RuntimeCase> = {
       "the message the model read",
     );
     assertEqual(eventOf(items, "run:end")?.reason, "done", "the run's end");
-    images.failGets = 0;
   },
 
   async "reads the image store again after it failed, and the model reads the image"({ instance, script, images }) {
@@ -303,5 +302,27 @@ export const imagesCases: Record<string, RuntimeCase> = {
       [{ image: PIXEL.data }, { text: "What is this?" }],
       "the message the model read",
     );
+  },
+
+  async "stops reading the image store at the run's abort while its get hangs, and sends no model request"({
+    instance,
+    images,
+    lastMessages,
+  }) {
+    const { promise: hanging, resolve: hangs } = Promise.withResolvers<void>();
+    images.beforeGet = () => {
+      hangs();
+      return new Promise(() => undefined);
+    };
+    const session = instance.session((await instance.createSession()).id);
+    const { submissionId } = await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m1" });
+    await hanging;
+    await session.abort();
+    assertEqual(
+      await session.wait(submissionId),
+      { status: "unanswered", reason: "aborted", code: "aborted" },
+      "the aborted run's input",
+    );
+    assertEqual(lastMessages, [], "the model requests");
   },
 };

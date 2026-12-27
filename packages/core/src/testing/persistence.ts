@@ -3,15 +3,15 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import * as z from "zod";
 
-import { foldEvents } from "@chia1104/motoko-wire";
-
 import { defineTool } from "../tool.ts";
 
 import {
+  fail,
   assertEqual,
   assertRejects,
   callTool,
   eventOf,
+  foldItems,
   inputsOf,
   isRunEnd,
   readUntil,
@@ -19,8 +19,6 @@ import {
   typesOf,
 } from "./harness.ts";
 import type { RuntimeCase } from "./harness.ts";
-
-const viewOf = (items: Awaited<ReturnType<typeof readUntil>>) => foldEvents(items.map((item) => item.event));
 
 /** What a runtime keeps across a restart, and how a session's settings meet an agent deployed again. */
 export const persistenceCases: Record<string, RuntimeCase> = {
@@ -41,13 +39,14 @@ export const persistenceCases: Record<string, RuntimeCase> = {
     const { submissionId } = await session.submit({ text: "Hi", requestId: "m1" });
     const outcome = await session.wait(submissionId);
     const second = await instance.createSession();
+    await session.rename("First");
     await instance.session(second.id).rename("Second");
     const before = {
       sessions: await instance.listSessions(),
       settings: [await session.settings(), await instance.session(second.id).settings()],
       usage: await session.usage(),
       total: await instance.usage(),
-      view: viewOf(await readUntil(session, isRunEnd)),
+      view: foldItems(await readUntil(session, isRunEnd)),
     };
 
     const { instance: reopened } = await reopen();
@@ -60,8 +59,27 @@ export const persistenceCases: Record<string, RuntimeCase> = {
     );
     assertEqual(await again.usage(), before.usage, "the session's usage after a restart");
     assertEqual(await reopened.usage(), before.total, "the instance's usage after a restart");
-    assertEqual(viewOf(await readUntil(again, isRunEnd)), before.view, "the view its stream folds after a restart");
+    assertEqual(foldItems(await readUntil(again, isRunEnd)), before.view, "the view its stream folds after a restart");
     assertEqual(await again.wait(submissionId), outcome, "a settled submission's outcome after a restart");
+    assertEqual((await again.rename(null)).title, "Hi", "the title after null, after a restart");
+  },
+
+  async "keeps the metadata an app read, changed and wrote back, across a restart, and none it did not write back"({
+    instance,
+    reopen,
+  }) {
+    const { id } = await instance.createSession({ metadata: { project: { stage: "draft" } } });
+    const session = instance.session(id);
+    const { metadata = fail("the session has no metadata") } = await session.settings();
+    metadata.project = { stage: "done" };
+    assertEqual(
+      (await session.settings()).metadata,
+      { project: { stage: "draft" } },
+      "the metadata before it is written back",
+    );
+    await session.configure({ metadata });
+    const { instance: reopened } = await reopen();
+    assertEqual((await reopened.session(id).settings()).metadata, metadata, "the metadata after a restart");
   },
 
   async "lists a session whose call waits for a decision as awaiting_approval after a restart"({

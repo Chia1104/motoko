@@ -70,7 +70,7 @@ address.
 - the runtime has no `deliverReply`;
 - the ask sets `whenBusy: "reject"` or `"steer"`, since an ask always queues, because its answer is the answer of a
   run of its own;
-- the ask carries `metadata` or `images`;
+- the ask carries `metadata`, `details`, `requiresApproval`, `configure` or `images`;
 - `replyTo` is not a reply address.
 
 The asker waits for the ask's answer, so `withdraw` refuses an ask's submission with `InvalidRequestError` too.

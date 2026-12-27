@@ -4,6 +4,7 @@ import type {
   InputApprovalRule,
   JsonObject,
   ModelRef,
+  SessionBudget,
   StorageScope,
   StoredApprovalRule,
   StoredInputChange,
@@ -120,7 +121,7 @@ export interface SessionDoc {
   /** The states its tools keep (`defineState`), by name. Absent before the first change. */
   readonly state?: StoredState;
   /** How much it may spend, its child sessions' spending included. */
-  readonly budget?: { readonly maxCost?: number; readonly maxTokens?: number };
+  readonly budget?: SessionBudget;
   /** What its own model requests spent, added in the commit that records each response. Absent before the first. */
   readonly spent?: Spent;
   /** The seq of its newest entry; 0 before the first. */

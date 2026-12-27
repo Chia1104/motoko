@@ -3,9 +3,10 @@
   "compilerOptions": {
     "module": "esnext",
     "moduleResolution": "bundler",
-    "lib": ["es2023", "dom", "dom.iterable"],
+    "lib": ["es2023", "dom"],
     "types": ["vite/client", "node", "@webgpu/types", "@vgpu/wgsl/wgsl-types"],
     "jsx": "react-jsx",
+    "declaration": false,
     "resolveJsonModule": true
   },
   "include": ["src", "test", "*.ts"]

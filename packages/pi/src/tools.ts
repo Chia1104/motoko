@@ -1,4 +1,4 @@
-import type { ToolNamespace } from "@earendil-works/pi-durable";
+import type { ToolNamespace, ToolRegistration } from "@earendil-works/pi-durable";
 
 import { defineTool, JSON_SCHEMA_TARGET } from "@chia1104/motoko-core";
 import type {
@@ -13,14 +13,6 @@ import type {
   ToolResult,
   ToolSpec,
 } from "@chia1104/motoko-core";
-
-/** How much of a call's output the model reads, as pi-durable's `outputLimits`. */
-export interface PiOutputLimits {
-  readonly maxBytes?: number;
-  readonly maxLines?: number;
-  /** Which end of a longer output the model reads. */
-  readonly retain?: "head" | "tail";
-}
 
 /**
  * What a pi tool's call produced: a `defineTool` tool's result, and with a `structuredOutput` schema the output of it
@@ -59,7 +51,8 @@ export interface PiToolBase<Ports, Params extends Schema, Details extends JsonVa
   readonly callers?: readonly PiToolCaller[];
   /** Its code mode namespace, in place of its agent's. */
   readonly namespace?: ToolNamespace;
-  readonly outputLimits?: PiOutputLimits;
+  /** How much of a call's output the model reads, and with `retain`, which end of a longer one. */
+  readonly outputLimits?: ToolRegistration["outputLimits"];
 }
 
 /**
@@ -94,13 +87,10 @@ export type PiToolSpec<
   };
 
 /** A pi tool's pi-durable options, by the names pi-durable's `ToolRegistration` gives them. */
-export interface PiToolOptions {
-  readonly deferred?: true;
-  readonly callers?: readonly PiToolCaller[];
-  readonly namespace?: ToolNamespace;
-  readonly outputLimits?: PiOutputLimits;
-  readonly structuredOutputSchema?: JsonObject;
-}
+export type PiToolOptions = Pick<
+  ToolRegistration,
+  "deferred" | "callers" | "namespace" | "outputLimits" | "structuredOutputSchema"
+>;
 
 /** A tool that `definePiTool` returns: an app's tool with pi-durable's own options, which only motoko-pi runs. */
 export interface PiToolDefinition<

@@ -1,6 +1,5 @@
 import type { Wake } from "@earendil-works/pi-durable";
 import { and, eq, sql } from "drizzle-orm";
-import type { SQL } from "drizzle-orm";
 
 import type { StorageScope } from "@chia1104/motoko-core";
 import { toNumber } from "@chia1104/motoko-pi/store";
@@ -8,12 +7,11 @@ import type { LeaseHolder, LeaseRow, Renewal } from "@chia1104/motoko-pi/store";
 
 import { rowsOf } from "./database.ts";
 import type { Database } from "./database.ts";
+import { name } from "./expressions.ts";
 import { journalCheck, missingOrOlderSchemaAsVersionError } from "./migrations.ts";
 import { scopes } from "./schema.ts";
 
 const expiryIn = (ms: number) => sql`clock_timestamp() + ${ms}::double precision * interval '1 millisecond'`;
-
-const name = (column: { name: string }): SQL => sql`${sql.identifier(column.name)}`;
 
 /**
  * The unique key serializes concurrent first acquisitions of a new scope. The loser's upsert waits for the winner's row

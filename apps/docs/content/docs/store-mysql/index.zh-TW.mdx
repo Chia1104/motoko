@@ -18,13 +18,13 @@ app 把一個 mysql2 連線池傳給 store。store 不擁有這個連線池，�
 
 | Entry                                  | 內容                                                                                                               |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `@chia1104/motoko-store-mysql`         | store、`createMysqlStore`、它的 [migration](/docs/store-mysql/migrations)、錯誤類別和 `INDEXED_LENGTHS`            |
+| `@chia1104/motoko-store-mysql`         | store（`createMysqlStore`）、它的 [migration](/docs/store-mysql/migrations)、錯誤類別和 `INDEXED_LENGTHS`          |
 | `@chia1104/motoko-store-mysql/schema`  | Drizzle 資料表，讓 app 用自己的 Drizzle 實例讀取 runtime 的資料                                                    |
 | `@chia1104/motoko-store-mysql/durable` | `@chia1104/motoko-durable` runtime 的 `SessionStore`，[Durable session](/docs/store-mysql/durable-sessions) 說明它 |
 
 `/schema` 不載入任何驅動程式。這個套件沒有對應 Postgres store `/pglite` entry 的東西。只有 runtime 會寫入這些資料表。app 若自己寫入，就會繞過 storage 的檢查和它的 lease。[Schema](/docs/store-mysql/schema) 說明資料表的欄位如何存放 runtime 的資料。
 
-根 entry 也匯出 `isTransientError`。失敗出在連線而不是陳述式本身時，它為 true，這時冪等的陳述式可以再送一次。
+根 entry 也匯出 `isTransientError`。連線失敗、死結或查詢被中斷時，它為 true，這時冪等的陳述式可以再送一次。
 
 ## 用法 [#use]
 
@@ -66,8 +66,6 @@ store 的 lease 和 storage 只能成對使用，和 Postgres 上一樣。拆開
 | lease 續約                                | 每個 store 每個 `renewIntervalMs` 1 次；有 lease 沒有延長時為 2 次，以查明原因      |
 
 一組批次花兩次往返，不論它包含多少批次和資料表。一個串流片段，也就是一個文件 delta 加上任務的 checkpoint，花一次讀取，再加一次寫入，寫入包含守衛、兩個插入和結果。一次文件複製會多兩次往返，因為 store 要先寫入複製之前的批次，才讀取複製的來源。經由 pi-durable 的 Harness 完成一次問答，在這裡同樣需要 5 次 commit、10 次往返，和 Postgres 上一樣。
-
-只有在續約延長的 lease 少於全部時，續約才會讀取這些 lease 的列。若每次續約都讀取，每個間隔都會多一次讀取，只為了在失去 lease 時省下一次往返。
 
 ## 對伺服器的假設 [#what-it-assumes-of-the-server]
 

@@ -1,3 +1,4 @@
+import { formatThrownValue } from "@earendil-works/pi-ai";
 import type { ToolCall } from "@earendil-works/pi-ai";
 
 import {
@@ -40,10 +41,8 @@ import type { SessionDoc } from "../store.ts";
 
 import { aborted, submitted } from "./calls.ts";
 import { CALL_ENDED, compacting, cutOffResult, ended, ownSubmission, resultEntry, spend, timeLimit } from "./doc.ts";
-import { CONTINUE, PARK } from "./engine.ts";
+import { CONTINUE, PARK, TIMING } from "./engine.ts";
 import type { Engine, TimeLeft } from "./engine.ts";
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** How a call ended: its text, then the images its tool made, which its result keeps in that order. */
 type Outcome = Pick<ResultEntry, "status" | "details"> & {
@@ -68,7 +67,7 @@ async function withStoredImages(engine: Engine, ref: SessionRef, outcome: Return
     return { ...outcome, images: await storeImages(engine.images, ref.scope, ref.sessionId, outcome.images) };
   } catch (error) {
     // The tool ran already, so its call ends with an error the model reads instead of running again.
-    return { status: "error", text: messageOf(error) };
+    return { status: "error", text: formatThrownValue(error) };
   }
 }
 
@@ -79,8 +78,9 @@ const approvedBy = (decision: DecisionEntry | undefined): ApprovedBy | undefined
   decision?.approved === true ? (decision.auto === true ? "auto" : "operator") : undefined;
 
 /**
- * Whether the app's `autoApprove` lets a call the session's rule or the agent's policy gates run without an operator,
- * or `undefined` when the run stopped or the runtime closed while it was asked, which leaves the call for a later step.
+ * Whether the app's `autoApprove` lets a call the session's rule or the agent's policy gates run without an operator:
+ * `false` without one, and for one that throws or rejects, which is reported as `auto_approve_failed`. `undefined` when
+ * the run stopped or the runtime closed while it was asked, which leaves the call for a later step.
  */
 async function autoApproved(
   engine: Engine,
@@ -90,27 +90,27 @@ async function autoApproved(
   call: ToolCall,
   tier: string,
 ): Promise<boolean | undefined> {
+  const { autoApprove } = engine.options;
+  if (autoApprove === undefined) return false;
   const work = engine.work(ref, run);
   try {
-    const approved = await engine.autoApproved(
-      {
-        scope: ref.scope,
-        sessionId: ref.sessionId,
-        ...(doc.metadata !== undefined && { metadata: doc.metadata }),
-        toolCallId: call.id,
-        toolName: call.name,
-        tier,
-        // SAFETY: a call's arguments are the JSON object the model wrote.
-        args: call.arguments as JsonObject,
-        state: stateReader(() => doc.state, engine.stateRefused(ref)),
-      },
-      ref,
-      work.signal,
-    );
-    return work.signal.aborted ? undefined : approved;
+    const approved = await autoApprove({
+      scope: ref.scope,
+      sessionId: ref.sessionId,
+      ...(doc.metadata !== undefined && { metadata: doc.metadata }),
+      toolCallId: call.id,
+      toolName: call.name,
+      tier,
+      // SAFETY: a call's arguments are the JSON object the model wrote.
+      args: call.arguments as JsonObject,
+      state: stateReader(() => doc.state, engine.stateRefused(ref)),
+      signal: work.signal,
+    });
+    return work.signal.aborted ? undefined : approved === true;
   } catch (error) {
     if (work.signal.aborted) return undefined;
-    throw error;
+    engine.report({ ...ref, kind: "auto_approve_failed", toolCallId: call.id, error });
+    return false;
   } finally {
     work.end();
   }
@@ -139,7 +139,6 @@ async function checked(
   try {
     const ports = await engine.portsOf(ref, call, work.signal);
     work.signal.throwIfAborted();
-    if (ports instanceof PortsUnavailableError) throw ports;
     const { scope, sessionId } = ref;
     const state = stateReader(() => doc.state, engine.stateRefused(ref));
     const result = await tool.check!(args, {
@@ -152,7 +151,7 @@ async function checked(
     });
     outcome = result && returned(tool.name, result);
   } catch (error) {
-    outcome = { status: "error", text: messageOf(error), images: [] };
+    outcome = { status: "error", text: formatThrownValue(error), images: [] };
   } finally {
     work.end();
     engine.checkOpen(ref.scope);
@@ -204,7 +203,7 @@ export async function callTools(
         return { doc: { ...doc, state: { ...fresh.state, ...changed } }, entries: [result] };
       } catch (error) {
         // The tool ran already, so its call ends with an error the model reads instead of running again.
-        return { doc, entries: [resultEntry(call.id, call.name, "error", messageOf(error))] };
+        return { doc, entries: [resultEntry(call.id, call.name, "error", formatThrownValue(error))] };
       }
     });
     return CONTINUE;
@@ -216,7 +215,11 @@ export async function callTools(
     if (next.delegate !== undefined) await cancel(engine, ref, agent, [next]);
     return finish(doc.head, "error", `Tool \`${call.name}\` is not available in this session`);
   }
-  const parsed = validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
+  // pi-ai gives `{}` for arguments that are no JSON object, which a tool of no required parameter would take.
+  const parsed =
+    call.argumentsError === undefined
+      ? validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments))
+      : { success: false as const, error: `Invalid arguments for tool \`${call.name}\`: ${call.argumentsError}` };
   const { asked, decision, claimed, defer, delegate: started } = next;
   const unjudged = !asked && !claimed && decision === undefined && defer === undefined && started === undefined;
   if (unjudged && !parsed.success) return finish(doc.head, "error", parsed.error);
@@ -306,7 +309,8 @@ export async function callTools(
   // The work watches the session before an unsafe call is claimed, so a live channel that fails to subscribe throws
   // the step before the claim, and the call runs when the step is called again.
   const work = engine.work(ref, run);
-  let outcome: Returned | { readonly status: "error"; readonly text: string } | undefined;
+  let outcome: Returned | undefined;
+  let pace: ReturnType<typeof setTimeout> | undefined;
   // A session's calls run one at a time, so its states are as they were when the step read it.
   const { state, end } = toolState(() => doc.state, engine.stateRefused(ref));
   try {
@@ -336,38 +340,38 @@ export async function callTools(
     try {
       const ports = await engine.portsOf(ref, call, work.signal);
       work.signal.throwIfAborted();
-      if (ports instanceof PortsUnavailableError) {
-        outcome = { status: "error", text: ports.message };
-      } else {
-        let output = "";
-        const update = (event: Omit<MotokoEventOf<"tool:update">, "type" | "toolCallId">) =>
-          engine.publish(ref, {
-            type: "live",
-            head: at,
-            event: { type: "tool:update", toolCallId: call.id, ...event },
-          });
-        const approver = approvedBy(next.decision);
-        const result = await tool.execute(parsed.data, {
-          ports,
-          signal: work.signal,
-          scope: ref.scope,
-          sessionId: ref.sessionId,
-          toolCallId: call.id,
-          requestId: callRequestId(tool.kind, ref.scope, ref.sessionId, call.id, next.round),
-          ...(approver !== undefined && { approvedBy: approver }),
-          state,
-          output(text) {
-            output += text;
-            void update({ output });
-          },
-          update: async (details) => update({ details }),
+      let output = "";
+      const update = (event: Omit<MotokoEventOf<"tool:update">, "type" | "toolCallId">) =>
+        engine.publish(ref, {
+          type: "live",
+          head: at,
+          event: { type: "tool:update", toolCallId: call.id, ...event },
         });
-        outcome = returned(tool.name, result);
-      }
+      const approver = approvedBy(next.decision);
+      const result = await tool.execute(parsed.data, {
+        ports,
+        signal: work.signal,
+        scope: ref.scope,
+        sessionId: ref.sessionId,
+        toolCallId: call.id,
+        requestId: callRequestId(tool.kind, ref.scope, ref.sessionId, call.id, next.round),
+        ...(approver !== undefined && { approvedBy: approver }),
+        state,
+        output(text) {
+          output += text;
+          pace ??= setTimeout(() => {
+            pace = undefined;
+            void update({ output });
+          }, TIMING.outputMs);
+        },
+        update: async (details) => update({ details }),
+      });
+      outcome = returned(tool.name, result);
     } catch (error) {
-      if (!work.signal.aborted) outcome = { status: "error", text: messageOf(error) };
+      if (!work.signal.aborted) outcome = { status: "error", text: formatThrownValue(error), images: [] };
     }
   } finally {
+    clearTimeout(pace);
     work.end();
     engine.checkOpen(ref.scope);
   }
@@ -376,7 +380,7 @@ export async function callTools(
     if (time !== undefined && work.timedOut()) return timeUp(engine, ref, agent, at, calls, time.limit);
     return CONTINUE;
   }
-  const kept: Outcome = "images" in outcome ? await withStoredImages(engine, ref, outcome) : outcome;
+  const kept = await withStoredImages(engine, ref, outcome);
   // A tool may return though it was stopped, and a call that was stopped changes no state.
   const endedWell = kept.status === "ok" && !work.signal.aborted;
   return finish(at, kept.status, kept.text, kept, work.spent(), endedWell ? updates : []);
@@ -435,11 +439,10 @@ async function deferred(
   try {
     const context = await deferredContext(engine, ref, open, defer, work.signal);
     work.signal.throwIfAborted();
-    if (context instanceof PortsUnavailableError) failure = context.message;
-    else await tool.start(args, context);
+    await tool.start(args, context);
   } catch (error) {
     if (work.signal.aborted) return CONTINUE;
-    failure = messageOf(error);
+    failure = formatThrownValue(error);
   } finally {
     work.end();
     engine.checkOpen(ref.scope);
@@ -487,7 +490,6 @@ async function delegate(
       const value = await job(async () => {
         const ports = await engine.portsOf(ref, call, work.signal);
         work.signal.throwIfAborted();
-        if (ports instanceof PortsUnavailableError) throw ports;
         return {
           ports,
           signal: work.signal,
@@ -500,7 +502,7 @@ async function delegate(
       settled = { value };
     } catch (error) {
       if (work.signal.aborted) return await stopped(work.timedOut());
-      settled = { failure: messageOf(error) };
+      settled = { failure: formatThrownValue(error) };
     } finally {
       work.end();
       engine.checkOpen(ref.scope);
@@ -582,6 +584,11 @@ async function delegate(
     );
     return CONTINUE;
   }
+  // A child session takes its delegate's one task alone, so while its run goes on it has not answered. The answers are
+  // read once none works, but for one whose agent the delegate lost, which nothing runs to its end.
+  const working = read.some(
+    ({ child, stored }) => stored?.doc.run !== undefined && tool.agents.some(({ kind }) => kind === child.agent),
+  );
   const settled = await Promise.all(
     read.map(async ({ child, at, stored, known }) => {
       if (stored === undefined || known === undefined) {
@@ -591,7 +598,7 @@ async function delegate(
       if (agent === undefined) {
         return { child, answer: { text: `Delegate \`${tool.name}\` has no agent \`${child.agent}\``, isError: true } };
       }
-      const log = (await engine.log(at, 0)).filter(({ seq }) => seq <= stored.doc.head);
+      const log = working ? [] : await engine.entries(at, stored.doc, 1);
       const answer = answerOf(agent, log, known.submissionId, "The sub-agent");
       if (answer === undefined && stored.doc.active) await engine.start(at);
       return { child, answer };
@@ -611,9 +618,8 @@ async function deferredContext(
   { call, round }: OpenCall,
   defer: DeferEntry,
   signal: AbortSignal,
-): Promise<DeferredContext<unknown> | PortsUnavailableError> {
+): Promise<DeferredContext<unknown>> {
   const ports = await engine.portsOf(ref, call, signal);
-  if (ports instanceof PortsUnavailableError) return ports;
   return {
     ports,
     signal,
@@ -649,11 +655,11 @@ export async function cancel(
     if (defer === undefined || tool?.kind !== "deferred" || tool.cancel === undefined) continue;
     const parsed = validated(tool.parameters, omitOfferedNulls(tool.jsonSchema.schema, call.arguments));
     if (!parsed.success) continue;
-    const context = await deferredContext(engine, ref, each, defer, closing);
-    if (context instanceof PortsUnavailableError) continue;
     try {
-      await tool.cancel(parsed.data, context);
+      await tool.cancel(parsed.data, await deferredContext(engine, ref, each, defer, closing));
     } catch (error) {
+      // `portsOf` reported it already.
+      if (error instanceof PortsUnavailableError) continue;
       if (closing.aborted) throw error;
       engine.report({ ...ref, kind: "cancel_failed", toolCallId: call.id, error });
     }

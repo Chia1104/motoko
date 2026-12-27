@@ -70,7 +70,7 @@ type LeaseProvider = (scope: StorageScope) => Promise<Lease>;
     },
     maxBodyBytes: {
       type: "number",
-      description: "The most bytes of a call's body the handler reads. A longer body is 413.",
+      description: "The most bytes of a call's body the handler reads, a whole number of 1 or more. A longer body is 413.",
       default: "1 MiB",
     },
     cluster: {
@@ -100,7 +100,7 @@ and what each option decides.
     },
     connectTimeoutMs: {
       type: "number",
-      description: "How long a forward waits to connect to the home, in milliseconds.",
+      description: "How long a forward waits to connect to the home, in milliseconds, from 1 to 2 147 483 647.",
       default: "2 000",
     },
   }}

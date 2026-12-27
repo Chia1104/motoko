@@ -18,20 +18,7 @@ description: "motoko-pi 如何從已 commit 的狀態推導出每個 session 的
 
 cursor 指向已 commit 狀態中的一個位置。它包含 session、client 已把所有 event 都折疊進來的最新 entry，以及這個 entry 所在的 run。run 以開始它的 entry 來指稱，也就是它的 input；若是 continue，則是它的 `motoko.continue` entry。cursor 在重啟後仍然有效，在開啟同一份儲存的另一個行程裡也有效。從即時 log 發出的 cursor 還帶有它在該 log 中的位置，也就是 `epoch` 和 `seq`。
 
-以 `from` 傳入 cursor 的讀取者，會以下列三種方式之一恢復：
-
-1. **精確，從 log。** 只要 cursor 的位置還在這個行程的 log 裡，讀取者就會剛好拿到它之後的 event，包括即時 event。它不會收到重複的 event，也不會有缺漏。
-2. **從已 commit 的狀態，其他所有情況。** 這涵蓋重啟後的恢復、在另一個行程裡的恢復，以及 cursor 的 run 已經離開 log 之後的恢復。runtime 先讀取 client 所在 run 中直到 cursor 位置的 entry，但不送出它們。這會重建 client 已知的狀態，例如它尚未結束的呼叫，以及它是否在某個 run 裡。接著 runtime 送出該位置之後 commit 的 entry。最後，它把目前進行中的狀態以 event 送出，reducer 會以冪等的方式套用這些 event：
-   - 進行中的 run；
-   - 每個等待核准的呼叫各自的問題，以及每個離開等待的呼叫各自的決定；
-   - 每個 deferred 呼叫對回覆的等待；
-   - 執行中的輸出、重試等待、到目前為止串流的回覆（合成一個 delta），以及草擬中的呼叫；
-   - 進行中的 compaction，或最新一次 compaction 的失敗，以 `compaction:start` 或 `compaction:end` 表示；
-   - run 結束之後，它是否有正在進行的收尾，以 `wrapup:start` 或 `wrapup:end` 表示。
-
-   讀取者接著在 log 接續的地方加入 log。最後這一步在 session 的 commit 鏈中執行，所以補讀和 log 之間不會插進任何 commit。折疊出的 view 和一直連線的 client 的 view 相同，但兩者收到的 event 不一定一樣。
-
-3. **重設。** 只有在儲存無法兌現某個 cursor 時，runtime 才會送出 `stream:reset` 和完整的重播。這種 cursor 指向 session 沒有的 entry，例如從較舊的備份還原之後。
+以 `from` 傳入 cursor 的讀取者，會剛好拿到它之後的 event、收到一次補齊，或收到重設，如 wire 的 [Cursor](/docs/wire/events#cursors) 所述。補齊時，runtime 先讀取 client 所在 run 中直到 cursor 位置的 entry，但不送出它們。這會重建 client 已知的狀態，例如它尚未結束的呼叫，以及它是否在某個 run 裡。補齊的最後一步在 session 的 commit 鏈中執行，所以補齊和即時 log 之間不會插進任何 commit。
 
 傳入的字串不是這個 session 的 cursor 時，`events()` 會以 `InvalidCursorError` reject。cursor 在這個行程 log 中的位置超過 log 結尾時，它也會 reject。
 

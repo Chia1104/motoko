@@ -2,7 +2,7 @@
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineDelegate, defineTool } from "@chia1104/motoko-core";
@@ -10,18 +10,18 @@ import type { SessionInfo } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { InstanceEvent, InstanceReport, MotokoHost, PiRuntime, PiRuntimeOptions } from "../src/index.ts";
-import { heldStreams } from "../src/runtime.ts";
+import type { InstanceEvent, InstanceReport, MotokoHost, PiRuntimeOptions } from "../src/index.ts";
 
 import {
   durableMemoryHost,
   eventually,
   fauxModels,
+  heldStreams,
   follow,
   isRunEnd,
   memoryHost,
   memoryPlace,
+  openRuntime,
   readUntil,
   runEnds,
 } from "./helpers.ts";
@@ -53,11 +53,6 @@ const desk = defineAgent({
 const removes = (id: string) =>
   fauxAssistantMessage(fauxToolCall("remove", { key: "a" }, { id }), { stopReason: "toolUse" });
 
-const runtimes: PiRuntime[] = [];
-afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
-});
-
 function start(
   responses: FauxResponseStep[],
   { host = memoryHost(), onEvent }: { host?: MotokoHost; onEvent?: PiRuntimeOptions<unknown>["onEvent"] } = {},
@@ -66,7 +61,7 @@ function start(
   faux.setResponses(responses);
   const heard: InstanceEvent[] = [];
   const reports: InstanceReport[] = [];
-  const runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [desk],
     host,
     models,
@@ -79,7 +74,6 @@ function start(
     },
     onReport: (report) => reports.push(report),
   });
-  runtimes.push(runtime);
   const instance = runtime.get(desk, "alice");
   const of = (sessionId: string): MotokoEvent[] =>
     heard.filter((each) => each.sessionId === sessionId).map(({ event }) => event);

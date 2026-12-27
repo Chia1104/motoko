@@ -31,6 +31,13 @@ export function countOption(name: string, value: number | undefined, fallback: n
   return count;
 }
 
+/** Throws a TypeError unless `options` gives exactly one of `one` and `other`, a static value and its resolver. */
+export function assertOneOf<Options>(options: Options, one: keyof Options & string, other: keyof Options & string) {
+  if ((options[one] === undefined) === (options[other] === undefined)) {
+    throw new TypeError(`Pass exactly one of \`${one}\` and \`${other}\``);
+  }
+}
+
 /**
  * Backoff option `name`, each field given over `defaults`'s. A `maxMs` left out is at least `firstMs`. Throws a
  * TypeError unless both are milliseconds as `msOption` takes them, `firstMs` at least 1, so a retry never runs in a

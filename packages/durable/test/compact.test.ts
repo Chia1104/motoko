@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { defineAgent } from "@chia1104/motoko-core";
 
 import { memorySessionStore } from "../src/index.ts";
-import type { LoggedEntry, SessionStore } from "../src/index.ts";
 
 import {
   advanceAll,
@@ -19,6 +18,7 @@ import {
   compactionOf,
   hangingUntilAborted,
   pollUntil,
+  recordingEntries,
 } from "./helpers.ts";
 
 describe("the durable runtime's compaction", () => {
@@ -216,18 +216,9 @@ describe("the durable runtime's compaction", () => {
 
   it("reads a step's entries from the first one the newest compaction kept, not from the log's start", async () => {
     const store = memorySessionStore();
-    const reads: LoggedEntry[][] = [];
-    let counting = false;
-    const counted: SessionStore = {
-      ...store,
-      entries: async (scope, id, after) => {
-        const entries = await store.entries(scope, id, after);
-        if (counting) reads.push(entries);
-        return entries;
-      },
-    };
+    const { recorded, reads } = recordingEntries(store);
     const replies = [noted, noted, fauxAssistantMessage("SUMMARY: two notes."), noted];
-    await withNotes(replies, { store: counted }, async ({ session }) => {
+    await withNotes(replies, { store: recorded }, async ({ session }) => {
       await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
       await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
       await read(session, runEnds(2)).done;
@@ -235,13 +226,12 @@ describe("the durable runtime's compaction", () => {
       await read(session, (events) => events.at(-1)?.type === "compaction:end").done;
       const scope = { kind: "notes", name: "a" };
       const compacted = (await store.read(scope, session.id))!.doc;
-      counting = true;
+      reads.length = 0;
       await session.submit({ text: "Which notes?", requestId: "m3" });
       await pollUntil(async () => {
         const { doc } = (await store.read(scope, session.id))!;
         return doc.head > compacted.head && !doc.active;
       });
-      counting = false;
       expect(compacted.context).toBeGreaterThan(1);
       expect(reads.length).toBeGreaterThan(0);
       expect(reads.flat().filter(({ seq }) => seq < compacted.context!)).toEqual([]);

@@ -1,8 +1,6 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 
-import { foldEvents } from "@chia1104/motoko-wire";
-
 import { ApprovalNotPendingError, SessionNotFoundError, SessionOwnedError } from "../errors.ts";
 import type { ToolResult } from "../tool.ts";
 import { sumSpent } from "../usage.ts";
@@ -16,6 +14,7 @@ import {
   eventOf,
   eventually,
   fail,
+  foldItems,
   inputsOf,
   isRunEnd,
   PIXEL,
@@ -189,11 +188,7 @@ export const delegatesCases: Record<string, RuntimeCase> = {
       [{ id, status: "awaiting_approval" }],
       "the listed sessions while the child's call waits",
     );
-    assertEqual(
-      foldEvents((await readToNow(session)).map((item) => item.event)).status,
-      "running",
-      "the parent's own view",
-    );
+    assertEqual(foldItems(await readToNow(session)).status, "running", "the parent's own view");
     assertEqual((await session.rename("Research")).status, "awaiting_approval", "the renamed parent's status");
     await child.approve([{ toolCallId: "r-1", approved: true }]);
     await readUntil(session, isRunEnd);
@@ -229,10 +224,9 @@ export const delegatesCases: Record<string, RuntimeCase> = {
           await met();
           return fauxAssistantMessage("Ripe ones.");
         },
-        "Doubt: Which?": async (...request) => {
+        "Doubt: Which?": async () => {
           await met();
-          const reply = callTool("answer", { doubt: "All of them." }, "a-1");
-          return typeof reply === "function" ? reply(...request) : reply;
+          return callTool("answer", { doubt: "All of them." }, "a-1");
         },
       }),
       fauxAssistantMessage("Red apples and ripe bananas."),
@@ -353,7 +347,7 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     council,
     lastMessages,
   }) {
-    const starts: [Council["start"], "ok" | "error", string][] = [
+    const starts: [NonNullable<Council["start"]>, "ok" | "error", string][] = [
       [async () => ({ text: "Nothing to ask.", details: { asked: false } }), "ok", "Nothing to ask."],
       [async () => Promise.reject(new Error("The council is away.")), "error", "The council is away."],
       [async () => ({ tasks: [] }), "error", "started no task"],
@@ -370,15 +364,13 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     ];
     const session = instance.session((await instance.createSession()).id);
     for (const [index, [start, status, text]] of starts.entries()) {
-      if (start !== undefined) council.start = start;
+      council.start = start;
       script([callTool("council", { question: "Which?" }, `c-${index}`), fauxAssistantMessage("I see.")]);
       await session.submit({ text: "Which fruit?", requestId: `m${index}` });
       const items = await readUntil(session, runEnds(index + 1));
-      const end = items.findLast(({ event }) => event.type === "tool:end")?.event;
-      assertEqual(end?.type === "tool:end" && end.status, status, `the end of a call that reads ${text}`);
-      if (index === 0) {
-        assertEqual(end?.type === "tool:end" && end.details, { asked: false }, "the details start returned");
-      }
+      const end = eventOf(items.toReversed(), "tool:end");
+      assertEqual(end?.status, status, `the end of a call that reads ${text}`);
+      if (index === 0) assertEqual(end?.details, { asked: false }, "the details start returned");
       if (lastMessages.at(-1)?.includes(text) !== true) {
         fail(`the model did not read "${text}"; it read ${show(lastMessages.at(-1))}`);
       }
@@ -393,6 +385,7 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     script,
     council,
     lastMessages,
+    requests,
   }) {
     council.start = async (question, { researcher }) => ({ tasks: [{ agent: researcher, task: question }] });
     council.finish = async () => ({ text: "A chart.", images: [PIXEL] });
@@ -405,7 +398,7 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Which fruit?", requestId: "m1" });
     await readUntil(session, isRunEnd);
     assertEqual(
-      (JSON.parse(lastMessages.at(-1) ?? "null") as { content?: unknown } | null)?.content,
+      requests.at(-1)?.at(-1)?.content,
       [
         { type: "text", text: "A chart." },
         { type: "image", ...PIXEL },
@@ -422,8 +415,7 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     await session.submit({ text: "Again?", requestId: "m2" });
     await readUntil(session, runEnds(2));
     const items = await readUntil(session, runEnds(2));
-    const end = items.findLast(({ event }) => event.type === "tool:end")?.event;
-    assertEqual(end?.type === "tool:end" && end.status, "error", "the end of the call whose finish threw");
+    assertEqual(eventOf(items.toReversed(), "tool:end")?.status, "error", "the end of the call whose finish threw");
     if (lastMessages.at(-1)?.includes("Nobody counted.") !== true) fail("the model did not read what finish threw");
     // A task without a key goes by its agent's kind.
     assertEqual(childrenOf(items, "c-2")[0]?.key, "conformance-researcher", "the child the call shows");
@@ -451,8 +443,7 @@ export const delegatesCases: Record<string, RuntimeCase> = {
       ]);
       await session.submit({ text: "Which fruit?", requestId: `m${index}` });
       const items = await readUntil(session, runEnds(index + 1));
-      const end = items.findLast(({ event }) => event.type === "tool:end")?.event;
-      if (end?.type !== "tool:end") return fail(`no call ended; read ${show(items)}`);
+      const end = eventOf(items.toReversed(), "tool:end") ?? fail(`no call ended; read ${show(items)}`);
       assertEqual("details" in end ? { details: end.details } : {}, details, "the details of the call's end");
       assertEqual(end.status, isError === true ? "error" : "ok", "the call's end");
     }
@@ -544,7 +535,6 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     script,
     council,
     ran,
-    release,
   }) {
     council.start = async (question, { researcher }) => ({
       tasks: ["first", "second"].map((key) => ({ agent: researcher, key, task: `${key}: ${question}` })),
@@ -567,7 +557,6 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     await eventually(() => ran.length === 1, "the second sub-agent's call of wait");
     await session.configure({ tools: { remove: ["council"] } });
     held.resolve();
-    release();
     assertEqual(runEndsOf(await readUntil(session, isRunEnd))[0]?.reason, "done", "the end of the parent's run");
     const items = await readUntil(instance.session(second!.sessionId), isRunEnd);
     assertEqual(runEndsOf(items)[0]?.reason, "aborted", "the end of the run of the sub-agent still at work");

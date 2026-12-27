@@ -1,4 +1,3 @@
-// pi is the app's own dependency: its models, providers and storages come from it directly.
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { MemoryStorage } from "@earendil-works/pi-durable";
@@ -6,7 +5,7 @@ import * as z from "zod";
 
 import { defineAgent, defineTool } from "@chia1104/motoko-core";
 import type { StorageScope, ToolContext } from "@chia1104/motoko-core";
-import { createPiRuntime, defineContext, inProcessLeases } from "@chia1104/motoko-pi";
+import { createPiRuntime, defineContext, processHost } from "@chia1104/motoko-pi";
 
 // ─── The app's own memory store, here a list per user. ────────────────────────
 
@@ -16,14 +15,16 @@ interface Memories {
   profile(scope: StorageScope): Promise<string | undefined>;
 }
 
+const wordsOf = (text: string) => text.toLowerCase().match(/\w+/g) ?? [];
+
 const facts = new Map<string, string[]>();
 const memories: Memories = {
   async save(scope, fact) {
     facts.set(scope.name, [...(facts.get(scope.name) ?? []), fact]);
   },
   async search(scope, text) {
-    const words = text.toLowerCase().split(/\W+/);
-    return (facts.get(scope.name) ?? []).filter((fact) => words.some((word) => fact.toLowerCase().includes(word)));
+    const words = new Set(wordsOf(text));
+    return (facts.get(scope.name) ?? []).filter((fact) => wordsOf(fact).some((word) => words.has(word)));
   },
   async profile(scope) {
     return scope.name === "fuchikoma" ? "Fuchikoma is a designer in Lisbon." : undefined;
@@ -61,7 +62,7 @@ models.setProvider(anthropicProvider()); // reads ANTHROPIC_API_KEY
 
 const runtime = createPiRuntime({
   agents: [assistant],
-  host: { wake: { kind: "process" }, lease: inProcessLeases(), storage: async () => new MemoryStorage() },
+  host: processHost({ storage: async () => new MemoryStorage() }),
   models,
   ports: { memories },
   extensionsFor: (scope) => [

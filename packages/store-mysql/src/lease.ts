@@ -16,9 +16,6 @@ import { scopeKeyOf } from "./expressions.ts";
 import { journalCheck, missingOrOlderSchemaAsVersionError } from "./migrations.ts";
 import { scopes } from "./schema.ts";
 
-// A type alias, not an interface, because a packet's rows are `Record<string, unknown>`. Only an alias has the implicit
-// index signature that matches them.
-// oxlint-disable-next-line typescript/consistent-type-definitions
 type AcquiredRow = {
   applied: unknown;
   scope_id: unknown;

@@ -21,6 +21,7 @@ import type {
 
 import { historyEvents, storedImageOf } from "@chia1104/motoko-core";
 import type {
+  Approval,
   MotokoEvent,
   MotokoEventOf,
   CursorPosition,
@@ -28,7 +29,6 @@ import type {
   QueuedInput,
   RunEndReason,
   RunStatus,
-  Usage,
 } from "@chia1104/motoko-wire";
 
 import { NO_DECISION_IN_TIME } from "./approvals.ts";
@@ -90,7 +90,7 @@ type Block = AssistantMessage["content"][number];
 
 const clip = (text: string, max = 500) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-export function replyText(content: readonly Block[]) {
+function replyText(content: readonly Block[]) {
   let text = "";
   let thinking = "";
   for (const part of content) {
@@ -98,18 +98,6 @@ export function replyText(content: readonly Block[]) {
     else if (part.type === "thinking") thinking += part.thinking;
   }
   return { text, thinking };
-}
-
-function usageOf(message: AssistantMessage): Usage | undefined {
-  const { usage } = message;
-  if (usage === undefined) return undefined;
-  return {
-    input: usage.input,
-    output: usage.output,
-    cacheRead: usage.cacheRead,
-    cacheWrite: usage.cacheWrite,
-    ...(usage.cost?.total !== undefined && { cost: usage.cost.total }),
-  };
 }
 
 /**
@@ -122,6 +110,8 @@ const modelErrorCode = (error: string | undefined) =>
 function runEndOf(message: AssistantMessage): RunEnd | undefined {
   switch (message.stopReason) {
     case "toolUse":
+      // pi-durable takes a reply that says so and calls no tool as the run's answer.
+      return message.content.some((part) => part.type === "toolCall") ? undefined : { type: "run:end", reason: "done" };
     case "pending":
     case "deferred":
       return undefined;
@@ -208,26 +198,26 @@ export const liveOf = (view: ConversationView) => view.docs[LiveDoc.definition.k
 // SAFETY: a view keys each built-in document by its kind, so this holds `pi.inbox`.
 export const inboxOf = (view: ConversationView) => view.docs[InboxDoc.definition.kind] as InboxState | undefined;
 
-function queuedOf(view: ConversationView | undefined): QueuedInput[] {
-  const items = view === undefined ? [] : (inboxOf(view)?.items ?? []);
-  return items.flatMap((item) => {
+function queueOf(view: ConversationView | undefined): MotokoEventOf<"queue"> {
+  const inbox = view === undefined ? [] : (inboxOf(view)?.items ?? []);
+  const items = inbox.flatMap((item): QueuedInput[] => {
     if (item.mode === "write") return [];
     const details = detailsOf(item.entry?.data);
     return [
       {
         submissionId: String(item.id),
-        // SAFETY: an inbox item holds its input's content as JSON, which is what a user message's content holds.
-        text: contentText(inputContent(item.entry?.data, item.content as UserMessage["content"]), "\n"),
+        text: contentText(inputContent(item.entry?.data, item.content), "\n"),
         whenBusy: item.mode === "steer" ? ("steer" as const) : ("queue" as const),
         ...(details !== undefined && { details }),
       },
     ];
   });
+  return { type: "queue", items };
 }
 
 const newestOf = (view: ConversationView): number => view.entries.at(-1)?.id ?? view.before ?? 0;
 
-export const answering = (live: LiveState | undefined) =>
+const answering = (live: LiveState | undefined) =>
   live?.run !== undefined && !wrappingUp(live) ? live.run.inputs[0] : undefined;
 
 const sleeps = (live: LiveState | undefined) =>
@@ -254,13 +244,7 @@ function nestedOf(live: LiveState | undefined): { slot: NestedToolSlot; call: As
   });
 }
 
-interface Answer {
-  readonly approved: boolean;
-  readonly comment?: string;
-  readonly auto?: true;
-}
-
-const lapsed = (slot: NestedToolSlot): Answer | undefined =>
+const lapsed = (slot: NestedToolSlot): Approval | undefined =>
   slot.summary?.error === NO_DECISION_IN_TIME ? { approved: false, comment: NO_DECISION_IN_TIME } : undefined;
 
 function awaitedReply(slot: ToolSlot, calls: Calls) {
@@ -292,7 +276,7 @@ export const ContinueEntry = defineEntry<{ submissionId: number; requiresApprova
  */
 export const AnsweredEntry = defineEntry<never>("motoko.answered");
 
-export const mayStartRun = (entry: EntryRecord) => isInput(entry) || ContinueEntry.is(entry);
+const mayStartRun = (entry: EntryRecord) => isInput(entry) || ContinueEntry.is(entry);
 
 const sameFailure = (a: RunFailure | undefined, b: RunFailure | undefined) =>
   a === b || (a !== undefined && b !== undefined && a.taskId === b.taskId && a.reason === b.reason);
@@ -306,14 +290,13 @@ interface Streaming {
   readonly drafted: Set<string>;
 }
 
-type Held<K> = { readonly known: true; readonly key: K } | { readonly known: false };
-const UNKNOWN_HELD: Held<never> = { known: false };
-const held = <K>(key: K): Held<K> => ({ known: true, key });
-const holds = <K>(state: Held<K>, key: K): boolean => state.known && state.key === key;
-
-const EMPTY_QUEUE = "[]";
-const NO_COMPACTION = JSON.stringify({ type: "compaction:end" } satisfies Compaction);
-const NO_WRAPUP = JSON.stringify({ type: "wrapup:end" } satisfies Wrapup);
+/** What a view shows of a session that does nothing, for each part of its state that an event replaces whole. */
+const IDLE = {
+  queue: { type: "queue", items: [] },
+  compaction: { type: "compaction:end" },
+  wrapup: { type: "wrapup:end" },
+  retry: { type: "retry:end" },
+} as const satisfies Record<string, MotokoEvent>;
 
 type CommitEnd = { readonly ended: false } | { readonly ended: true; readonly failure: RunEnd | undefined };
 const NOT_ENDED: CommitEnd = { ended: false };
@@ -335,15 +318,13 @@ export class Transcriber {
   /** The calls of a round of the agent's `answer` alone that have yet to end. */
   #answering: Set<string> | undefined;
   #streaming: Streaming | undefined;
-  #retry: Held<string | undefined> = held(undefined);
   #endings: Endings | undefined;
   #last: EntryRecord | undefined;
   #reply: EntryRecord | undefined;
   #steered = false;
   #over: CommitEnd = NOT_ENDED;
-  #queue: Held<string> = held(EMPTY_QUEUE);
-  #compaction: Held<string> = held(NO_COMPACTION);
-  #wrapup: Held<string> = held(NO_WRAPUP);
+  /** The event last shown of each part of the state, as JSON. A part with none is one a cursor cannot tell. */
+  readonly #shown = new Map(Object.entries(IDLE).map(([part, event]) => [part, JSON.stringify(event)]));
   /**
    * The calls the transcribed events ask about and have yet to resolve, as `applyEvent` folds a view's
    * `pendingApprovals`, each with the call of the round that made it, for a nested call.
@@ -375,16 +356,14 @@ export class Transcriber {
       this.#resync(live, await this.#history.decisions(), calls, await this.#gateArgsFor(live, calls), undefined);
     }
     this.#at(newest);
-    this.#queueState(view);
-    this.#compactionState(live);
-    this.#wrapupState(live);
+    this.#show("queue", queueOf(view));
+    this.#show("compaction", compactionOf(live));
+    this.#show("wrapup", wrapupOf(live));
   }
 
   async restore({ entry, run }: Position): Promise<boolean> {
     if (entry > 0 && (await this.#history.entry(entry)) === undefined) return false;
-    this.#queue = UNKNOWN_HELD;
-    this.#compaction = UNKNOWN_HELD;
-    this.#wrapup = UNKNOWN_HELD;
+    for (const part of ["queue", "compaction", "wrapup"]) this.#shown.delete(part);
     if (run === undefined || (run !== "*" && run > entry)) {
       this.#at(entry);
       if (run !== undefined) this.#assume(run);
@@ -401,8 +380,8 @@ export class Transcriber {
 
   standing(view: ConversationView | undefined): readonly Transcribed[] {
     return this.#collect(() => {
-      this.#queueState(view);
-      this.#compactionState(view === undefined ? undefined : liveOf(view));
+      this.#show("queue", queueOf(view));
+      this.#show("compaction", compactionOf(view === undefined ? undefined : liveOf(view)));
     });
   }
 
@@ -429,7 +408,7 @@ export class Transcriber {
       this.#at(to);
       this.#aroundRunEnd(live, () => {
         this.#resync(live, decisions, calls, gateArgs, failure);
-        this.#queueState(view);
+        this.#show("queue", queueOf(view));
       });
     });
   }
@@ -468,7 +447,7 @@ export class Transcriber {
       if (answering(now) !== undefined) this.#stream(now);
       this.#slots(before?.tools, now?.tools, decisions, calls, gateArgs);
       this.#nested(now, decisions, calls, gateArgs);
-      this.#queueState(next);
+      this.#show("queue", queueOf(next));
       this.#aroundRunEnd(now, () => {
         if (answering(now) === undefined && this.#inRun) this.#endRun(decisions, failure);
       });
@@ -515,7 +494,7 @@ export class Transcriber {
   #assume(run: number | "*") {
     this.#inRun = true;
     this.#runEntry = run === "*" ? undefined : run;
-    this.#retry = UNKNOWN_HELD;
+    this.#shown.delete("retry");
   }
 
   async #rebuild(run: number | "*", entry: number) {
@@ -600,16 +579,7 @@ export class Transcriber {
       return;
     }
     if (!this.#inRun) this.#startRun(undefined);
-    for (const slot of live?.tools ?? []) {
-      if (!this.#open.has(slot.callId)) continue;
-      if (atGate(slot, calls)) {
-        this.#ask(slot.callId, this.#open.get(slot.callId), decisions, gateArgs);
-        continue;
-      }
-      this.#decision(slot.callId, decisions);
-      if (slot.status === "running" || slot.status === "sleeping") this.#progress(slot, undefined);
-      this.#replyWait(slot, calls, true);
-    }
+    this.#slots(undefined, live?.tools, decisions, calls, gateArgs, true);
     this.#nested(live, decisions, calls, gateArgs);
     this.#retryState(live);
     this.#stream(live);
@@ -646,7 +616,7 @@ export class Transcriber {
   }
 
   #startRun(runEntry: number | undefined) {
-    this.#wrapupState(undefined);
+    this.#show("wrapup", IDLE.wrapup);
     this.#inRun = true;
     this.#runEntry = runEntry;
     this.#runContinue = undefined;
@@ -660,10 +630,7 @@ export class Transcriber {
 
   #endRun(decisions: Decisions, failure?: RunEnd) {
     this.#closeOpen(decisions);
-    if (!holds(this.#retry, undefined)) {
-      this.#retry = held(undefined);
-      this.#emit({ type: "retry:end" });
-    }
+    this.#show("retry", IDLE.retry);
     const end = this.#inRun ? (failure ?? this.#pending ?? { type: "run:end", reason: "interrupted" }) : undefined;
     this.#inRun = false;
     this.#runEntry = undefined;
@@ -673,7 +640,6 @@ export class Transcriber {
     this.#streaming = undefined;
     this.#asked.clear();
     this.#resolved.clear();
-    this.#awaiting.clear();
     if (end) this.#emit(end);
   }
 
@@ -690,7 +656,7 @@ export class Transcriber {
     toolCallId: string,
     decisions: Decisions,
     call = this.#open.get(toolCallId),
-    decision: Answer | undefined = decisions[toolCallId],
+    decision: Approval | undefined = decisions[toolCallId],
   ) {
     if (decision === undefined || this.#resolved.has(toolCallId)) return;
     // The app's `autoApprove` decided the call before any operator was asked, so no question comes before it.
@@ -758,17 +724,8 @@ export class Transcriber {
       this.#reply = entry;
       const reply: AssistantMessage = message;
       this.#closeOpen(decisions);
-      const { text, thinking } = replyText(reply.content);
-      this.#emit({
-        type: "assistant:end",
-        messageId: String(entry.id),
-        text,
-        ...(thinking.length > 0 && { thinking }),
-        stopReason: reply.stopReason,
-        ...(reply.errorMessage !== undefined && { error: clip(reply.errorMessage) }),
-        ...(usageOf(reply) !== undefined && { usage: usageOf(reply) }),
-        at: reply.timestamp,
-      });
+      const events = historyEvents({ type: "assistant", message: reply }, String(entry.id), this.#info);
+      for (const event of events) this.#emit(event);
       this.#streaming = undefined;
       const calls = reply.content.flatMap((part) => (part.type === "toolCall" ? [part] : []));
       this.#answering =
@@ -776,19 +733,7 @@ export class Transcriber {
           ? new Set(calls.map((call) => call.id))
           : undefined;
       if (reply.stopReason === "toolUse") {
-        for (const part of reply.content) {
-          if (part.type !== "toolCall") continue;
-          const info = this.#info(part.name);
-          this.#open.set(part.id, { name: part.name, args: part.arguments });
-          this.#emit({
-            type: "tool:start",
-            toolCallId: part.id,
-            toolName: part.name,
-            label: info.label,
-            tier: info.tier,
-            args: part.arguments,
-          });
-        }
+        for (const call of calls) this.#open.set(call.id, { name: call.name, args: call.arguments });
       }
       this.#pending = runEndOf(reply);
       if (this.#pending?.reason === "done") this.#endRun(decisions);
@@ -848,12 +793,12 @@ export class Transcriber {
     return own?.reason !== ending.reason || own.detail !== ending.detail;
   }
 
-  #queueState(view: ConversationView | undefined) {
-    const items = queuedOf(view);
-    const key = JSON.stringify(items);
-    if (holds(this.#queue, key)) return;
-    this.#queue = held(key);
-    this.#emit({ type: "queue", items });
+  /** Emits the event of a part of the session's state unless it shows what the last one did. */
+  #show(part: keyof typeof IDLE, event: MotokoEvent) {
+    const shown = JSON.stringify(event);
+    if (this.#shown.get(part) === shown) return;
+    this.#shown.set(part, shown);
+    this.#emit(event);
   }
 
   #slots(
@@ -862,6 +807,7 @@ export class Transcriber {
     decisions: Decisions,
     calls: Calls,
     gateArgs: GateArgs,
+    resync = false,
   ) {
     const before = new Map((was ?? []).map((slot) => [slot.callId, slot]));
     for (const slot of now ?? []) {
@@ -871,9 +817,9 @@ export class Transcriber {
         this.#ask(slot.callId, this.#open.get(slot.callId), decisions, gateArgs);
         continue;
       }
-      if (previous?.status === "sleeping") this.#decision(slot.callId, decisions);
+      if (resync || previous?.status === "sleeping") this.#decision(slot.callId, decisions);
       if (slot.status === "running" || slot.status === "sleeping") this.#progress(slot, previous);
-      this.#replyWait(slot, calls);
+      this.#replyWait(slot, calls, resync);
     }
   }
 
@@ -887,7 +833,7 @@ export class Transcriber {
     }
   }
 
-  #replyWait(slot: ToolSlot, calls: Calls, resync = false) {
+  #replyWait(slot: ToolSlot, calls: Calls, resync: boolean) {
     const awaited = awaitedReply(slot, calls);
     const toolCallId = slot.callId;
     if (awaited !== undefined && !this.#awaiting.has(toolCallId)) {
@@ -914,42 +860,22 @@ export class Transcriber {
   }
 
   #aroundRunEnd(live: LiveState | undefined, mayEndRun: () => void) {
-    this.#compactionState(live);
+    this.#show("compaction", compactionOf(live));
     mayEndRun();
-    this.#wrapupState(live);
-  }
-
-  #compactionState(live: LiveState | undefined) {
-    const event = compactionOf(live);
-    const key = JSON.stringify(event);
-    if (holds(this.#compaction, key)) return;
-    this.#compaction = held(key);
-    this.#emit(event);
-  }
-
-  #wrapupState(live: LiveState | undefined) {
-    const event = wrapupOf(live);
-    const key = JSON.stringify(event);
-    if (holds(this.#wrapup, key)) return;
-    this.#wrapup = held(key);
-    this.#emit(event);
+    this.#show("wrapup", wrapupOf(live));
   }
 
   #retryState(live: LiveState | undefined) {
     const retry = answering(live) === undefined ? undefined : live?.generation?.retry;
-    const key = retry && `${retry.at}:${retry.error}`;
-    if (holds(this.#retry, key)) return;
-    this.#retry = held(key);
-    if (retry) this.#emit({ type: "retry:wait", error: clip(retry.error), at: retry.at });
-    else this.#emit({ type: "retry:end" });
+    this.#show("retry", retry ? { type: "retry:wait", error: clip(retry.error), at: retry.at } : IDLE.retry);
   }
 
   #stream(live: LiveState | undefined) {
     const generation = live?.generation;
-    const partial = generation?.message as AssistantMessage | undefined;
+    const partial = generation?.message;
     if (generation === undefined || partial === undefined) return;
     const { text, thinking } = replyText(partial.content);
-    const run = live?.run?.taskId as number | undefined;
+    const run = live?.run?.taskId;
     let streaming = this.#streaming;
     if (
       streaming === undefined ||

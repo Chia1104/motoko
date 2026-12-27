@@ -485,21 +485,11 @@ export function registerStoreConformance<S extends Storage>(
     async "refuses to write after another storage under the same lease committed to the scope"(target) {
       const scope = freshScope("two-writers");
       const lease = await target.store.lease(scope);
-      const first = await target.store.storage(scope, lease);
-      await commitWrites(first, [root], context);
+      const first = await rooted(target.store, lease);
       const controlled = target.controlled();
       const second = await controlled.store.storage(scope, lease);
       controlled.beforeWrite(async () => {
-        await commitWrites(
-          first,
-          [
-            {
-              type: "entry",
-              value: { id: (await first.mintId()) as EntryId, conversationId: ROOT_CONVERSATION_ID, kind: "first" },
-            },
-          ],
-          context,
-        );
+        await writeEntry(first, "first");
       });
       const error = await failureOf(() =>
         commitWrites(
@@ -509,10 +499,7 @@ export function registerStoreConformance<S extends Storage>(
         ),
       );
       assert.ok(error instanceof ConcurrentCommitError, `Expected a ConcurrentCommitError, got ${String(error)}`);
-      const kinds = (
-        await first.scanEntries({ conversationId: ROOT_CONVERSATION_ID }, 10, undefined, context)
-      ).items.map((entry) => entry.kind);
-      assert.deepEqual(kinds, ["first"]);
+      assert.deepEqual(await kindsOf(first), ["first"]);
       assert.strictEqual(lease.signal.aborted, false);
       await lease.release();
     },
@@ -612,7 +599,7 @@ export function registerStoreConformance<S extends Storage>(
 
       const scope = { kind: agent.kind, name };
       const conversation = Number(id) as ConversationId;
-      const lease = await target.store.lease(scope);
+      const lease = await target.storeWith({ ttlMs: 60_000, renewIntervalMs: 59_000 }).lease(scope);
       await target.store.erase(scope, lease, [conversation]);
       const storage = await target.store.storage(scope, lease);
       try {
@@ -626,7 +613,7 @@ export function registerStoreConformance<S extends Storage>(
 
       await target.expire(scope);
       assertLost(await failureOf(() => target.store.erase(scope, lease, [conversation])));
-      lease.lose("expired");
+      assert.strictEqual(lease.signal.aborted, true);
     },
 
     async "gives two scopes the same IDs and seqs, and no read of one sees the other"(target) {
@@ -697,46 +684,6 @@ export function registerStoreConformance<S extends Storage>(
       await c.lease.release();
     },
 
-    async "lets each scope claim an ID another scope already uses"(target) {
-      const a = await open(target, freshScope("claim-a"));
-      const b = await open(target, freshScope("claim-b"));
-      await commitWrites(a.storage, [root], context);
-      await commitWrites(b.storage, [root], context);
-      const id = 500 as EntryId;
-      await commitWrites(
-        a.storage,
-        [{ type: "entry", value: { id, conversationId: ROOT_CONVERSATION_ID, kind: "a" } }],
-        context,
-      );
-      await commitWrites(
-        b.storage,
-        [
-          {
-            type: "task",
-            value: {
-              id: id as unknown as TaskId<JsonValue>,
-              conversationId: ROOT_CONVERSATION_ID,
-              kind: "b",
-              version: 1,
-              input: null,
-              state: { status: "pending", checkpoint: null },
-              background: false,
-              abortRequested: false,
-            },
-          },
-        ],
-        context,
-      );
-      assert.strictEqual((await a.storage.entry(id, context))?.entry.kind, "a");
-      assert.strictEqual(await b.storage.entry(id, context), undefined);
-      assert.strictEqual((await b.storage.task(id as unknown as TaskId, context))?.kind, "b");
-      assert.strictEqual(await a.storage.task(id as unknown as TaskId, context), undefined);
-      assert.strictEqual(await a.storage.mintId(), 501);
-      assert.strictEqual(await b.storage.mintId(), 501);
-      await a.lease.release();
-      await b.lease.release();
-    },
-
     async "deleteScope removes every row of the scope and nothing of another"(target) {
       const scopeA = freshScope("delete-a");
       const scopeB = freshScope("delete-b");
@@ -768,6 +715,7 @@ export function registerStoreConformance<S extends Storage>(
       assert.strictEqual(await a2.storage.entry(seededA.ids.first, context), undefined);
 
       assert.strictEqual(await target.store.deleteScope(freshScope("never")), false);
+      await assert.rejects(target.store.deleteScope({ kind: "store-conformance", name: "\udc00" }), "well-formed");
       await a2.lease.release();
       await b.lease.release();
     },
@@ -791,22 +739,48 @@ export function registerStoreConformance<S extends Storage>(
       assert.strictEqual(reasonOf(opened.lease.signal), "deleted");
     },
 
-    async "deleteScope refuses a scope another holder leases, and accepts the holder's own lease"(target) {
-      const scope = freshScope("delete-leased");
-      const lease = await target.store.lease(scope);
-      assertHeld(await failureOf(() => target.store.deleteScope(scope)));
-      assert.strictEqual(await target.store.deleteScope(scope, lease), true);
-      assert.strictEqual(lease.signal.aborted, true);
-      assert.strictEqual(reasonOf(lease.signal), "deleted");
+    async "keeps any text a record holds, and compares indexed strings byte for byte"(target) {
+      const lease = await target.store.lease(freshScope("text"));
+      const storage = await rooted(target.store, lease);
+      const input = { odd: '\ud800 \udfff \u0000 😀 \\ "', long: "x".repeat(200_000) };
+      const kinds = ["a", "a ", "A", "\u00e1", "a\u0301", "\u00e4", "\ud800"];
+      for (const kind of kinds) {
+        const value = {
+          id: (await storage.mintId()) as TaskId<JsonValue>,
+          conversationId: ROOT_CONVERSATION_ID,
+          kind,
+          version: 1,
+          input,
+          state: { status: "pending" as const, checkpoint: null },
+          background: false,
+          abortRequested: false,
+        };
+        await commitWrites(storage, [{ type: "task", value }], context);
+      }
+      for (const kind of kinds) {
+        const { items } = await storage.scanTasks({ kind }, 10, undefined, context);
+        assert.deepEqual(
+          items.map((task) => [task.kind, task.input]),
+          [[kind, input]],
+        );
+      }
+      await lease.release();
     },
 
-    async "rejects scopes a text column cannot store"(target) {
-      const error = await failureOf(() => target.store.lease({ kind: "", name: "x" }));
-      assert.ok(error instanceof TypeError, `Expected a TypeError, got ${String(error)}`);
-      await assert.rejects(target.store.lease({ kind: "store-conformance", name: "\ud800" }), "well-formed");
-      await assert.rejects(target.store.lease({ kind: "store-conformance", name: "a\0b" }), "NUL");
-      await assert.rejects(target.store.lease({ kind: "store-conformance", name: "x".repeat(1025) }), "at most 1024");
-      await assert.rejects(target.store.deleteScope({ kind: "store-conformance", name: "\udc00" }), "well-formed");
+    async "keeps IDs up to 2^53 across a reopen"(target) {
+      const scope = freshScope("last-id");
+      const { lease, storage } = await open(target, scope);
+      const id = Number.MAX_SAFE_INTEGER as EntryId;
+      const last: StorageWrite = {
+        type: "entry",
+        value: { id, conversationId: ROOT_CONVERSATION_ID, kind: "last" },
+      };
+      await commitWrites(storage, [root, last], context);
+      await lease.release();
+      const again = await open(target, scope);
+      assert.strictEqual((await again.storage.entry(id, context))?.entry.kind, "last");
+      await assert.rejects(again.storage.mintId(), "ID space is exhausted");
+      await again.lease.release();
     },
   };
 

@@ -82,8 +82,8 @@ export function httpTransport(options: HttpTransportOptions): MotokoTransport {
         signal,
       });
       text = await response.text();
-    } catch {
-      throw closed();
+    } catch (error) {
+      throw closed(error);
     }
     const body = jsonOf(text);
     if (response.ok && typeof body === "object" && body !== null && "result" in body) return body.result;
@@ -161,7 +161,8 @@ export function httpTransport(options: HttpTransportOptions): MotokoTransport {
   return { call, follow };
 }
 
-const closed = () => new MotokoError("connection_closed", "The connection closed before the reply came");
+const closed = (cause: unknown) =>
+  new MotokoError("connection_closed", "The connection closed before the reply came", { cause });
 
 function pathOf(of: keyof NonNullable<HttpTransportOptions["paths"]>, path: string): string {
   if (typeof path !== "string" || !path.startsWith("/")) {
@@ -222,20 +223,19 @@ const LINE_END = /\r\n|\r|\n/g;
  * with `\n`, and a blank line dispatches a message with data.
  */
 function eventStreamParser(): (text: string) => EventStreamMessage[] {
-  let buffer = "";
+  let partial = "";
   let afterCR = false;
   let event = "";
   let data: string[] = [];
   return (text) => {
     const messages: EventStreamMessage[] = [];
-    if (afterCR && text !== "") {
-      afterCR = false;
-      if (text.startsWith("\n")) text = text.slice(1);
-    }
-    buffer += text;
+    if (afterCR && text.startsWith("\n")) text = text.slice(1);
+    afterCR = text.endsWith("\r");
     let start = 0;
-    for (const match of buffer.matchAll(LINE_END)) {
-      const line = buffer.slice(start, match.index);
+    // Only the new text is searched, so a line of many chunks, such as an inline image's, takes linear time.
+    for (const match of text.matchAll(LINE_END)) {
+      const line = partial + text.slice(start, match.index);
+      partial = "";
       start = match.index + match[0].length;
       if (line === "") {
         if (data.length > 0) messages.push({ event: event === "" ? "message" : event, data: data.join("\n") });
@@ -249,8 +249,7 @@ function eventStreamParser(): (text: string) => EventStreamMessage[] {
         else if (field === "data") data.push(value);
       }
     }
-    afterCR = start === buffer.length && buffer.endsWith("\r");
-    buffer = buffer.slice(start);
+    partial += text.slice(start);
     return messages;
   };
 }

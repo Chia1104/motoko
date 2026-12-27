@@ -1,7 +1,5 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 
-import { foldEvents } from "@chia1104/motoko-wire";
-
 import { InstanceClosedError, InvalidRequestError, SessionBusyError, SessionNotFoundError } from "../errors.ts";
 
 import {
@@ -9,6 +7,8 @@ import {
   show,
   assertEqual,
   assertRejects,
+  eventually,
+  readToNow,
   readUntil,
   isRunEnd,
   runEnds,
@@ -16,6 +16,7 @@ import {
   typesOf,
   runEndsOf,
   inputsOf,
+  foldItems,
   eventOf,
   callTool,
   PIXEL,
@@ -29,7 +30,7 @@ export const inputsCases: Record<string, RuntimeCase> = {
   async "hands the model a message's images before its text, and its user event carries them"({
     instance,
     script,
-    lastMessages,
+    requests,
   }) {
     script([fauxAssistantMessage("A dot."), fauxAssistantMessage("Still a dot.")]);
     const { id } = await instance.createSession();
@@ -40,7 +41,7 @@ export const inputsCases: Record<string, RuntimeCase> = {
     await readUntil(session, isRunEnd);
     await session.submit({ text: "", images: [PIXEL], requestId: "m2" });
     const items = await readUntil(session, runEnds(2));
-    const read = lastMessages.map((message) => (JSON.parse(message) as { content: unknown }).content);
+    const read = requests.map((messages) => messages.at(-1)?.content);
     assertEqual(read, [[image, image, { type: "text", text: "What is this?" }], [image]], "what the model read");
     const users = replayedEvents(items).flatMap((event) => (event.type === "user" ? [event] : []));
     assertEqual(
@@ -51,7 +52,7 @@ export const inputsCases: Record<string, RuntimeCase> = {
       ],
       "the user events",
     );
-    const view = foldEvents(items.map((item) => item.event));
+    const view = foldItems(items);
     const first = view.items.find((item) => item.kind === "user");
     assertEqual(first?.kind === "user" ? first.images : undefined, [PIXEL, PIXEL], "the view's first message");
     assertEqual((await instance.listSessions())[0]?.title, "What is this?", "the session's title");
@@ -116,7 +117,7 @@ export const inputsCases: Record<string, RuntimeCase> = {
       ],
       "the user events",
     );
-    const view = foldEvents(items.map((item) => item.event));
+    const view = foldItems(items);
     const first = view.items.find((item) => item.kind === "user");
     assertEqual(first?.kind === "user" ? first.details : undefined, details, "the view's first message");
     if (lastMessages.some((message) => message.includes("details-marker") || message.includes("report.pdf"))) {
@@ -124,22 +125,32 @@ export const inputsCases: Record<string, RuntimeCase> = {
     }
   },
 
-  async "refuses details that are not a JSON object, admitting nothing"({ instance }) {
+  async "refuses details or metadata that are not a JSON object, admitting nothing"({ instance }) {
     const { id } = await instance.createSession();
     const session = instance.session(id);
-    const refused: unknown[] = [[{ name: "a" }], "report.pdf", 3, null, { pages: Number.NaN }, { at: new Date(0) }];
-    for (const details of refused) {
-      await assertRejects(
-        // SAFETY: what a caller that does not typecheck may send.
-        () => session.submit({ text: "Look", details: details as never, requestId: "m1" }),
-        InvalidRequestError,
-        `submit with details ${show(details)}`,
-      );
+    const refused: unknown[] = [
+      [{ name: "a" }],
+      "report.pdf",
+      3,
+      null,
+      { pages: Number.NaN },
+      { at: new Date(0) },
+      { missing: undefined },
+    ];
+    for (const value of refused) {
+      for (const field of ["details", "metadata"]) {
+        await assertRejects(
+          // SAFETY: what a caller that does not typecheck may send.
+          () => session.submit({ text: "Look", [field]: value as never, requestId: "m1" }),
+          InvalidRequestError,
+          `submit with ${field} ${show(value)}`,
+        );
+      }
     }
     assertEqual((await instance.listSessions())[0]?.title, undefined, "the session's title");
   },
 
-  async "refuses an input with whenBusy reject during a run, withdraws a queued one, and abort ends the run"({
+  async "refuses an input with whenBusy reject and a continue during a run, withdraws a queued input, and abort ends the run"({
     instance,
     script,
     ran,
@@ -147,20 +158,26 @@ export const inputsCases: Record<string, RuntimeCase> = {
     script([callTool("wait", {}, "w-1")]);
     const { id } = await instance.createSession();
     const session = instance.session(id);
-    await session.submit({ text: "Wait", requestId: "m1" });
+    // With no run to stop, it stops no later one either.
+    await session.abort();
+    const running = await session.submit({ text: "Wait", requestId: "m1" });
     await readUntil(session, (event) => event.type === "tool:start");
     await assertRejects(
       () => session.submit({ text: "Now", requestId: "m2", whenBusy: "reject" }),
       SessionBusyError,
       "an input with whenBusy reject",
     );
+    await assertRejects(() => session.continue({ requestId: "c1" }), SessionBusyError, "a continue");
     const queued = await session.submit({ text: "Later", requestId: "m3" });
     assertEqual(await session.withdraw(queued.submissionId), { outcome: "withdrawn" }, "the withdrawn input");
+    assertEqual(await session.withdraw(queued.submissionId), { outcome: "settled" }, "an input withdrawn again");
+    assertEqual(await session.withdraw(running.submissionId), { outcome: "already_placed" }, "the run's own input");
     await session.abort();
     const items = await readUntil(session, isRunEnd);
+    assertEqual(eventOf(items, "tool:end")?.status, "aborted", "the call's end");
     assertEqual(eventOf(items, "run:end")?.reason, "aborted", "the run's end");
     assertEqual(
-      replayedEvents(items).flatMap((event) => (event.type === "user" ? [event.text] : [])),
+      inputsOf(items).map(({ text }) => text),
       ["Wait"],
       "the inputs a run took",
     );
@@ -207,6 +224,7 @@ export const inputsCases: Record<string, RuntimeCase> = {
     const withdrawn = await session.submit({ text: "Not now", requestId: "m2" });
     await session.withdraw(withdrawn.submissionId);
     const dropped = await session.submit({ text: "Later", requestId: "m3" });
+    const steer = await session.submit({ text: "Faster", requestId: "m4", whenBusy: "steer" });
     await session.abort();
     assertEqual(
       await session.wait(first.submissionId),
@@ -216,24 +234,7 @@ export const inputsCases: Record<string, RuntimeCase> = {
     const never = { status: "unanswered", reason: "withdrawn" };
     assertEqual(await session.wait(withdrawn.submissionId), never, "the withdrawn input");
     assertEqual(await session.wait(dropped.submissionId), never, "the input dropped with the run");
-  },
-
-  async "settles a continue with the answer of the run it starts"({ instance, script }) {
-    script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
-    const { id } = await instance.createSession({ maxTurns: 1 });
-    const session = instance.session(id);
-    const { submissionId } = await session.submit({ text: "What is a?", requestId: "m1" });
-    assertEqual(
-      await session.wait(submissionId),
-      { status: "unanswered", reason: "error", code: "turn_limit", error: "1 turn" },
-      "the input's outcome",
-    );
-    const continued = await session.continue({ requestId: "c1" });
-    assertEqual(
-      await session.wait(continued.submissionId),
-      { status: "answered", text: "Apples." },
-      "the continue's outcome",
-    );
+    assertEqual(await session.wait(steer.submissionId), never, "the steer dropped with the run");
   },
 
   async "ends a wait at its signal with the signal's reason, and the input goes on"({ instance, script, release }) {
@@ -290,14 +291,20 @@ export const inputsCases: Record<string, RuntimeCase> = {
     await assertRejects(() => session.wait(submissionId), InstanceClosedError, "a wait after the runtime closed");
   },
 
-  async "refuses to wait for a submission of another session or none with InvalidRequestError"({ instance, script }) {
+  async "refuses to wait for or withdraw a submission of another session or none with InvalidRequestError"({
+    instance,
+    script,
+  }) {
     script([fauxAssistantMessage("Hello there.")]);
     const first = instance.session((await instance.createSession()).id);
     const { submissionId } = await first.submit({ text: "Hi", requestId: "m1" });
     const other = instance.session((await instance.createSession()).id);
-    await assertRejects(() => other.wait(submissionId), InvalidRequestError, "a submission of another session");
-    await assertRejects(() => other.wait("no-such-submission"), InvalidRequestError, "a submission of none");
+    for (const id of [submissionId, "999", "no-such-submission"]) {
+      await assertRejects(() => other.wait(id), InvalidRequestError, `a wait for submission ${id}`);
+      await assertRejects(() => other.withdraw(id), InvalidRequestError, `a withdraw of submission ${id}`);
+    }
     assertEqual(await first.wait(submissionId), { status: "answered", text: "Hello there." }, "the outcome");
+    assertEqual(await first.withdraw(submissionId), { outcome: "settled" }, "a withdraw once settled");
   },
 
   async "ends a run at maxTurns as turn_limit, which continue carries on from its results, and ends a continue after an answer as nothing_to_answer"({
@@ -308,10 +315,17 @@ export const inputsCases: Record<string, RuntimeCase> = {
     script([callTool("lookup", { key: "a" }, "call-1"), fauxAssistantMessage("Apples.")]);
     const { id } = await instance.createSession({ maxTurns: 1 });
     const session = instance.session(id);
-    await session.submit({ text: "What is a?", requestId: "m1" });
-    await readUntil(session, runEnds(1));
-    await session.continue({ requestId: "c1" });
+    const { submissionId } = await session.submit({ text: "What is a?", requestId: "m1" });
+    assertEqual(
+      await session.wait(submissionId),
+      { status: "unanswered", reason: "error", code: "turn_limit", error: "1 turn" },
+      "the input's outcome",
+    );
+    const carryOn = () => session.continue({ requestId: "c1" });
+    const [continued, together] = await Promise.all([carryOn(), carryOn()]);
+    assertEqual(together, continued, "a continue sent twice at once");
     await readUntil(session, runEnds(2));
+    assertEqual(await carryOn(), continued, "a retried continue");
     await session.continue({ requestId: "c2" });
     const items = await readUntil(session, runEnds(3));
     assertEqual(
@@ -587,6 +601,46 @@ export const inputsCases: Record<string, RuntimeCase> = {
       fail(`the second run never read its input; it read ${show(lastMessages)}`);
   },
 
+  async "starts a run with a steer when none goes on, and the next run with the queued input and the steer an answer left"({
+    instance,
+    script,
+    lastMessages,
+  }) {
+    const answering = Promise.withResolvers<void>();
+    script([
+      fauxAssistantMessage("Hello."),
+      async () => {
+        await answering.promise;
+        return fauxAssistantMessage("First.");
+      },
+      fauxAssistantMessage("Both."),
+    ]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.submit({ text: "Hi", requestId: "m1", whenBusy: "steer" });
+    await readUntil(session, runEnds(1));
+    await session.submit({ text: "A", requestId: "m2" });
+    await eventually(() => lastMessages.length === 2, "the second run's request");
+    await session.submit({ text: "Then this", requestId: "m3" });
+    await session.submit({ text: "And this", requestId: "m4", whenBusy: "steer" });
+    answering.resolve();
+    const items = await readUntil(session, runEnds(3));
+    assertEqual(
+      inputsOf(items),
+      ["Hi", "A", "Then this", "And this"].map((text) => ({ text, steer: undefined })),
+      "the inputs the runs took",
+    );
+    assertEqual(
+      typesOf(items).slice(-5),
+      ["run:start", "user", "user", "assistant:end", "run:end"],
+      "the last run's events",
+    );
+    const view = foldItems(items);
+    for (const [index, { cursor, event }] of items.entries()) {
+      const read = [...items.slice(0, index + 1), ...(await readToNow(session, cursor))];
+      assertEqual(foldItems(read), view, `the view resumed after ${event.type}`);
+    }
+  },
+
   async "joins one waiting steer after each tool round, each before a model request of its own"({
     instance,
     script,
@@ -638,7 +692,7 @@ export const inputsCases: Record<string, RuntimeCase> = {
     const first = await readUntil(session, runEnds(1));
     assertEqual(runEndsOf(first).at(-1)?.code, "turn_limit", "the first run's end");
     assertEqual(
-      foldEvents(first.map((item) => item.event)).queued?.map((input) => input.text),
+      foldItems(first).queued?.map((input) => input.text),
       ["And note it"],
       "the inputs left waiting",
     );

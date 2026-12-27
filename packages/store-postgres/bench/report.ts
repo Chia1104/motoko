@@ -10,9 +10,7 @@ export interface Sample {
   readonly storageCalls: number;
   readonly commits: number;
   readonly maxInFlight: number;
-  readonly byKind: Record<string, number>;
   readonly byCaller: Record<string, number>;
-  readonly callsByMethod: Record<string, number>;
   readonly callsByCaller: Record<string, number>;
   readonly runtimeCalls: Record<string, number>;
   readonly metrics: Record<string, number>;
@@ -33,7 +31,7 @@ export const median = (values: readonly number[]): number => {
   const mid = Math.floor(s.length / 2);
   return s.length % 2 === 1 ? (s[mid] as number) : ((s[mid - 1] as number) + (s[mid] as number)) / 2;
 };
-const quantile = (values: readonly number[], q: number) => {
+export const quantile = (values: readonly number[], q: number) => {
   const s = sorted(values);
   return s.length === 0 ? Number.NaN : (s[Math.min(s.length - 1, Math.floor(q * s.length))] as number);
 };

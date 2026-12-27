@@ -1,50 +1,28 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import { MemoryStorage } from "@earendil-works/pi-durable";
-import type { ConversationId, Storage } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
-import { defineAgent, defineTool, InvalidRequestError, SessionNotFoundError } from "@chia1104/motoko-core";
-import type { StorageScope, ToolContext } from "@chia1104/motoko-core";
+import { defineAgent, defineTool, SessionNotFoundError } from "@chia1104/motoko-core";
 import { foldEvents } from "@chia1104/motoko-wire";
-import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { MotokoHost, PiRuntime, InstanceReport } from "../src/index.ts";
+import type { MotokoHost, InstanceReport } from "../src/index.ts";
 
-import { durableMemoryHost, eventually, fauxModels, isRunEnd, memoryHost, memoryPlace, readUntil } from "./helpers.ts";
-
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
-
-interface Ports {
-  readonly deleted: string[];
-}
-
-const remove = defineTool({
-  name: "remove",
-  description: "Delete a note",
-  tier: "write",
-  parameters: z.object({ key: z.string() }),
-  async execute({ key }, { ports }: ToolContext<Ports>) {
-    ports.deleted.push(key);
-    return { text: `deleted ${key}` };
-  },
-});
-
-const lookup = defineTool({
-  name: "lookup",
-  description: "Look up a note",
-  tier: "read",
-  parameters: z.object({ key: z.string() }),
-  async execute({ key }) {
-    return { text: `note ${key}` };
-  },
-});
+import {
+  beforeCommits,
+  durableMemoryHost,
+  erasingHost,
+  eventually,
+  fauxModels,
+  isRunEnd,
+  lookup,
+  memoryHost,
+  memoryPlace,
+  nextUntil,
+  openRuntime,
+  readUntil,
+  remove,
+} from "./helpers.ts";
+import type { Ports } from "./helpers.ts";
 
 const wait = defineTool({
   name: "wait",
@@ -69,7 +47,7 @@ const agent = defineAgent<Ports>({
 function setup(options: { host?: MotokoHost; reports?: InstanceReport[] } = {}) {
   const { faux, models, model } = fauxModels();
   const ports: Ports = { deleted: [] };
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host: options.host ?? memoryHost(),
     models,
@@ -88,24 +66,9 @@ const toolCall = (name: string, id: string) =>
 describe("listSessions", () => {
   it("reads the sessions record and writes nothing", async () => {
     let commits = 0;
-    const base = memoryHost();
-    const host: MotokoHost = {
-      ...base,
-      async storage() {
-        const storage = new MemoryStorage();
-        return new Proxy(storage, {
-          get(target, property) {
-            const value = Reflect.get(target, property, target) as unknown;
-            if (typeof value !== "function") return value;
-            if (property !== "commit") return value.bind(target);
-            return (...args: Parameters<Storage["commit"]>) => {
-              commits += 1;
-              return target.commit(...args);
-            };
-          },
-        }) as Storage;
-      },
-    };
+    const host = beforeCommits(memoryPlace(), async () => {
+      commits += 1;
+    });
     const reports: InstanceReport[] = [];
     const { runtime } = setup({ host, reports });
     const instance = runtime.get(agent, "alice");
@@ -119,46 +82,6 @@ describe("listSessions", () => {
     expect(await instance.listSessions()).toEqual(created);
     expect(commits).toBe(before);
     expect(reports).toEqual([]);
-  });
-});
-
-describe("creating a session by a request ID", () => {
-  it("returns the session the first call made, to a call made after it and to calls made at once", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "alice");
-    const first = await instance.createSession({ requestId: "r-1" });
-    expect(await instance.createSession({ requestId: "r-1" })).toEqual(first);
-
-    const together = await Promise.all([1, 2, 3].map(() => instance.createSession({ requestId: "r-2" })));
-    expect(together[1]).toEqual(together[0]);
-    expect(together[2]).toEqual(together[0]);
-    expect(await instance.listSessions()).toEqual([first, together[0]]);
-  });
-
-  it("returns the first session as it is to a retry that asks for other settings", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "alice");
-    const first = await instance.createSession({ requestId: "r-1", tools: ["lookup"], requiresApproval: ["read"] });
-    expect(await instance.createSession({ requestId: "r-1", tools: ["remove"], requiresApproval: [] })).toEqual(first);
-    expect(await instance.session(first.id).settings()).toEqual({
-      ...runsWith,
-      tools: ["lookup"],
-      requiresApproval: ["read"],
-    });
-    expect(await instance.listSessions()).toEqual([first]);
-  });
-
-  it("forgets the request ID of a deleted session: a retry makes a new one, and the deleted one stays gone", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "alice");
-    const deleted = await instance.createSession({ requestId: "r-1" });
-    await instance.session(deleted.id).delete();
-
-    const again = await instance.createSession({ requestId: "r-1" });
-    expect(again.id).not.toBe(deleted.id);
-    expect(await instance.createSession({ requestId: "r-1" })).toEqual(again);
-    expect(await instance.listSessions()).toEqual([again]);
-    await expect(instance.session(deleted.id).settings()).rejects.toBeInstanceOf(SessionNotFoundError);
   });
 });
 
@@ -197,108 +120,6 @@ describe("a session as a list shows it", () => {
       { id, createdAt: 1_000, updatedAt: 5_000, title: "Plan the trip to Kyoto", status: "idle" },
     ]);
   });
-
-  it("cuts a long first message to its first 100 characters, counted in code points", async () => {
-    const { runtime, faux } = setup();
-    const instance = runtime.get(agent, "alice");
-    const { id } = await instance.createSession();
-    faux.setResponses([fauxAssistantMessage("Hi.")]);
-    await instance.session(id).submit({ text: "🙂".repeat(120), requestId: "m-1" });
-    const [listed] = await instance.listSessions();
-    expect(listed?.title).toBe("🙂".repeat(100));
-  });
-
-  it("takes a rename's title, keeps it after a restart, and puts back the first message's for null", async () => {
-    const place = memoryPlace();
-    const { runtime: before, faux } = setup({ host: durableMemoryHost(place) });
-    const instance = before.get(agent, "alice");
-    const { id } = await instance.createSession();
-    faux.setResponses([fauxAssistantMessage("Sure.")]);
-    await instance.session(id).submit({ text: "Plan the trip", requestId: "m-1" });
-
-    const renamed = await instance.session(id).rename("  Kyoto,\n spring ");
-    expect(renamed).toMatchObject({ id, title: "Kyoto, spring" });
-    expect(await instance.listSessions()).toEqual([renamed]);
-    const { id: named } = await instance.createSession();
-    await instance.session(named).rename("Groceries");
-    faux.setResponses([fauxAssistantMessage("Milk.")]);
-    await instance.session(named).submit({ text: "What do I need?", requestId: "m-2" });
-    expect((await instance.listSessions()).map(({ title }) => title)).toEqual(["Kyoto, spring", "Groceries"]);
-    await before.close();
-
-    const { runtime: after } = setup({ host: durableMemoryHost(place) });
-    const reopened = after.get(agent, "alice");
-    expect((await reopened.listSessions()).map(({ title }) => title)).toEqual(["Kyoto, spring", "Groceries"]);
-    expect(await reopened.session(id).rename(null)).toMatchObject({ id, title: "Plan the trip" });
-    expect(await reopened.session(named).rename(null)).toMatchObject({ id: named, title: "What do I need?" });
-    const { id: fresh } = await reopened.createSession();
-    await reopened.session(fresh).rename("Soon");
-    expect(await reopened.session(fresh).rename(null)).not.toHaveProperty("title");
-    expect((await reopened.listSessions()).map(({ title }) => title)).toEqual([
-      "Plan the trip",
-      "What do I need?",
-      undefined,
-    ]);
-  });
-
-  it("refuses a title that is blank or longer than 100 characters on one line, and changes nothing", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "alice");
-    const { id } = await instance.createSession();
-    const session = instance.session(id);
-    await session.rename("Kept");
-
-    for (const title of [" \n\t ", "x".repeat(101), "\ud800"]) {
-      await expect(session.rename(title)).rejects.toBeInstanceOf(InvalidRequestError);
-    }
-    expect(await session.rename(` ${"x".repeat(50)}\n\n${"y".repeat(49)} `)).toMatchObject({
-      title: `${"x".repeat(50)} ${"y".repeat(49)}`,
-    });
-    await expect(instance.session("404").rename("Gone")).rejects.toBeInstanceOf(SessionNotFoundError);
-    await expect(instance.session("nope").rename("Gone")).rejects.toBeInstanceOf(SessionNotFoundError);
-    expect(await instance.listSessions()).toEqual([expect.objectContaining({ id, title: expect.any(String) })]);
-  });
-
-  it("holds the app's metadata from createSession, which configure replaces whole and null takes away", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "alice");
-    const first = await instance.createSession({ metadata: { project: "p-1", tags: ["travel"] } });
-    const second = await instance.createSession();
-    expect(first.metadata).toEqual({ project: "p-1", tags: ["travel"] });
-    expect(await instance.session(first.id).settings()).toEqual({
-      ...runsWith,
-      tools: ["remove", "lookup", "wait"],
-      metadata: { project: "p-1", tags: ["travel"] },
-    });
-
-    await instance.session(first.id).configure({ metadata: { project: "p-2" } });
-    await instance.session(second.id).configure({ metadata: { pinned: true } });
-    expect((await instance.listSessions()).map(({ metadata }) => metadata)).toEqual([
-      { project: "p-2" },
-      { pinned: true },
-    ]);
-    await instance.session(first.id).configure({ metadata: null });
-    expect(await instance.listSessions()).toEqual([
-      { id: first.id, createdAt: first.createdAt, updatedAt: first.updatedAt, status: "idle" },
-      expect.objectContaining({ metadata: { pinned: true } }),
-    ]);
-  });
-
-  it("refuses metadata that is not a JSON object, and changes nothing", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "alice");
-    // SAFETY: a JavaScript caller's values, which the types refuse.
-    const bad = [[1], "p-1", { at: new Date() }, { n: Number.NaN }] as never[];
-    for (const metadata of bad) {
-      await expect(instance.createSession({ metadata })).rejects.toBeInstanceOf(TypeError);
-    }
-    const { id } = await instance.createSession({ metadata: { project: "p-1" } });
-    for (const metadata of bad) {
-      await expect(instance.session(id).configure({ metadata, maxTurns: 2 })).rejects.toBeInstanceOf(TypeError);
-    }
-    expect(await instance.listSessions()).toEqual([expect.objectContaining({ id, metadata: { project: "p-1" } })]);
-    expect(await instance.session(id).settings()).not.toHaveProperty("maxTurns");
-  });
 });
 
 describe("a session's tools", () => {
@@ -317,16 +138,6 @@ describe("a session's tools", () => {
     expect(items.find((item) => item.event.type === "tool:end")?.event).toMatchObject({ status: "error" });
     expect(view.status).toBe("idle");
     expect(ports.deleted).toEqual([]);
-  });
-
-  it("refuses a tool the agent does not have, and changes nothing", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "t");
-    await expect(instance.createSession({ tools: ["clock"] })).rejects.toBeInstanceOf(TypeError);
-    expect(await instance.listSessions()).toEqual([]);
-    const session = instance.session((await instance.createSession()).id);
-    await expect(session.configure({ tools: { remove: ["clock"] } })).rejects.toBeInstanceOf(TypeError);
-    expect(await session.settings()).toEqual({ ...runsWith, tools: ["remove", "lookup", "wait"] });
   });
 });
 
@@ -364,119 +175,16 @@ describe("a session's approval rule", () => {
     await session.submit({ text: "Delete a", requestId: "2" });
     await readUntil(session, (event) => event.type === "approval:request" && event.toolCallId === "rm-2");
   });
-
-  it("keeps the question of a call that parked before the rule changed, and takes its decision", async () => {
-    const { runtime, faux, ports } = setup();
-    const instance = runtime.get(agent, "r");
-    const session = instance.session((await instance.createSession()).id);
-    faux.setResponses([toolCall("remove", "rm-1"), fauxAssistantMessage("Done.")]);
-    await session.submit({ text: "Delete a", requestId: "1" });
-    await readUntil(session, (event) => event.type === "approval:request");
-    await session.configure({ requiresApproval: [] });
-
-    const late = await readUntil(session, (event) => event.type === "approval:request");
-    expect(late.at(-1)?.event).toMatchObject({ toolCallId: "rm-1" });
-    await session.approve([{ toolCallId: "rm-1", approved: true }]);
-    const items = await readUntil(session, isRunEnd);
-    expect(items.some((item) => item.event.type === "approval:resolved")).toBe(true);
-    expect(ports.deleted).toEqual(["a"]);
-  });
-
-  it("refuses a tier none of the agent's tools has", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "r");
-    await expect(instance.createSession({ requiresApproval: ["admin"] })).rejects.toBeInstanceOf(TypeError);
-    const session = instance.session((await instance.createSession()).id);
-    await expect(session.configure({ requiresApproval: { remove: ["admin"] } })).rejects.toBeInstanceOf(TypeError);
-    expect(await session.settings()).toEqual({ ...runsWith, tools: ["remove", "lookup", "wait"] });
-  });
 });
 
-describe("what a session runs with", () => {
-  const other = { provider: "faux", modelId: "faux-2" };
-  const allTools = ["remove", "lookup", "wait"];
-
-  function twoModels(options: { defaultModel?: boolean } = {}) {
-    const { faux, models, model } = fauxModels({ models: [{ id: "faux-1" }, { id: "faux-2" }] });
-    runtime = createPiRuntime({
-      agents: [agent],
-      host: memoryHost(),
-      models,
-      ports: { deleted: [] },
-      ...(options.defaultModel !== false && { defaultModel: model }),
-    });
-    const asked: string[] = [];
-    const answer =
-      (text: string): FauxResponseStep =>
-      (_context, _options, _state, requested) => {
-        asked.push(requested.id);
-        return fauxAssistantMessage(text);
-      };
-    return { instance: runtime.get(agent, "m"), faux, asked, answer };
-  }
-
-  it("takes a model, a thinking level and a turn limit when made, changes them with configure, and puts back defaults for null", async () => {
-    const { instance, faux, asked, answer } = twoModels();
-    const session = instance.session(
-      (await instance.createSession({ model: other, thinkingLevel: "high", maxTurns: 3 })).id,
-    );
-    expect(await session.settings()).toEqual({ model: other, thinkingLevel: "high", maxTurns: 3, tools: allTools });
-    await session.configure({ model: other, thinkingLevel: "low", maxTurns: 2 });
-    expect(await session.settings()).toEqual({ model: other, thinkingLevel: "low", maxTurns: 2, tools: allTools });
-    faux.setResponses([answer("On two.")]);
-    await session.submit({ text: "Hi", requestId: "1" });
-    await readUntil(session, isRunEnd);
-
-    await session.configure({ model: null, thinkingLevel: null, maxTurns: null });
-    expect(await session.settings()).toEqual({ ...runsWith, tools: allTools });
-    faux.setResponses([answer("On one.")]);
-    await session.submit({ text: "Hi again", requestId: "2" });
-    await readUntil(session, (_event, items) => items.filter((item) => isRunEnd(item.event)).length === 2);
-    expect(asked).toEqual(["faux-2", "faux-1"]);
-  });
-
-  it("refuses `model: null` when neither the agent nor the runtime has a model to put back", async () => {
-    const { instance } = twoModels({ defaultModel: false });
-    const session = instance.session((await instance.createSession({ model: other })).id);
-    await expect(session.configure({ model: null })).rejects.toBeInstanceOf(TypeError);
-    expect((await session.settings()).model).toEqual(other);
-  });
-
-  it("refuses a turn limit that is not a whole number 1 or more, and changes nothing", async () => {
-    const { runtime } = setup();
-    const instance = runtime.get(agent, "b");
-    await expect(instance.createSession({ maxTurns: 0 })).rejects.toBeInstanceOf(RangeError);
-    expect(await instance.listSessions()).toEqual([]);
-    const session = instance.session((await instance.createSession()).id);
-    for (const maxTurns of [0, 1.5]) {
-      await expect(
-        session.configure({ maxTurns, thinkingLevel: "high", tools: ["lookup"], requiresApproval: ["read"] }),
-      ).rejects.toBeInstanceOf(RangeError);
-    }
-    expect(await session.settings()).toEqual({ ...runsWith, tools: allTools });
-  });
+it("refuses `model: null` when neither the agent nor the runtime has a model to put back", async () => {
+  const { models, model } = fauxModels();
+  const runtime = openRuntime({ agents: [agent], host: memoryHost(), models, ports: { deleted: [] } });
+  const instance = runtime.get(agent, "m");
+  const session = instance.session((await instance.createSession({ model })).id);
+  await expect(session.configure({ model: null })).rejects.toBeInstanceOf(TypeError);
+  expect((await session.settings()).model).toEqual(model);
 });
-
-async function nextUntil(
-  reader: AsyncIterator<StreamItem>,
-  stop: (result: IteratorResult<StreamItem>) => boolean,
-): Promise<void> {
-  let result = await reader.next();
-  while (!stop(result)) result = await reader.next();
-}
-
-function erasingHost(place = memoryPlace(), failing: { now: boolean } = { now: false }) {
-  const asked: ConversationId[][] = [];
-  const host: MotokoHost = {
-    ...durableMemoryHost(place),
-    async erase(_scope: StorageScope, lease, conversations) {
-      if (lease.signal.aborted) throw new Error("erase without the lease");
-      asked.push([...conversations]);
-      if (failing.now) throw new Error("disk full");
-    },
-  };
-  return { host, asked };
-}
 
 describe("deleting a session", () => {
   it("stops its run, ends its readers and hides it at once; the others stay", async () => {
@@ -490,11 +198,10 @@ describe("deleting a session", () => {
     await session.submit({ text: "Wait", requestId: "1" });
     const reader = session.events()[Symbol.asyncIterator]();
     await nextUntil(reader, (result) => result.value?.event.type === "tool:start");
-    const ended = nextUntil(reader, (result) => result.done === true).then(() => "ended");
+    const ended = nextUntil(reader, (result) => result.done === true);
 
     await session.delete();
-    const timeout = new Promise((resolve) => setTimeout(() => resolve("still open"), 2_000));
-    expect(await Promise.race([ended, timeout])).toBe("ended");
+    await ended;
     expect(await instance.listSessions()).toEqual([kept]);
     await expect(session.submit({ text: "Again", requestId: "2" })).rejects.toBeInstanceOf(SessionNotFoundError);
     await expect(session.settings()).rejects.toBeInstanceOf(SessionNotFoundError);

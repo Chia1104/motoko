@@ -18,7 +18,6 @@ export {
   LeaseHeldError,
   type LeaseLossReason,
   LeaseLostError,
-  type LeaseOptions,
   ScopeDeletedError,
 } from "@chia1104/motoko-pi/store";
 export { checkSchema, migrate } from "./pool.ts";

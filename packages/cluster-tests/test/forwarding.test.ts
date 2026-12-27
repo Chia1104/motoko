@@ -1,5 +1,5 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { httpTransport, motokoClient, MotokoError } from "@chia1104/motoko-client";
 import type { MotokoTransport } from "@chia1104/motoko-client";
@@ -9,7 +9,7 @@ import type { PiRuntime } from "@chia1104/motoko-pi";
 import { decodeCursor, foldEvents } from "@chia1104/motoko-wire";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { call, eventually, follow, isRunEnd, readUntil } from "./http.ts";
+import { call, follow, isRunEnd, readUntil } from "./http.ts";
 import { agent, cluster, faux, pgliteDatabase, postgresDatabase, resolveUser, scopeOf, uniqueName } from "./nodes.ts";
 import type { ClusterNode, Database } from "./nodes.ts";
 
@@ -20,6 +20,8 @@ const databases = [
   { name: "Postgres", open: () => postgresDatabase(DATABASE_URL!), skip: DATABASE_URL === undefined },
 ];
 
+const eventually = (condition: () => boolean | Promise<boolean>) =>
+  vi.waitUntil(condition, { timeout: 10_000, interval: 5 });
 const readersOf = (runtime: PiRuntime) => runtime.inspect().instances.reduce((sum, { readers }) => sum + readers, 0);
 const types = (items: readonly StreamItem[]) => items.map((item) => item.event.type);
 // A cursor's `log` names one reader's place in the server's in-memory log, so two readers that joined at different
@@ -29,24 +31,6 @@ const committed = (items: readonly { readonly cursor: string; readonly event: St
     const { log: _log, ...position } = decodeCursor(cursor)!;
     return { position, event };
   });
-
-function reader(runtime: PiRuntime, name: string, sessionId: string, from?: string) {
-  const controller = new AbortController();
-  const items: StreamItem[] = [];
-  const session = runtime.get(agent, name).session(sessionId);
-  const done = (async () => {
-    for await (const item of session.events({ ...(from !== undefined && { from }), signal: controller.signal })) {
-      items.push(item);
-    }
-  })().catch(() => undefined);
-  return {
-    items,
-    async stop() {
-      controller.abort();
-      await done;
-    },
-  };
-}
 
 function recording(transport: MotokoTransport) {
   const events: StreamItem[] = [];
@@ -70,17 +54,17 @@ function recording(transport: MotokoTransport) {
 }
 
 function door() {
-  let opened = Promise.resolve();
-  let open = () => undefined as void;
+  let gate = Promise.withResolvers<void>();
+  gate.resolve();
   return {
     fetch: async (input: string, init: RequestInit) => {
-      if (input.endsWith("/events")) await opened;
+      if (input.endsWith("/events")) await gate.promise;
       return fetch(input, init);
     },
     shut() {
-      opened = new Promise((resolve) => (open = resolve));
+      gate = Promise.withResolvers<void>();
     },
-    open: () => open(),
+    open: () => gate.resolve(),
   };
 }
 
@@ -118,21 +102,20 @@ for (const { name, open, skip } of databases) {
       const created = await call(a.url, "createSession", { requestId: "c1" }, as);
       expect(created).toMatchObject({ status: 200, body: { result: { id: expect.any(String) } } });
       const session = created.body!.result as { id: string };
-      const onB = reader(b.runtime, user, session.id);
       faux.setResponses([
         fauxAssistantMessage(fauxToolCall("send", { to: "bob" }, { id: "call-1" }), { stopReason: "toolUse" }),
         fauxAssistantMessage("Sent."),
       ]);
       const submitted = await call(a.url, "submit", { sessionId: session.id, text: "Tell Bob", requestId: "s1" }, as);
       expect(submitted).toMatchObject({ status: 200, body: { result: { submissionId: expect.any(String) } } });
-      await eventually(() => types(onB.items).includes("approval:request"));
+      const instance = b.runtime.get(agent, user);
+      await eventually(async () => (await instance.listSessions())[0]?.status === "awaiting_approval");
       const decisions = [{ toolCallId: "call-1", approved: true }];
       expect(await call(a.url, "approve", { sessionId: session.id, decisions }, as)).toMatchObject({
         status: 200,
         body: { result: [{ toolCallId: "call-1", outcome: "applied" }] },
       });
-      await eventually(() => types(onB.items).includes("run:end"));
-      await onB.stop();
+      await readDirectUntilRunEnd(b.runtime, user, session.id, undefined);
       expect(await call(a.url, "listSessions", {}, as)).toMatchObject({
         status: 200,
         body: { result: [{ id: session.id, title: "Tell Bob" }] },
@@ -144,7 +127,7 @@ for (const { name, open, skip } of databases) {
         expect(request.headers.get("authorization")).toBe(as.authorization);
         expect(request.headers.get(FORWARDED_BY)).toBe(a.url);
       }
-      expect(await b.runtime.get(agent, user).listSessions()).toMatchObject([{ id: session.id, title: "Tell Bob" }]);
+      expect(await instance.listSessions()).toMatchObject([{ id: session.id, title: "Tell Bob" }]);
       expect(a.opened).toEqual([]);
       expect(a.runtime.inspect().open).toBe(0);
       expect(await database.lease(scopeOf(user))).toEqual({ holder: b.url, held: true });
@@ -414,13 +397,10 @@ async function readDirectUntilRunEnd(
   from: string | undefined,
   runs = 1,
 ): Promise<StreamItem[]> {
-  const controller = new AbortController();
   const items: StreamItem[] = [];
-  const session = runtime.get(agent, name).session(sessionId);
-  for await (const item of session.events({ ...(from !== undefined && { from }), signal: controller.signal })) {
+  for await (const item of runtime.get(agent, name).session(sessionId).events({ from })) {
     items.push(item);
     if (types(items).filter((type) => type === "run:end").length === runs) break;
   }
-  controller.abort();
   return items;
 }

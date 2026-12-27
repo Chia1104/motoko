@@ -1,29 +1,23 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { defineAgent } from "@chia1104/motoko-core";
-import { foldEvents } from "@chia1104/motoko-wire";
 import type { MotokoEvent, StreamItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime } from "../src/index.ts";
-import type { PiRuntime, PiRuntimeOptions } from "../src/index.ts";
+import type { PiRuntimeOptions } from "../src/index.ts";
 
 import {
   committedOnly,
   expectEveryResumeFolds,
   fauxModels,
+  fold,
   follow,
   isRunEnd,
   memoryHost,
+  openRuntime,
   readUntil,
 } from "./helpers.ts";
-
-let runtime: PiRuntime | undefined;
-afterEach(async () => {
-  await runtime?.close();
-  runtime = undefined;
-});
 
 const agent = defineAgent({ kind: "chat", instructions: "You chat.", tools: [] });
 
@@ -34,7 +28,7 @@ const settings: PiRuntimeOptions<unknown>["settings"] = {
 
 function setup() {
   const { faux, models, model } = fauxModels();
-  runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [agent],
     host: memoryHost(),
     models,
@@ -56,7 +50,6 @@ async function chatted() {
 }
 
 const types = (items: readonly StreamItem[]) => items.map((item) => item.event.type);
-const fold = (items: readonly StreamItem[]) => foldEvents(items.map((item) => item.event));
 const isCompactionEnd = (event: MotokoEvent) => event.type === "compaction:end";
 
 describe("compacting a session", () => {

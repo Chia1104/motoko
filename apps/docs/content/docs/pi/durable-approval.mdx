@@ -73,7 +73,7 @@ the memo goes away when the task ends.
 
 As a result, the live stream, a catch-up and a replay ask with the same arguments. They take the decision's arguments
 if there are any, and otherwise the memo's. A call the gate never saw park takes the model's arguments. Such a call was
-decided before it parked, or by an earlier Motoko. A call that no app hook rewrote is asked about with the model's
+decided before it parked. A call that no app hook rewrote is asked about with the model's
 arguments. An approved call runs with the memoized arguments, whatever the app's hooks give when the decision wakes it.
 What runs is what the operator was asked about.
 

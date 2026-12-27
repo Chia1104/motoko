@@ -27,7 +27,6 @@ async function spentOf(reader: DocumentReader, conversationId: ConversationId): 
   return spent;
 }
 
-/** What the sessions of `ids` spent. */
 export async function sessionsSpent(reader: DocumentReader, ids: readonly string[]): Promise<Spent> {
   const conversations = ids.flatMap((id) => idFromString<ConversationId>(id) ?? []);
   return sumSpent(await Promise.all(conversations.map((id) => spentOf(reader, id))));
@@ -44,14 +43,11 @@ export const familySpent = (reader: DocumentReader, sessions: SessionsState | un
 export async function refuseOverBudget(
   harness: Harness,
   sessions: SessionsState | undefined,
-  conversationId: ConversationId,
-  requestId: string,
+  sessionId: string,
+  wasAdmitted: () => Promise<boolean>,
 ): Promise<void> {
-  const sessionId = String(conversationId);
   const budget = sessions?.sessions[sessionId]?.budget;
-  if (budget === undefined) return;
-  const known = await harness.commit((tx) => tx.submissionByRequest(conversationId, requestId), context);
-  if (known !== undefined) return;
+  if (budget === undefined || (await wasAdmitted())) return;
   const spent = overBudget(budget, await familySpent(harness, sessions, sessionId));
   if (spent !== undefined) throw new BudgetExceededError(sessionId, spent);
 }

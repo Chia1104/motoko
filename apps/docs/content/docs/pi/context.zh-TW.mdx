@@ -22,7 +22,7 @@ defineContext({ name, agents?, system?, input? }): AppExtension
     agents: {
       type: "string[]",
       description: "採用它的 session 所屬的 agent kind，和 app extension 的 agents 相同。",
-      default: "the instance's own agent",
+      default: "instance 自己的 agent",
     },
     system: {
       type: "({ session, signal }) => string | undefined",

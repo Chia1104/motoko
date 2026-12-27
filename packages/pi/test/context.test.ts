@@ -1,19 +1,31 @@
 // Each test expects what the pi docs' "Context" says.
 
-import type { Message, SystemMessage } from "@earendil-works/pi-ai";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
+import type { Message } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { defineExtension } from "@earendil-works/pi-durable";
+import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
 import { defineAgent, defineDelegate, defineTool } from "@chia1104/motoko-core";
 import type { DeliverReply, OutgoingReply } from "@chia1104/motoko-core";
 import type { StreamItem } from "@chia1104/motoko-wire";
 
-import { createPiRuntime, defineContext } from "../src/index.ts";
-import type { AppExtension, ContextInput, PiRuntime, SystemContext } from "../src/index.ts";
+import { defineContext } from "../src/index.ts";
+import type { AppExtension, ContextInput, MotokoHost, SystemContext } from "../src/index.ts";
 
-import { durableMemoryHost, fauxModels, isRunEnd, memoryPlace, readUntil } from "./helpers.ts";
+import {
+  call,
+  countingHost,
+  durableMemoryHost,
+  fauxModels,
+  isRunEnd,
+  memoryPlace,
+  openRuntime,
+  readUntil,
+  recorded,
+} from "./helpers.ts";
 import type { MemoryPlace } from "./helpers.ts";
 
 const look = defineTool({
@@ -31,51 +43,30 @@ const researcher = defineAgent({ kind: "researcher", instructions: "You research
 const research = defineDelegate({ name: "research", description: "Research", tier: "read", agent: researcher });
 const writer = defineAgent({ kind: "writer", instructions: "You write.", tools: [look, research] });
 
-const runtimes: PiRuntime[] = [];
-afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
-});
-
 interface StartOptions {
   readonly place?: MemoryPlace;
+  readonly host?: MotokoHost;
   readonly extensions: () => readonly AppExtension[];
   readonly deliverReply?: DeliverReply;
 }
 
-function start({ place = memoryPlace(), extensions, deliverReply }: StartOptions) {
+function start({ place = memoryPlace(), host = durableMemoryHost(place), extensions, deliverReply }: StartOptions) {
   const models = fauxModels();
   const requests: (readonly Message[])[] = [];
-  const runtime = createPiRuntime({
+  const runtime = openRuntime({
     agents: [writer],
-    host: durableMemoryHost(place),
+    host,
     models: models.models,
     ports: {},
     defaultModel: models.model,
     extensionsFor: extensions,
     ...(deliverReply !== undefined && { deliverReply }),
   });
-  runtimes.push(runtime);
-  const script = (steps: readonly FauxResponseStep[]) =>
-    models.faux.setResponses(
-      steps.map((step) => (request, options, state, model) => {
-        requests.push(request.messages);
-        return typeof step === "function" ? step(request, options, state, model) : step;
-      }),
-    );
+  const script = (steps: readonly FauxResponseStep[]) => models.faux.setResponses(recorded(steps, requests).respond);
   return { runtime, instance: runtime.get(writer, "alice"), script, requests };
 }
 
 const answer = (text: string) => fauxAssistantMessage(text);
-const call = (name: string, args: Parameters<typeof fauxToolCall>[1], id: string) =>
-  fauxAssistantMessage(fauxToolCall(name, args, { id }), { stopReason: "toolUse" });
-
-/** What the model read of the system prompt, its positional updates joined. */
-const systemOf = (messages: readonly Message[]) =>
-  messages
-    .filter((message): message is SystemMessage => message.role === "system")
-    .map((message) => JSON.stringify(message))
-    .join("\n");
-
 const textOf = (message: Message): string => {
   if (message.role === "system") return "";
   const { content } = message;
@@ -123,8 +114,8 @@ describe("a context's system", () => {
 
     expect(requests).toHaveLength(2);
     for (const messages of requests) {
-      const prompt = systemOf(messages);
-      expect(prompt).toContain("<project>\\nProject: Atlas\\n</project>");
+      const prompt = getCurrentSystemPrompt(messages);
+      expect(prompt).toContain("<project>\nProject: Atlas\n</project>");
       expect(prompt.indexOf("Project: Atlas")).toBeLessThan(prompt.indexOf("You write."));
     }
     expect(seen.map((request) => request.session)).toEqual([
@@ -137,7 +128,7 @@ describe("a context's system", () => {
     await session.configure({ metadata: { project: "Borealis" } });
     await session.submit({ text: "Again", requestId: "2" });
     await readUntil(session, untilRunEnds(2));
-    expect(systemOf(requests.at(-1)!)).toContain("Project: Borealis");
+    expect(getCurrentSystemPrompt(requests.at(-1)!)).toContain("Project: Borealis");
   });
 
   it("takes any name of the form, agent's too, beside the agent's instructions", async () => {
@@ -148,8 +139,8 @@ describe("a context's system", () => {
     const session = instance.session((await instance.createSession()).id);
     await session.submit({ text: "One", requestId: "1" });
     await readUntil(session, isRunEnd);
-    const prompt = systemOf(requests[0]!);
-    expect(prompt).toContain("<agent>\\nShared context\\n</agent>");
+    const prompt = getCurrentSystemPrompt(requests[0]!);
+    expect(prompt).toContain("<agent>\nShared context\n</agent>");
     expect(prompt).toContain("You write.");
   });
 
@@ -165,7 +156,7 @@ describe("a context's system", () => {
     text = undefined;
     await session.submit({ text: "Two", requestId: "2" });
     await readUntil(session, untilRunEnds(2));
-    for (const messages of requests) expect(systemOf(messages)).not.toContain("<maybe>");
+    for (const messages of requests) expect(getCurrentSystemPrompt(messages)).not.toContain("<maybe>");
   });
 });
 
@@ -210,8 +201,7 @@ describe("a context's input", () => {
       input: () => `Recalled ${(resolved += 1)}`,
     });
     const before = start({ place, extensions: () => [memory] });
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
     before.script([
       async () => {
         await held;
@@ -256,6 +246,22 @@ describe("a context's input", () => {
     expect(await session.submit({ text: "Go", requestId: "1" })).toEqual(first);
     expect(calls).toBe(2);
     expect(users(requests[0]!)).toEqual(["Go|<memory>\nRecalled\n</memory>"]);
+  });
+
+  it("costs a submit no second lookup of its requestId when the session has a budget too", async () => {
+    const lookups = async (budget: { maxTokens: number } | undefined) => {
+      const { host, calls } = countingHost();
+      const { instance, script } = start({
+        host,
+        extensions: () => [defineContext({ name: "plan", input: () => "Pro." })],
+      });
+      script([answer("Hi.")]);
+      const { id } = await instance.createSession({ ...(budget !== undefined && { budget }) });
+      calls.clear();
+      await instance.session(id).submit({ text: "Hello", requestId: "1" });
+      return calls.get("submissionByRequest");
+    };
+    expect(await lookups({ maxTokens: 1_000_000 })).toBe(await lookups(undefined));
   });
 
   it("follows a message's images and text, and takes the place of an empty text", async () => {
@@ -308,11 +314,25 @@ describe("a context's input", () => {
     await expect(session.submit({ text: "Go", requestId: "1" })).rejects.toThrow(/returned number, not a string/);
   });
 
+  it("runs an app extension's own `context` as its method", async () => {
+    const plan = {
+      extension: defineExtension({ name: "plan" }),
+      name: "pro",
+      context() {
+        return `The user is on ${this.name}.`;
+      },
+    };
+    const { instance, script, requests } = start({ extensions: () => [plan] });
+    script([answer("Hi.")]);
+    const session = instance.session((await instance.createSession()).id);
+    await session.wait((await session.submit({ text: "Hello", requestId: "1" })).submissionId);
+    expect(users(requests[0]!)).toEqual(["Hello|The user is on pro."]);
+  });
+
   it("leaves the context out of a queued input, as the queue shows it", async () => {
     const memory = defineContext({ name: "memory", input: () => "Recalled" });
     const { instance, script } = start({ extensions: () => [memory] });
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
     script([
       async () => {
         await held;
@@ -335,8 +355,7 @@ describe("a context's input", () => {
   it("resolves a steer's context too, which the run reads after the steer", async () => {
     const memory = defineContext({ name: "memory", input: ({ text }) => `about ${text}` });
     const { instance, script, requests } = start({ extensions: () => [memory] });
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
     script([
       async () => {
         await held;
@@ -382,7 +401,6 @@ describe("a context's input", () => {
         expect(seen[1]!.session.metadata).toBeUndefined();
         expect(users(child)).toEqual(["Dig|<memory>\nRecalled\n</memory>"]);
       }
-      await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
     }
   });
 

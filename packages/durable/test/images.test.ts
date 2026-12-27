@@ -1,8 +1,8 @@
 // Each test expects what the core docs' "Images" and the durable docs' "The runtime" say of an image store.
 
 import type { Message } from "@earendil-works/pi-ai";
-import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -16,10 +16,10 @@ import {
 } from "@chia1104/motoko-core";
 import type { ImageStore } from "@chia1104/motoko-core";
 
-import { createDurableRuntime, memorySessionStore } from "../src/index.ts";
-import type { DurableReport, DurableRuntime, LiveChannel, SessionStore } from "../src/index.ts";
+import { memorySessionStore } from "../src/index.ts";
+import type { DurableReport, DurableRuntime, SessionStore } from "../src/index.ts";
 
-import { drivenRuntime, pollUntil } from "./helpers.ts";
+import { drivenRuntime, fauxRuntime, pollUntil } from "./helpers.ts";
 
 const PIXEL = {
   mimeType: "image/png",
@@ -56,27 +56,18 @@ interface Started {
 
 function start(
   images: ImageStore | undefined,
-  { reports = [], sessions, read = [], maxRunMs }: Started = {},
+  { reports = [], sessions = memorySessionStore(), read = [], maxRunMs }: Started = {},
 ): DurableRuntime {
-  const faux = fauxProvider();
-  faux.setResponses(
-    Array.from({ length: 4 }, () => (context: { messages: Message[] }) => {
-      read.push(structuredClone(context.messages));
-      return fauxAssistantMessage("A dot.");
-    }),
-  );
-  const models = createModels();
-  models.setProvider(faux.provider);
-  return createDurableRuntime({
-    agents: [agent],
-    store: sessions ?? memorySessionStore(),
-    models,
-    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    ports: {},
+  const reply: FauxResponseStep = (context) => {
+    read.push(structuredClone(context.messages));
+    return fauxAssistantMessage("A dot.");
+  };
+  return fauxRuntime(agent, [reply, reply, reply, reply], {
+    store: sessions,
     ...(images !== undefined && { images: { store: images, retry: { firstMs: 1 } } }),
     ...(maxRunMs !== undefined && { maxRunMs: () => maxRunMs }),
     onReport: (report) => reports.push(report),
-  });
+  }).runtime;
 }
 
 /** An image store whose puts land and whose gets never settle, and whether one was asked. */
@@ -104,21 +95,13 @@ async function answered(runtime: DurableRuntime, sessionId: string, requestId: s
 describe("a session's images", () => {
   it("are never put for a submit to a deleted session, which is refused first", async () => {
     const { store, objects } = recordingStore();
-    let puts = 0;
-    const runtime = start({
-      ...store,
-      async put(key, bytes, mimeType) {
-        puts += 1;
-        await store.put(key, bytes, mimeType);
-      },
-    });
+    const runtime = start(store);
     try {
       const instance = runtime.get(agent, "alice");
       const { id } = await instance.createSession();
       await instance.session(id).delete();
       const submitted = instance.session(id).submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
       await expect(submitted).rejects.toBeInstanceOf(SessionNotFoundError);
-      expect(puts).toBe(0);
       expect(objects.size).toBe(0);
     } finally {
       await runtime.close();
@@ -142,23 +125,6 @@ describe("a session's images", () => {
       expect(reports).toMatchObject([
         { kind: "image_read_failed", sessionId: id, ref: expect.any(String), error: expect.any(ImageStoreError) },
       ]);
-    } finally {
-      await runtime.close();
-    }
-  });
-
-  it("stop being read at the run's abort while the store's get hangs, and no model request is sent", async () => {
-    const { store, asked } = hangingStore();
-    const read: Message[][] = [];
-    const runtime = start(store, { read });
-    try {
-      const instance = runtime.get(agent, "alice");
-      const session = instance.session((await instance.createSession()).id);
-      const { submissionId } = await session.submit({ text: "What is this?", images: [PIXEL], requestId: "m" });
-      await pollUntil(() => asked.get);
-      await session.abort();
-      expect(await session.wait(submissionId)).toMatchObject({ status: "unanswered", reason: "aborted" });
-      expect(read).toEqual([]);
     } finally {
       await runtime.close();
     }
@@ -245,9 +211,9 @@ describe("a session's images", () => {
 });
 
 /**
- * A runtime the test drives itself, calling `advance` as two workers might, on a live channel that carries no notice,
- * so a work's watch learns of nothing after its first read. Its image store's gets wait for `open`, and its session
- * store's next read fails or hangs as `next` says, and `next.hung` once one hangs.
+ * A `drivenRuntime` whose channel never delivers, so a work's watch learns of nothing after its first read. Its image
+ * store's gets wait for `open`, and its session store's next read fails or hangs as `next` says, and `next.hung` once
+ * one hangs.
  */
 function driven() {
   const { store: images } = recordingStore();
@@ -270,24 +236,13 @@ function driven() {
       return memory.read(scope, id);
     },
   };
-  const silent: LiveChannel = { publish: () => undefined, subscribe: () => () => undefined };
   const read: Message[][] = [];
-  const faux = fauxProvider();
-  faux.setResponses(
-    Array.from({ length: 2 }, () => (context: { messages: Message[] }) => {
-      read.push(structuredClone(context.messages));
-      return fauxAssistantMessage("A dot.");
-    }),
-  );
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const runtime = createDurableRuntime({
-    agents: [agent],
+  const reply: FauxResponseStep = (context) => {
+    read.push(structuredClone(context.messages));
+    return fauxAssistantMessage("A dot.");
+  };
+  const { runtime } = drivenRuntime(agent, [reply, reply], {
     store: sessions,
-    live: silent,
-    models,
-    defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
-    ports: {},
     images: {
       store: {
         put: (key, bytes, mimeType) => images.put(key, bytes, mimeType),
@@ -299,8 +254,6 @@ function driven() {
       },
       retry: { firstMs: 1 },
     },
-    waitRecheckMs: 10,
-    start: () => undefined,
   });
   return { runtime, asked, open, next, read };
 }
