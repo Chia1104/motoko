@@ -12,10 +12,11 @@ rules for history and for each new commit. The transcriber reads these sources:
 - the runtime's approval record;
 - the gate's memo of the arguments of each call waiting at the gate.
 
-`motoko.steer` holds a steer. `motoko.input` holds any other input that carries metadata or app context, and every
-other input is a `pi.user` entry. A `user` event shows the input's own text and images, without the context its app
-extensions added. `motoko.history` holds an entry of a
-history that an import carried, and the transcriber shows it as the history's own events. `motoko.answered` shows no
+`motoko.steer` holds a steer. `motoko.input` holds any other input that was submitted with `metadata`, `details`, a
+rule or a [`context`](/docs/core/what-a-session-runs-with#a-messages-context), or that an app extension gave context,
+and every other input is a `pi.user` entry. A `user` event shows the input's own text and images, without the context it
+was submitted with or the context its app extensions added. `motoko.history` holds an entry of a history that an import
+carried, and the transcriber shows it as the history's own events. `motoko.answered` shows no
 event.
 
 Stored facts come from entries and documents. These facts are messages, tool calls, results, decisions and run ends.
