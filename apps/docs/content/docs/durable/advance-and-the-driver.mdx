@@ -104,6 +104,10 @@ that step 3 seconds to end the run. A driver that the abort started beside it ge
 that, any step ends the run, without the reply, because the step that sent the request may have died. An abort that
 finds no request ends the run at once.
 
+A request that fails takes its mark away. Two drivers may each have a request going on, though, and then the mark stays
+until the run's next reply or its end, so an abort still waits for the one that streams. A step called again after it
+was cut off leaves the same mark, so an abort during a later retry's wait may end the run 3 seconds later.
+
 A step that read a request's images reads the session once more before it sends the request. It sends the request only
 while its run still goes. A failure of that read throws the step, for its driver to call again.
 

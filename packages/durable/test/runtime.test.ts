@@ -85,6 +85,50 @@ describe("the durable runtime", () => {
     }
   });
 
+  it("keeps the reply an abort stopped when a second step's request of the run failed beside it", async () => {
+    const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
+    const text = "Apples and pears. ".repeat(200);
+    const faux = fauxProvider({ tokensPerSecond: 50, tokenSize: { min: 2, max: 2 } });
+    faux.setResponses([
+      fauxAssistantMessage(text),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 service unavailable" }),
+    ]);
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const runtime = createDurableRuntime({
+      agents: [agent],
+      store: memorySessionStore(),
+      models,
+      defaultModel: { provider: faux.provider.id, modelId: faux.getModel().id },
+      ports: {},
+      start: () => undefined,
+      retry: { baseDelayMs: 60 * 60_000 },
+    });
+    try {
+      const instance = runtime.get(agent, "a");
+      const { id } = await instance.createSession();
+      const session = instance.session(id);
+      const ref = { scope: instance.scope, sessionId: id };
+      await session.submit({ text: "Hi", requestId: "m1" });
+      const streamed = read(session, (events) => events.some((event) => event.type === "assistant:delta"));
+      const first = runtime.advance(ref);
+      await streamed.done;
+      expect((await runtime.advance(ref)).kind).toBe("sleep");
+      const { events, done } = read(session, runEnds(1));
+      await session.abort();
+      await Promise.all([runtime.advance(ref), first]);
+      await done;
+      const replies = foldEvents(events).items.flatMap((item) => (item.kind === "assistant" ? [item.text] : []));
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).not.toBe("");
+      expect(text.startsWith(replies[0]!)).toBe(true);
+      expect(events.at(-1)).toEqual({ type: "run:end", reason: "aborted", code: "aborted" });
+      expect((await session.usage()).total.output).toBeGreaterThan(0);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("hands back what an abort took to the abort after it, when the driver's start failed", async () => {
     const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [] });
     let down = false;

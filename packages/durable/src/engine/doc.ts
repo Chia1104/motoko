@@ -81,10 +81,19 @@ export function ownSubmission(submissions: SessionDoc["submissions"], requestId:
   return { submissionId, ...(title !== undefined && { title }) };
 }
 
-/** The document once the step that sent the run's model request is done with it, having committed no reply. */
+/** The document once a step is about to send a model request of the run. */
+export const withRequest = (doc: SessionDoc): SessionDoc => ({
+  ...doc,
+  requesting: doc.requesting === undefined ? {} : { ...doc.requesting, shared: true },
+});
+
+/**
+ * The document once a step that sent a model request is done with it, having no reply to commit. A shared mark stays,
+ * for the other step's request.
+ */
 export function withoutRequest(doc: SessionDoc): SessionDoc {
-  const { requesting: _requesting, ...rest } = doc;
-  return rest;
+  const { requesting, ...rest } = doc;
+  return requesting?.shared === true ? doc : rest;
 }
 
 export const compacting = (doc: SessionDoc) => doc.compaction?.status === "running";
