@@ -47,7 +47,7 @@ describe("a session's calls, as changes to its document", () => {
     };
     const log = () => Promise.reject(new Error("The log was read"));
     const { result, change } = await withdrawn("q-1")({ stored: { id: "s-1", version: 1, doc }, log });
-    expect(result).toEqual({ outcome: "withdrawn" });
+    expect(result).toMatchObject({ outcome: "withdrawn", input: { submissionId: "q-1" } });
     expect(change?.doc.queue).toEqual([]);
   });
 });

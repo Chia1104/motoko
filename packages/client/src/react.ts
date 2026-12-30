@@ -24,7 +24,7 @@ export interface MotokoSessionHandle extends MotokoSessionState {
   submit(text: string, options?: Partial<Omit<SubmitInput, "text">>): Promise<SubmitResult>;
   /** Carries on a run that ended without an answer; `requestId` defaults to a fresh one. */
   continue(options?: Partial<ContinueOptions>): Promise<SubmitResult>;
-  /** Takes back an input waiting in `view.queued`. */
+  /** Takes back an input waiting in `view.queued`, whose `input` is for the message box when it is `withdrawn`. */
   withdraw(submissionId: string): Promise<WithdrawResult>;
   decide(decisions: readonly ApprovalDecision[]): Promise<ApprovalOutcome[]>;
   /** Stops the run. `withdrawn` lists the inputs that waited in `view.queued` but an ask's, to put back in the message box. */

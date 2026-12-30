@@ -172,12 +172,16 @@ const schemas = {
   },
   /**
    * Takes back an input still waiting for a run, by the `submissionId` its `submit` gave. The outcome is `withdrawn`,
-   * `already_placed` when a run took it first, or `settled` when it was answered or dropped already. An ask's input
-   * cannot be withdrawn, because its asker waits for its answer, and the call fails with `invalid_request`.
+   * `already_placed` when a run took it first, or `settled` when it was answered or dropped already. A withdrawn one's
+   * `input` is as `abort` lists one, so a client can hand it back to the user. An ask's input cannot be withdrawn,
+   * because its asker waits for its answer, and the call fails with `invalid_request`.
    */
   withdraw: {
     params: z.object({ sessionId: sessionIdSchema, submissionId: z.string().min(1) }),
-    result: z.object({ outcome: z.enum(["withdrawn", "already_placed", "settled"]) }),
+    result: z.discriminatedUnion("outcome", [
+      z.object({ outcome: z.literal("withdrawn"), input: withdrawnInputSchema }),
+      z.object({ outcome: z.enum(["already_placed", "settled"]) }),
+    ]),
     writes: true,
   },
   /**

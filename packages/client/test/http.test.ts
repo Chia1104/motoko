@@ -239,6 +239,32 @@ describe("httpTransport against motokoHandler", () => {
     expect(tokens).toBeGreaterThan(0);
   });
 
+  it("hands back an input it withdraws, with its images, and only to the first withdraw", async () => {
+    const { baseUrl } = await serve(runtimeOf(memoryImageStore()));
+    const client = clientOf(httpTransport({ baseUrl }));
+    const { id } = await client.createSession();
+    client.follow(id, () => undefined);
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("send", { to: "bob" }, { id: "call-1" }), { stopReason: "toolUse" }),
+    ]);
+    const running = await client.submit(id, { text: "Tell Bob", requestId: "r-1" });
+    await eventually(() => client.sessionState(id).view.status === "awaiting_approval");
+    const images = [{ mimeType: "image/png" as const, data: "iVBORw0KGgo=" }];
+    const { submissionId } = await client.submit(id, { text: "And Eve", images, requestId: "r-2" });
+    const taken = await client.withdraw(id, submissionId);
+    expect(taken).toEqual({
+      outcome: "withdrawn",
+      input: {
+        submissionId,
+        text: "And Eve",
+        whenBusy: "queue",
+        images: [{ mimeType: "image/png", ref: expect.any(String) }],
+      },
+    });
+    expect(await client.withdraw(id, submissionId)).toEqual({ outcome: "settled" });
+    expect(await client.withdraw(id, running.submissionId)).toEqual({ outcome: "already_placed" });
+  });
+
   it("reads one session as the list shows it, and rejects an unknown one with session_not_found", async () => {
     const { baseUrl } = await serve(runtimeOf());
     const client = clientOf(httpTransport({ baseUrl }));

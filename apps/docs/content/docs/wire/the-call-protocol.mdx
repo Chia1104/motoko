@@ -23,7 +23,7 @@ the calls in its own envelope. It adds only what it alone has, such as following
 | `contextTokens` | `sessionId`                                                          | a number of tokens          | no       |
 | `image`         | `sessionId`, `ref`                                                   | `{ data }` or `null`        | no       |
 | `compact`       | `sessionId`, `instructions?`                                         | `null`                      | yes      |
-| `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome }`               | yes      |
+| `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome, input? }`       | yes      |
 | `renameSession` | `sessionId`, `title: string \| null`                                 | a session                   | yes      |
 | `deleteSession` | `sessionId`                                                          | `null`                      | yes      |
 
@@ -72,9 +72,11 @@ as `listSessions` lists it then. It is absent for an ask, and for a session that
 
 `withdraw` takes back an input still waiting for a run. Its `outcome` is one of three values:
 
-- `withdrawn`: the input was waiting, and it never reaches the agent.
+- `withdrawn`: the input was waiting, and it never reaches the agent. The result's `input` is the input taken back, with
+  the fields `abort` lists one with.
 - `already_placed`: a run took the input first.
-- `settled`: the input was answered, withdrawn or dropped already. So a client may send the same `withdraw` again.
+- `settled`: the input was answered, withdrawn or dropped already. So a client may send the same `withdraw` again,
+  but only the first one's answer has the `input`.
 
 `abort` stops the run, and takes back every waiting input too. What the run produced so far is kept, and the run ends as
 `aborted`. The result's `withdrawn` lists the inputs taken back, in the order they were submitted, so a client can put

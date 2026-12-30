@@ -169,8 +169,9 @@ export interface MotokoClient {
   continue(sessionId: string, options?: Partial<ContinueOptions>): Promise<SubmitResult>;
   /**
    * Takes back an input still waiting in the queue, by its `submissionId`. The outcome is `withdrawn`, else
-   * `already_placed` when a run took it first, or `settled`. Safe to send again. An ask's input, or one the session does not hold, rejects with
-   * `invalid_request`.
+   * `already_placed` when a run took it first, or `settled`. A withdrawn one comes with its `input`, its images
+   * included, for the app to put back in its message box. Safe to send again, though only the first answer has the
+   * `input`. An ask's input, or one the session does not hold, rejects with `invalid_request`.
    */
   withdraw(sessionId: string, submissionId: string): Promise<WithdrawResult>;
   /** All the decisions are applied, or none is and the call rejects with `approval_not_pending`. */

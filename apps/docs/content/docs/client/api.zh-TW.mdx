@@ -24,7 +24,7 @@ client.watchSessions(listener: (state: MotokoSessionsState) => void): () => void
 client.sessionsState(): MotokoSessionsState        // 改變之前都是同一個物件
 client.submit(sessionId, { text, images?, requestId, whenBusy?, replyTo? }): Promise<{ submissionId, title? }>  // whenBusy：queue · steer · reject
 client.continue(sessionId, { requestId? }?): Promise<{ submissionId }>  // 接續一次 run；requestId：預設產生新的
-client.withdraw(sessionId, submissionId): Promise<{ outcome }>  // withdrawn · already_placed · settled
+client.withdraw(sessionId, submissionId): Promise<{ outcome, input? }>  // withdrawn，帶有 input · already_placed · settled
 client.approve(sessionId, decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
 client.reply(sessionId, { toolCallId, token, text, isError? }): Promise<{ outcome }>  // applied · already_replied
 client.abort(sessionId): Promise<{ withdrawn }>   // 原本在佇列中等待的 input，不含 ask 的
@@ -53,7 +53,7 @@ isBusy(view) · canContinue(view)  // wire 的函式，連同 view 的型別：M
 useMotokoSession(client: MotokoClient, sessionId: string): MotokoSessionState & {
   submit(text, { images?, requestId?, whenBusy? }?): Promise<{ submissionId, title? }>  // requestId：預設產生新的
   continue({ requestId? }?): Promise<{ submissionId }>  // 接續一次沒有回答就結束的 run
-  withdraw(submissionId): Promise<{ outcome }>     // view.queued 中等待的 input
+  withdraw(submissionId): Promise<{ outcome, input? }>  // view.queued 中等待的 input
   decide(decisions: ApprovalDecision[]): Promise<ApprovalOutcome[]>
   abort(): Promise<{ withdrawn }>                  // 原本在 view.queued 中等待的 input，不含 ask 的
   compact(instructions?): Promise<void>

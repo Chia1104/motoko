@@ -33,6 +33,7 @@ import type {
   WithdrawResult,
 } from "@chia1104/motoko-core";
 import { titleOf } from "@chia1104/motoko-wire";
+import type { WithdrawnInput } from "@chia1104/motoko-wire";
 
 import { carriedRule } from "../log.ts";
 import type { Entry } from "../log.ts";
@@ -188,6 +189,12 @@ export function continued(input: ContinueInput, change?: StoredInputChange): Bui
   };
 }
 
+/** An input that left the queue before a run took it, as `withdraw` and `abort` hand it back. */
+const takenBack = (input: QueuedInput): WithdrawnInput => ({
+  ...shownInput(input),
+  ...(input.images !== undefined && { images: [...input.images] }),
+});
+
 export function withdrawn(submissionId: string): Build<WithdrawResult> {
   return async ({ stored, log }) => {
     const { doc } = stored;
@@ -199,7 +206,7 @@ export function withdrawn(submissionId: string): Build<WithdrawResult> {
     const queued = doc.queue.find((input) => input.submissionId === submissionId);
     if (queued !== undefined) {
       return {
-        result: { outcome: "withdrawn" },
+        result: { outcome: "withdrawn", input: takenBack(queued) },
         change: { doc: { ...doc, queue: doc.queue.filter((input) => input !== queued) } },
       };
     }
@@ -297,12 +304,7 @@ export const aborted: Build<void> = ({ stored: { doc } }) => {
 /** Takes the inputs `aborted` kept out of the document, so of the calls that abort a session, one hands each back. */
 export const handedBack: Build<AbortResult> = ({ stored: { doc } }) => {
   const { withdrawn = [], ...rest } = doc;
-  const result: AbortResult = {
-    withdrawn: withdrawn.map((input) => ({
-      ...shownInput(input),
-      ...(input.images !== undefined && { images: [...input.images] }),
-    })),
-  };
+  const result: AbortResult = { withdrawn: withdrawn.map(takenBack) };
   return withdrawn.length === 0 ? { result } : { result, change: { doc: rest } };
 };
 

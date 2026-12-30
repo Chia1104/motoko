@@ -107,7 +107,10 @@ describe("the durable runtime's time limit", () => {
       expect(events.flatMap((event) => (event.type === "user" ? [event.text] : []))).toEqual(["Go"]);
       expect(events.at(-1)).toEqual({ type: "run:end", reason: "error", code: "time_limit", error: "100 ms" });
       expect(requests()).toBe(1);
-      expect(await session.withdraw(submissionId)).toEqual({ outcome: "withdrawn" });
+      expect(await session.withdraw(submissionId)).toEqual({
+        outcome: "withdrawn",
+        input: { submissionId, text: "Hurry", whenBusy: "steer" },
+      });
     });
   });
 

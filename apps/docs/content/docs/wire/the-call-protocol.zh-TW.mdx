@@ -19,7 +19,7 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 | `contextTokens` | `sessionId`                                                          | token 數                    | 否       |
 | `image`         | `sessionId`, `ref`                                                   | `{ data }` 或 `null`        | 否       |
 | `compact`       | `sessionId`, `instructions?`                                         | `null`                      | 是       |
-| `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome }`               | 是       |
+| `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome, input? }`       | 是       |
 | `renameSession` | `sessionId`, `title: string \| null`                                 | 一個 session                | 是       |
 | `deleteSession` | `sessionId`                                                          | `null`                      | 是       |
 
@@ -49,9 +49,9 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 
 `withdraw` 收回仍在等待 run 的 input。它的 `outcome` 是以下三個值之一：
 
-- `withdrawn`：input 原本在等待，它永遠不會送到 agent。
+- `withdrawn`：input 原本在等待，它永遠不會送到 agent。結果的 `input` 是收回的 input，欄位和 `abort` 列出的相同。
 - `already_placed`：run 先取走了 input。
-- `settled`：input 已經回答、收回或丟棄。所以用戶端可以再送一次同樣的 `withdraw`。
+- `settled`：input 已經回答、收回或丟棄。所以用戶端可以再送一次同樣的 `withdraw`，但只有第一次的回應帶有 `input`。
 
 `abort` 停止 run，也收回所有等待中的 input。run 目前為止產生的內容會保留，run 以 `aborted` 結束。結果的 `withdrawn` 依提交順序列出收回的 input，讓用戶端能把它們放回輸入框。每一項的欄位和 [`queue` 事件](/docs/wire/events#steering-and-the-queue)裡的相同，另外帶有 `images`，和 `user` 事件一樣是內嵌或以參照表示。以參照表示的圖片仍然可以用 `image` 呼叫讀取。ask 的 input 不會列出，因為提問的一方會收到回答。再送一次 `abort` 只會列出這段期間新加入等待的 input，所以呼叫途中斷線的用戶端無法再要一次這份清單。在 motoko-pi 上，run 停下之後才會回答這個呼叫，所以 proxy 的逾時也可能中斷它（[送給忙碌 session 的 input](/docs/pi/the-runtime#inputs-to-a-busy-session)）。
 

@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { ConversationBusy, LiveDoc } from "@earendil-works/pi-durable";
+import { ConversationBusy, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import type { Conversation, ConversationId, Harness, SubmissionId, Tx } from "@earendil-works/pi-durable";
 
 import {
@@ -72,6 +72,7 @@ import { applyReply } from "./replies.ts";
 import { infoOf, SessionsDoc, TitlesDoc, touch } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { AnsweredEntry, withdrawnInput } from "./transcriber.ts";
+import type { WaitingInput } from "./transcriber.ts";
 import { familySpent, refuseOverBudget } from "./usage.ts";
 import { entryAt } from "./watch.ts";
 
@@ -477,10 +478,15 @@ export class Session implements MotokoSession {
       if (record.notify !== undefined) {
         throw new InvalidRequestError(`Input ${submissionId} is an ask: its asker waits for its answer`);
       }
+      const waiting = (await harness.snapshot(InboxDoc, conversation.id, context))?.items.find(
+        (item) => item.id === id,
+      );
       const outcome = await watched(() => harness.abortSubmission(id, context, conversation.id));
       switch (outcome) {
         case "aborted":
-          return { outcome: "withdrawn" };
+          // SAFETY: an input stays in the inbox from its admission until a run takes it or it is aborted, and its record,
+          // read before the inbox, says it was admitted as an input.
+          return { outcome: "withdrawn", input: withdrawnInput(waiting as WaitingInput) };
         case "not_found":
           throw new InvalidRequestError(`Session ${sessionId} has no input ${submissionId}`);
         default:

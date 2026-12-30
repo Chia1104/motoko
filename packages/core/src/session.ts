@@ -323,12 +323,13 @@ export interface ContinueInput {
 }
 
 /**
- * What `withdraw` did. `withdrawn` means the input was waiting and never reaches the agent. `already_placed` means a
- * run took it first. `settled` means it was answered, withdrawn already, or dropped with its run.
+ * What `withdraw` did. `withdrawn` means the input was waiting and never reaches the agent, and `input` is it, as `abort`
+ * hands one back. `already_placed` means a run took it first. `settled` means it was answered, withdrawn already, or
+ * dropped with its run, so a withdraw sent again does not hand the input back again.
  */
-export interface WithdrawResult {
-  readonly outcome: "withdrawn" | "already_placed" | "settled";
-}
+export type WithdrawResult =
+  | { readonly outcome: "withdrawn"; readonly input: WithdrawnInput }
+  | { readonly outcome: "already_placed" | "settled" };
 
 /** What `abort` did. */
 export interface AbortResult {
