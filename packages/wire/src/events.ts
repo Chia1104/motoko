@@ -86,7 +86,7 @@ const queuedInputSchema = z.object({
 });
 export type QueuedInput = z.infer<typeof queuedInputSchema>;
 
-/** An input an `abort` took back while it waited for a run: what a client needs to put it back in its message box. */
+/** An input an `abort` or a `withdraw` took back while it waited for a run: what a client needs to put it back in its message box. */
 export const withdrawnInputSchema = queuedInputSchema.extend({
   /** The images submitted with the text, in order, as a `user` event shows them. */
   images: z.array(storedImageSchema).optional(),

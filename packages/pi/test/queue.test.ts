@@ -408,7 +408,10 @@ describe("the queue", () => {
       { submissionId: c.submissionId, text: "C", whenBusy: "queue" },
     ]);
 
-    expect(await session.withdraw(b.submissionId)).toEqual({ outcome: "withdrawn" });
+    expect(await session.withdraw(b.submissionId)).toEqual({
+      outcome: "withdrawn",
+      input: { submissionId: b.submissionId, text: "B", whenBusy: "queue" },
+    });
     hold.release(1);
     const items = await live.until((read) => runEnds(read) === 2);
 

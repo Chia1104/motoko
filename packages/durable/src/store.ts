@@ -4,6 +4,7 @@ import type {
   InputApprovalRule,
   JsonObject,
   ModelRef,
+  RunAnswer,
   SessionBudget,
   StorageScope,
   StoredApprovalRule,
@@ -44,7 +45,7 @@ export interface PendingReply {
   readonly requestId: string;
   readonly submissionId: string;
   readonly to: ReplyAddress;
-  readonly answer?: { readonly text: string; readonly isError: boolean };
+  readonly answer?: RunAnswer;
   readonly failed?: { readonly attempts: number; readonly at: number; readonly since: number };
   /** The seq of the entry its input became, once a run took it. */
   readonly placed?: number;

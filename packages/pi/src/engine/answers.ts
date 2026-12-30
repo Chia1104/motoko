@@ -2,15 +2,13 @@ import type { Message } from "@earendil-works/pi-ai";
 import type { DocumentReader, EntryId, SettledSubmissionRecord } from "@earendil-works/pi-durable";
 
 import { replyAnswer, unansweredAnswer } from "@chia1104/motoko-core";
-import type { AgentDefinition, JsonValue } from "@chia1104/motoko-core";
+import type { AgentDefinition, JsonValue, RunAnswer } from "@chia1104/motoko-core";
 
 import { failureOf, stoppedOr } from "./transcriber.ts";
 import { budgetStopOf } from "./usage.ts";
 import { runEndingOf } from "./watch.ts";
 
-export interface Answer {
-  readonly text: string;
-  readonly isError: boolean;
+export interface Answer extends RunAnswer {
   /** The answer as JSON, for an agent with an `output` that gave one it takes. */
   readonly data?: JsonValue;
 }
@@ -39,13 +37,16 @@ export async function answerOf(
 ): Promise<Answer> {
   if (record.status !== "done") {
     const end = await unansweredEnd(reader, record);
-    return end === undefined ? { text: `${who} never answered.`, isError: true } : unansweredAnswer(who, end);
+    return end === undefined
+      ? { text: `${who} never answered.`, isError: true, reason: "withdrawn" }
+      : unansweredAnswer(who, end);
   }
   const [message] = (record.answer === undefined ? undefined : await read(record.answer))?.model ?? [];
-  if (message?.role !== "assistant") return { text: `${who}'s answer could not be read.`, isError: true };
+  if (message?.role !== "assistant")
+    return { text: `${who}'s answer could not be read.`, isError: true, reason: "error" };
   if (message.stopReason === "error" || message.stopReason === "aborted") {
     // The provider's words stay out of what a model reads, as in `unansweredAnswer`.
-    return { text: `${who}'s answer failed.`, isError: true };
+    return { text: `${who}'s answer failed.`, isError: true, reason: message.stopReason };
   }
   return { ...replyAnswer(agent, message), isError: false };
 }

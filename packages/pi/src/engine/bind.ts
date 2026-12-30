@@ -54,6 +54,7 @@ import {
   toolState,
   validated,
 } from "@chia1104/motoko-core";
+import { titleOf } from "@chia1104/motoko-wire";
 import type { ChildSession } from "@chia1104/motoko-wire";
 
 import { isPiTool } from "../tools.ts";
@@ -407,9 +408,11 @@ function toDelegate(
           });
           const createdAt = Date.now();
           const maxToolCalls = task.maxToolCalls ?? sessions.sessions[sessionId]?.maxToolCalls;
+          const firstMessage = titleOf(task.task);
           sessions.sessions[String(id)] = {
             createdAt,
             updatedAt: createdAt,
+            ...(firstMessage !== undefined && { firstMessage }),
             ...(maxToolCalls !== undefined && { maxToolCalls }),
             agent: agent.kind,
             parent: { sessionId, key: task.key },
@@ -469,7 +472,7 @@ function toDelegate(
         answers.push({
           ...child,
           ...(signalled.kind === "expired"
-            ? { text: "The sub-agent never answered.", isError: true }
+            ? { text: "The sub-agent never answered.", isError: true, reason: "withdrawn" as const }
             : await answerOf(agentIn(tool, child.agent), signalled.value, read, "The sub-agent", api)),
         });
       }

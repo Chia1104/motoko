@@ -226,10 +226,14 @@ export const inputsCases: Record<string, RuntimeCase> = {
       "an input with whenBusy reject",
     );
     await assertRejects(() => session.continue({ requestId: "c1" }), SessionBusyError, "a continue");
-    const queued = await session.submit({ text: "Later", requestId: "m3" });
-    assertEqual(await session.withdraw(queued.submissionId), { outcome: "withdrawn" }, "the withdrawn input");
+    const { submissionId } = running;
+    const details = { file: "a.png" };
+    const metadata = { secret: true };
+    const queued = await session.submit({ text: "Later", images: [PIXEL], details, metadata, requestId: "m3" });
+    const input = { submissionId: queued.submissionId, text: "Later", whenBusy: "queue", details, images: [PIXEL] };
+    assertEqual(await session.withdraw(queued.submissionId), { outcome: "withdrawn", input }, "the withdrawn input");
     assertEqual(await session.withdraw(queued.submissionId), { outcome: "settled" }, "an input withdrawn again");
-    assertEqual(await session.withdraw(running.submissionId), { outcome: "already_placed" }, "the run's own input");
+    assertEqual(await session.withdraw(submissionId), { outcome: "already_placed" }, "the run's own input");
     await session.abort();
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.status, "aborted", "the call's end");

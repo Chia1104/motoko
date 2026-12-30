@@ -141,9 +141,9 @@ async function remove(engine: Engine, ref: SessionRef): Promise<void> {
 }
 
 /**
- * The scope's sessions as `listSessions` lists them, each with its status, or only the one of `sessionId`. Only a
- * session whose document says a run goes on has its run's log read, and for one session only it and its child
- * sessions. A call of a child session that waits for a decision shows on the session that owns it.
+ * The scope's sessions as `listSessions` lists them, each with its status, or only the one of `sessionId`, which may be
+ * a child session. Only a session whose document says a run goes on has its run's log read, and for one session only
+ * it and its child sessions. A call of a child session that waits for a decision shows on the session that owns it.
  */
 async function listed(engine: Engine, scope: StorageScope, sessionId?: string): Promise<SessionInfo[]> {
   const sessions = await engine.store.list(scope);
@@ -164,7 +164,7 @@ async function listed(engine: Engine, scope: StorageScope, sessionId?: string): 
     }),
   );
   return sessions
-    .filter(({ id, doc }) => doc.parent === undefined && (sessionId === undefined || id === sessionId))
+    .filter(({ id, doc }) => (sessionId === undefined ? doc.parent === undefined : id === sessionId))
     .map((stored) => infoOf(stored, listedStatus(stored.id, statuses, parentOf)));
 }
 
@@ -202,6 +202,10 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
     },
     compact: (options = {}) => engine.mutate(ref, compactionStarted(options)),
     configure: async (change) => engine.mutate(ref, configured(agent, change, engine.options.defaultModel)),
+    info: async () => {
+      engine.checkOpen(ref.scope);
+      return listedOne(engine, ref.scope, ref.sessionId);
+    },
     settings: async (): Promise<SessionSettings> => {
       const { doc } = await read();
       return {

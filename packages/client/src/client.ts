@@ -139,6 +139,11 @@ export interface MotokoClient {
   /** Oldest first. Its answer is also the list `watchSessions` tells. */
   listSessions(): Promise<SessionInfo[]>;
   /**
+   * One session as `listSessions` lists it now, or a child session, which the list leaves out. It leaves the list
+   * `watchSessions` tells as it is.
+   */
+  getSession(sessionId: string): Promise<SessionInfo>;
+  /**
    * Watches the instance's session list. `listener` hears each new state until the returned function is called. The
    * first watcher lists the sessions, as does the first after all have left, and `listSessions` lists them again. This
    * client's own `createSession`, `startSession`, `renameSession` and `deleteSession` change the list as they answer,
@@ -164,8 +169,9 @@ export interface MotokoClient {
   continue(sessionId: string, options?: Partial<ContinueOptions>): Promise<SubmitResult>;
   /**
    * Takes back an input still waiting in the queue, by its `submissionId`. The outcome is `withdrawn`, else
-   * `already_placed` when a run took it first, or `settled`. Safe to send again. An ask's input, or one the session does not hold, rejects with
-   * `invalid_request`.
+   * `already_placed` when a run took it first, or `settled`. A withdrawn one comes with its `input`, its images
+   * included, for the app to put back in its message box. Safe to send again, though only the first answer has the
+   * `input`. An ask's input, or one the session does not hold, rejects with `invalid_request`.
    */
   withdraw(sessionId: string, submissionId: string): Promise<WithdrawResult>;
   /** All the decisions are applied, or none is and the call rejects with `approval_not_pending`. */
@@ -381,6 +387,10 @@ class TransportClient implements MotokoClient {
       if (this.#listings === 0) this.#changes = [];
       this.#setSessions({ ...answered, loading: this.#listings > 0 });
     }
+  }
+
+  getSession(sessionId: string): Promise<SessionInfo> {
+    return this.#call("getSession", { sessionId });
   }
 
   watchSessions(listener: (state: MotokoSessionsState) => void): () => void {

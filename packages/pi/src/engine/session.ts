@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { ConversationBusy, LiveDoc } from "@earendil-works/pi-durable";
+import { ConversationBusy, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import type { Conversation, ConversationId, Harness, SubmissionId, Tx } from "@earendil-works/pi-durable";
 
 import {
@@ -72,6 +72,7 @@ import { applyReply } from "./replies.ts";
 import { infoOf, SessionsDoc, TitlesDoc, touch } from "./sessions.ts";
 import type { SessionRecord } from "./sessions.ts";
 import { AnsweredEntry, withdrawnInput } from "./transcriber.ts";
+import type { WaitingInput } from "./transcriber.ts";
 import { familySpent, refuseOverBudget } from "./usage.ts";
 import { entryAt } from "./watch.ts";
 
@@ -477,10 +478,15 @@ export class Session implements MotokoSession {
       if (record.notify !== undefined) {
         throw new InvalidRequestError(`Input ${submissionId} is an ask: its asker waits for its answer`);
       }
+      const waiting = (await harness.snapshot(InboxDoc, conversation.id, context))?.items.find(
+        (item) => item.id === id,
+      );
       const outcome = await watched(() => harness.abortSubmission(id, context, conversation.id));
       switch (outcome) {
         case "aborted":
-          return { outcome: "withdrawn" };
+          // SAFETY: an input stays in the inbox from its admission until a run takes it or it is aborted, and its record,
+          // read before the inbox, says it was admitted as an input.
+          return { outcome: "withdrawn", input: withdrawnInput(waiting as WaitingInput) };
         case "not_found":
           throw new InvalidRequestError(`Session ${sessionId} has no input ${submissionId}`);
         default:
@@ -549,6 +555,17 @@ export class Session implements MotokoSession {
     });
   }
 
+  /** The session as a list shows it now. */
+  async #info(opened: Opened): Promise<SessionInfo> {
+    const record = (await opened.readSessions())?.sessions[this.id];
+    if (record === undefined) throw new SessionNotFoundError(this.id);
+    return infoOf(this.id, record, await this.#home.statusOf(opened, this.id));
+  }
+
+  info(): Promise<SessionInfo> {
+    return this.#serve(ANY, ({ opened }) => this.#info(opened));
+  }
+
   settings(): Promise<SessionSettings> {
     const sessionId = this.id;
     return this.#serve(ANY, async ({ opened, conversation, agent: definition }) => {
@@ -599,7 +616,6 @@ export class Session implements MotokoSession {
     const refused = title === null ? undefined : refusedTitle(title);
     if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
     const sessionId = this.id;
-    const home = this.#home;
     return this.#serve(OWN, async ({ opened }) => {
       await opened.harness.commit(async (tx) => {
         const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
@@ -608,9 +624,7 @@ export class Session implements MotokoSession {
         if (named === undefined) delete record.title;
         else record.title = named;
       }, context);
-      const record = (await opened.readSessions())?.sessions[sessionId];
-      if (record === undefined) throw new SessionNotFoundError(sessionId);
-      return infoOf(sessionId, record, await home.statusOf(opened, sessionId));
+      return this.#info(opened);
     });
   }
 

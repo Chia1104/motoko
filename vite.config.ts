@@ -11,6 +11,8 @@ export default defineConfig({
       "packages/store-mysql/migrations/**",
       // TanStack Router writes the docs site's route tree.
       "apps/docs/src/routeTree.gen.ts",
+      // Changesets writes the changelogs.
+      "packages/*/CHANGELOG.md",
     ],
     sortImports: {
       groups: [["builtin"], ["external"], ["workspace"], ["internal"], ["parent"], ["sibling"], ["index"], "unknown"],

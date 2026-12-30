@@ -88,10 +88,12 @@ The asked side keeps a courier for each ask. On motoko-pi, the courier is a back
 - **Reading the answer.** Once the run ends, the courier reads its answer as a delegate's call does. The answer is the
   last reply's text, or why there is none in the words of `unansweredAnswer`, such as
   `The asked agent ended without an answer (aborted).` The courier then calls
-  `deliverReply({ to, text, isError }, signal)`.
+  `deliverReply({ to, text, isError, reason?, code? }, signal)`. With `isError`, `reason` and `code` say why there is
+  no answer, as [a delegate's answers](/docs/core/delegates#several-sub-agents-in-one-call) do. They are for the app on
+  the asked side. `reply` takes only the `text` and `isError`, which the asker's model reads.
 - **A dropped ask.** An abort, or a [budget's](/docs/core/usage-and-budgets) stop, can drop the ask's input before a
   run takes it. That settles the submission with no run, and the courier delivers `The asked agent never answered.` as
-  an error.
+  an error, with the reason `withdrawn`.
 - **Delivering.** When `deliverReply` resolves, the delivery is done, because the reply was delivered or refused for
   good. Map `reply_not_pending` and `session_not_found` to resolving. The runtime reports a rejection as
   `reply_failed`, and the courier sleeps before it tries again.

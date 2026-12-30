@@ -106,11 +106,26 @@ export interface ReplyResult {
   readonly outcome: "applied" | "already_replied";
 }
 
-/** An ask's answer, on its way to the address the asker gave. */
-export interface OutgoingReply {
-  readonly to: ReplyAddress;
+/**
+ * Why an input has no answer: the `reason` of the `run:end` of the run that took it, or `withdrawn` for an input
+ * withdrawn, or dropped with an aborted run, before a run took it.
+ */
+export type UnansweredReason = Exclude<RunEndReason, "done"> | "withdrawn";
+
+/** What whoever waited for another agent's run gets of it: a delegate for a sub-agent's, or an asker for an ask's. */
+export interface RunAnswer {
+  /** The answer, or, with `isError`, why the run ended without one, in words a model may read. */
   readonly text: string;
   readonly isError: boolean;
+  /** Always set with `isError`, and absent without it: why there is no answer, as `wait` says it. */
+  readonly reason?: UnansweredReason;
+  /** The code of the run's `run:end`, such as `model_error` or `turn_limit`, when it has one. */
+  readonly code?: string;
+}
+
+/** An ask's answer, on its way to the address the asker gave. */
+export interface OutgoingReply extends RunAnswer {
+  readonly to: ReplyAddress;
 }
 
 /** Resolves once the reply landed or was refused for good; rejects to be called again later. */
@@ -308,12 +323,13 @@ export interface ContinueInput {
 }
 
 /**
- * What `withdraw` did. `withdrawn` means the input was waiting and never reaches the agent. `already_placed` means a
- * run took it first. `settled` means it was answered, withdrawn already, or dropped with its run.
+ * What `withdraw` did. `withdrawn` means the input was waiting and never reaches the agent, and `input` is it, as `abort`
+ * hands one back. `already_placed` means a run took it first. `settled` means it was answered, withdrawn already, or
+ * dropped with its run, so a withdraw sent again does not hand the input back again.
  */
-export interface WithdrawResult {
-  readonly outcome: "withdrawn" | "already_placed" | "settled";
-}
+export type WithdrawResult =
+  | { readonly outcome: "withdrawn"; readonly input: WithdrawnInput }
+  | { readonly outcome: "already_placed" | "settled" };
 
 /** What `abort` did. */
 export interface AbortResult {
@@ -333,7 +349,7 @@ export interface WaitOptions {
  * How an input settled. `answered` carries the answer of the run that took it: the text of the run's last reply, and
  * the structured answer of an agent with an `output`.
  * `unanswered` says why it has none, as the run's `run:end` says it: its `reason`, and its `code` and `error` when it has
- * them. The reason is `withdrawn` for an input withdrawn, or dropped with an aborted run, before a run took it.
+ * them.
  */
 export type SubmissionOutcome =
   | {
@@ -348,7 +364,7 @@ export type SubmissionOutcome =
     }
   | {
       readonly status: "unanswered";
-      readonly reason: Exclude<RunEndReason, "done"> | "withdrawn";
+      readonly reason: UnansweredReason;
       readonly code?: string;
       readonly error?: string;
     };
@@ -441,6 +457,11 @@ export interface MotokoSession {
    * for its decision.
    */
   configure(change: SessionChange): Promise<void>;
+  /**
+   * The session as `listSessions` lists it now. A child session answers too, though the list leaves it out, titled by
+   * the start of its task.
+   */
+  info(): Promise<SessionInfo>;
   settings(): Promise<SessionSettings>;
   /**
    * What the session spent on model requests, its child sessions' included: every request that returned, a failed or

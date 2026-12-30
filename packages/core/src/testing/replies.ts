@@ -279,7 +279,7 @@ export const repliesCases: Record<string, RuntimeCase> = {
     if (!lastMessages[2]?.includes("Because."))
       fail(`the asking call did not return the answer; the model read ${show(lastMessages)}`);
     assertEqual(
-      delivered.map(({ text, isError }) => ({ text, isError })),
+      delivered.map(({ to: _to, ...answer }) => answer),
       [{ text: "Because.", isError: false }],
       "the deliveries",
     );
@@ -348,7 +348,7 @@ export const repliesCases: Record<string, RuntimeCase> = {
     const items = await readUntil(session, isRunEnd);
     assertEqual(eventOf(items, "tool:end")?.status, "error", "the asking call's end");
     assertEqual(
-      delivered.map(({ text, isError }) => ({ text, isError })),
+      delivered.map(({ to: _to, ...answer }) => answer),
       [DROPPED_ASK_ANSWER],
       "the deliveries",
     );

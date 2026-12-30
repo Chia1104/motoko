@@ -292,7 +292,7 @@ Every runtime makes a deferred call's reply address and an ask's answer the same
 - `DROPPED_ASK_ANSWER` is the answer an ask gets when an abort, or a budget's stop, drops its input.
 - `unansweredAnswer(who, end)` is the answer that a delegate's parent and an asker read for a run that ended without
   one. It reads `<who> ended without an answer (<code>: <error>).`, from the `code`, else the `reason`, and the `error`
-  of the run's `run:end`. It leaves out an `error` that is not in Motoko's own words, as wire's `publicRunError` tells,
+  of the run's `run:end`, and it has that `reason` and `code` as fields. It leaves out an `error` that is not in Motoko's own words, as wire's `publicRunError` tells,
   since a model may repeat what it reads.
 - `replyRetryOption(given)` checks a runtime's `replyRetry` option and fills each field left out from `REPLY_RETRY`.
   `REPLY_DEADLINE_PASSED` is the error of the last `reply_failed` report for a try that came later than `giveUpMs`

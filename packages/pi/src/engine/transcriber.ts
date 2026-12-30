@@ -207,7 +207,7 @@ export function liveOf(view: ConversationView): LiveState | undefined {
 // SAFETY: a view keys each built-in document by its kind, so this holds `pi.inbox`.
 export const inboxOf = (view: ConversationView) => view.docs[InboxDoc.definition.kind] as InboxState | undefined;
 
-type WaitingInput = Exclude<InboxState["items"][number], { mode: "write" }>;
+export type WaitingInput = Exclude<InboxState["items"][number], { mode: "write" }>;
 
 function queuedInput(item: WaitingInput): QueuedInput {
   const details = detailsOf(item.entry?.data);
@@ -219,7 +219,7 @@ function queuedInput(item: WaitingInput): QueuedInput {
   };
 }
 
-/** An input that left the inbox before a run took it, as `abort` hands it back. */
+/** An input that left the inbox before a run took it, as `withdraw` and `abort` hand it back. */
 export function withdrawnInput(item: WaitingInput): WithdrawnInput {
   const images = imagesOf(inputContent(item.entry?.data, item.content));
   return { ...queuedInput(item), ...(images.length > 0 && { images }) };

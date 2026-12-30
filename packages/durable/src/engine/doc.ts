@@ -12,6 +12,7 @@ import {
 } from "@chia1104/motoko-core";
 import type {
   AgentDefinition,
+  RunAnswer,
   SessionInfo,
   Spent,
   StoredImage,
@@ -330,15 +331,13 @@ export function nextReply(
   agent: AgentDefinition,
   doc: SessionDoc,
   log: readonly LoggedEntry[],
-):
-  | { readonly pending: PendingReply; readonly answer: { readonly text: string; readonly isError: boolean } }
-  | { readonly at: number }
-  | undefined {
+): { readonly pending: PendingReply; readonly answer: RunAnswer } | { readonly at: number } | undefined {
   let next: number | undefined;
   for (const pending of doc.replies ?? []) {
-    const found = pending.answer ?? answerOf(agent, log, pending.submissionId, "The asked agent");
+    const found: ReturnType<typeof answerOf> =
+      pending.answer ?? answerOf(agent, log, pending.submissionId, "The asked agent");
     if (found === undefined) continue;
-    const answer = { text: found.text, isError: found.isError };
+    const { data: _data, ...answer } = found;
     const at = pending.failed?.at ?? 0;
     if (at <= Date.now()) return { pending, answer };
     next = Math.min(next ?? at, at);

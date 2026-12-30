@@ -33,6 +33,7 @@ const handlers: {
   createSession: async (instance, { requestId }, { sessionOptions }) =>
     instance.createSession({ ...(await sessionOptions?.()), ...(requestId !== undefined && { requestId }) }),
   listSessions: (instance) => instance.listSessions(),
+  getSession: (instance, { sessionId }) => instance.session(sessionId).info(),
   submit: (instance, { sessionId, text, images, requestId, whenBusy, replyTo }) =>
     instance.session(sessionId).submit({
       text,

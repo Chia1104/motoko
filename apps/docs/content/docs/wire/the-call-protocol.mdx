@@ -13,6 +13,7 @@ the calls in its own envelope. It adds only what it alone has, such as following
 | --------------- | -------------------------------------------------------------------- | --------------------------- | -------- |
 | `createSession` | `requestId?`                                                         | a session                   | yes      |
 | `listSessions`  | `{}`                                                                 | `[session]`, oldest first   | no       |
+| `getSession`    | `sessionId`                                                          | a session                   | no       |
 | `submit`        | `sessionId`, `text`, `images?`, `requestId`, `whenBusy?`, `replyTo?` | `{ submissionId, title? }`  | yes      |
 | `continue`      | `sessionId`, `requestId`                                             | `{ submissionId }`          | yes      |
 | `approve`       | `sessionId`, `decisions: [{ toolCallId, approved, comment? }]`       | `[{ toolCallId, outcome }]` | yes      |
@@ -22,17 +23,20 @@ the calls in its own envelope. It adds only what it alone has, such as following
 | `contextTokens` | `sessionId`                                                          | a number of tokens          | no       |
 | `image`         | `sessionId`, `ref`                                                   | `{ data }` or `null`        | no       |
 | `compact`       | `sessionId`, `instructions?`                                         | `null`                      | yes      |
-| `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome }`               | yes      |
+| `withdraw`      | `sessionId`, `submissionId`                                          | `{ outcome, input? }`       | yes      |
 | `renameSession` | `sessionId`, `title: string \| null`                                 | a session                   | yes      |
 | `deleteSession` | `sessionId`                                                          | `null`                      | yes      |
 
 ## Sessions
 
-`createSession`, `listSessions` and `renameSession` answer a session as a list of sessions shows it:
+`createSession`, `listSessions`, `getSession` and `renameSession` answer a session as a list of sessions shows it:
 
 ```ts
 { id, createdAt, updatedAt, title?, metadata?, status }
 ```
+
+`getSession` answers a child session too, which `listSessions` leaves out. An id the instance does not hold is
+`session_not_found`.
 
 `createdAt` and `updatedAt` are epoch milliseconds. `updatedAt` is the session's creation, or the last `submit` or
 `continue` it admitted. An ask leaves `updatedAt` as it was. `createSession`'s `requestId`, like `submit`'s, makes a
@@ -68,9 +72,11 @@ as `listSessions` lists it then. It is absent for an ask, and for a session that
 
 `withdraw` takes back an input still waiting for a run. Its `outcome` is one of three values:
 
-- `withdrawn`: the input was waiting, and it never reaches the agent.
+- `withdrawn`: the input was waiting, and it never reaches the agent. The result's `input` is the input taken back, with
+  the fields `abort` lists one with.
 - `already_placed`: a run took the input first.
-- `settled`: the input was answered, withdrawn or dropped already. So a client may send the same `withdraw` again.
+- `settled`: the input was answered, withdrawn or dropped already. So a client may send the same `withdraw` again,
+  but only the first one's answer has the `input`.
 
 `abort` stops the run, and takes back every waiting input too. What the run produced so far is kept, and the run ends as
 `aborted`. The result's `withdrawn` lists the inputs taken back, in the order they were submitted, so a client can put
