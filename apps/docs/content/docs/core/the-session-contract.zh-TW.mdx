@@ -24,6 +24,7 @@ session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | 
 session.abort()                                 // { withdrawn }，原本在等待的 input
 session.compact({ instructions? })              // 被接受後就 resolve；stream 會顯示它的進行
 session.configure({ model?, thinkingLevel?, maxTurns?, maxToolCalls?, tools?, requiresApproval?, budget?, metadata? })  // 一次 commit；null 換回 agent 的設定
+session.info()                                  // session 在 listSessions 裡的樣子，child session 也可以
 session.settings()                              // { model, thinkingLevel, maxTurns?, maxToolCalls?, tools, requiresApproval?, budget?, metadata? }
 session.usage()                                 // { total, models }：它和它的 child session 花了多少
 session.contextTokens()                         // 它的下一次模型請求有多少 token

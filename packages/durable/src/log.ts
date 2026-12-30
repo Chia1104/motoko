@@ -14,6 +14,7 @@ import type {
   HistoryEntry,
   InputApprovalRule,
   JsonValue,
+  RunAnswer,
   StartedDelegate,
 } from "@chia1104/motoko-core";
 import { UNKNOWN_TIER } from "@chia1104/motoko-wire";
@@ -442,16 +443,17 @@ export function answerOf(
   log: readonly LoggedEntry[],
   submissionId: string,
   who: string,
-): { readonly text: string; readonly isError: boolean; readonly data?: JsonValue } | undefined {
+): (RunAnswer & { readonly data?: JsonValue }) | undefined {
   const taken = log.findIndex(({ entry }) => entry.type === "user" && entry.submissionId === submissionId);
   if (taken === -1) return undefined;
   const run = log.slice(taken + 1).map(({ entry }) => entry);
   const end = run.findIndex((entry) => entry.type === "end");
   if (end === -1) return undefined;
-  const ending = run[end] as EndEntry;
+  const { reason, code, error } = run[end] as EndEntry;
   const reply = run.slice(0, end).findLast((entry): entry is AssistantEntry => entry.type === "assistant");
-  if (ending.reason === "done" && reply !== undefined) return { ...replyAnswer(agent, reply.message), isError: false };
-  return unansweredAnswer(who, ending);
+  if (reason === "done" && reply !== undefined) return { ...replyAnswer(agent, reply.message), isError: false };
+  // A run ends as done only at a reply.
+  return unansweredAnswer(who, { reason: reason === "done" ? "error" : reason, code, error });
 }
 
 /**

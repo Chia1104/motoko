@@ -1,7 +1,7 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { InvalidRequestError, REPLY_DEADLINE_PASSED } from "@chia1104/motoko-core";
+import { DROPPED_ASK_ANSWER, InvalidRequestError, REPLY_DEADLINE_PASSED } from "@chia1104/motoko-core";
 import type { DeliverReply, OutgoingReply } from "@chia1104/motoko-core";
 
 import { memorySessionStore } from "../src/index.ts";
@@ -211,7 +211,7 @@ describe("the durable runtime's asks", () => {
       expect(deliveries).toEqual([]);
       await session.abort();
       await pollUntil(async () => (await pending()) === undefined);
-      expect(deliveries).toEqual([{ to: ALICE, text: "The asked agent never answered.", isError: true }]);
+      expect(deliveries).toEqual([{ to: ALICE, ...DROPPED_ASK_ANSWER }]);
     });
   });
 

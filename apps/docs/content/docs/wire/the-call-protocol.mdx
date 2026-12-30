@@ -13,6 +13,7 @@ the calls in its own envelope. It adds only what it alone has, such as following
 | --------------- | -------------------------------------------------------------------- | --------------------------- | -------- |
 | `createSession` | `requestId?`                                                         | a session                   | yes      |
 | `listSessions`  | `{}`                                                                 | `[session]`, oldest first   | no       |
+| `getSession`    | `sessionId`                                                          | a session                   | no       |
 | `submit`        | `sessionId`, `text`, `images?`, `requestId`, `whenBusy?`, `replyTo?` | `{ submissionId, title? }`  | yes      |
 | `continue`      | `sessionId`, `requestId`                                             | `{ submissionId }`          | yes      |
 | `approve`       | `sessionId`, `decisions: [{ toolCallId, approved, comment? }]`       | `[{ toolCallId, outcome }]` | yes      |
@@ -28,11 +29,14 @@ the calls in its own envelope. It adds only what it alone has, such as following
 
 ## Sessions
 
-`createSession`, `listSessions` and `renameSession` answer a session as a list of sessions shows it:
+`createSession`, `listSessions`, `getSession` and `renameSession` answer a session as a list of sessions shows it:
 
 ```ts
 { id, createdAt, updatedAt, title?, metadata?, status }
 ```
+
+`getSession` answers a child session too, which `listSessions` leaves out. An id the instance does not hold is
+`session_not_found`.
 
 `createdAt` and `updatedAt` are epoch milliseconds. `updatedAt` is the session's creation, or the last `submit` or
 `continue` it admitted. An ask leaves `updatedAt` as it was. `createSession`'s `requestId`, like `submit`'s, makes a

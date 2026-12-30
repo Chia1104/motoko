@@ -70,6 +70,8 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     const childItems = await readUntil(child, isRunEnd);
     assertEqual(inputsOf(childItems), [{ text: "Find the note on a", steer: undefined }], "the child's input");
     assertEqual((await child.settings()).tools, ["lookup", "remove", "wait"], "the child's tools");
+    const { title, status } = await child.info();
+    assertEqual({ title, status }, { title: "Find the note on a", status: "idle" }, "the child's info");
     assertEqual(
       (await instance.listSessions()).map((info) => info.id),
       [id],
@@ -190,6 +192,8 @@ export const delegatesCases: Record<string, RuntimeCase> = {
       [{ id, status: "awaiting_approval" }],
       "the listed sessions while the child's call waits",
     );
+    assertEqual((await session.info()).status, "awaiting_approval", "the parent's info");
+    assertEqual((await child.info()).status, "awaiting_approval", "the child's info");
     assertEqual(foldItems(await readToNow(session)).status, "running", "the parent's own view");
     assertEqual((await session.rename("Research")).status, "awaiting_approval", "the renamed parent's status");
     await child.approve([{ toolCallId: await callId(child, "r-1"), approved: true }]);
@@ -360,11 +364,11 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     assertEqual(eventOf(await readUntil(session, isRunEnd), "tool:end")?.status, "ok", "the call's end");
     assertEqual(council.finished.length, 1, "the runs of finish");
     assertEqual(
-      council.finished[0]!.answers.map(({ key, isError }) => ({ key, isError })),
+      council.finished[0]!.answers.map(({ key, isError, reason, code }) => ({ key, isError, reason, code })),
       [
-        { key: "apples", isError: false },
-        { key: "bananas", isError: true },
-        { key: "conformance-skeptic", isError: false },
+        { key: "apples", isError: false, reason: undefined, code: undefined },
+        { key: "bananas", isError: true, reason: "aborted", code: "aborted" },
+        { key: "conformance-skeptic", isError: false, reason: undefined, code: undefined },
       ],
       "the answers",
     );
@@ -555,8 +559,19 @@ export const delegatesCases: Record<string, RuntimeCase> = {
     const { submissionId } = await session.submit({ text: "Which fruit?", requestId: "m1" });
     assertEqual(await session.wait(submissionId), { status: "answered", text: "No answer." }, "the parent's answer");
     assertEqual(
-      council.finished.map(({ answers }) => answers.map(({ text, isError }) => ({ text, isError }))),
-      [[{ text: "The sub-agent ended without an answer (turn_limit: 2 turns).", isError: true }]],
+      council.finished.map(({ answers }) =>
+        answers.map(({ text, isError, reason, code }) => ({ text, isError, reason, code })),
+      ),
+      [
+        [
+          {
+            text: "The sub-agent ended without an answer (turn_limit: 2 turns).",
+            isError: true,
+            reason: "error",
+            code: "turn_limit",
+          },
+        ],
+      ],
       "what finish ran on",
     );
   },

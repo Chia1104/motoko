@@ -9,7 +9,6 @@ export async function startNamed(instance: MotokoInstance, id: string): Promise<
   const text = "Which of my notes mention the Q3 launch, and what did we decide on pricing?";
   await session.submit({ text, requestId: crypto.randomUUID() });
   const name = titleOf(await summarize(text));
-  const listed = (await instance.listSessions()).find((info) => info.id === id);
-  const stillDefaultTitle = listed?.title === titleOf(text);
+  const stillDefaultTitle = (await session.info()).title === titleOf(text);
   if (name !== undefined && stillDefaultTitle) await session.rename(name);
 }

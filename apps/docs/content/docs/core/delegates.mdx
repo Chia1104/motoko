@@ -66,9 +66,14 @@ what their answers mean. The parts of it:
   `DelegateTasksWithState<State>` for tasks with a state, and `DelegateTasks` for tasks without one.
 - **A result at once.** A `start` that returns a tool's result, such as `{ text }`, ends the call with it and makes no
   child.
-- **Answers.** An answer is `{ key, agent, sessionId, text, isError, data? }`. For an agent with an
-  [`output`](/docs/core/structured-answers), `data` is the answer as JSON. For a child whose run ended without an
-  answer, `isError` is `true` and `text` says why. `finish` decides what a missing answer means for the call.
+- **Answers.** An answer is `{ key, agent, sessionId, text, isError, reason?, code?, data? }`. For an agent with an
+  [`output`](/docs/core/structured-answers), `data` is the answer as JSON. `finish` decides what a missing answer means
+  for the call.
+- **Missing answers.** For a child whose run ended without an answer, `isError` is `true` and `text` says why, in words
+  a model may read. `reason` and `code` say it for the app to branch on or store, as
+  [`wait`](/docs/core/waiting-for-an-answer) says them. `reason` is always there. It is `error`, `aborted`,
+  `interrupted` or `withdrawn`. `code` is the one of the child's `run:end`, such as `model_error` or `turn_limit`, when
+  the run gave one.
 - **Errors.** A `start` or `finish` that throws ends the call with an error result the model reads. So does a `start`
   that gives no task, two tasks with one key, a task for an agent `agents` lacks, a `thinkingLevel` pi-ai does not
   have, a `maxTurns` or `maxToolCalls` that is not an integer of 1 or more, or a state that is not JSON.
@@ -96,7 +101,7 @@ An app follows a child session, decides in it and aborts it like any session, un
   `listSessions()` lists the parent as `awaiting_approval`. The child's `settings()` lists the sub-agent's tools.
 - **Owned by the call.** Only its delegate submits to a child session. The child's `submit()`, `continue()`,
   `withdraw()`, `configure()`, `compact()`, `rename()` and `delete()` reject with `SessionOwnedError`, whose code is
-  `session_owned`. `listSessions()` leaves the child out.
+  `session_owned`. `listSessions()` leaves the child out, and the child's `info()` answers it.
 - **Aborting.** Aborting the parent aborts its children, through pi-durable's ownership. The delegate's call ends as
   `aborted` without running `finish`. Its `children` stay, so a reader that comes later still finds them. Aborting a
   child ends that child's run alone. `finish` then gets an error for it, and a delegate without a `finish` returns an

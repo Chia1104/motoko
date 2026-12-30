@@ -549,6 +549,17 @@ export class Session implements MotokoSession {
     });
   }
 
+  /** The session as a list shows it now. */
+  async #info(opened: Opened): Promise<SessionInfo> {
+    const record = (await opened.readSessions())?.sessions[this.id];
+    if (record === undefined) throw new SessionNotFoundError(this.id);
+    return infoOf(this.id, record, await this.#home.statusOf(opened, this.id));
+  }
+
+  info(): Promise<SessionInfo> {
+    return this.#serve(ANY, ({ opened }) => this.#info(opened));
+  }
+
   settings(): Promise<SessionSettings> {
     const sessionId = this.id;
     return this.#serve(ANY, async ({ opened, conversation, agent: definition }) => {
@@ -599,7 +610,6 @@ export class Session implements MotokoSession {
     const refused = title === null ? undefined : refusedTitle(title);
     if (refused !== undefined) return Promise.reject(new InvalidRequestError(refused));
     const sessionId = this.id;
-    const home = this.#home;
     return this.#serve(OWN, async ({ opened }) => {
       await opened.harness.commit(async (tx) => {
         const record = (await tx.doc(SessionsDoc)).sessions[sessionId];
@@ -608,9 +618,7 @@ export class Session implements MotokoSession {
         if (named === undefined) delete record.title;
         else record.title = named;
       }, context);
-      const record = (await opened.readSessions())?.sessions[sessionId];
-      if (record === undefined) throw new SessionNotFoundError(sessionId);
-      return infoOf(sessionId, record, await home.statusOf(opened, sessionId));
+      return this.#info(opened);
     });
   }
 

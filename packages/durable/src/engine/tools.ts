@@ -602,11 +602,13 @@ async function delegate(
   const settled = await Promise.all(
     read.map(async ({ child, at, stored, known }) => {
       if (stored === undefined || known === undefined) {
-        return { child, answer: { text: `The child session ${child.sessionId} is gone`, isError: true } };
+        const text = `The child session ${child.sessionId} is gone`;
+        return { child, answer: { text, isError: true, reason: "error" as const } };
       }
       const agent = tool.agents.find(({ kind }) => kind === child.agent);
       if (agent === undefined) {
-        return { child, answer: { text: `Delegate \`${tool.name}\` has no agent \`${child.agent}\``, isError: true } };
+        const text = `Delegate \`${tool.name}\` has no agent \`${child.agent}\``;
+        return { child, answer: { text, isError: true, reason: "error" as const } };
       }
       const log = working ? [] : await engine.entries(at, stored.doc, 1);
       const answer = answerOf(agent, log, known.submissionId, "The sub-agent");

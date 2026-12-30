@@ -29,7 +29,8 @@ A `continue` places an entry of its own where its run starts, and the waiting in
 
 `listSessions` reads the scope's documents in one `list`. It reads a session's log only while the session's document
 says a run goes on, and then only from the entry that started the run. A call of the run's newest round that has an
-`ask` entry and neither a `decision` nor a result makes the session `awaiting_approval`.
+`ask` entry and neither a `decision` nor a result makes the session `awaiting_approval`. `session.info()` reads the
+same `list`, and only the logs of that session and its child sessions.
 
 ## Tool calls
 

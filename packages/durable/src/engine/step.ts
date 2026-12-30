@@ -9,7 +9,7 @@ import {
   REPLY_DEADLINE_PASSED,
   SUMMARY_SYSTEM_PROMPT,
 } from "@chia1104/motoko-core";
-import type { AgentDefinition, ModelRef } from "@chia1104/motoko-core";
+import type { AgentDefinition, ModelRef, RunAnswer } from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { contextTokens, planCompaction, summaryOf, summaryPrompt } from "../compaction.ts";
@@ -124,7 +124,7 @@ async function deliver(
   engine: Engine,
   ref: SessionRef,
   pending: PendingReply,
-  answer: { readonly text: string; readonly isError: boolean },
+  answer: RunAnswer,
 ): Promise<AdvanceResult> {
   const delivery = engine.replyRetry;
   const tried = Date.now();

@@ -9,6 +9,7 @@ import type { JsonValue } from "./json.ts";
 import { toolJsonSchema } from "./schema.ts";
 import type { Schema, SchemaOutput, ToolJsonSchema } from "./schema.ts";
 import type { StorageScope } from "./scope.ts";
+import type { RunAnswer } from "./session.ts";
 import { THINKING_LEVELS } from "./settings.ts";
 import type { StateReader, ToolState } from "./state.ts";
 
@@ -204,15 +205,12 @@ export interface DelegateTasksWithState<State extends JsonValue> extends Delegat
   readonly state: State;
 }
 
-/** What came of one of a delegate's tasks. */
-export interface DelegateAnswer {
+/** What came of one of a delegate's tasks. With `isError`, its `reason` and `code` say why the sub-agent has no answer. */
+export interface DelegateAnswer extends RunAnswer {
   readonly key: string;
   /** The sub-agent's kind. */
   readonly agent: string;
   readonly sessionId: string;
-  /** The sub-agent's answer, or, with `isError`, why its run ended without one. */
-  readonly text: string;
-  readonly isError: boolean;
   /** The answer as JSON, for a sub-agent with an `output` that gave one it takes. */
   readonly data?: JsonValue;
 }

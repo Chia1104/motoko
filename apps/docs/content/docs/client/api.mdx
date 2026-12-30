@@ -19,6 +19,7 @@ client.sessionState(sessionId): MotokoSessionState  // the same object until it 
 client.createSession({ requestId? }?): Promise<SessionInfo>  // requestId: a fresh one by default
 client.startSession({ text, requestId? }): Promise<{ session, submissionId }>  // one requestId for both calls
 client.listSessions(): Promise<SessionInfo[]>       // { id, createdAt, updatedAt, title?, metadata?, status }, oldest first
+client.getSession(sessionId): Promise<SessionInfo>  // one session, or a child session, which the list leaves out
 client.watchSessions(listener: (state: MotokoSessionsState) => void): () => void  // lists for its first watcher
 client.sessionsState(): MotokoSessionsState        // the same object until it changes
 client.submit(sessionId, { text, images?, requestId, whenBusy?, replyTo? }): Promise<{ submissionId, title? }>  // whenBusy: queue · steer · reject

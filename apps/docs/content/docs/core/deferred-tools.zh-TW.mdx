@@ -58,8 +58,8 @@ ask 是帶有 `replyTo` 的 submission。被詢問的 instance 會把 ask 開始
 
 - **接受。** `submit` 在一個 commit 裡建立信差，並依請求 ID 把它記錄在 session 的 `runtime.asks` 文件裡。接著它 submit 這個 ask，並附上 submission settle 時通知信差的設定。以同一個請求 ID 重試時，會找到這個信差，並回傳第一個 submission。
 - **跨越當機。** 信差會在讓自己暫停等待 settle 的那個 commit 裡，自己 submit 同一個 ask。所以 `submit` 的兩個 commit 之間當機也不會遺失任何東西，因為信差會建立這個 submission。如果同一個請求 ID 第一次 submit 時沒有 `replyTo`，信差什麼都不送，並回報最後一次 `reply_failed`。
-- **讀取回答。** run 一結束，信差就像 delegate 的呼叫一樣讀取它的回答。回答是最後一則回覆的文字；沒有回答時，則以 `unansweredAnswer` 的措辭說明原因，例如 `The asked agent ended without an answer (aborted).`。接著信差呼叫 `deliverReply({ to, text, isError }, signal)`。
-- **被丟掉的 ask。** 中止或 [budget](/docs/core/usage-and-budgets) 的停止，可能在 run 接下 ask 的 input 之前就丟掉它。這會讓 submission 在沒有 run 的情況下 settle，信差會以錯誤形式遞送 `The asked agent never answered.`。
+- **讀取回答。** run 一結束，信差就像 delegate 的呼叫一樣讀取它的回答。回答是最後一則回覆的文字；沒有回答時，則以 `unansweredAnswer` 的措辭說明原因，例如 `The asked agent ended without an answer (aborted).`。接著信差呼叫 `deliverReply({ to, text, isError, reason?, code? }, signal)`。帶有 `isError` 時，`reason` 和 `code` 說明為什麼沒有回答，和 [delegate 的回答](/docs/core/delegates#several-sub-agents-in-one-call)相同。它們是給被詢問那一端的 app 用的。`reply` 只接受 `text` 和 `isError`，由發問者的模型讀取。
+- **被丟掉的 ask。** 中止或 [budget](/docs/core/usage-and-budgets) 的停止，可能在 run 接下 ask 的 input 之前就丟掉它。這會讓 submission 在沒有 run 的情況下 settle，信差會以錯誤形式遞送 `The asked agent never answered.`，reason 是 `withdrawn`。
 - **遞送。** `deliverReply` resolve 時，遞送就完成了，因為回覆已送達，或已被永久拒絕。請把 `reply_not_pending` 和 `session_not_found` 對應成 resolve。runtime 會把 reject 回報為 `reply_failed`，信差會先休眠再重試。
 - **刪除和中止。** 刪除被詢問的 session 會中止它的信差，信差什麼都不送。之後由發問者的期限結束它的呼叫。中止發問者會停止它的呼叫，而不是被詢問的 run。之後才來的回覆會被拒絕，信差隨之結束。
 

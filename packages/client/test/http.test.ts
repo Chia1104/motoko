@@ -239,6 +239,15 @@ describe("httpTransport against motokoHandler", () => {
     expect(tokens).toBeGreaterThan(0);
   });
 
+  it("reads one session as the list shows it, and rejects an unknown one with session_not_found", async () => {
+    const { baseUrl } = await serve(runtimeOf());
+    const client = clientOf(httpTransport({ baseUrl }));
+    const created = await client.createSession();
+    await client.createSession();
+    expect(await client.getSession(created.id)).toEqual(created);
+    await expect(client.getSession("nope")).rejects.toMatchObject({ code: "session_not_found" });
+  });
+
   it("shows a message's images by reference with an image store, and reads their bytes through image", async () => {
     const runtime = runtimeOf(memoryImageStore());
     const { baseUrl } = await serve(runtime);

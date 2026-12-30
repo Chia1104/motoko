@@ -9,6 +9,7 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 | --------------- | -------------------------------------------------------------------- | --------------------------- | -------- |
 | `createSession` | `requestId?`                                                         | 一個 session                | 是       |
 | `listSessions`  | `{}`                                                                 | `[session]`，最舊的在前     | 否       |
+| `getSession`    | `sessionId`                                                          | 一個 session                | 否       |
 | `submit`        | `sessionId`, `text`, `images?`, `requestId`, `whenBusy?`, `replyTo?` | `{ submissionId, title? }`  | 是       |
 | `continue`      | `sessionId`, `requestId`                                             | `{ submissionId }`          | 是       |
 | `approve`       | `sessionId`, `decisions: [{ toolCallId, approved, comment? }]`       | `[{ toolCallId, outcome }]` | 是       |
@@ -24,11 +25,13 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 
 ## Session [#sessions]
 
-`createSession`、`listSessions` 和 `renameSession` 回應的 session，和 session 清單顯示的樣子相同：
+`createSession`、`listSessions`、`getSession` 和 `renameSession` 回應的 session，和 session 清單顯示的樣子相同：
 
 ```ts
 { id, createdAt, updatedAt, title?, metadata?, status }
 ```
+
+`getSession` 也回應 child session，而 `listSessions` 不列出它。instance 沒有的 id 會得到 `session_not_found`。
 
 `createdAt` 和 `updatedAt` 是 epoch 毫秒。`updatedAt` 是 session 建立的時間，或它最後接受的 `submit` 或 `continue` 的時間。ask 不會改動 `updatedAt`。`createSession` 的 `requestId` 和 `submit` 的一樣，讓重試回傳第一次呼叫建立的 session。
 

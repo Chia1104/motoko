@@ -168,13 +168,15 @@ export const usageCases: Record<string, RuntimeCase> = {
     const error = new BudgetExceededError(id, spent).message;
     assertEqual(
       delivered
-        .map(({ to, text, isError }) => ({ toolCallId: to.toolCallId, text, isError }))
+        .map(({ to, ...answer }) => ({ toolCallId: to.toolCallId, ...answer }))
         .toSorted((a, b) => a.toolCallId.localeCompare(b.toolCallId)),
       [
         {
           toolCallId: "q-2",
           text: `The asked agent ended without an answer (budget_exceeded: ${error}).`,
           isError: true,
+          reason: "error",
+          code: "budget_exceeded",
         },
         { toolCallId: "q-3", ...DROPPED_ASK_ANSWER },
       ],

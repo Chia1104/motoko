@@ -1,9 +1,11 @@
 ---
 title: "列出與命名 session"
-description: "listSessions 對每個 session 回傳什麼、session 怎麼取得標題，以及 app 或使用者怎麼重新命名它。"
+description: "listSessions 和 info 對 session 回傳什麼、session 怎麼取得標題，以及 app 或使用者怎麼重新命名它。"
 ---
 
 app 用 `listSessions()` 顯示 session 列表。它以 `createSession` 回傳的形式列出每個 session，最舊的在前：`{ id, createdAt, updatedAt, title?, metadata?, status }`。它不列出 child session，child session 由它的 parent 提及。不論有多少 session，runtime 都只讀一次 sessions 紀錄就能回應（[刪除 session](/docs/core/deleting-a-session)），只有對正在工作的 session 才會再多讀。
+
+`session.info()` 以同樣的形式回傳單一 session，內容是它在列表裡現在的樣子。client 用 `getSession(sessionId)` 讀取它。child session 也能讀，它的 `title` 是任務的開頭。instance 沒有的 id 會以 `SessionNotFoundError` reject。
 
 - `updatedAt` 是 session 建立的時間，或它最後一次接受 `submit` 或 `continue` 的時間。runtime 在接受 input 的 commit 裡寫入它。這兩個呼叫的重試都不會改變它。ask，也就是帶有 `replyTo` 的 `submit`，不會改變 `updatedAt`。
 - 在 session 被命名之前，`title` 是送進 session 的第一則訊息的開頭，壓成一行。runtime 用 wire 的 `titleOf` 產生它。`titleOf` 把每段連續空白變成一個空格，修剪頭尾，再截到 100 個字元，以 code point 計算。session 在第一則訊息之前沒有 `title`。

@@ -81,6 +81,9 @@ export const sessionsCases: Record<string, RuntimeCase> = {
       [{ id: first.id, title: "Buy apples" }, { id: second.id, metadata: { project: "p" } }, { id: third.id }],
       "the listed sessions",
     );
+    for (const info of listed) {
+      assertEqual(await instance.session(info.id).info(), info, "the session's own info, beside the list's");
+    }
   },
 
   async "answers each session with its status as its view folds it: awaiting_approval while a call waits for a decision, running while the run goes on, idle before and after"({
@@ -106,6 +109,7 @@ export const sessionsCases: Record<string, RuntimeCase> = {
       "the listed statuses while the call waits",
     );
     assertEqual(await viewed(), "awaiting_approval", "the view's status while the call waits");
+    assertEqual((await session.info()).status, "awaiting_approval", "the session's own info while the call waits");
     assertEqual((await session.rename("Erasing")).status, "awaiting_approval", "the renamed session's status");
     assertEqual(
       (await instance.createSession({ requestId: "create-1" })).status,
@@ -396,6 +400,7 @@ export const sessionsCases: Record<string, RuntimeCase> = {
       SessionNotFoundError,
       "a submit to the deleted session",
     );
+    await assertRejects(() => instance.session(doomed.id).info(), SessionNotFoundError, "the deleted session's info");
     const again = await instance.createSession({ requestId: "create-1" });
     if (again.id === doomed.id) fail("a createSession with the deleted session's requestId returned that session");
     await assertRejects(() => instance.session(doomed.id).settings(), SessionNotFoundError, "its settings");
@@ -409,6 +414,7 @@ export const sessionsCases: Record<string, RuntimeCase> = {
     );
     await assertRejects(() => instance.session("999").abort(), SessionNotFoundError, "an abort");
     await assertRejects(() => instance.session("nope").rename("Gone"), SessionNotFoundError, "a rename");
+    await assertRejects(() => instance.session("nope").info(), SessionNotFoundError, "an info");
     await assertRejects(
       () => instance.session("999").approve([{ toolCallId: "x", approved: true }]),
       SessionNotFoundError,

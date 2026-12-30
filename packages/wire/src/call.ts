@@ -74,6 +74,8 @@ const schemas = {
     writes: true,
   },
   listSessions: { params: z.object({}), result: z.array(sessionInfoSchema), writes: false },
+  /** One session as `listSessions` lists it now, or a child session, which `listSessions` leaves out. */
+  getSession: { params: z.object({ sessionId: sessionIdSchema }), result: sessionInfoSchema, writes: false },
   submit: {
     params: z.object({
       sessionId: sessionIdSchema,
