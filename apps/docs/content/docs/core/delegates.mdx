@@ -41,7 +41,7 @@ in a child session of its own, and all of them run at once. This one puts a prop
 <include meta='title="examples/council.ts"'>../../../../../packages/core/examples/council.ts</include>
 
 1. `start(args, context)` runs once the call passed its gate. It returns `{ tasks, state? }`. A task is
-   `{ agent, task, key?, model?, thinkingLevel?, maxTurns?, maxToolCalls? }`.
+   `{ agent, task, key?, model?, thinkingLevel?, maxTurns?, maxToolCalls?, maxRunCost? }`.
 2. The runtime stores what `start` returned. Then it makes one child session for each task, all in one commit, submits
    the tasks, and parks the call.
 3. Once every child's run ended, `finish(args, { answers, state }, context)` makes the call's result. `answers` come in
@@ -55,7 +55,8 @@ what their answers mean. The parts of it:
 - **Keys.** A task's `key` tells it from the call's others. It defaults to its agent's kind, so two tasks of one agent
   need keys.
 - **Models.** A child runs on its task's `model`, else on its agent's own, else on the parent session's.
-- **Thinking and turns.** A child takes its task's `thinkingLevel`, `maxTurns` and `maxToolCalls`, else the parent session's. `"off"`
+- **Thinking and turns.** A child takes its task's `thinkingLevel`, `maxTurns`, `maxToolCalls` and `maxRunCost`,
+  else the parent session's. What it spends counts against its parent's `maxRunCost` too. `"off"`
   turns thinking off whatever the parent's level is. The limits bound the child's run as they bound
   [a session's](/docs/core/what-a-session-runs-with). Give `maxTurns` to a task for an agent with an
   [`output`](/docs/core/structured-answers), since a parent without a `maxTurns` leaves no limit on how often the
@@ -76,7 +77,8 @@ what their answers mean. The parts of it:
   the run gave one.
 - **Errors.** A `start` or `finish` that throws ends the call with an error result the model reads. So does a `start`
   that gives no task, two tasks with one key, a task for an agent `agents` lacks, a `thinkingLevel` pi-ai does not
-  have, a `maxTurns` or `maxToolCalls` that is not an integer of 1 or more, or a state that is not JSON.
+  have, a `maxTurns` or `maxToolCalls` that is not an integer of 1 or more, a `maxRunCost` that is not a finite number
+  above 0, or a state that is not JSON.
 
 `context` is `{ ports, signal, scope, sessionId, toolCallId, requestId }`. A crash may run `start` again before the
 runtime stored what it returned, and `finish` again before the call's result landed. `requestId` is the same in every
@@ -85,7 +87,7 @@ once a child exists. Neither runs for a call that was stopped.
 
 ## Child sessions
 
-A child session starts with its parent's `thinkingLevel`, `maxTurns` and `maxToolCalls`, unless its task sets its own. It has all of
+A child session starts with its parent's `thinkingLevel`, `maxTurns`, `maxToolCalls` and `maxRunCost`, unless its task sets its own. It has all of
 its sub-agent's tools, whatever the parent's selection is, and no budget of its own. What it spends counts in the
 parent's [usage](/docs/core/usage-and-budgets).
 

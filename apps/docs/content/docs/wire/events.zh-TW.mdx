@@ -53,7 +53,7 @@ event 的 `error` 可能引用別人的文字，包括模型的 provider、工�
 
 code 是 `turn_limit`、`time_limit`、`budget_exceeded` 或 `no_model` 的 `run:end` 保留它的 `error`，因為那已經是 Motoko 的文字。沒有 `error` 的 event 不會多出一個，其他欄位也都不變。所以 UI 依 `code` 和 `status` 決定顯示什麼。
 
-有些呼叫是 Motoko 自己結束的，沒有工具的結果，用戶端讀得到原因。超過期限的 deferred 呼叫是 `No reply came in time.`，超過 run 的 `maxToolCalls` 的呼叫是 `The run used up its tool calls.`，session 沒有的工具的呼叫是 `The tool is not available.`。
+有些呼叫是 Motoko 自己結束的，沒有工具的結果，用戶端讀得到原因。超過期限的 deferred 呼叫是 `No reply came in time.`，超過 run 的 `maxToolCalls` 的呼叫是 `The run used up its tool calls.`，超過 `maxRunCost` 的呼叫是 `The run reached its cost limit.`，session 沒有的工具的呼叫是 `The tool is not available.`。
 
 app 想讓使用者知道呼叫為什麼失敗時，把內容放在結果的 `details`，`publicEvent` 不會動它。想顯示更多的 app 傳給 transport 一個 `present`，它收到的每個 event 都是 runtime 給的原樣：
 

@@ -20,6 +20,7 @@ export const publicRunError = ({ code, error }: Pick<MotokoEventOf<"run:end">, "
 const CALL_ENDED: readonly (readonly [RegExp, string])[] = [
   [/^No reply came in time\.$/, "No reply came in time."],
   [/^This run has used its limit of \d+ tool calls?, so this call did not run\./, "The run used up its tool calls."],
+  [/^This run has reached its cost limit, so this call did not run\./, "The run reached its cost limit."],
   [
     /^(?:<harness>\n\[error\] )?Tool .+ is not available(?: in this session)?(?:\n<\/harness>)?$/,
     "The tool is not available.",

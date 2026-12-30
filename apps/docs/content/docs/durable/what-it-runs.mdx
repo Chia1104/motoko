@@ -36,8 +36,10 @@ same `list`, and only the logs of that session and its child sessions.
 
 The runtime runs a round's tool calls one at a time. It parks a gated call until an operator decides it. A call is gated
 by the session's rule, else the agent's policy, and by the tiers the run's inputs add. A call past the session's
-[`maxToolCalls`](/docs/core/what-a-session-runs-with#each-setting) ends before the gate. Its step counts the run's calls
-in the log, and the round's reply entry keeps the limit, so a later change leaves the round's calls alone. Each input
+[`maxToolCalls` or `maxRunCost`](/docs/core/what-a-session-runs-with#each-setting) ends before the gate. Its step counts
+the run's calls and the cost of its replies in the log, and the round's reply entry keeps the limits, so a later change
+leaves the round's calls alone. With a `maxRunCost`, a step of a run whose earlier rounds made child sessions also reads
+the scope's documents in one `list`, for what those spent. Each input
 keeps its rule in its log entry. A `continue` entry keeps its own rule, and the tiers of the run it carries on, which it reads from the log
 once, so a step still reads the log only from its run's start. With an
 [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides), the step that would park a call the

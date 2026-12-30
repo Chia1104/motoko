@@ -222,6 +222,7 @@ async function fill(instance: MotokoInstance, script: SnapshotCase["script"]): P
     requestId: "s-notes",
     maxTurns: 5,
     maxToolCalls: 7,
+    maxRunCost: 90,
     tools: { remove: ["wait"] },
     requiresApproval: ["write"],
     budget: { maxTokens: 1_000_000 },

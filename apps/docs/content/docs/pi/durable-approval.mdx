@@ -17,12 +17,13 @@ the tiers it carries on that no input of pi-durable's holds, such as an imported
 under the continue's submission. The gate adds them to the run whose inputs in `pi.live` name that submission. It reads
 them only in a session that took an input with a rule, which the sessions record marks.
 
-The gate also counts the run's calls against the session's
-[`maxToolCalls`](/docs/core/what-a-session-runs-with#each-setting), which the sessions record holds. For a call of the
-model's it reads the run's entries, from the `continue` or the messages that started the run. A call past the limit is
-blocked before its tool's `check` and before any question. The gate reads the limit as it judges the call, so in a
+The gate also holds the run to the session's
+[`maxToolCalls` and `maxRunCost`](/docs/core/what-a-session-runs-with#each-setting), which the sessions record holds. For a call of the
+model's it reads the run's entries, from the `continue` or the messages that started the run, and counts its calls
+and what its replies cost. It adds what the child sessions that the results of earlier rounds name spent. A call past a limit is
+blocked before its tool's `check` and before any question. The gate reads the limits as it judges the call, so in a
 round that runs in call order a change also reaches the calls the round has not come to. A session with no rule on an
-input and no `maxToolCalls` reads no entries at the gate.
+input and neither limit reads no entries at the gate.
 
 Some calls sleep for reasons of their own. A delegate's call sleeps once it has started, while its child works. A
 deferred call sleeps while it waits for its reply. An app tool's call may park on its own work. The runtime records
@@ -67,11 +68,11 @@ then. An `afterTool` hook then hands the model `This call was declined: <comment
 With no comment, or a blank one, the result is `This call was declined.` The text names no one, so it holds whoever
 the app's prompt says decides.
 
-The gate also blocks a call past `maxToolCalls`, a call that its tool's `check` refuses, and a gated call whose
+The gate also blocks a call past `maxToolCalls` or `maxRunCost`, a call that its tool's `check` refuses, and a gated call whose
 arguments the tool's `parameters` refuse. It memoizes why, as `motoko.gate.refused`, and the same hook hands the model
 that message as the call's result. A nested call gets it as an error diagnostic with the code `refused`. pi-durable
-refuses the arguments a model wrote before any `beforeTool` hook runs, so for such a call past the limit the
-`afterTool` hook counts the calls itself, and the model reads of the limit all the same.
+refuses the arguments a model wrote before any `beforeTool` hook runs, so for such a call past a limit the
+`afterTool` hook counts for itself, and the model reads of the limit all the same.
 
 ## The arguments a call is asked about
 

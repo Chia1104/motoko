@@ -8,13 +8,24 @@ import {
   instructionsOf,
   REPLY_DEADLINE_PASSED,
   SUMMARY_SYSTEM_PROMPT,
+  sumSpent,
 } from "@chia1104/motoko-core";
 import type { AgentDefinition, ModelRef, RunAnswer } from "@chia1104/motoko-core";
 import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { contextTokens, planCompaction, summaryOf, summaryPrompt } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
-import { callsAt, callsOf, callsPast, clip, endOf, messagesOf, nextStep, systemChange } from "../log.ts";
+import {
+  callsAt,
+  callsOf,
+  callsPast,
+  clip,
+  earlierChildren,
+  endOf,
+  messagesOf,
+  nextStep,
+  systemChange,
+} from "../log.ts";
 import type { AssistantEntry, Entry, LoggedEntry, Step } from "../log.ts";
 import type { CompactionState, PendingReply, SessionDoc } from "../store.ts";
 
@@ -24,6 +35,7 @@ import {
   compacting,
   cutOffResult,
   ended,
+  familySpent,
   nextReply,
   resultEntry,
   spend,
@@ -100,18 +112,12 @@ async function takeStep(
       return { next: delivery === undefined ? await idle(engine, ref, doc) : DONE, delivery };
     case "model":
       return { next: await ask(engine, ref, agent, doc, await context(), step), delivery };
-    case "tools":
-      return {
-        next: await callTools(
-          engine,
-          ref,
-          agent,
-          doc,
-          step,
-          callsPast(state, step.run, step.maxToolCalls, agent.answer?.name),
-        ),
-        delivery,
-      };
+    case "tools": {
+      const children = step.limits.maxRunCost === undefined ? [] : earlierChildren(state, step.run);
+      const delegated = children.length === 0 ? 0 : await costOf(engine, ref, children);
+      const past = callsPast(state, step.run, step.limits, delegated, agent.answer?.name);
+      return { next: await callTools(engine, ref, agent, doc, step, past), delivery };
+    }
   }
 }
 
@@ -176,6 +182,12 @@ async function idle(engine: Engine, ref: SessionRef, doc: SessionDoc): Promise<A
     compacting(fresh) ? undefined : { doc: { ...fresh, active: false } },
   );
   return parked ? DONE : CONTINUE;
+}
+
+/** What `children`, child sessions of the session, spent with their own child sessions, as a cost. */
+async function costOf(engine: Engine, ref: SessionRef, children: readonly string[]): Promise<number> {
+  const sessions = await engine.store.list(ref.scope);
+  return sumSpent(children.map((id) => familySpent(sessions, id))).total.cost;
 }
 
 const turns = (count: number) => `${count} turn${count === 1 ? "" : "s"}`;
@@ -387,6 +399,7 @@ async function ask(
             message,
             ...(sequential && { sequential }),
             ...(fresh.maxToolCalls !== undefined && { maxToolCalls: fresh.maxToolCalls }),
+            ...(fresh.maxRunCost !== undefined && { maxRunCost: fresh.maxRunCost }),
           }),
         }
       : ended(spend(fresh, 0, message), ending, sent({ type: "assistant", message })),

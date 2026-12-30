@@ -1,6 +1,6 @@
-import type { Message } from "@earendil-works/pi-ai";
+import type { AssistantMessageEventStream, Message } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import type { Models } from "@earendil-works/pi-ai/models";
+import type { Models, Provider } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 
@@ -195,6 +195,23 @@ export function registerSnapshotConformance(
   });
 }
 
+/** The provider with each reply that did not fail at a cost of 1, where pi-ai's faux provider reports none. */
+function costing(provider: Provider): Provider {
+  const costed = (stream: AssistantMessageEventStream) => {
+    const push = stream.push.bind(stream);
+    stream.push = (event) => {
+      if (event.type === "done") event.message.usage.cost.total = 1;
+      push(event);
+    };
+    return stream;
+  };
+  return {
+    ...provider,
+    stream: (...request) => costed(provider.stream(...request)),
+    streamSimple: (...request) => costed(provider.streamSimple(...request)),
+  };
+}
+
 /**
  * pi-ai model access whose replies a case scripts, with a second model that reasons: the text of the newest message of
  * each request, the model and thinking level of each, and each request's messages but its system prompt and tools, as a
@@ -203,7 +220,7 @@ export function registerSnapshotConformance(
 function scripted() {
   const faux = fauxProvider({ models: [{ id: "faux-1" }, { id: "faux-reasoning", reasoning: true }] });
   const models = createModels();
-  models.setProvider(faux.provider);
+  models.setProvider(costing(faux.provider));
   const defaultModel = { provider: faux.provider.id, modelId: faux.getModel().id };
   const reasoningModel = { provider: faux.provider.id, modelId: "faux-reasoning" };
   const lastMessages: string[] = [];

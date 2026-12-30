@@ -73,7 +73,8 @@ Motoko's words already. An event with no `error` gets none, and every other fiel
 show by `code` and `status`.
 
 Motoko itself ends some calls without a result of their tool, and the client reads why: `No reply came in time.` for a
-deferred call past its deadline, `The run used up its tool calls.` for a call past the run's `maxToolCalls`, and
+deferred call past its deadline, `The run used up its tool calls.` for a call past the run's `maxToolCalls`,
+`The run reached its cost limit.` for a call past its `maxRunCost`, and
 `The tool is not available.` for a call of a tool the session does not have.
 
 What the app wants its users to read of a failed call goes in the result's `details`, which `publicEvent` leaves alone. An

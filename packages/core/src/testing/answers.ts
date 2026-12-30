@@ -175,6 +175,16 @@ export const answersCases: Record<string, RuntimeCase> = {
     assertEqual(outcome.status === "answered" ? outcome.data : undefined, { vendor: "Acme", amount: 1 }, "the data");
   },
 
+  async "takes an answer call after the run cost its maxRunCost"({ runtime, extractor, script, ran }) {
+    const instance = runtime.get(extractor, crypto.randomUUID());
+    script([callTool("read_invoice", {}, "r-1"), answerCall({ vendor: "Acme", amount: 12 }, "a-1")]);
+    const session = instance.session((await instance.createSession({ maxRunCost: 1 })).id);
+    const { submissionId } = await session.submit({ text: "Extract it", requestId: "m1" });
+    const outcome = await session.wait(submissionId);
+    assertEqual(outcome.status === "answered" ? outcome.data : undefined, { vendor: "Acme", amount: 12 }, "the data");
+    assertEqual(ran, [], "what the tools ran");
+  },
+
   async "takes an answer call after the run used its maxToolCalls"({ runtime, extractor, script }) {
     const instance = runtime.get(extractor, crypto.randomUUID());
     script([

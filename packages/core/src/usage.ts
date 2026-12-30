@@ -1,3 +1,5 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+
 import type { Spent, UsageTotals } from "@chia1104/motoko-wire";
 
 import type { SessionBudget } from "./session.ts";
@@ -51,6 +53,13 @@ export function sumSpent(all: readonly Spent[]): Spent {
   }
   return sum;
 }
+
+/**
+ * What a run's `replies` cost, which its `maxRunCost` holds the run to, with what its sub-agents spent. A reply whose
+ * request failed does not count, since a runtime may keep none of a request it sent again.
+ */
+export const repliesCost = (replies: readonly AssistantMessage[]): number =>
+  replies.reduce((cost, { stopReason, usage }) => (stopReason === "error" ? cost : cost + usage.cost.total), 0);
 
 /** Every token the provider counted: input, output and the cache's reads and writes. */
 export const tokensOf = (usage: UsageTotals): number => usage.input + usage.output + usage.cacheRead + usage.cacheWrite;

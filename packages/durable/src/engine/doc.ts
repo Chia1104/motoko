@@ -295,11 +295,12 @@ export const pick = <T>(value: T | null | undefined, kept: T | undefined) =>
 /** The document with what an input's `configure` changes, as `configure` changes it. */
 export function withChange(doc: SessionDoc, change: StoredInputChange | undefined): SessionDoc {
   if (change === undefined) return doc;
-  const { thinkingLevel, maxTurns, maxToolCalls, tools, ...rest } = doc;
+  const { thinkingLevel, maxTurns, maxToolCalls, maxRunCost, tools, ...rest } = doc;
   const next = {
     thinkingLevel: pick(change.thinkingLevel, thinkingLevel),
     maxTurns: pick(change.maxTurns, maxTurns),
     maxToolCalls: pick(change.maxToolCalls, maxToolCalls),
+    maxRunCost: pick(change.maxRunCost, maxRunCost),
     tools: pick(change.tools, tools),
   };
   return {
@@ -308,6 +309,7 @@ export function withChange(doc: SessionDoc, change: StoredInputChange | undefine
     ...(next.thinkingLevel !== undefined && { thinkingLevel: next.thinkingLevel }),
     ...(next.maxTurns !== undefined && { maxTurns: next.maxTurns }),
     ...(next.maxToolCalls !== undefined && { maxToolCalls: next.maxToolCalls }),
+    ...(next.maxRunCost !== undefined && { maxRunCost: next.maxRunCost }),
     ...(next.tools !== undefined && { tools: next.tools }),
   };
 }

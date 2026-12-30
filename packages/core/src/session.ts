@@ -181,6 +181,14 @@ export interface SessionOptions {
    */
   readonly maxToolCalls?: number;
   /**
+   * How much one run may cost, in the providers' currency units, before it has to answer. Each reply is held to it: once
+   * the run's replies, that one included, and the sub-agents of its earlier calls cost this much, the reply's calls do
+   * not run and ask no operator, as past `maxToolCalls`. So a run goes over it by its last replies and what its
+   * sub-agents spend at once, and `maxTurns` is what ends one that calls on all the same. A model without prices costs
+   * nothing. It is a finite number above 0. By default there is no limit.
+   */
+  readonly maxRunCost?: number;
+  /**
    * The agent's tools the session may use. By default it may use all of them. It leaves alone a tool the runtime adds
    * besides the agent's, such as one of motoko-pi's app extensions.
    */
@@ -204,13 +212,14 @@ export interface SessionOptions {
 /**
  * A change to what a session runs with. A field left out keeps its value, and `null` puts back the agent's. For
  * `model`, `null` puts back the model a new session gets, which is the agent's or else the runtime's `defaultModel`.
- * For `thinkingLevel`, `maxTurns` and `maxToolCalls`, it puts back the runtime's default.
+ * For `thinkingLevel`, `maxTurns`, `maxToolCalls` and `maxRunCost`, it puts back the runtime's default.
  */
 export interface SessionChange {
   readonly model?: ModelRef | null;
   readonly thinkingLevel?: ModelThinkingLevel | null;
   readonly maxTurns?: number | null;
   readonly maxToolCalls?: number | null;
+  readonly maxRunCost?: number | null;
   readonly tools?: ToolSelection | null;
   readonly requiresApproval?: ApprovalRule | null;
   /** Replaces the budget whole. `null` takes it away. */
@@ -223,7 +232,10 @@ export interface SessionChange {
  * What an input changes in what its session runs with, as `configure` changes it. A field left out keeps its value, and
  * `null` puts back the default.
  */
-export type InputChange = Pick<SessionChange, "model" | "thinkingLevel" | "maxTurns" | "maxToolCalls" | "tools">;
+export type InputChange = Pick<
+  SessionChange,
+  "model" | "thinkingLevel" | "maxTurns" | "maxToolCalls" | "maxRunCost" | "tools"
+>;
 
 /** What a session runs with now. */
 export interface SessionSettings {
@@ -233,6 +245,8 @@ export interface SessionSettings {
   readonly maxTurns?: number;
   /** The most tool calls one run makes. When absent, there is no limit. */
   readonly maxToolCalls?: number;
+  /** How much one run may cost before it has to answer. When absent, there is no limit. */
+  readonly maxRunCost?: number;
   /**
    * The agent's tools the session may use, in the agent's order. A tool the runtime adds besides the agent's, such as
    * one of motoko-pi's app extensions, is never listed, and the session may use it all the same.

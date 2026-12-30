@@ -26,6 +26,15 @@ export const THINKING_LEVELS: { readonly [Level in ModelThinkingLevel]: Level } 
   max: "max",
 };
 
+const count = { takes: (limit: number) => Number.isSafeInteger(limit) && limit >= 1, is: "an integer of 1 or more" };
+
+/** The limits of one run, each with the numbers it takes and what those are in words. */
+export const RUN_LIMITS = {
+  maxTurns: count,
+  maxToolCalls: count,
+  maxRunCost: { takes: (limit: number) => Number.isFinite(limit) && limit > 0, is: "a finite number above 0" },
+} as const;
+
 /** An `ApprovalRule` as a runtime stores it: checked, and copied into plain JSON. */
 export type StoredApprovalRule = string[] | { add?: string[]; remove?: string[] };
 
@@ -124,14 +133,14 @@ export interface StoredInputChange {
   thinkingLevel?: ModelThinkingLevel | null;
   maxTurns?: number | null;
   maxToolCalls?: number | null;
+  maxRunCost?: number | null;
   tools?: StoredToolSelection | null;
 }
 
 /**
  * Checks a change of a session's model, thinking level, limits of a run and tools, as an input's `configure`,
  * `configure` and `createSession` name it, and copies it, or `undefined` for one that changes nothing. Throws a
- * `TypeError` for a model or tools it refuses, and a `RangeError` for a `maxTurns` or `maxToolCalls` that is not an
- * integer of 1 or more.
+ * `TypeError` for a model or tools it refuses, and a `RangeError` for a limit that `RUN_LIMITS` does not take.
  */
 export function storedInputChange(
   agent: AgentDefinition,
@@ -141,10 +150,11 @@ export function storedInputChange(
   if (typeof change !== "object" || change === null || isList(change)) {
     throw new TypeError("`configure` is not an object of what the session runs with");
   }
-  const { model, thinkingLevel, maxTurns, maxToolCalls, tools } = change;
-  for (const [name, limit] of Object.entries({ maxTurns, maxToolCalls })) {
-    if (limit !== undefined && limit !== null && !(Number.isInteger(limit) && limit >= 1)) {
-      throw new RangeError(`\`${name}\` must be an integer of 1 or more, got ${String(limit)}`);
+  const { model, thinkingLevel, maxTurns, maxToolCalls, maxRunCost, tools } = change;
+  for (const [name, limit] of Object.entries({ maxTurns, maxToolCalls, maxRunCost })) {
+    const { takes, is } = RUN_LIMITS[name as keyof typeof RUN_LIMITS];
+    if (limit !== undefined && limit !== null && !takes(limit)) {
+      throw new RangeError(`\`${name}\` must be ${is}, got ${String(limit)}`);
     }
   }
   const stored: StoredInputChange = {
@@ -152,6 +162,7 @@ export function storedInputChange(
     ...(thinkingLevel !== undefined && { thinkingLevel }),
     ...(maxTurns !== undefined && { maxTurns }),
     ...(maxToolCalls !== undefined && { maxToolCalls }),
+    ...(maxRunCost !== undefined && { maxRunCost }),
     ...(tools !== undefined && { tools: tools === null ? null : storedTools(agent, tools) }),
   };
   return Object.keys(stored).length === 0 ? undefined : stored;
@@ -191,10 +202,14 @@ export function declinedText(comment: string | undefined): string {
     : `This call was declined: ${comment}`;
 }
 
+const ANSWER_NOW = "Answer now with what you have, and say what you could not finish.";
+
 /** What the model reads as the result of a call past its run's `maxToolCalls`, which did not run. */
 export const toolCallLimitText = (limit: number): string =>
-  `This run has used its limit of ${limit} tool call${limit === 1 ? "" : "s"}, so this call did not run. ` +
-  "Answer now with what you have, and say what you could not finish.";
+  `This run has used its limit of ${limit} tool call${limit === 1 ? "" : "s"}, so this call did not run. ` + ANSWER_NOW;
+
+/** What the model reads as the result of a call of a run that cost its `maxRunCost`, which did not run. */
+export const RUN_COST_LIMIT_TEXT = `This run has reached its cost limit, so this call did not run. ${ANSWER_NOW}`;
 
 /**
  * What makes a call of `tool` wait for a decision. `operator` is a tier its run's inputs `add`, or a tier that is not

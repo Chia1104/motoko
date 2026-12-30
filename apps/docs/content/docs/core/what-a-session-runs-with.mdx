@@ -44,6 +44,11 @@ await instance.session(id).configure({
       description: "The most tool calls one run makes, an integer of 1 or more. The model answers with what it has after that.",
       default: "no limit",
     },
+    maxRunCost: {
+      type: "number",
+      description: "How much one run may cost, above 0, in the providers' currency units. The model answers with what it has after that.",
+      default: "no limit",
+    },
     tools: {
       type: "string[] | { remove: string[] }",
       description: "The agent's tools the session may use, as exactly these or as every one but those.",
@@ -90,6 +95,18 @@ this call did not run. Answer now with what you have, and say what you could not
   tool such as motoko-pi's code mode makes. A delegate's call counts as one. A change holds
   from the run's next tool round at the latest. A call that already runs, or waits for a decision or a reply, goes on.
   The limit takes the values `maxTurns` takes.
+- `maxRunCost` bounds what one run costs, and lets the run answer, as `maxToolCalls` does. Each reply of the model is
+  held to it. Once the run's replies, that one included, and the sub-agents of its earlier calls cost the limit, the
+  reply's calls do not run, and no operator is asked about them. Each ends with the error result `This run has reached
+its cost limit, so this call did not run. Answer now with what you have, and say what you could not finish.`
+- `maxRunCost` is no hard cap. The reply that reaches it is paid for already, the answer after it costs too, and
+  sub-agents that work at once spend what they spend. The run goes on, so set `maxTurns` as well, for a model that calls
+  on all the same.
+- `maxRunCost` counts by the prices of pi-ai's `Models`, so a model without prices costs nothing and never reaches it.
+  It leaves out a compaction's summary and a request that failed, though [`usage`](/docs/core/usage-and-budgets) counts
+  both. A restart or a wait for approval does not start the count over, and a new run or a `continue` does. The `answer`
+  of an agent with an `output` is taken past the limit. A change holds as one of `maxToolCalls` does. The limit is a
+  finite number above 0. Any other value rejects with a `RangeError`.
 - `tools` is either a list of the agent's tool names, which selects exactly those, or `{ remove }`, which selects every
   tool but those. The model is offered only the session's tools. A call of any other tool ends with an error result
   and does not run. This holds for a call the model made before the change, too.
@@ -145,8 +162,8 @@ carries on did.
 ## A message's change
 
 An app passes `configure` to `submit` to change what the session runs with from the run that takes the message, such
-as a model the user picked before sending it. It takes the `model`, `thinkingLevel`, `maxTurns`, `maxToolCalls`
-and `tools` of `configure`, as `configure` takes them. A field left out keeps its value, and `null` puts back the default.
+as a model the user picked before sending it. It takes the `model`, `thinkingLevel`, `maxTurns`, `maxToolCalls`,
+`maxRunCost` and `tools` of `configure`, as `configure` takes them. A field left out keeps its value, and `null` puts back the default.
 
 ```ts
 // The user picked a stronger model while a run goes on: that run keeps its model, and the message's run takes it.

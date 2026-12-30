@@ -1,12 +1,13 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { Message, UserMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, UserMessage } from "@earendil-works/pi-ai";
 import { AssistantEntry, defineEntry, LiveDoc, UserEntry } from "@earendil-works/pi-durable";
 import type { Cursor, EntryRecord, HookApi, InputEntry, JsonObject, Page } from "@earendil-works/pi-durable";
 
 import { userContent } from "@chia1104/motoko-core";
 import type { InputApprovalRule, JsonObject as MetadataObject, StoredImage } from "@chia1104/motoko-core";
 
+import { shownDetails } from "./calls.ts";
 import type { ContextSession, SelectedContext } from "./extensions.ts";
 
 export const isObject = (value: JsonValue | undefined): value is JsonObject =>
@@ -277,30 +278,50 @@ export async function runRules(
   return started ? [...rules, { add: continued.add }] : rules;
 }
 
+/** What the run going on has done up to a call of its newest reply, which its limits are held against. */
+export interface RunSoFar {
+  /** How many calls the model made, that call included, without calls of the agent's own `answer`. */
+  readonly calls: number;
+  /** The model's replies, the newest included. */
+  readonly replies: readonly AssistantMessage[];
+  /** The child sessions that the calls of the replies before the newest made. */
+  readonly children: readonly string[];
+}
+
 /**
- * How many calls the model made in the run going on up to the call `callId` of its newest reply, that call included,
- * without calls of `answer`, the agent's own tool. A run a `continue` started counts its own calls only. It begins at
- * the continue's entry or, for one that took queued messages and so has none, at those: the inputs placed by no task,
- * since a run's own tasks place the ones that join it.
+ * What the run going on has done up to the call `callId` of its newest reply. `answer` names the agent's own `answer`
+ * tool. A run a `continue` started counts from its own start. It begins at the continue's entry or, for one that took
+ * queued messages and so has none, at those: the inputs placed by no task, since a run's own tasks place the ones that
+ * join it.
  */
-export async function callsUpTo(
+export async function runUpTo(
   api: HookApi,
   context: Context,
   callId: string,
   answer: string | undefined,
-): Promise<number> {
+): Promise<RunSoFar> {
   const { entries = [] } = (await runEntries(api, context)) ?? {};
   const start = entries.findLastIndex(
     (entry) => ContinueEntry.is(entry) || (isInput(entry) && entry.byTaskId === undefined),
   );
-  const rounds = entries.slice(start + 1).flatMap(({ model }) => {
-    const [message] = model ?? [];
-    if (message?.role !== "assistant" || message.stopReason !== "toolUse") return [];
-    return [message.content.filter((part) => part.type === "toolCall" && part.name !== answer)];
-  });
+  const messages = entries.slice(start + 1).flatMap(({ model }) => model?.slice(0, 1) ?? []);
+  const replies = messages.filter((message) => message.role === "assistant");
+  const rounds = replies
+    .filter(({ stopReason }) => stopReason === "toolUse")
+    .map(({ content }) => content.filter((part) => part.type === "toolCall" && part.name !== answer));
   const newest = rounds.pop() ?? [];
   const index = newest.findIndex((part) => part.type === "toolCall" && part.id === callId);
-  return rounds.reduce((total, calls) => total + calls.length, index + 1);
+  const children = messages
+    .slice(
+      0,
+      messages.findLastIndex(({ role }) => role === "assistant"),
+    )
+    .flatMap((message) => (message.role === "toolResult" ? (shownDetails(message.details).children ?? []) : []));
+  return {
+    calls: rounds.reduce((total, calls) => total + calls.length, index + 1),
+    replies,
+    children: children.map(({ sessionId }) => sessionId),
+  };
 }
 
 /**

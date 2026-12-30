@@ -575,7 +575,7 @@ export class Session implements MotokoSession {
       // and the lazy ones `tool_search` has yet to load. Motoko never narrows `modelTools`, so each is in one of them.
       const enabled = new Set([...agent.tools, ...agent.callable, ...agent.deferred].map((tool) => tool.name));
       const rule = ruleOf(opened.sessions, conversation.id);
-      const { metadata, budget, maxToolCalls } = opened.sessions?.sessions[sessionId] ?? {};
+      const { metadata, budget, maxToolCalls, maxRunCost } = opened.sessions?.sessions[sessionId] ?? {};
       // Copies, because the session's record is pi-durable's own document: a caller that changed it would change the
       // session, and a `configure` with that value would then find nothing to store.
       return {
@@ -583,6 +583,7 @@ export class Session implements MotokoSession {
         thinkingLevel: agent.thinkingLevel,
         ...(agent.maxTurns !== undefined && { maxTurns: agent.maxTurns }),
         ...(maxToolCalls !== undefined && { maxToolCalls }),
+        ...(maxRunCost !== undefined && { maxRunCost }),
         tools: definition.tools.map((tool) => tool.name).filter((name) => enabled.has(name)),
         ...(rule !== undefined && { requiresApproval: structuredClone(rule) }),
         ...(budget !== undefined && { budget: { ...budget } }),

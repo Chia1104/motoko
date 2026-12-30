@@ -4,8 +4,11 @@ import type { AssistantMessage, Message, SystemMessage, Tool, ToolCall, UserMess
 import {
   entryMessages,
   historyEvents,
+  repliesCost,
   replyAnswer,
+  RUN_COST_LIMIT_TEXT,
   summaryText,
+  toolCallLimitText,
   unansweredAnswer,
   uniqueCallId,
 } from "@chia1104/motoko-core";
@@ -74,10 +77,11 @@ export interface AssistantEntry {
    */
   readonly sequential?: true;
   /**
-   * The session's `maxToolCalls` as its calls' round starts. It is fixed then, so a later change cannot end a call that
-   * already runs, which the log does not show for a call that may run twice.
+   * The session's `maxToolCalls` and `maxRunCost` as its calls' round starts. They are fixed then, so a later change
+   * cannot end a call that already runs, which the log does not show for a call that may run twice.
    */
   readonly maxToolCalls?: number;
+  readonly maxRunCost?: number;
 }
 
 /**
@@ -214,8 +218,8 @@ export type Step =
       readonly run: number;
       /** Whether the round runs its calls in call order. */
       readonly sequential: boolean;
-      /** The limit of the run's calls that the round's are held to. */
-      readonly maxToolCalls?: number;
+      /** The limits of the run that the round's calls are held to. */
+      readonly limits: Pick<AssistantEntry, "maxToolCalls" | "maxRunCost">;
       readonly calls: readonly OpenCall[];
       /** The approval rules of the run's inputs, and of the run a `continue` carries on, which the gate adds. */
       readonly inputs: readonly InputApprovalRule[];
@@ -230,22 +234,42 @@ export const callsOf = (message: AssistantMessage): ToolCall[] =>
 export const callsAt = (seq: number, message: AssistantMessage): ToolCall[] =>
   callsOf(message).map((call) => ({ ...call, id: uniqueCallId(seq, call.id) }));
 
+/** The child sessions that the calls of run `run` before its newest reply's made. */
+export function earlierChildren(log: readonly LoggedEntry[], run: number): string[] {
+  const newest = log.findLastIndex(({ entry }) => entry.type === "assistant");
+  return log
+    .slice(0, newest)
+    .flatMap(({ seq, entry }) =>
+      seq > run && entry.type === "delegate" ? entry.children.map(({ sessionId }) => sessionId) : [],
+    );
+}
+
 /**
- * The calls the model made in run `run` past the first `limit`, by their unique ids. Calls of `answer`, the name of the
- * agent's own `answer` tool, do not count.
+ * The calls of run `run` past its `limits`, by their unique ids, each with what the model reads in place of its result:
+ * the calls after the first `maxToolCalls`, and the newest reply's once the run's replies and `delegated`, what its
+ * earlier calls' child sessions cost, reach `maxRunCost`. Calls of `answer`, the name of the agent's own `answer` tool,
+ * neither count nor stop.
  */
 export function callsPast(
   log: readonly LoggedEntry[],
   run: number,
-  limit: number | undefined,
+  { maxToolCalls, maxRunCost }: Extract<Step, { kind: "tools" }>["limits"],
+  delegated: number,
   answer: string | undefined,
-): ReadonlySet<string> {
-  if (limit === undefined) return new Set();
-  const calls = log.flatMap(({ seq, entry }) =>
-    seq > run && entry.type === "assistant" ? callsAt(seq, entry.message) : [],
+): ReadonlyMap<string, string> {
+  if (maxToolCalls === undefined && maxRunCost === undefined) return new Map();
+  const replies = log.flatMap(({ seq, entry }) =>
+    seq > run && entry.type === "assistant" ? [{ seq, message: entry.message }] : [],
   );
-  const counted = calls.filter(({ name }) => name !== answer);
-  return new Set(counted.slice(limit).map(({ id }) => id));
+  const rounds = replies.map(({ seq, message }) => callsAt(seq, message).filter(({ name }) => name !== answer));
+  const costly =
+    maxRunCost !== undefined && repliesCost(replies.map(({ message }) => message)) + delegated >= maxRunCost;
+  return new Map([
+    ...(costly ? (rounds.at(-1) ?? []) : []).map(({ id }) => [id, RUN_COST_LIMIT_TEXT] as const),
+    ...(maxToolCalls === undefined ? [] : rounds.flat().slice(maxToolCalls)).map(
+      ({ id }) => [id, toolCallLimitText(maxToolCalls!)] as const,
+    ),
+  ]);
 }
 
 export const startsRun = (entry: Entry) =>
@@ -311,12 +335,12 @@ export function nextStep(log: readonly LoggedEntry[]): Step {
       };
     });
   if (calls.length > 0) {
-    const { sequential = false, maxToolCalls } = reply;
+    const { sequential = false, maxToolCalls, maxRunCost } = reply;
     return {
       kind: "tools",
       run,
       sequential,
-      ...(maxToolCalls !== undefined && { maxToolCalls }),
+      limits: { ...(maxToolCalls !== undefined && { maxToolCalls }), ...(maxRunCost !== undefined && { maxRunCost }) },
       calls,
       inputs: rulesOf(entries),
     };
