@@ -259,10 +259,10 @@ A compaction works as pi-durable's harness does, so a session reads the same on 
 `keepRecentTokens` estimated tokens of the context, by default 20,000. It summarizes what comes before them, and cuts
 where no tool call parts from its result. A context too small to cut ends the compaction without a summary.
 
-The summary request goes to the session's model at its thinking level, with pi-durable's prompts. It asks for at most
-80% of `reserveTokens`, and for 1 token or more. It also asks for no more than the model's `maxTokens`. The summary
-becomes a user message before the kept messages. The log keeps every entry. A `compaction` entry records the summary
-and the first entry the model still reads.
+The summary request goes to the session's model at its thinking level, with pi-durable's prompts. It sets no token
+limit of its own, as a run's model request sets none, so the thinking does not cut the summary off. `reserveTokens`
+only decides when a compaction starts. The summary becomes a user message before the kept messages. The log keeps every
+entry. A `compaction` entry records the summary and the first entry the model still reads.
 
 The session's next step waits for the summary, so a run goes on once the summary lands or fails. A summary request that
 fails for a passing reason goes again after the same backoff as a model request. An abort of the run going on, the

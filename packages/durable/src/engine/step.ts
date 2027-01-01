@@ -489,11 +489,8 @@ async function compact(
       { systemPrompt: SUMMARY_SYSTEM_PROMPT, messages: [summaryPrompt(plan.messages, compaction.instructions)] },
       {
         signal: work.signal,
-        // `reserveTokens` may be 0 or 1, and a request asks for 1 token or more.
-        maxTokens: Math.min(
-          Math.max(1, Math.floor(0.8 * engine.compaction.reserveTokens)),
-          model.maxTokens > 0 ? model.maxTokens : Infinity,
-        ),
+        // No `maxTokens`, as in pi-durable's summary request: the thinking counts against it too, so a limit that fits
+        // the summary alone cuts it off at a high level.
         // The session's id with caching off, as pi-durable's summary request, so that a provider that honours it keeps
         // nothing of the summary in place of the session's conversation.
         sessionId: providerSessionId,

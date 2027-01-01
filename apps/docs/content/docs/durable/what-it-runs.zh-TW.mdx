@@ -138,7 +138,7 @@ app 用 `session.compact()` 對 session 做 compaction。除非 runtime 的 `com
 
 compaction 的做法和 pi-durable 的 harness 相同，所以 session 在兩種 runtime 上讀起來一樣。它保留 context 中最新的 `keepRecentTokens` 個估計 token，預設 20,000。它摘要在這之前的內容，並在不會把工具呼叫和它的結果分開的地方切開。context 小到無法切開時，compaction 不產生摘要就結束。
 
-摘要請求以 session 的思考程度送給 session 的模型，使用 pi-durable 的 prompt。它要求的 token 數最多是 `reserveTokens` 的 80%，至少 1 個 token。它要求的數量也不超過模型的 `maxTokens`。摘要成為一則使用者訊息，放在保留的訊息之前。日誌保留每個 entry。`compaction` entry 記錄摘要，以及模型仍會讀取的第一個 entry。
+摘要請求以 session 的思考程度送給 session 的模型，使用 pi-durable 的 prompt。它和 run 的模型請求一樣，不自行設定 token 上限，所以思考不會讓摘要被截斷。`reserveTokens` 只決定何時開始 compaction。摘要成為一則使用者訊息，放在保留的訊息之前。日誌保留每個 entry。`compaction` entry 記錄摘要，以及模型仍會讀取的第一個 entry。
 
 session 的下一步會等待摘要，所以 run 在摘要送達或失敗後才繼續。因暫時性原因失敗的摘要請求，會在和模型請求相同的退避後重送。中止進行中的 run、刪除 session，以及 runtime 的 `close`，都會像停下模型請求一樣停下摘要請求。所以它們都不必等 provider。abort 也會結束擋住 run 的 compaction。
 
