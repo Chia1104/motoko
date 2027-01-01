@@ -16,6 +16,8 @@ An app declares a tool with `defineTool`. `parameters` is an object [schema](#sc
 failed but has something to show returns `isError: true` instead. The model reads its `text` as an error, and the call
 keeps its images and `details`.
 
+### A call's context
+
 `context` is a `ToolContext`, which holds these fields:
 
 - `ports`, the app's ports for the call.
@@ -28,14 +30,13 @@ keeps its images and `details`.
   across sessions, instances and stores. A tool that creates something uses it as the key of what it creates, or makes
   an ID from it. A call that runs again after a crash then finds what its first run made.
 - `approvedBy`, who approved a call that waited for a decision: `operator` for an operator's `approve`, or `auto` for
-  the app's [`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides). It is absent for a call that
-  waited for no decision. The runtime reads it from the stored decision, so a safe call that runs again after a crash
-  reads the same. A tool that must run
-  only on a person's word, such as one that lets code touch a live account, checks for `operator` here rather than
-  keeping its own record of the decision.
+  the app's [`autoApprove`](/docs/core/approvals#calls-the-app-decides). It is absent for a call that waited for no
+  decision. The runtime reads it from the stored decision, so a safe call that runs again after a crash reads the
+  same. A tool that must run only on a person's word, such as one that lets code touch a live account, checks for
+  `operator` here rather than keeping its own record of the decision.
 - `state`, which reads and changes the [session's state](/docs/core/session-state).
-- `output(text)`, which appends running output. Clients see it as `tool:update` while the call runs. A crash may
-  lose it.
+- `output(text)`, which appends running output. Clients see it as `tool:update` while the call runs. A crash may lose
+  it.
 - `update(details)`, which replaces the running details that clients see as `tool:update`. The result's `details`
   replace them at the end.
 
@@ -46,6 +47,8 @@ keeps its images and `details`.
 - `parameters` is not an object schema, one whose JSON Schema has `type: "object"`.
 
 `label` is what clients show, and it defaults to `name`.
+
+### Running again and in order
 
 `replay` and `executionMode` are pi-durable's options. motoko-pi passes them through to pi-durable, and motoko-durable
 follows them the same way. `replay` says whether a call that a crash cut off runs again when the instance reopens.
@@ -60,22 +63,10 @@ the one before it ends. No call then runs ahead of an earlier call that waits fo
 runtime keeps this order. The runtime fixes the order as the round starts, from the tools the model was offered, so a
 later change to the session's `tools` does not change it.
 
-The runtime converts the schema once into the JSON Schema that pi validates and coerces the arguments against.
-The model is offered each optional parameter as nullable. When the model sends `null` for one, the runtime drops it
-before validation. A parameter that is nullable in the schema keeps its `null`. This holds at every depth of the
-schema: in an object, an array or a tuple, in a record's values, in each branch of a union or an intersection, and in
-a definition that a `$ref` within the schema points to. Every branch of an intersection applies, so a property that
-one of them requires is not optional. A property that one branch of a union leaves optional loses its `null`, unless
-another branch that the object may take accepts `null` there. An object may take a branch unless one of its properties
-holds a string, a number or a boolean that the branch's `const` or `enum` for that property refuses, so the
-discriminator of a discriminated union leaves one branch. An object that no branch takes is read by all of them. A
-record's value is no optional parameter, so its `null` stays. Nothing else of the arguments changes: every other key
-and value reaches validation as the model sent it.
-
 ## Checking a call
 
-A tool's `check(args, context)` checks each of its calls before the approval gate. So no operator is asked about a call
-that cannot run or that would do nothing:
+A tool's `check(args, context)` checks each of its calls before the approval gate. So no operator is asked about a
+call that cannot run or that would do nothing:
 
 <include meta='title="examples/checked-tool.ts"'>../../../../../packages/core/examples/checked-tool.ts</include>
 
@@ -84,14 +75,14 @@ that cannot run or that would do nothing:
 - `undefined` lets the call go on to the gate, and then to `execute`.
 
 `context` holds `ports`, `signal`, `scope`, `sessionId`, `toolCallId` and `state`, which here only reads the
-[session's state](/docs/core/session-state). The ports are resolved for the check, so a
-`portsFor` runs before the approval too, and once more before `execute`. A `portsFor` that fails refuses the call.
+[session's state](/docs/core/session-state). The ports are resolved for the check, so a `portsFor` runs before the
+approval too, and once more before `execute`. A `portsFor` that fails refuses the call.
 
 The check runs for every call of the tool, whether or not the call waits for approval, and before the app's
-[`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides). It runs once a call, also across a restart.
-Only a check that was cut off before the runtime stored what it said runs again. When a deploy gives a tool a `check`
-while a call of the tool waits for approval, the check runs before the call does, at the latest once the call is
-approved. A check that refuses such a call ends it, although it was approved.
+[`autoApprove`](/docs/core/approvals#calls-the-app-decides). It runs once a call, also across a restart. Only a check
+that was cut off before the runtime stored what it said runs again. When a deploy gives a tool a `check` while a call
+of the tool waits for approval, the check runs before the call does, at the latest once the call is approved. A check
+that refuses such a call ends it, although it was approved.
 
 A call whose arguments `parameters` refuses is never checked, and no operator is asked about it. This holds for every
 kind of tool, with a `check` or without.
@@ -99,6 +90,39 @@ kind of tool, with a `check` or without.
 <Callout type="warn">
   A decision may come long after the check. `execute` checks again whatever may have changed meanwhile.
 </Callout>
+
+## Agents
+
+```ts
+defineAgent({ kind, instructions, tools, policy?, tiers?, model?, output? })
+```
+
+An app declares an agent with `defineAgent`. The definition holds no ports or credentials, so a client or a capability
+listing can import it.
+
+- `kind` names the agent. With an instance's name, it forms the instance's scope. `kind` follows the scope rule that
+  `assertScope` checks ([the host contract](/docs/pi/the-host-contract)), and `defineAgent` throws a `TypeError` for a
+  kind that breaks it.
+- `instructions` is the system prompt, which the runtime renders before every request.
+- `tools` lists the agent's tools. `defineAgent` throws a `TypeError` when two of them share a name.
+- `policy.requiresApproval` is a list of tiers, or a function of `(tier, toolName)`. It decides which calls wait for
+  an operator's approval. Without a `policy`, no tier needs approval.
+- `tiers` lists tiers the agent has besides those of its tools. A `requiresApproval` rule names only tiers the agent
+  has ([What is refused](/docs/core/session-settings#what-is-refused)). An agent declares a tier that its tools carry
+  only at times, such as one that motoko-pi's app extensions bring. A rule may then name it whichever tools are there.
+  `defineAgent` throws a `TypeError` for a tier that is not a non-empty string, and for `unknown`, the tier of a tool
+  without one.
+- `model` is a pi-durable `ModelRef` of the form `{ provider, modelId }`, never a key. A new session uses it unless
+  the session names its own.
+- `output` is the [schema](#schemas) of the agent's answer, and it must be an object schema. The agent gives its
+  answer with a tool of its own, `answer` ([Structured answers](/docs/core/structured-answers)). `defineAgent` throws
+  a `TypeError` for an `output` that is not an object schema, and for an agent with an `output` that also declares a
+  tool named `answer`.
+
+A runtime reads the definition as it is now. A deploy that changes the definition therefore reaches the sessions that
+an instance already holds. Their next model request tells the model the new `instructions` and tools. Their next call
+meets the new `policy`, unless the session set an approval rule of its own
+([Session settings](/docs/core/session-settings)).
 
 ## Delegates
 
@@ -122,8 +146,8 @@ defineDeferredTool({ name, description, label?, tier, executionMode?, parameters
 
 A deferred tool's call starts work elsewhere with `start`. The call then parks until a reply reaches it or `timeoutMs`
 passes, and returns the reply ([Deferred tools](/docs/core/deferred-tools)). `timeoutMs` defaults to 24 hours, and
-`defineDeferredTool` throws a `TypeError` for a value that is not a positive number of milliseconds. A deferred tool is
-always `replay: "safe"`.
+`defineDeferredTool` throws a `TypeError` for a value that is not a positive number of milliseconds. A deferred tool
+is always `replay: "safe"`.
 
 `defineDelegate` and `defineDeferredTool` check `name` and `tier` as `defineTool` does.
 
@@ -144,39 +168,6 @@ declares it with [`definePiTool`](/docs/pi/tools-for-pi) and adds `"tools"` to i
 A runtime package may declare app tools with options of its own, such as motoko-pi's
 [`definePiTool`](/docs/pi/tools-for-pi). Such a tool names its runtime in `runtime`. Any other runtime refuses an
 agent that has such a tool with a `TypeError`.
-
-## Agents
-
-```ts
-defineAgent({ kind, instructions, tools, policy?, tiers?, model?, output? })
-```
-
-An app declares an agent with `defineAgent`. The definition holds no ports or credentials, so a client or a capability
-listing can import it.
-
-- `kind` names the agent. With an instance's name, it forms the instance's scope. `kind` follows the scope rule that
-  `assertScope` checks ([the host contract](/docs/pi/the-host-contract)), and `defineAgent` throws a `TypeError` for a
-  kind that breaks it.
-- `instructions` is the system prompt, which the runtime renders before every request.
-- `tools` lists the agent's tools. `defineAgent` throws a `TypeError` when two of them share a name.
-- `policy.requiresApproval` is a list of tiers, or a function of `(tier, toolName)`. It decides which calls wait for an
-  operator's approval. Without a `policy`, no tier needs approval.
-- `tiers` lists tiers the agent has besides those of its tools. A `requiresApproval` rule names only tiers the agent
-  has ([What is refused](/docs/core/what-a-session-runs-with#what-is-refused)). An agent declares a tier that its tools
-  carry only at times, such as one that motoko-pi's app extensions bring. A rule may then name it whichever tools are
-  there. `defineAgent` throws a `TypeError` for a tier that is not a non-empty string, and for
-  `unknown`, the tier of a tool without one.
-- `model` is a pi-durable `ModelRef` of the form `{ provider, modelId }`, never a key. A new session uses it unless
-  the session names its own.
-- `output` is the [schema](#schemas) of the agent's answer, and it must be an object schema. The agent gives its answer with a
-  tool of its own, `answer` ([Structured answers](/docs/core/structured-answers)). `defineAgent` throws a `TypeError`
-  for an `output` that is not an object schema, and for an agent with an `output` that also declares a tool named
-  `answer`.
-
-A runtime reads the definition as it is now. A deploy that changes the definition therefore reaches the sessions that
-an instance already holds. Their next model request tells the model the new `instructions` and tools. Their next call
-meets the new `policy`, unless the session set an approval rule of its own
-([What a session runs with](/docs/core/what-a-session-runs-with)).
 
 ## Schemas
 
@@ -200,3 +191,20 @@ value it validated as `SchemaOutput<typeof schema>`.
   thrown message.
 
 A library whose schemas lack either interface, such as TypeBox, fits through an adapter that adds what they lack.
+
+### Optional parameters and `null`
+
+The model is offered each optional parameter as nullable. When the model sends `null` for one, the runtime drops it
+before validation. A parameter that is nullable in the schema keeps its `null`. Nothing else of the arguments changes:
+every other key and value reaches validation as the model sent it.
+
+This holds at every depth of the schema: in an object, an array or a tuple, in a record's values, in each branch of a
+union or an intersection, and in a definition that a `$ref` within the schema points to. Three kinds of schema need a
+rule of their own:
+
+- **Intersections.** Every branch applies, so a property that one of them requires is not optional.
+- **Unions.** A property that one branch leaves optional loses its `null`, unless another branch that the object may
+  take accepts `null` there. An object may take a branch unless one of its properties holds a string, a number or a
+  boolean that the branch's `const` or `enum` for that property refuses. So the discriminator of a discriminated union
+  leaves one branch. An object that no branch takes is read by all of them.
+- **Records.** A record's value is no optional parameter, so its `null` stays.

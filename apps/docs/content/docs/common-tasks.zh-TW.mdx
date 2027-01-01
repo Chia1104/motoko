@@ -1,0 +1,85 @@
+---
+title: 常見任務
+description: app 常需要用 Motoko 做的事、對應的呼叫或選項，以及說明它的頁面。
+---
+
+找到你想做的事，再點連結閱讀。要建立新的 app，請先照著[快速開始](/docs/quickstart)做。
+
+## 定義 agent [#define-the-agent]
+
+| 想做的事                                          | 使用                 | 閱讀                                               |
+| ------------------------------------------------- | -------------------- | -------------------------------------------------- |
+| 宣告 agent                                        | `defineAgent`        | [Agent](/docs/core/definitions#agents)             |
+| 給模型一個工具                                    | `defineTool`         | [工具](/docs/core/definitions#tools)               |
+| 拒絕無法執行的呼叫                                | 工具的 `check`       | [檢查呼叫](/docs/core/definitions#checking-a-call) |
+| 以 JSON 取得回答                                  | agent 的 `output`    | [結構化回答](/docs/core/structured-answers)        |
+| 讓工具在 session 裡記住東西                       | `defineState`        | [Session 狀態](/docs/core/session-state)           |
+| 把任務交給一個或多個 sub-agent                    | `defineDelegate`     | [Delegate](/docs/core/delegates)                   |
+| 在別處開始工作並等待回覆                          | `defineDeferredTool` | [Deferred tool](/docs/core/deferred-tools)         |
+| 給模型記憶或文件（motoko-pi）                     | `defineContext`      | [Context](/docs/pi/context)                        |
+| 加入 pi-durable 的工具、hook 或 task（motoko-pi） | `extensionsFor`      | [App extension](/docs/pi/app-extensions)           |
+| 使用工具搜尋或 code mode（motoko-pi）             | `definePiTool`       | [pi 專用工具](/docs/pi/tools-for-pi)               |
+
+## 執行 session [#run-a-session]
+
+| 想做的事                                | 使用                                     | 閱讀                                                                |
+| --------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------- |
+| 送出訊息                                | `session.submit`                         | [送出訊息](/docs/core/sending-messages)                             |
+| 在腳本、背景工作或 API route 裡取得回答 | `session.wait`                           | [等待回答](/docs/core/waiting-for-an-answer)                        |
+| steer 進行中的 run，或讓訊息排在它後面  | `submit` 的 `whenBusy`                   | [送給忙碌的 session](/docs/core/sending-messages#to-a-busy-session) |
+| 停止 run                                | `session.abort`                          | [送出訊息](/docs/core/sending-messages)                             |
+| 接續沒有回答就結束的 run                | `session.continue`                       | [接續一次 run](/docs/core/continuing-a-run)                         |
+| 選擇 session 的模型、思考層級或工具     | `createSession`、`session.configure`     | [session 的執行設定](/docs/core/session-settings)                   |
+| 隨一則訊息更換模型                      | `submit` 的 `configure`                  | [訊息帶的變更](/docs/core/sending-messages#a-messages-change)       |
+| 限制 run 的工具回合、工具呼叫次數或花費 | `maxTurns`、`maxToolCalls`、`maxRunCost` | [run 的上限](/docs/core/session-settings#limits-on-a-run)           |
+| 告訴模型使用者看不到的內容              | `submit` 的 `context`                    | [訊息的 context](/docs/core/sending-messages#a-messages-context)    |
+| 送出圖片                                | `submit` 的 `images`                     | [圖片](/docs/core/images)                                           |
+| 摘要很長的 session                      | `session.compact`                        | [壓縮 session](/docs/core/compacting-a-session)                     |
+
+## 核准工具呼叫 [#approve-tool-calls]
+
+| 想做的事                        | 使用                                  | 閱讀                                                                |
+| ------------------------------- | ------------------------------------- | ------------------------------------------------------------------- |
+| 讓 agent 的呼叫等待核准         | `policy.requiresApproval`             | [Agent](/docs/core/definitions#agents)                              |
+| 改變單一 session 裡哪些呼叫要等 | `createSession` 的 `requiresApproval` | [核准規則](/docs/core/session-settings#the-approval-rule)           |
+| 為單一訊息讓更多呼叫等待        | `submit` 的 `requiresApproval`        | [Input 的核准規則](/docs/core/approvals#an-inputs-approval-rule)    |
+| 核准或拒絕呼叫                  | `session.approve`，React 用 `decide`  | [決定一個呼叫](/docs/core/approvals#deciding-a-call)                |
+| 用程式碼核准部分呼叫            | `autoApprove`                         | [由 app 決定的呼叫](/docs/core/approvals#calls-the-app-decides)     |
+| 找出在等決定的 session          | `listSessions` 的 `status`            | [列出與命名 session](/docs/core/listing-and-naming-sessions#status) |
+
+## 服務使用者 [#serve-users]
+
+| 想做的事                          | 使用                    | 閱讀                                                               |
+| --------------------------------- | ----------------------- | ------------------------------------------------------------------ |
+| 隔開每個使用者的金鑰和能力        | `modelsFor`、`portsFor` | [每個呼叫者的模型與 ports](/docs/pi/models-and-ports-per-caller)   |
+| 透過 HTTP 回應瀏覽器              | `motokoHandler`         | [透過 HTTP 提供服務](/docs/node/serving-over-http)                 |
+| 在 HTTP 上驗證身分並授權          | `resolve`、`authorize`  | [誰可以做什麼](/docs/node/serving-over-http#who-may-do-what)       |
+| 用 app 自己的路由提供 Motoko      | `sessionEventStream`    | [app 自己的路由](/docs/node/serving-over-http#the-apps-own-routes) |
+| 從 Durable Object 服務瀏覽器      | `MotokoCapability`      | [`@chia1104/motoko-cloudflare`](/docs/cloudflare)                  |
+| 為 Durable Object 的 socket 授權  | `authorize`             | [授權](/docs/cloudflare/authorization)                             |
+| 選擇瀏覽器新建 session 的執行設定 | `sessionOptions`        | [執行呼叫](/docs/core/serving-calls#running-a-call)                |
+
+## 建立瀏覽器端 [#build-the-browsers-side]
+
+| 想做的事                         | 使用                               | 閱讀                                                                      |
+| -------------------------------- | ---------------------------------- | ------------------------------------------------------------------------- |
+| follow 一個 session              | `motokoClient`、`useMotokoSession` | [`@chia1104/motoko-client`](/docs/client)                                 |
+| 顯示 session 清單                | `useMotokoSessions`                | [session 清單](/docs/client/the-session-list)                             |
+| 顯示訊息、工具呼叫和待核准的問題 | `MotokoSessionView`                | [Session view](/docs/wire/the-session-view)                               |
+| 重試遺失回應的呼叫               | `requestId`                        | [錯誤和重試](/docs/client/api#errors-and-retries)                         |
+| 顯示 delegate 的 child session   | 工具項目的 `children`              | [Follow delegate 的 child](/docs/wire/events#following-a-delegates-child) |
+
+## 維運 app [#operate-the-app]
+
+| 想做的事                                | 使用                                 | 閱讀                                                                                |
+| --------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------- |
+| 重啟後接續未完成的工作                  | `runtime.recover`                    | [重啟後的復原](/docs/pi/recovering-after-a-restart)                                 |
+| 關閉沒人使用的 instance                 | `closeIdleAfterMs`                   | [關閉閒置的 instance](/docs/pi/closing-idle-instances)                              |
+| 記錄沒有讓任何呼叫 reject 的失敗        | `onReport`                           | [回報](/docs/pi/the-runtime#reports)                                                |
+| 在伺服器上收到每個 session 的 event     | `onEvent`                            | [每個 session 的 event](/docs/pi/events-from-committed-state#every-sessions-events) |
+| 追蹤或限制 session 的花費               | `session.usage`、`budget`            | [用量與 budget](/docs/core/usage-and-budgets)                                       |
+| 建立或升級資料庫的資料表                | store 的 migration                   | [Postgres](/docs/store-postgres/migrations)、[MySQL](/docs/store-mysql/migrations)  |
+| 讓多台 Node 伺服器共用一個資料庫        | `nodeCluster`                        | [轉送（實驗性）](/docs/node/forwarding)                                             |
+| 重新命名 session                        | `session.rename`                     | [列出與命名 session](/docs/core/listing-and-naming-sessions#titles)                 |
+| 刪除 session                            | `session.delete`                     | [刪除 session](/docs/core/deleting-a-session)                                       |
+| 把 instance 搬到另一個 runtime 或 store | `instance.export`、`instance.import` | [搬移 instance](/docs/core/moving-an-instance)                                      |

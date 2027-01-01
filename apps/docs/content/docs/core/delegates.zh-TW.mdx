@@ -33,7 +33,7 @@ description: "delegate 如何在呼叫者的 child session 裡把任務交給 su
 - **Agent。** `agents` 列出 `start` 可以交付任務的每個 sub-agent。同一個 sub-agent 在一次呼叫裡可以接多個任務，也可以一個都不接。
 - **Key。** 任務的 `key` 用來和同一個呼叫的其他任務區分。預設值是它的 agent 的 kind，所以同一個 agent 的兩個任務需要各自的 key。
 - **模型。** child 使用任務的 `model`；沒有時用 agent 自己的模型；再沒有時用上層 session 的模型。
-- **思考與回合。** child 使用任務的 `thinkingLevel`、`maxTurns`、`maxToolCalls` 和 `maxRunCost`；沒有時用上層 session 的。它的花費也計入上層的 `maxRunCost`。不論上層的 thinking level 是什麼，`"off"` 都會關閉思考。這些上限限制 child 的 run，方式和[限制 session](/docs/core/what-a-session-runs-with) 一樣。任務交給有 [`output`](/docs/core/structured-answers) 的 agent 時，請設定 `maxTurns`，因為上層沒有 `maxTurns` 時，agent 可以不限次數地給出 `output` 不接受的回答。到達上限的 child 會給出錯誤，例如 `The sub-agent ended without an answer (turn_limit: 3 turns).`
+- **思考與回合。** child 使用任務的 `thinkingLevel`、`maxTurns`、`maxToolCalls` 和 `maxRunCost`；沒有時用上層 session 的。它的花費也計入上層的 `maxRunCost`。不論上層的 thinking level 是什麼，`"off"` 都會關閉思考。這些上限限制 child 的 run，方式和[限制 session](/docs/core/session-settings) 一樣。任務交給有 [`output`](/docs/core/structured-answers) 的 agent 時，請設定 `maxTurns`，因為上層沒有 `maxTurns` 時，agent 可以不限次數地給出 `output` 不接受的回答。到達上限的 child 會給出錯誤，例如 `The sub-agent ended without an answer (turn_limit: 3 turns).`
 - **State。** `state` 是 app 自己的 JSON，`finish` 會原樣拿回它。`start` 只要會給 state，每次交出任務時就都要給。從不給 state 的 `start`，`finish` 拿到 `null`。`start` 自己寫出回傳型別時，有 state 的任務用 `DelegateTasksWithState<State>`，沒有的用 `DelegateTasks`。
 - **直接給出結果。** `start` 回傳工具結果時，例如 `{ text }`，呼叫就以它結束，不建立任何 child。
 - **回答。** 每個回答是 `{ key, agent, sessionId, text, isError, reason?, code?, data? }`。agent 有 [`output`](/docs/core/structured-answers) 時，`data` 是 JSON 形式的回答。缺少的回答對這個呼叫代表什麼，由 `finish` 決定。
@@ -61,4 +61,4 @@ motoko-pi 的 sessions 紀錄會寫明 child 的 sub-agent `agent`，以及它�
 
 ## 在 durable runtime 上 [#on-the-durable-runtime]
 
-[durable runtime](/docs/durable/what-it-runs#delegates) 對 child、它的回答、擁有關係、中止和刪除，維持相同的規則。它在 `advance` 的兩個步驟裡建立 child 和 submit 任務。它先刪除 child 再刪除上層，而不是在一個 commit 裡完成。
+[durable runtime](/docs/durable/how-a-session-runs#delegates) 對 child、它的回答、擁有關係、中止和刪除，維持相同的規則。它在 `advance` 的兩個步驟裡建立 child 和 submit 任務。它先刪除 child 再刪除上層，而不是在一個 commit 裡完成。

@@ -1,0 +1,85 @@
+---
+title: Common tasks
+description: What an app commonly needs to do with Motoko, the call or option that does it, and the page that explains it.
+---
+
+Find what you want to do, then follow the link. To start a new app, follow the [Quickstart](/docs/quickstart) first.
+
+## Define the agent
+
+| To                                                 | Use                  | Read                                                      |
+| -------------------------------------------------- | -------------------- | --------------------------------------------------------- |
+| declare an agent                                   | `defineAgent`        | [Agents](/docs/core/definitions#agents)                   |
+| give the model a tool                              | `defineTool`         | [Tools](/docs/core/definitions#tools)                     |
+| refuse a call that cannot run                      | a tool's `check`     | [Checking a call](/docs/core/definitions#checking-a-call) |
+| get the answer as JSON                             | an agent's `output`  | [Structured answers](/docs/core/structured-answers)       |
+| let tools remember something in a session          | `defineState`        | [Session state](/docs/core/session-state)                 |
+| hand a task to one sub-agent or several            | `defineDelegate`     | [Delegates](/docs/core/delegates)                         |
+| start work elsewhere and wait for its reply        | `defineDeferredTool` | [Deferred tools](/docs/core/deferred-tools)               |
+| give the model memories or documents, on motoko-pi | `defineContext`      | [Context](/docs/pi/context)                               |
+| add pi-durable tools, hooks or tasks, on motoko-pi | `extensionsFor`      | [App extensions](/docs/pi/app-extensions)                 |
+| use tool search or code mode, on motoko-pi         | `definePiTool`       | [Tools for pi](/docs/pi/tools-for-pi)                     |
+
+## Run a session
+
+| To                                                | Use                                      | Read                                                                  |
+| ------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------- |
+| send a message                                    | `session.submit`                         | [Sending messages](/docs/core/sending-messages)                       |
+| get the answer in a script, a job or an API route | `session.wait`                           | [Waiting for an answer](/docs/core/waiting-for-an-answer)             |
+| steer a run, or queue a message behind it         | `whenBusy` on `submit`                   | [To a busy session](/docs/core/sending-messages#to-a-busy-session)    |
+| stop a run                                        | `session.abort`                          | [Sending messages](/docs/core/sending-messages)                       |
+| carry on a run that ended without an answer       | `session.continue`                       | [Continuing a run](/docs/core/continuing-a-run)                       |
+| choose a session's model, thinking level or tools | `createSession`, `session.configure`     | [Session settings](/docs/core/session-settings)                       |
+| change the model with one message                 | `configure` on `submit`                  | [A message's change](/docs/core/sending-messages#a-messages-change)   |
+| limit a run's tool rounds, tool calls or cost     | `maxTurns`, `maxToolCalls`, `maxRunCost` | [Limits on a run](/docs/core/session-settings#limits-on-a-run)        |
+| tell the model something that no user sees        | `context` on `submit`                    | [A message's context](/docs/core/sending-messages#a-messages-context) |
+| send images                                       | `images` on `submit`                     | [Images](/docs/core/images)                                           |
+| summarize a long session                          | `session.compact`                        | [Compacting a session](/docs/core/compacting-a-session)               |
+
+## Approve tool calls
+
+| To                                         | Use                                   | Read                                                                         |
+| ------------------------------------------ | ------------------------------------- | ---------------------------------------------------------------------------- |
+| make an agent's calls wait for approval    | `policy.requiresApproval`             | [Agents](/docs/core/definitions#agents)                                      |
+| change which calls wait in one session     | `requiresApproval` on `createSession` | [The approval rule](/docs/core/session-settings#the-approval-rule)           |
+| make more calls wait for one message       | `requiresApproval` on `submit`        | [An input's approval rule](/docs/core/approvals#an-inputs-approval-rule)     |
+| approve or decline a call                  | `session.approve`, `decide` in React  | [Deciding a call](/docs/core/approvals#deciding-a-call)                      |
+| approve some calls in code                 | `autoApprove`                         | [Calls the app decides](/docs/core/approvals#calls-the-app-decides)          |
+| find the sessions that wait for a decision | `status` in `listSessions`            | [Listing and naming sessions](/docs/core/listing-and-naming-sessions#status) |
+
+## Serve users
+
+| To                                            | Use                     | Read                                                                     |
+| --------------------------------------------- | ----------------------- | ------------------------------------------------------------------------ |
+| keep each user's keys and capabilities apart  | `modelsFor`, `portsFor` | [Models and ports per caller](/docs/pi/models-and-ports-per-caller)      |
+| answer a browser over HTTP                    | `motokoHandler`         | [Serving over HTTP](/docs/node/serving-over-http)                        |
+| authenticate and authorize over HTTP          | `resolve`, `authorize`  | [Who may do what](/docs/node/serving-over-http#who-may-do-what)          |
+| serve Motoko from routes of the app's own     | `sessionEventStream`    | [The app's own routes](/docs/node/serving-over-http#the-apps-own-routes) |
+| serve a browser from a Durable Object         | `MotokoCapability`      | [`@chia1104/motoko-cloudflare`](/docs/cloudflare)                        |
+| authorize a Durable Object's socket           | `authorize`             | [Authorization](/docs/cloudflare/authorization)                          |
+| choose what a browser's new session runs with | `sessionOptions`        | [Running a call](/docs/core/serving-calls#running-a-call)                |
+
+## Build the browser's side
+
+| To                                        | Use                                | Read                                                                          |
+| ----------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------- |
+| follow a session                          | `motokoClient`, `useMotokoSession` | [`@chia1104/motoko-client`](/docs/client)                                     |
+| show a list of sessions                   | `useMotokoSessions`                | [The session list](/docs/client/the-session-list)                             |
+| render messages, tool calls and questions | `MotokoSessionView`                | [The session view](/docs/wire/the-session-view)                               |
+| retry a call whose reply was lost         | `requestId`                        | [Errors and retries](/docs/client/api#errors-and-retries)                     |
+| show a delegate's child session           | the tool item's `children`         | [Following a delegate's child](/docs/wire/events#following-a-delegates-child) |
+
+## Operate the app
+
+| To                                           | Use                                  | Read                                                                                 |
+| -------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------ |
+| carry on unfinished work after a restart     | `runtime.recover`                    | [Recovering after a restart](/docs/pi/recovering-after-a-restart)                    |
+| close the instances nobody uses              | `closeIdleAfterMs`                   | [Closing idle instances](/docs/pi/closing-idle-instances)                            |
+| log the failures that reject no call         | `onReport`                           | [Reports](/docs/pi/the-runtime#reports)                                              |
+| hear every session's events on the server    | `onEvent`                            | [Every session's events](/docs/pi/events-from-committed-state#every-sessions-events) |
+| track what sessions spend, or cap it         | `session.usage`, `budget`            | [Usage and budgets](/docs/core/usage-and-budgets)                                    |
+| create or upgrade a database's tables        | the store's migrations               | [Postgres](/docs/store-postgres/migrations), [MySQL](/docs/store-mysql/migrations)   |
+| run several Node servers on one database     | `nodeCluster`                        | [Forwarding (experimental)](/docs/node/forwarding)                                   |
+| rename a session                             | `session.rename`                     | [Listing and naming sessions](/docs/core/listing-and-naming-sessions#titles)         |
+| delete a session                             | `session.delete`                     | [Deleting a session](/docs/core/deleting-a-session)                                  |
+| move an instance to another runtime or store | `instance.export`, `instance.import` | [Moving an instance](/docs/core/moving-an-instance)                                  |

@@ -1,6 +1,6 @@
 ---
 title: "Runtime"
-description: "app 如何建立 pi runtime、它的選項做什麼、instance 如何開啟和關閉、忙碌的 session 如何接收 input，以及 runtime 回報什麼。"
+description: "app 如何建立 pi runtime、它的選項做什麼、instance 如何開啟和關閉、它如何保存等待中的 input，以及 runtime 回報什麼。"
 ---
 
 app 用它的 agent、一個 host、模型存取和 ports 呼叫一次 `createPiRuntime`。之後它用 `runtime.get` 為每個呼叫者取得一個 instance，再在這個 instance 的 session 上工作。
@@ -128,7 +128,7 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
       type: "(call, api, context) => boolean | Promise<boolean>",
       description: "在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。",
       default: "無：每個要把關的呼叫都由操作者決定",
-      typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",
+      typeDescriptionLink: "/docs/core/approvals#calls-the-app-decides",
     },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
@@ -151,7 +151,7 @@ instance.open() · resume() · refreshModels() · refreshExtensions() · close()
 
 沒有 `deliverReply` 時，`submit` 會拒絕帶有 `replyTo` 的 input。
 
-`PiRuntime` 和 `PiInstance` 是 core 的 `MotokoRuntime` 和 `MotokoInstance`，再加上 pi-durable 的生命週期。生命週期加上 `recover`、`inspect`、`state`、`open`、`resume`、`refreshModels`、`refreshExtensions` 和 `close`。其餘來自 [session 契約](/docs/core/the-session-contract)，也就是 `runtime.get` 和 `runtime.close`，instance 的 `createSession`、`listSessions`、`usage`、`export`、`import` 和 `session`，以及 session 的每個方法。
+`PiRuntime` 和 `PiInstance` 是 core 的 `MotokoRuntime` 和 `MotokoInstance`，再加上 pi-durable 的生命週期。其他呼叫都在 [session 契約](/docs/core/the-session-contract)裡。
 
 ## instance 的生命週期 [#an-instances-lifecycle]
 
@@ -177,21 +177,17 @@ app 呼叫這些方法來操控生命週期：
 
 設定 `closeIdleAfterMs` 時，instance 閒置後會關閉，並在下一次呼叫時重新開啟（[關閉閒置的 instance](/docs/pi/closing-idle-instances)）。重啟之後，`runtime.recover()` 會開啟上一個行程留下工作的 instance（[重啟後的復原](/docs/pi/recovering-after-a-restart)）。
 
-## 送給忙碌 session 的 input [#inputs-to-a-busy-session]
+## 等待中的 input [#waiting-inputs]
 
-session 是一段 pi-durable 對話。app 對忙碌的 session 送出 input 時，`whenBusy` 決定這個 input 怎麼處理：
+[送出訊息](/docs/core/sending-messages#to-a-busy-session)說明 `whenBusy`、`withdraw` 和 `abort` 在任何 runtime 上的作用。session 是一段 pi-durable 對話，`queue` 就是 pi-durable 的 follow-up。本節說明 motoko-pi 如何保存等待中的 input，以及它們的變更何時生效。
 
-- `queue` 是預設值，也就是 pi-durable 的 follow-up。input 等 run 回答之後，再開始下一次 run。
-- `steer` 在目前這一輪工具結束時，加入進行中的 run。模型在下一次回覆之前讀到這個 input。
-- `reject` 改為讓 `submit` 丟出 `SessionBusyError`。
+`abort` 會立刻收回等待中的 input，但要等 session 閒置才 resolve，所以忽略 `signal` 的工具會延後回答。`abort` 如果在這段期間 reject，例如 instance 關閉，input 已經收回，之後的 `abort` 也不會列出它們。
 
-沒有 run 進行時，三種 input 都會開始一次 run。session 的 stream 把等待中的 input 列為 `queue` event，並標記 steer 的 `user` event（[wire](/docs/wire/events#steering-and-the-queue)）。
+runtime 把 steer 存成 `motoko.steer` entry，而不是 `pi.user`，不論這個 steer 落在哪一次 run。這樣 stream 就能分辨加入 run 的 input，和失敗的 run 交給下一次 run 的 input。其他除了文字和圖片還帶有別的內容的 input，例如 `metadata`（[Input metadata](/docs/pi/app-extensions#input-metadata)）或 `context`（[訊息的 context](/docs/core/sending-messages#a-messages-context)），runtime 存成 `motoko.input`。`settings` 裡 pi-durable 的 `steeringMode` 和 `followUpMode` 決定一個邊界只取用第一個等待中的 steer 或 follow-up，還是全部取用。
 
-`withdraw` 依 `submit` 回傳的 `submissionId`，收回仍在等待的 input。session 沒有這個 submission 時，或它是 ask 的 input 時，`withdraw` 以 `InvalidRequestError` reject。`abort` 收回所有等待中的 input，和 pi-durable 的 abort 一樣，並回傳其中不是 ask 的 input。它會立刻收回 input，但要等 session 閒置才 resolve，所以忽略 `signal` 的工具會延後回答。`abort` 如果在這段期間 reject，例如 instance 關閉，input 已經收回，之後的 `abort` 也不會列出它們。
+### 等待中 input 的變更何時生效 [#when-a-waiting-inputs-change-applies]
 
-runtime 把 steer 存成 `motoko.steer` entry，而不是 `pi.user`，不論這個 steer 落在哪一次 run。這樣 stream 就能分辨加入 run 的 input，和失敗的 run 交給下一次 run 的 input。其他除了文字和圖片還帶有別的內容的 input，例如 `metadata`（[Input metadata](/docs/pi/app-extensions#input-metadata)）或 `context`（[訊息的 context](/docs/core/what-a-session-runs-with#a-messages-context)），runtime 存成 `motoko.input`。`settings` 裡 pi-durable 的 `steeringMode` 和 `followUpMode` 決定一個邊界只取用第一個等待中的 steer 或 follow-up，還是全部取用。
-
-等待中 input 的 `configure`（[訊息帶的變更](/docs/core/what-a-session-runs-with#a-messages-change)）存在 `runtime.input-changes` 文件裡等待。帶有變更的 input 在等待時，run 一回答，agent 的 `onYield` hook 就會要求一個 `runtime.input-changes` task。這個 task 的 commit 在 pi-durable 放入接下來的 input 之前，套用它們的變更，而 `followUpMode` 決定接下來是哪些 input。stream 把這個 task 顯示為收尾（[`afterRun`](/docs/pi/app-extensions#afterrun)）。app 的 `onYield` hook 以 task 做出決定時，runtime 把自己的 task 加進去。app 的 hook 決定讓 run 繼續時，runtime 改為要求自己的 task，由這個 task 把 continuation 交回去。pi-durable 在這個 task 之後的 commit 採用 continuation，除非那時有訊息在等待，這時它改為放入這則訊息。agent 的 `answer` 那一輪也會結束 run，這時由 `afterTools` hook 要求這個 task，stream 不為它顯示收尾。以其他方式結束的 run 會把它的 input 留給下一次 `submit`、`continue` 或 ask，由那次的 commit 在放入它們時套用它們的變更。
+等待中 input 的 `configure`（[訊息帶的變更](/docs/core/sending-messages#a-messages-change)）存在 `runtime.input-changes` 文件裡等待。帶有變更的 input 在等待時，run 一回答，agent 的 `onYield` hook 就會要求一個 `runtime.input-changes` task。這個 task 的 commit 在 pi-durable 放入接下來的 input 之前，套用它們的變更，而 `followUpMode` 決定接下來是哪些 input。stream 把這個 task 顯示為收尾（[`afterRun`](/docs/pi/app-extensions#afterrun)）。app 的 `onYield` hook 以 task 做出決定時，runtime 把自己的 task 加進去。app 的 hook 決定讓 run 繼續時，runtime 改為要求自己的 task，由這個 task 把 continuation 交回去。pi-durable 在這個 task 之後的 commit 採用 continuation，除非那時有訊息在等待，這時它改為放入這則訊息。agent 的 `answer` 那一輪也會結束 run，這時由 `afterTools` hook 要求這個 task，stream 不為它顯示收尾。以其他方式結束的 run 會把它的 input 留給下一次 `submit`、`continue` 或 ask，由那次的 commit 在放入它們時套用它們的變更。
 
 有些 input，pi-durable 放入之前沒有 runtime 的 commit：
 

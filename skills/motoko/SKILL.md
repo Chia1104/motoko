@@ -115,12 +115,12 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
   with `session.approve([{ toolCallId, approved, comment? }])`, or `decide` from `useMotokoSession`. A batch applies
   whole or not at all. A message or a `continue` from somewhere the operator does not watch, such as another device,
   gates its own run with `requiresApproval: { add }` on `submit` or `continue`
-  ([An input's rule](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md#an-inputs-approval-rule)).
+  ([An input's rule](https://motoko.chia1104.dev/docs/core/approvals.md#an-inputs-approval-rule)).
   To keep an operator from being asked about a call that cannot run, give the tool a `check`
   ([Checking a call](https://motoko.chia1104.dev/docs/core/definitions.md#checking-a-call)).
   To let some gated calls run unasked, such as in an auto mode, give the runtime `autoApprove`, never a listener that
   calls `approve`: the decision then shows as `auto`
-  ([Calls the app decides](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md#calls-the-app-decides)).
+  ([Calls the app decides](https://motoko.chia1104.dev/docs/core/approvals.md#calls-the-app-decides)).
   A tool that may act only on a person's word reads `approvedBy` from its context, never a record of its own, which a
   restart loses ([Tools](https://motoko.chia1104.dev/docs/core/definitions.md#tools)).
 - **Never send a session's events to a client as they are.** On the server, `session.events()`, `wait` and
@@ -131,14 +131,14 @@ Each rule here comes from a guarantee Motoko makes. Breaking one compiles and pa
   answers. `"steer"` joins the run going on at its next tool round. `"reject"` throws `SessionBusyError`. A model or
   thinking level the user picks for a message goes in that `submit`'s `configure`, never in a `configure()` before
   it, which changes the run going on
-  ([A message's change](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md#a-messages-change)).
+  ([A message's change](https://motoko.chia1104.dev/docs/core/sending-messages.md#a-messages-change)).
 - **A long-lived process carries on unfinished work.** Call `await runtime.recover()` as it starts, set
   `closeIdleAfterMs`, and `await runtime.close()` on shutdown. Servers that share a database also call `recover()`
   every lease TTL, so another server's crashed work carries on.
 - **The server chooses what a session runs with.** The wire's `createSession` carries only a request ID. The model,
   tools, approval rule, turn limit and metadata of a browser's session come from `motokoHandler`'s `sessionOptions`
   or from the server's own `createSession` call
-  ([What a session runs with](https://motoko.chia1104.dev/docs/core/what-a-session-runs-with.md)).
+  ([Session settings](https://motoko.chia1104.dev/docs/core/session-settings.md)).
 - **Pass the runtime's `onReport`.** A failure that fails no call of the app's reaches only `onReport`, and so does the
   cause behind a `modelsFor` or `portsFor` that throws. Send the reports to the app's logging.
 - **Schemas need both Standard Schema and Standard JSON Schema.** zod's schemas have both, and `zod/mini`'s lack the
@@ -154,7 +154,8 @@ Every page is at `https://motoko.chia1104.dev<path>.md`.
 | ------------------------------------------------------------ | -------------------------------------------------------- |
 | define tools, delegates, deferred tools or agents            | `/docs/core/definitions`                                 |
 | know every runtime, instance and session call                | `/docs/core/the-session-contract`                        |
-| pick a session's model, tools, approval rule or turn limit   | `/docs/core/what-a-session-runs-with`                    |
+| send a message, steer a run, or queue behind it              | `/docs/core/sending-messages`                            |
+| pick a session's model, tools, approval rule or turn limit   | `/docs/core/session-settings`                            |
 | let tools and `autoApprove` remember what a session did      | `/docs/core/session-state`                               |
 | get a message's answer, or the reason it has none            | `/docs/core/waiting-for-an-answer`                       |
 | carry on a run that ended without an answer                  | `/docs/core/continuing-a-run`                            |
@@ -170,14 +171,14 @@ Every page is at `https://motoko.chia1104.dev<path>.md`.
 | move an instance, such as from a desktop app to a server     | `/docs/core/moving-an-instance`                          |
 | set `createPiRuntime`'s options, or read its reports         | `/docs/pi/the-runtime`                                   |
 | keep each user's keys and capabilities to their own instance | `/docs/pi/models-and-ports-per-caller`                   |
-| gate tool calls on an operator's approval                    | `/docs/pi/durable-approval`                              |
+| gate tool calls on an operator's approval                    | `/docs/core/approvals`, then `/docs/pi/durable-approval` |
 | put memory or retrieved documents into a session's requests  | `/docs/pi/context`                                       |
-| tell the model something with a message that no user sees    | `/docs/core/what-a-session-runs-with#a-messages-context` |
+| tell the model something with a message that no user sees    | `/docs/core/sending-messages#a-messages-context`         |
 | add pi-durable tools, hooks or tasks of the app's own        | `/docs/pi/app-extensions`                                |
 | use tool search or code mode                                 | `/docs/pi/tools-for-pi`                                  |
 | render a session's events in a UI                            | `/docs/wire/events`, `/docs/wire/the-session-view`       |
 | show what a message carries in the UI, such as its files     | `/docs/wire/events#a-messages-details`                   |
-| authenticate and authorize HTTP calls                        | `/docs/node/calls-and-session-events-over-http`          |
+| authenticate and authorize HTTP calls                        | `/docs/node/serving-over-http`                           |
 | write a host or a store of the app's own                     | `/docs/pi/the-host-contract`                             |
 
 ## Before you call it done

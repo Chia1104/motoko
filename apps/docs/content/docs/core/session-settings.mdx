@@ -1,0 +1,179 @@
+---
+title: "Session settings"
+description: "The model, thinking level, run limits, tools, approval rule, budget and metadata an app chooses for each session, and how configure changes them."
+---
+
+An app chooses a session's settings when it calls `createSession()`. `session.configure()` changes any of them in one
+commit, and `session.settings()` reads them back. In a `configure` call, a field left out keeps its value, and `null`
+puts back the agent's. The runtime stores the settings with the session, so they hold after a restart.
+
+```ts
+// A session that may only read, asks before every call of it, and takes at most five tool rounds a run.
+const { id } = await instance.createSession({ tools: ["read_note"], requiresApproval: ["read"], maxTurns: 5 });
+// Later: a bigger model that thinks harder, every tool but delete_note, and write-tier calls run without asking.
+await instance.session(id).configure({
+  model: { provider: "anthropic", modelId: "claude-opus-5" },
+  thinkingLevel: "high",
+  tools: { remove: ["delete_note"] },
+  requiresApproval: { remove: ["write"] },
+});
+```
+
+<TypeTable
+  id="options"
+  type={{
+    model: {
+      type: "ModelRef",
+      description: "pi's model reference, never a key.",
+      default: "the agent's model, else the runtime's defaultModel",
+    },
+    thinkingLevel: {
+      type: "ModelThinkingLevel",
+      description: "How hard the model thinks, as pi-ai's level.",
+      default: "the runtime's",
+    },
+    maxTurns: {
+      type: "number",
+      description: "The most tool rounds one run takes, an integer of 1 or more.",
+      default: "no limit",
+    },
+    maxToolCalls: {
+      type: "number",
+      description: "The most tool calls one run makes, an integer of 1 or more. The model answers with what it has after that.",
+      default: "no limit",
+    },
+    maxRunCost: {
+      type: "number",
+      description: "How much one run may cost, above 0, in the providers' currency units. The model answers with what it has after that.",
+      default: "no limit",
+    },
+    tools: {
+      type: "string[] | { remove: string[] }",
+      description: "The agent's tools the session may use, as exactly these or as every one but those.",
+      default: "all of the agent's tools",
+    },
+    requiresApproval: {
+      type: "string[] | { add?: string[]; remove?: string[] }",
+      description: "The tiers whose calls wait for approval, or the agent's policy with tiers added and removed.",
+      default: "the agent's policy",
+    },
+    budget: {
+      type: "{ maxCost?: number; maxTokens?: number }",
+      description: "How much the session may spend before it takes no more input.",
+      default: "no limit",
+    },
+    metadata: {
+      type: "JsonObject",
+      description: "The app's JSON object, which every listing hands back.",
+    },
+  }}
+/>
+
+## Model and thinking level
+
+A change to either applies from the run's next model request.
+
+- `model` is pi's `ModelRef`. With `null`, the session gets back the model a new session gets. That is the agent's
+  model, or else the runtime's `defaultModel`. When there is neither, `null` rejects with a `TypeError`, and so does a
+  `createSession` that names no model.
+- `thinkingLevel` is pi-ai's `ModelThinkingLevel`. `null` puts back the runtime's level. A session that sets no level
+  runs at the runtime's level as it is at each request. On motoko-durable, that level is the runtime's `thinkingLevel`
+  option, which defaults to `"off"`, so a deploy that changes the option reaches the session. On motoko-pi, it is
+  pi-durable's default.
+
+To change the model with one message, pass `configure` to `submit`
+([A message's change](/docs/core/sending-messages#a-messages-change)).
+
+## Limits on a run
+
+| Setting        | Limits                         | At the limit                                                  |
+| -------------- | ------------------------------ | ------------------------------------------------------------- |
+| `maxTurns`     | the tool rounds of one run     | The round runs its tools. The run ends without an answer.     |
+| `maxToolCalls` | the tool calls the model makes | Further calls do not run. The model answers with what it has. |
+| `maxRunCost`   | what the run costs             | Further calls do not run. The model answers with what it has. |
+
+Set `maxTurns` beside either of the other two, and leave it a round or more for the answer. A model that keeps calling
+tools past `maxToolCalls` or `maxRunCost` stops only at `maxTurns`.
+
+`maxTurns` and `maxToolCalls` are integers of 1 or more, and `maxRunCost` is a finite number above 0. Any other value
+rejects with a `RangeError` and changes nothing, the call's other fields included. `null` takes a limit away.
+
+A run that reaches `maxTurns` ends as a `run:end` with `reason: "error"`, `code: "turn_limit"` and `error: "1 turn"`
+or `"N turns"`. [`continue`](/docs/core/continuing-a-run) carries the run on.
+
+These rules hold for both `maxToolCalls` and `maxRunCost`:
+
+- No operator is asked about a call past the limit. The call ends with an error result that tells the model to answer:
+
+  ```text
+  This run has used its limit of 6 tool calls, so this call did not run. Answer now with what you have, and say what you could not finish.
+  This run has reached its cost limit, so this call did not run. Answer now with what you have, and say what you could not finish.
+  ```
+
+- A restart or a wait for approval does not start the count over. A new run does, and so does a `continue`.
+- A change holds from the run's next tool round at the latest. A call that already runs, or waits for a decision or a
+  reply, goes on.
+- The [`answer`](/docs/core/structured-answers) of an agent with an `output` is taken past either limit.
+
+### What `maxToolCalls` counts
+
+It counts the calls the model made in the run, in the order it made them, whatever came of them. A delegate's call
+counts as one. An `answer` does not count, nor do the nested calls that a tool such as motoko-pi's code mode makes.
+
+### What `maxRunCost` counts
+
+The runtime holds each reply of the model to the limit. It adds up the run's replies, that one included, and all that
+the sub-agents of the run's earlier calls spent. Once that sum reaches the limit, the reply's calls do not run.
+
+- It is no hard cap. The reply that reaches the limit is paid for already, and the answer after it costs too. Nothing
+  stops the sub-agents that are already at work.
+- It counts by the prices of pi-ai's `Models`. A model without prices costs nothing and never reaches the limit.
+- It leaves out the run's own compaction summaries and failed requests, though [`usage`](/docs/core/usage-and-budgets)
+  counts both. A sub-agent's count includes its own.
+- On motoko-pi, it also counts the usage that the tools of the run's earlier calls reported to pi-durable, but not
+  what a nested call reported.
+
+## Tools
+
+`tools` is either a list of the agent's tool names, which selects exactly those, or `{ remove }`, which selects every
+tool but those.
+
+- The model is offered only the session's tools, from the run's next model request after a change. A call of any other
+  tool ends with an error result and does not run, even when the model made the call before the change.
+- The session keeps its selection in the form the app gave it. After a deploy that changes the agent's tools, a list
+  leaves out a tool the agent gains, and `{ remove }` offers it. A name the agent no longer has selects nothing.
+- `tools` chooses only among the agent's own tools. The tools of motoko-pi's [app extensions](/docs/pi/app-extensions)
+  stay available whatever `tools` says, and `settings().tools` never lists them.
+
+## The approval rule
+
+`requiresApproval` is either a list of tiers, whose calls alone wait for approval, or `{ add, remove }`. With
+`{ add, remove }`, the agent's policy decides, with the `add` tiers gated as well and the `remove` tiers not gated.
+
+- The rule applies to every call that reaches the gate after a change. A call that already waits keeps waiting for its
+  decision.
+- After a deploy that gives the agent another policy, a session with no rule or with `{ add, remove }` follows the new
+  policy. A session with a list keeps its tiers.
+
+[Approvals](/docs/core/approvals) covers the whole gate: one message's rule, decisions, and calls the app decides in
+code.
+
+## Budget and metadata
+
+`configure` replaces each of these whole, and `null` takes it away.
+
+- `budget` is how much the session may spend before it takes no more input
+  ([Usage and budgets](/docs/core/usage-and-budgets)).
+- `metadata` belongs to the app ([Listing and naming sessions](/docs/core/listing-and-naming-sessions#metadata)).
+
+## What is refused
+
+These calls reject and change nothing:
+
+- `tools` that names a tool the agent does not have rejects with a `TypeError`.
+- `requiresApproval` that names a tier the agent does not have rejects with a `TypeError`. The agent has the tiers of
+  its tools and those its [`tiers`](/docs/core/definitions#agents) declares. On motoko-pi, the tiers of the app
+  extensions' tools count too.
+- `configure` on a child session rejects with `SessionOwnedError`, because its delegate chose what it runs with.
+
+The wire's `createSession` call takes none of these settings, because the app chooses what a session runs with.

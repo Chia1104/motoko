@@ -1,4 +1,4 @@
-// Each test expects what the durable docs' "What it runs" says under "The provider session": the id a session's model
+// Each test expects what the durable docs' "How a session runs" says under "The provider session": the id a session's model
 // requests give pi-ai as `sessionId`, and when the runtime frees what pi-ai keeps for it.
 import type { Message } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";

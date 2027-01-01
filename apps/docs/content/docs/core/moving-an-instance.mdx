@@ -25,13 +25,13 @@ each session it holds:
   puts back the first message's title.
 - What the session runs with, as the session stores it. A setting the session never set stays unset, so it keeps
   following the runtime's default. A `tools` selection keeps its form
-  ([What a session runs with](/docs/core/what-a-session-runs-with)).
+  ([Session settings](/docs/core/session-settings)).
 - The [states](/docs/core/session-state) its tools keep, each as it was stored. The agent it moves to reads them with its
   own schemas.
 - Its history, as one list of entries of what the model read and what the stream showed. The entries are inputs and
   `continue`s, the model's replies as pi-ai returned them, decisions on gated calls, delegates' child sessions, the
   results of calls, compactions and the ends of runs.
-  - An input keeps the [context](/docs/core/what-a-session-runs-with#a-messages-context) it was submitted with, and
+  - An input keeps the [context](/docs/core/sending-messages#a-messages-context) it was submitted with, and
     what its runtime added, as motoko-pi's [`defineContext`](/docs/pi/context) does. The
     model reads that context after the input, and the stream does not show it.
   - A result keeps its text and images in the order its tool gave them.

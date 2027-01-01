@@ -1,5 +1,5 @@
 ---
-title: "透過 HTTP 處理呼叫和 session event"
+title: "透過 HTTP 提供服務"
 description: "motokoHandler 如何透過 HTTP 回應呼叫和 session 的 follow，app 如何決定誰可以做什麼，以及 app 如何用自己的程式碼或 Node 的 http 提供同樣的路由。"
 ---
 
@@ -99,7 +99,7 @@ app.all("/motoko/*", requireUser, (c) => handler(c.req.raw, { user: c.get("user"
 
 沒有第二個參數時，`context` 是 `undefined`，handler 只接收請求，就像 `nodeListener` 呼叫它的方式。轉送的請求以請求的形式抵達 home。home 的路由和處理其他請求一樣，從請求建立自己的 context，home 也會再執行一次 `resolve`。
 
-`createSession` 呼叫只帶它的 request ID，所以 session 用什麼設定執行，也由伺服器決定。對每個這樣的呼叫，`sessionOptions(target)` 回應 [core 的 `createSession` 接受的選項](/docs/core/what-a-session-runs-with)，但不含 `requestId`。app 可以依使用者的方案挑選模型，或把請求路由指定的專案放進 metadata。[執行呼叫](/docs/core/calls#running-a-call)說明重試會得到什麼。`sessionOptions` 拋出錯誤時，handler 回應 `internal` 並把錯誤交給 `onError`，不會建立任何 session。沒有 `sessionOptions` 時，session 以 agent 和 runtime 的預設值執行。
+`createSession` 呼叫只帶它的 request ID，所以 session 用什麼設定執行，也由伺服器決定。對每個這樣的呼叫，`sessionOptions(target)` 回應 [core 的 `createSession` 接受的選項](/docs/core/session-settings)，但不含 `requestId`。app 可以依使用者的方案挑選模型，或把請求路由指定的專案放進 metadata。[執行呼叫](/docs/core/serving-calls#running-a-call)說明重試會得到什麼。`sessionOptions` 拋出錯誤時，handler 回應 `internal` 並把錯誤交給 `onError`，不會建立任何 session。沒有 `sessionOptions` 時，session 以 agent 和 runtime 的預設值執行。
 
 <Callout type="warn" title="CORS 由 app 負責">
   在 handler 之前回應 preflight 請求。handler 對 `OPTIONS` 回應 405。
@@ -148,7 +148,7 @@ const handler = motokoHandler(runtime, {
 
 <include meta='title="examples/own-routes.ts"'>../../../../../packages/node/examples/own-routes.ts</include>
 
-client 的 `httpTransport` 經由 `paths` 選項，把每個呼叫和每個 follow 送到 app 的路徑（[透過 HTTP](/docs/client/the-client-and-its-transports#over-http)）。它讀取這些回應的方式，和讀取 handler 的回應一樣，也就是呼叫的 `{ result }` 或 `{ error }`，以及 follow 的 stream。在建構於 Node 原生 `req` 和 `res` 的框架上，例如 Express，由 `nodeListener` 寫出 `Response`：
+client 的 `httpTransport` 經由 `paths` 選項，把每個呼叫和每個 follow 送到 app 的路徑（[透過 HTTP](/docs/client/transports#over-http)）。它讀取這些回應的方式，和讀取 handler 的回應一樣，也就是呼叫的 `{ result }` 或 `{ error }`，以及 follow 的 stream。在建構於 Node 原生 `req` 和 `res` 的框架上，例如 Express，由 `nodeListener` 寫出 `Response`：
 
 ```ts
 nodeListener((request) => sessionEventStream(instance, id, { from, signal: request.signal }))(req, res);

@@ -13,7 +13,7 @@ calls an app needs. React `^19` is an optional peer, needed only for `/react`.
 Each page is at `https://motoko.chia1104.dev<path>.md`.
 
 1. `/docs/client`: the entries and the usage over either transport.
-2. `/docs/client/the-client-and-its-transports`: what the client keeps, and what each transport adds.
+2. `/docs/client/transports`: what the client keeps, and what each transport adds.
 3. `/docs/client/the-session-list`, for a sidebar of sessions.
 4. `/docs/wire/the-session-view` and `/docs/wire/events`, for what a UI reads from the view.
 5. `/docs/client/api`, for every call and option.

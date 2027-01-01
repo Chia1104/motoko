@@ -1,0 +1,79 @@
+---
+title: "核准"
+description: "app 如何讓工具呼叫等待人決定、核准或拒絕它們、為單一訊息收緊規則，以及用程式碼核准部分呼叫。"
+---
+
+工具呼叫可以在執行前等待人的決定。runtime 會存下等待中的呼叫，所以過了幾天或重啟之後才決定也可以。
+
+每個工具都有一個 `tier`，例如 `"read"` 或 `"write"`。agent 的 `policy` 指定哪些 tier 的呼叫要等：
+
+```ts
+const assistant = defineAgent<Ports>({
+  kind: "assistant",
+  instructions: "Answer support tickets.",
+  tools: [readTicket, sendReply],
+  policy: { requiresApproval: ["write"] },
+});
+```
+
+下列設定各在自己的範圍裡決定哪些呼叫要等：
+
+| 範圍                         | 使用                                                                         |
+| ---------------------------- | ---------------------------------------------------------------------------- |
+| 這個 agent 的每個 session    | [`policy.requiresApproval`](/docs/core/definitions#agents)                   |
+| 單一 session                 | [設定裡的 `requiresApproval`](/docs/core/session-settings#the-approval-rule) |
+| 單一訊息的 run，把關更多呼叫 | [`submit` 的 `requiresApproval: { add }`](#an-inputs-approval-rule)          |
+| 單一呼叫，由程式碼決定       | [`autoApprove`](#calls-the-app-decides)                                      |
+| 無法執行的呼叫               | [工具的 `check`](/docs/core/definitions#checking-a-call)，在關卡之前執行     |
+
+## 決定一個呼叫 [#deciding-a-call]
+
+呼叫在等待時，session 的 stream 會送出 `approval:request` event，帶有它的 `toolCallId` 和 `args`。app 用 `approve()` 決定它，在 React 裡則用 [`useMotokoSession`](/docs/client/api) 的 `decide`：
+
+```ts
+await session.approve([{ toolCallId, approved: false, comment: "Ask the customer first." }]);
+```
+
+- 核准的呼叫會用操作者被問到的參數執行。
+- 被拒絕的呼叫永遠不會執行，它的問題仍然看得到。模型讀到的結果是 `This call was declined: <comment>`，決定沒有 comment 或 comment 是空白時是 `This call was declined.`。這段文字不提是誰拒絕的，所以不管 app 的 prompt 說由誰決定，它都說得通。
+- 一批決定要麼全部套用，要麼全部不套用。其中任何一個呼叫既不在等待、也沒有決定過時，`approve()` 以 `ApprovalNotPendingError` reject。
+- 每個呼叫只採用第一個決定。之後的決定會得到 `already_decided`，所以回應遺失時，client 可以把決定再送一次。
+- 修改規則不會影響已經在等待的呼叫，由它得到的決定處置它。
+
+要找出在等待的 session，請讀 `listSessions()` 的 `status`，這些 session 的值是 `awaiting_approval`（[狀態](/docs/core/listing-and-naming-sessions#status)）。delegate 的 sub-agent 會在它自己的 child session 裡詢問（[Child session](/docs/core/delegates#child-sessions)）。
+
+## Input 的核准規則 [#an-inputs-approval-rule]
+
+app 在 `submit` 帶上 `requiresApproval: { add }`，替單一則訊息把關更多呼叫，例如來自操作者沒在看的裝置的訊息。`add` 裡各 tier 的呼叫，在接手這則訊息的 run 裡都要等待決定，不論 session 的規則和 agent 的 policy 怎麼說。這個 run 是訊息開始的 run，或是它以 steer 加入的 run，從它的下一輪工具呼叫開始。接續這個 run 的 `continue` 也同樣把關。之後的 run 不會，排隊中的訊息在等的那個 run 也不會。
+
+```ts
+// 來自已配對手機的訊息：它的 run 裡每個 write 和 trade 呼叫都等操作者決定。
+await session.submit({ text, requestId, requiresApproval: { add: ["write", "trade"] } });
+// 從手機送出的 continue，同樣替它開始的 run 把關。
+await session.continue({ requestId, requiresApproval: { add: ["write", "trade"] } });
+```
+
+`continue` 也接受同樣的規則，給從這類裝置送出的 `continue` 用。它開始的 run 除了延續原本的 tier，還會把這些 tier 也擋下，接續那個 run 的 `continue` 也一樣。之後由訊息開始的 run 則不會。
+
+這個規則只會增加要等待的呼叫，所以不接受 `remove`，也不會改變 session 的設定。它的 tier 是 agent 的 tier，也就是它工具的 tier 和它的 `tiers` 宣告的 tier。在 motoko-pi 上，app extension 工具的 tier 也算在內。ask 不接受規則，wire 的 `submit` 也不接受，因為信任哪些訊息由 app 的伺服器決定。其他形式的規則，`submit` 和 `continue` 都會以 `InvalidRequestError` reject，什麼都不接受。delegate 的 child session 依它 sub-agent 自己的 policy 執行，所以規則不會延伸到它。想讓操作者決定 sub-agent 到底要不要執行的 app，就把 delegate 自己的 tier 加進去。[搬移](/docs/core/moving-an-instance)到另一個 runtime 的 instance 會帶著每則訊息和每個 `continue` 的規則。所以搬移之後的 `continue`，會像它接續的那個 run 一樣擋下呼叫。
+
+## 由 app 決定的呼叫 [#calls-the-app-decides]
+
+runtime 的 `autoApprove` 選項，在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。它收到的呼叫是一個 `ApprovalCall`，包含 instance 的 `scope`、`sessionId` 和 session 的 `metadata`、呼叫的 `toolCallId`、`toolName` 和 `tier`、呼叫執行時使用的 `args`、巢狀呼叫的 `parentToolCallId`、讀取 [session 狀態](/docs/core/session-state)的 `state`，以及 run 停止或 instance 關閉時會中止的 `signal`。它回傳 `true` 讓呼叫執行，回傳 `false` 則去問操作者，也可以是 async。
+
+```ts
+// 由 session 的 metadata 開啟的自動模式，每個工具各有自己的檢查。
+const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
+  metadata?.approvals === "auto" && checks[toolName]?.(args) === true;
+```
+
+- 檢查放行的呼叫以 `auto` 核准。它的 stream 不會有 `approval:request`，只有一個帶 `auto: true` 的 `approval:resolved`，live 和重播都一樣。[搬移](/docs/core/moving-an-instance)到另一個 runtime 的 instance 會帶著這個決定。它的工具讀到 `approvedBy: "auto"`（[工具](/docs/core/definitions#tools)），操作者核准的呼叫則讀到 `"operator"`。
+- 檢查不放行的呼叫，和其他要把關的呼叫一樣等待操作者。檢查丟出錯誤或 reject 的呼叫也一樣，runtime 會把它回報為 `auto_approve_failed`。
+- runtime 對每個呼叫只問一次並保留答案，所以重啟後不會再問。只有中途被 crash 打斷的檢查會再問一次。先送達的操作者決定會決定這個呼叫。
+- input 的 `requiresApproval` 把關的呼叫，以及 tier 不明的工具呼叫，都不會問檢查，只有操作者能決定它們。沒有任何規則把關的呼叫，以及被工具自己的 [`check`](/docs/core/definitions#checking-a-call) 拒絕或回答的呼叫，也不會問檢查。
+- 檢查依它讀到的內容，決定要多信任每個 session，例如 session metadata 裡的核准模式、工具保存的[狀態](/docs/core/session-state)，或 app 自己的 store。在 motoko-pi 上，它還能讀取 session 已 commit 的內容（[持久核准](/docs/pi/durable-approval#calls-autoapprove-decides)）。完全不想問的 session，改用 `requiresApproval: []`。
+- 檢查放行的巢狀呼叫，不會在 session view 留下問題，因為沒有 `approval:request` 放置它。
+
+## 在各個 runtime 上 [#on-each-runtime]
+
+[持久核准](/docs/pi/durable-approval)說明 motoko-pi 如何暫停和喚醒呼叫，以及如何把關 code mode 這類工具的巢狀呼叫。[工具呼叫](/docs/durable/how-a-session-runs#tool-calls)說明 motoko-durable 的做法。

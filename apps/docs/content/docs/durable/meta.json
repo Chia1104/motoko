@@ -1,12 +1,4 @@
 {
   "title": "Durable runtime",
-  "pages": [
-    "index",
-    "the-runtime",
-    "what-it-runs",
-    "advance-and-the-driver",
-    "the-session-store",
-    "---Store authors---",
-    "writing-a-session-store"
-  ]
+  "pages": ["index", "the-runtime", "how-a-session-runs", "advance-and-the-driver", "the-session-store"]
 }

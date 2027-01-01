@@ -4,16 +4,15 @@
     "index",
     "the-runtime",
     "models-and-ports-per-caller",
-    "---Behaviour---",
+    "---Approvals and events---",
     "durable-approval",
-    "app-extensions",
-    "context",
-    "tools-for-pi",
     "events-from-committed-state",
+    "---Extending the agent---",
+    "context",
+    "app-extensions",
+    "tools-for-pi",
     "---Lifecycle---",
-    "closing-idle-instances",
     "recovering-after-a-restart",
-    "---Host and store authors---",
-    "the-host-contract"
+    "closing-idle-instances"
   ]
 }

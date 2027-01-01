@@ -1,0 +1,116 @@
+---
+title: "Approvals"
+description: "How an app makes tool calls wait for a person, approves or declines them, tightens the rule for one message, and approves some calls in code."
+---
+
+A tool call can wait for a person's decision before it runs. The runtime stores the waiting call, so the decision may
+come days later or after a restart.
+
+Each tool has a `tier`, such as `"read"` or `"write"`. The agent's `policy` names the tiers whose calls wait:
+
+```ts
+const assistant = defineAgent<Ports>({
+  kind: "assistant",
+  instructions: "Answer support tickets.",
+  tools: [readTicket, sendReply],
+  policy: { requiresApproval: ["write"] },
+});
+```
+
+Each of these decides which calls wait, in the scope it names:
+
+| For                             | Use                                                                                     |
+| ------------------------------- | --------------------------------------------------------------------------------------- |
+| every session of the agent      | [`policy.requiresApproval`](/docs/core/definitions#agents)                              |
+| one session                     | [`requiresApproval` of its settings](/docs/core/session-settings#the-approval-rule)     |
+| one message's run, to gate more | [`requiresApproval: { add }` on `submit`](#an-inputs-approval-rule)                     |
+| one call, decided in code       | [`autoApprove`](#calls-the-app-decides)                                                 |
+| a call that cannot run          | [a tool's `check`](/docs/core/definitions#checking-a-call), which comes before the gate |
+
+## Deciding a call
+
+The session's stream sends an `approval:request` event for a waiting call, with its `toolCallId` and `args`. The app
+decides it with `approve()`, or with `decide` of [`useMotokoSession`](/docs/client/api) in React:
+
+```ts
+await session.approve([{ toolCallId, approved: false, comment: "Ask the customer first." }]);
+```
+
+- An approved call runs with the arguments the operator was asked about.
+- A declined call never runs, and its question stays visible. The model reads `This call was declined: <comment>` as
+  its result, or `This call was declined.` when the decision has no comment or a blank one. The text names no one, so
+  it holds whoever the app's prompt says decides.
+- A batch applies whole or not at all. If one of its calls neither waits nor was decided, `approve()` rejects with
+  `ApprovalNotPendingError`.
+- The first decision on a call counts. A later one gets `already_decided`, so a client may send a decision again when
+  its response was lost.
+- A change to the rule does not touch a call that already waits. Its decision decides it.
+
+To find the sessions that wait, read each `status` of `listSessions()`. It is `awaiting_approval` for them
+([Status](/docs/core/listing-and-naming-sessions#status)). A delegate's sub-agent asks in its own child session
+([Child sessions](/docs/core/delegates#child-sessions)).
+
+## An input's approval rule
+
+An app passes `requiresApproval: { add }` to `submit` to gate more calls for one message, such as a message from a
+device the operator does not watch. The calls of the tiers in `add` wait for a decision in the run that takes the
+message, whatever the session's rule and the agent's policy say. That run is the one the message starts, or the one it
+joins as a steer, from its next tool round on. A `continue` that carries the run on gates them too. A later run does
+not, and neither does the run a queued message waits behind.
+
+```ts
+// A message from a paired phone: every write and trade call of its run waits for the operator.
+await session.submit({ text, requestId, requiresApproval: { add: ["write", "trade"] } });
+// A continue from the phone gates the run it starts the same way.
+await session.continue({ requestId, requiresApproval: { add: ["write", "trade"] } });
+```
+
+`continue` takes the same rule, for a `continue` sent from such a device. The run it starts gates those tiers on top
+of the ones it carries on, and so does a `continue` of that run. A later run that a message starts does not.
+
+The rule only adds to what waits, so it takes no `remove`, and it leaves the session's settings as they were. Its
+tiers are the agent's, those of its tools and those its `tiers` declares, and on motoko-pi the tiers of the app
+extensions' tools count too. An ask takes no rule, and neither does the wire's `submit`, because the app's server
+decides which messages it trusts. `submit` and `continue` reject any other rule with `InvalidRequestError`, and admit
+nothing. A delegate's child session runs under its sub-agent's own policy, so the rule does not reach it. An app that
+wants the operator to decide whether a sub-agent runs at all adds the delegate's own tier. An instance
+[moved](/docs/core/moving-an-instance) to another runtime carries each message's and each `continue`'s rule with it.
+So a `continue` after the move gates as the run it carries on did.
+
+## Calls the app decides
+
+A runtime's `autoApprove` option decides a call that the session's rule or the agent's policy gates, before an
+operator is asked. It gets the call as an `ApprovalCall`. That holds the instance's `scope`, the `sessionId` and the
+session's `metadata`, the call's `toolCallId`, `toolName` and `tier`, the `args` it runs with, `parentToolCallId` for
+a nested call, `state`, which reads the [session's state](/docs/core/session-state), and a `signal` that aborts when
+the run stops or the instance closes. It returns `true` to let the call run, or `false` to ask the operator, and it
+may be async.
+
+```ts
+// An auto mode that the session's metadata turns on, with a check of each tool's own.
+const autoApprove: AutoApprove = ({ metadata, toolName, args }) =>
+  metadata?.approvals === "auto" && checks[toolName]?.(args) === true;
+```
+
+- A call the check lets run is approved as `auto`. Its stream shows no `approval:request`, only an `approval:resolved`
+  with `auto: true`, live and replayed alike. An instance [moved](/docs/core/moving-an-instance) to another runtime
+  carries the decision. Its tool reads `approvedBy: "auto"` ([Tools](/docs/core/definitions#tools)), and a call an
+  operator approved reads `"operator"`.
+- A call the check declines waits for the operator, as any gated call does. So does a call the check throws or rejects
+  for, which the runtime reports as `auto_approve_failed`.
+- The runtime asks once a call and keeps the answer, so a restart asks nothing again. Only a crash that cut the check
+  off asks it again. An operator's decision that comes first decides the call.
+- The check is never asked about a call an input's `requiresApproval` gates, nor about a call of a tool whose tier is
+  not known. Only an operator decides those. Nor is it asked about a call that no rule gates, or one that its tool's
+  own [`check`](/docs/core/definitions#checking-a-call) refused or answered.
+- The check chooses how far to trust each session from what it reads, such as an approval mode in the session's
+  metadata, a [state](/docs/core/session-state) its tools keep or the app's own store. On motoko-pi it also reads what
+  the session committed ([Durable approval](/docs/pi/durable-approval#calls-autoapprove-decides)). A session that
+  should never ask takes `requiresApproval: []` instead.
+- A nested call the check lets run leaves no question in the session view, since no `approval:request` placed one.
+
+## On each runtime
+
+[Durable approval](/docs/pi/durable-approval) says how motoko-pi parks and wakes a call, and how it gates the nested
+calls of a tool such as code mode. [Tool calls](/docs/durable/how-a-session-runs#tool-calls) says how motoko-durable
+does it.

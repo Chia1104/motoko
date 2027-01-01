@@ -55,7 +55,7 @@ definePiTool({ ...defineTool's spec, lazy?, callers?, namespace?, outputLimits?,
   - 它必須是純函式，而且要快。pi-durable 可能對同一次呼叫再問一次。
   - pi-durable 最多保留 1,024 個字元的 JSON。更長的 `subject` 會整個丟棄，拋出錯誤的也一樣，並回報給 `onReport`。呼叫本身不受影響。
   - 只有程式的呼叫才有 `subject`，所以帶有它的工具也要在 `callers` 裡列出 `"tools"`，否則 `definePiTool` 會拋出 `TypeError`。
-- pi 工具和其他工具一樣，是它 agent 的工具之一。session 的 [`tools`](/docs/core/what-a-session-runs-with) 會選用它，它的 `tier` 也要經過 agent 的 policy。[關卡](/docs/pi/durable-approval#nested-calls)在腳本呼叫它之前會詢問，和在模型呼叫它之前一樣。
+- pi 工具和其他工具一樣，是它 agent 的工具之一。session 的 [`tools`](/docs/core/session-settings) 會選用它，它的 `tier` 也要經過 agent 的 policy。[關卡](/docs/pi/durable-approval#nested-calls)在腳本呼叫它之前會詢問，和在模型呼叫它之前一樣。
 - 只要 session 可以使用某個 pi 工具，session 的設定就會列出它，即使這時沒有把這個工具提供給模型也一樣。因此尚未載入的 lazy 工具，以及只有其他工具會呼叫的工具，在 app 把設定的 `tools` 寫回時，仍然保持啟用。
 
 ## 有 schema 的工具的型別 [#types-of-a-tool-with-a-schema]

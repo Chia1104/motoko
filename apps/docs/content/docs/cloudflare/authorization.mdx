@@ -34,9 +34,9 @@ need nothing more.
 
 The object chooses what a session runs with, since a `createSession` call carries only its request ID. For each such
 call on the socket, the app's `sessionOptions(connection)` returns the
-[options of core's `createSession`](/docs/core/what-a-session-runs-with), without `requestId`. A turn limit by the
+[options of core's `createSession`](/docs/core/session-settings), without `requestId`. A turn limit by the
 user's plan is one example. The app keeps the plan in the connection's state or in its own storage.
-[Running a call](/docs/core/calls#running-a-call) says what a retry gets.
+[Running a call](/docs/core/serving-calls#running-a-call) says what a retry gets.
 
 When `sessionOptions` throws, the capability reports the error, answers the call `internal` and makes no session.
 Without `sessionOptions`, a session runs with the agent's and the runtime's defaults. An RPC method of the app's that

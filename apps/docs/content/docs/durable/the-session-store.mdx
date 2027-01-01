@@ -32,7 +32,7 @@ topicOf(scope, sessionId): string
 A session is one JSON document and one append-only log of entries, numbered from 1.
 
 - The document holds the session's settings, its title, what it spent, its tools' [states](/docs/core/session-state),
-  and its [provider session](/docs/durable/what-it-runs#the-provider-session) id. It holds the waiting inputs, and the
+  and its [provider session](/docs/durable/how-a-session-runs#the-provider-session) id. It holds the waiting inputs, and the
   idempotency keys of `submit` and `continue` with where each one's input went. It holds the log's head, the open run,
   the time the run has worked, and the first entry the model reads after the newest compaction. It holds the asks
   whose answers wait, with the entry each one's input became. It holds an abort, the inputs an abort took and no
@@ -40,7 +40,7 @@ A session is one JSON document and one append-only log of entries, numbered from
   names its sub-agent and the delegate's call that owns it. A session that an
   [import](/docs/core/moving-an-instance) made names its id in the snapshot and the snapshot's digest.
 - The entries record what happened. They hold inputs, a `continue`, what the model is told of the agent's instructions
-  and tools ([What the model is told](/docs/durable/what-it-runs#what-the-model-is-told)), replies, the calls a tool's
+  and tools ([What the model is told](/docs/durable/how-a-session-runs#what-the-model-is-told)), replies, the calls a tool's
   `check` let go on, approval questions and decisions, claims, a delegate's children, results, and the end of each run.
 
 What the model reads and what the stream sends both derive from the log. A reader that replays the log and a reader
@@ -58,7 +58,7 @@ session is still at `version`. So the store needs no lock and no lease.
 
 A commit can carry `children`, a list of `{ id, doc }`. The same write then makes those sessions, each at version 1 with
 an empty log, and lists them after the scope's others in the order given. The commit of a
-[delegate's](/docs/durable/what-it-runs#delegates) entry makes the child sessions that the entry names. So a child
+[delegate's](/docs/durable/how-a-session-runs#delegates) entry makes the child sessions that the entry names. So a child
 exists only with the entry of the call that owns it.
 
 An [import](/docs/core/moving-an-instance) makes its sessions with one `import`. The store writes them with their logs

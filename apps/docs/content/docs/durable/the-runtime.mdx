@@ -92,7 +92,7 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
       type: "(call) => boolean | Promise<boolean>",
       description: "Decides a call the session's rule or the agent's policy gates, before an operator is asked.",
       default: "none: an operator decides every gated call",
-      typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",
+      typeDescriptionLink: "/docs/core/approvals#calls-the-app-decides",
     },
     deliverReply: {
       type: "(reply, signal) => Promise<void>",
@@ -101,26 +101,26 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
           Delivers an ask's answer. Without it, <code>submit</code> refuses <code>replyTo</code>.
         </>
       ),
-      typeDescriptionLink: "/docs/durable/what-it-runs#asks",
+      typeDescriptionLink: "/docs/durable/how-a-session-runs#asks",
     },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
       description: "How the runtime tries again to deliver an ask's answer after a delivery failed.",
       default: "REPLY_RETRY: from 1 s up to 5 min, for a day",
-      typeDescriptionLink: "/docs/durable/what-it-runs#asks",
+      typeDescriptionLink: "/docs/durable/how-a-session-runs#asks",
     },
     onReport: { type: "(report: DurableReport) => void", description: "Failures that fail no call of the app's." },
     onUsage: { type: "(usage: DurableUsage) => void", description: "The usage of each model request, to meter it." },
     maxRunMs: {
       type: "({ scope, agent }) => number | undefined",
       description: "How long a run may work, or undefined for no limit.",
-      typeDescriptionLink: "/docs/durable/what-it-runs#time-limit",
+      typeDescriptionLink: "/docs/durable/how-a-session-runs#time-limit",
     },
     compaction: {
       type: "{ enabled?, reserveTokens?, keepRecentTokens? }",
       description: "When a run compacts its context, and how much of it a summary keeps.",
       default: "COMPACTION_POLICY: enabled, 16,384 and 20,000 tokens",
-      typeDescriptionLink: "/docs/durable/what-it-runs#compaction",
+      typeDescriptionLink: "/docs/durable/how-a-session-runs#compaction",
     },
     waitRecheckMs: {
       type: "number",
@@ -156,8 +156,8 @@ createDurableRuntime(options): DurableRuntime  // the session contract's MotokoR
 | `auto_approve_failed` | an `autoApprove` that threw or rejected, whose call waits for an operator                                                                |
 | `cancel_failed`       | a deferred tool's `cancel` that threw, after which the call ends all the same                                                            |
 | `usage_failed`        | an `onUsage` that threw, which leaves that request unmetered                                                                             |
-| `cleanup_failed`      | a `cleanupSessionResources` that threw ([The provider session](/docs/durable/what-it-runs#the-provider-session))                         |
-| `reply_failed`        | a delivery of an ask's answer that failed ([Asks](/docs/durable/what-it-runs#asks))                                                      |
+| `cleanup_failed`      | a `cleanupSessionResources` that threw ([The provider session](/docs/durable/how-a-session-runs#the-provider-session))                   |
+| `reply_failed`        | a delivery of an ask's answer that failed ([Asks](/docs/durable/how-a-session-runs#asks))                                                |
 | `state_invalid`       | a state's stored value, which its schema refuses, so it read as `initial` ([Session state](/docs/core/session-state#changing-its-shape)) |
 | `image_missing`       | an image the image store no longer holds, named by `ref`, which the model read as text                                                   |
 | `image_read_failed`   | an image, named by `ref`, the image store failed to give after the tries its `retry` gives, which the model read as text                 |

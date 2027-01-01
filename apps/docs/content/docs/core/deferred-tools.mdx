@@ -31,7 +31,7 @@ The call runs in this order:
 5. Woken, it returns the reply's `text` as its result. The result is an error result if the reply says `isError`. Once
    the deadline has passed, the result is `No reply came in time.` and no reply lands after that.
 
-These records are motoko-pi's. [The durable runtime](/docs/durable/what-it-runs#deferred-tools) keeps them in the same
+These records are motoko-pi's. [The durable runtime](/docs/durable/how-a-session-runs#deferred-tools) keeps them in the same
 order, in the session's log. A call that has passed the gate is never gated again, even when the session's rule gates
 its tier by then.
 
@@ -113,11 +113,11 @@ A try that would run later than `giveUpMs` after the first, after a late wake or
 report's error is `REPLY_DEADLINE_PASSED`. Each field left out takes the value of core's `REPLY_RETRY`. A value out of
 range throws a `TypeError` as the runtime is made.
 
-[The durable runtime](/docs/durable/what-it-runs#asks) keeps the same rules for the answer, the retries, giving up and
+[The durable runtime](/docs/durable/how-a-session-runs#asks) keeps the same rules for the answer, the retries, giving up and
 deletion. It keeps the answer pending in the session's document, and delivers it as a step of `advance`.
 
 ### Reaching the asker
 
 `deliverReply` is the app's way to reach the asker's home. It can call `session.reply` of the same runtime, a client of
-the cluster, or a Durable Object's stub. For the cluster, [forwarding](/docs/node/forwarding-experimental) takes the
+the cluster, or a Durable Object's stub. For the cluster, [forwarding](/docs/node/forwarding) takes the
 call to the home. For Durable Objects, see [asks between objects](/docs/cloudflare/asks-between-objects).

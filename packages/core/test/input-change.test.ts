@@ -1,4 +1,4 @@
-// Each test expects what the core docs' "What a session runs with" says of a message's change.
+// Each test expects what the core docs' "Sending messages" says of a message's change.
 
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";

@@ -1,0 +1,83 @@
+---
+title: "送出訊息"
+description: "session.submit 接受什麼、訊息對進行中的 session 有什麼作用，以及 app 如何收回等待中的訊息或停止 run。"
+---
+
+app 用 `submit` 把訊息交給 session。session 閒置時，訊息會開始一次 run：
+
+```ts
+const { submissionId } = await session.submit({ text: "Reply to the latest ticket", requestId });
+```
+
+runtime 存下訊息後 `submit` 就會 resolve，這時模型還沒回答。要取得回答，請呼叫 [`session.wait(submissionId)`](/docs/core/waiting-for-an-answer)，或 follow [`session.events()`](/docs/core/the-session-contract#reading-a-session)。
+
+`submit` 對 `requestId` 冪等。使用者動作時產生一個 ID，每次重試都送同一個。換了新的 ID，訊息就會送出兩次。
+
+| 選項               | 作用                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------ |
+| `text`             | 使用者寫的文字。                                                                                 |
+| `images`           | 模型和文字一起讀取的圖片（[圖片](/docs/core/images)）。                                          |
+| `whenBusy`         | [run 進行中時](#to-a-busy-session)，這則訊息怎麼處理。                                           |
+| `configure`        | [從這則訊息開始](#a-messages-change)改變 session 的設定。                                        |
+| `context`          | 告訴模型[不給用戶端看的內容](#a-messages-context)。                                              |
+| `details`          | 告訴用戶端[模型從不讀取的內容](/docs/wire/events#a-messages-details)。                           |
+| `requiresApproval` | 在[這則訊息的 run](/docs/core/approvals#an-inputs-approval-rule) 裡讓更多呼叫等待核准。          |
+| `metadata`         | 給 motoko-pi 上 app hook 用的 JSON（[Input metadata](/docs/pi/app-extensions#input-metadata)）。 |
+| `replyTo`          | 讓這則訊息成為來自另一個 instance 的 ask（[Ask](/docs/core/deferred-tools#asks)）。              |
+
+瀏覽器的 `submit` 只帶 `text`、`images`、`requestId`、`whenBusy` 和 `replyTo`。其餘由 app 的伺服器決定。
+
+## 送給忙碌的 session [#to-a-busy-session]
+
+`whenBusy` 決定 run 進行中時訊息怎麼處理：
+
+| `whenBusy`      | 結果                                                             |
+| --------------- | ---------------------------------------------------------------- |
+| `queue`（預設） | 訊息等 run 回答之後，再開始下一次 run。                          |
+| `steer`         | 訊息在目前這一輪工具結束後加入 run。模型在下一次回覆之前讀到它。 |
+| `reject`        | `submit` 以 `SessionBusyError` reject。                          |
+
+沒有 run 進行時，三種訊息都會開始一次 run。run 還在[收尾](/docs/wire/events#wrap-ups)時，`reject` 仍會拒絕，另外兩種則等待。steer 如果在 run 最後一輪工具之後才到，會和排隊的訊息一樣等 run 回答。session 的 stream 會列出等待中的訊息（[Steering 與佇列](/docs/wire/events#steering-and-the-queue)）。
+
+- `session.withdraw(submissionId)` 收回仍在等待的訊息。session 沒有這個 submission 時，或它是 ask 時，以 `InvalidRequestError` reject。
+- `session.abort()` 停止 run，並收回所有等待中的訊息。它 resolve 的值是其中不是 ask 的訊息。
+
+## 訊息帶的變更 [#a-messages-change]
+
+app 在 `submit` 帶上 `configure`，從接手這則訊息的 run 開始改變 session 的執行設定，例如使用者送出前選的模型。它接受 `configure` 的 `model`、`thinkingLevel`、`maxTurns`、`maxToolCalls`、`maxRunCost` 和 `tools`，接受方式和 `configure` 相同。沒寫的欄位保留原值，`null` 換回預設值。
+
+```ts
+// 使用者在 run 進行時選了更強的模型：那個 run 保留原本的模型，這則訊息的 run 才使用新模型。
+await session.submit({
+  text,
+  requestId,
+  configure: { model: { provider: "anthropic", modelId: "claude-opus-5" }, thinkingLevel: "high" },
+});
+```
+
+- 變更在 run 接手這則訊息的 commit 裡生效。開始 run 的訊息立刻生效，等待中的訊息則等進行中的 run 結束才生效。`configure()` 則是從 run 的下一次模型請求開始生效，所以在等待中的訊息之前送出的 `configure()`，會改變進行中的 run。
+- 這則訊息的 run 結束後，變更仍然是 session 的設定，所以之後的訊息也用它執行。run 接手這則訊息後，`settings()` 就讀得到它。
+- 同一次 run 接手的多則訊息，依送出的順序套用各自的變更，後面訊息的欄位蓋過前面的。在 run 接手之前就被收回或丟棄的訊息，不會改變任何設定。
+- `continue` 也接受 `configure`。它在開始 continue 的 run 的 commit 裡生效，排在失敗的 run 留下來等待的訊息的變更之後。
+- 在 motoko-pi 上，帶有變更的訊息在等待時，以回覆回答的 run 會在 pi-durable 放入這則訊息之前多一個 commit，用來套用變更。stream 把這個 commit 顯示為這次 run 的 `wrapup:start` 和 `wrapup:end`。由 `answer` 呼叫結束的 run，在那一輪的 commit 裡套用變更，沒有收尾。少數訊息要到接手它們的 run 的下一輪或回答時，才套用變更；在 run 接手之前的那一刻被收回或丟棄的訊息，它的變更可能仍然生效（[等待中的 input](/docs/pi/the-runtime#waiting-inputs)）。
+
+`submit` 和 `continue` 會拒絕 `configure` 拒絕的變更，錯誤也相同，而且什麼都不接受。以它們接受過的 `requestId` 重試時，回傳第一次回傳的結果，不拒絕任何變更，即使 `configure` 這時會拒絕它。steer 加入進行中的 run，所以不接受 `configure`，ask 也不接受。這兩種 `submit` 會以 `InvalidRequestError` reject，什麼都不接受。wire 的 `submit` 同樣不接受，因為 session 的執行設定由 app 的伺服器選擇。
+
+## 訊息的 context [#a-messages-context]
+
+app 在 `submit` 帶上 `context`，隨訊息告訴模型一些不給用戶端看的內容。例如目前時間、使用者所在的頁面，或使用者輸入的指令代表什麼。`text` 仍然是使用者寫的文字。
+
+```ts
+await session.submit({
+  text: "/summarize",
+  context: "The user is reading /posts/42.\nThe command asks for a summary of that page in three points.",
+  requestId,
+});
+```
+
+- 模型把 context 當作獨立的文字區塊，接在訊息的文字之後讀取，在它的 run 和之後的每個 run 裡都一樣。它不會改變，所以 provider 的 prefix cache 不會失效。compaction 會把它和訊息一起摘要。
+- `user` event、佇列和 session 的標題都不含 context，`abort` 交還的 input 也不含。app 再次提交這樣的 input 時，要重新給它 context。
+- steer 也接受 context，ask 不接受。空白的 context 不會加入任何東西。context 不是字串時，`submit` 會以 `InvalidRequestError` 拒絕，什麼都不接受。
+- wire 的 `submit` 不接受 `context`，因為除了使用者的文字之外還要告訴模型什麼，由 app 的伺服器決定。用戶端該顯示的訊息內容放在 [`details`](/docs/wire/events#a-messages-details)，模型從不讀取它。
+- [搬移](/docs/core/moving-an-instance)到另一個 runtime 的 instance 會帶著每則訊息的 context。
+- 在 motoko-pi 上，[`defineContext`](/docs/pi/context) 的 context 接在它之後。

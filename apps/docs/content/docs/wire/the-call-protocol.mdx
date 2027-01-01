@@ -3,11 +3,11 @@ title: "The call protocol"
 description: "Every call a client makes of an instance, as callSchemas defines it: its params, its result, whether it writes, and the errors it may answer."
 ---
 
-A client works with an instance through calls. `callSchemas` defines each call once with zod. A call has its
-`params`, its `result`, and `writes`, which says whether the call changes the instance's sessions. Every transport
-carries the same calls. `@chia1104/motoko-cloudflare` carries them over a WebSocket to a Durable Object,
-`@chia1104/motoko-node` carries them over HTTP, and `@chia1104/motoko-client` makes them over either. A transport frames
-the calls in its own envelope. It adds only what it alone has, such as following several sessions on one socket.
+A client works with an instance through calls. `callSchemas` defines each call once with zod. A call has its `params`,
+its `result`, and `writes`, which says whether the call changes the instance's sessions. Every transport carries the
+same calls. `@chia1104/motoko-cloudflare` carries them over a WebSocket to a Durable Object, `@chia1104/motoko-node`
+carries them over HTTP, and `@chia1104/motoko-client` makes them over either. A transport frames the calls in its own
+envelope. It adds only what it alone has, such as following several sessions on one socket.
 
 | `method`        | `params`                                                             | `result`                    | `writes` |
 | --------------- | -------------------------------------------------------------------- | --------------------------- | -------- |
@@ -51,9 +51,9 @@ the result, and cuts it to `MAX_TITLE_LENGTH` characters, which is 100. `renameS
 `metadata` is a JSON object the server gave the session, such as the project the session is filed under. No call of a
 client sets it.
 
-`status` is `idle`, `running` or `awaiting_approval`, as the session's view folded it when the call answered. A call of
-a child session that waits for a decision makes its parent `awaiting_approval`. A client follows the session to see it
-change.
+`status` is `idle`, `running` or `awaiting_approval`, as the session's view folded it when the call answered. A call
+of a child session that waits for a decision makes its parent `awaiting_approval`. A client follows the session to see
+it change.
 
 `deleteSession` deletes the session and its child sessions, and stops its run. Their calls then fail with
 `session_not_found`.
@@ -63,29 +63,29 @@ change.
 `submit` sends text to a session. Its `images` are what the model reads with the text, in order
 ([Images](/docs/core/images)). It takes no `details`, no `context` and no `requiresApproval`, which only the app's
 server gives an input ([A message's details](/docs/wire/events#a-messages-details),
-[A message's context](/docs/core/what-a-session-runs-with#a-messages-context),
-[An input's approval rule](/docs/core/what-a-session-runs-with#an-inputs-approval-rule)). Its `whenBusy` is `queue`,
-the default, `steer` or `reject` ([Steering and the queue](/docs/wire/events#steering-and-the-queue)). It matters only
-while a run or a wrap-up goes on. Otherwise every input starts a run. The result's `submissionId` is what `withdraw`
-takes to take the input back while it waits. The result's `title` is the session's title once the input was admitted,
-as `listSessions` lists it then. It is absent for an ask, and for a session that still has no title.
+[A message's context](/docs/core/sending-messages#a-messages-context),
+[An input's approval rule](/docs/core/approvals#an-inputs-approval-rule)). Its `whenBusy` is `queue`, the default,
+`steer` or `reject` ([Steering and the queue](/docs/wire/events#steering-and-the-queue)). It matters only while a run
+or a wrap-up goes on. Otherwise every input starts a run. The result's `submissionId` is what `withdraw` takes to take
+the input back while it waits. The result's `title` is the session's title once the input was admitted, as
+`listSessions` lists it then. It is absent for an ask, and for a session that still has no title.
 
 `withdraw` takes back an input still waiting for a run. Its `outcome` is one of three values:
 
-- `withdrawn`: the input was waiting, and it never reaches the agent. The result's `input` is the input taken back, with
-  the fields `abort` lists one with.
+- `withdrawn`: the input was waiting, and it never reaches the agent. The result's `input` is the input taken back,
+  with the fields `abort` lists one with.
 - `already_placed`: a run took the input first.
-- `settled`: the input was answered, withdrawn or dropped already. So a client may send the same `withdraw` again,
-  but only the first one's answer has the `input`.
+- `settled`: the input was answered, withdrawn or dropped already. So a client may send the same `withdraw` again, but
+  only the first one's answer has the `input`.
 
-`abort` stops the run, and takes back every waiting input too. What the run produced so far is kept, and the run ends as
-`aborted`. The result's `withdrawn` lists the inputs taken back, in the order they were submitted, so a client can put
-them back in its message box. Each has the fields it has in a [`queue` event](/docs/wire/events#steering-and-the-queue),
-and its `images`, inline or by reference as in a `user` event. The `image` call still reads those by reference. An ask's
-input is not listed, because its asker gets an answer. An `abort` sent again lists only the inputs that waited since, so
-a client whose connection broke during the call cannot ask for the list again. On motoko-pi the call is answered only
-once the run has stopped, so a proxy's timeout can cut it off too ([Inputs to a busy
-session](/docs/pi/the-runtime#inputs-to-a-busy-session)).
+`abort` stops the run, and takes back every waiting input too. What the run produced so far is kept, and the run ends
+as `aborted`. The result's `withdrawn` lists the inputs taken back, in the order they were submitted, so a client can
+put them back in its message box. Each has the fields it has in a
+[`queue` event](/docs/wire/events#steering-and-the-queue), and its `images`, inline or by reference as in a `user`
+event. The `image` call still reads those by reference. An ask's input is not listed, because its asker gets an
+answer. An `abort` sent again lists only the inputs that waited since, so a client whose connection broke during the
+call cannot ask for the list again. On motoko-pi the call is answered only once the run has stopped, so a proxy's
+timeout can cut it off too ([Waiting inputs](/docs/pi/the-runtime#waiting-inputs)).
 
 `compact` asks for a compaction, with `instructions` for what its summary should keep. The server answers once it
 admits the compaction, and the stream shows the compaction go ([Compactions](/docs/wire/events#compactions)).
@@ -98,16 +98,17 @@ longer holds it, or when the runtime has no image store. A `ref` that is not a r
 
 `approve` decides calls waiting for approval, all in one commit. Each decision names a `toolCallId`, says whether the
 call is `approved`, and may carry a `comment`. A declined call ends with `This call was declined: <comment>` as the
-result the model reads, or `This call was declined.` without a comment. A
-batch holds at least one decision. If any call in the batch neither waits nor was decided, no decision applies, and
-`approve` fails with `approval_not_pending`. Each result's `outcome` is `applied`, or `already_decided` for a call that a
-decision reached first, so a decision sent again after a lost response is harmless.
+result the model reads, or `This call was declined.` without a comment. A batch holds at least one decision. If any
+call in the batch neither waits nor was decided, no decision applies, and `approve` fails with `approval_not_pending`.
+Each result's `outcome` is `applied`, or `already_decided` for a call that a decision reached first, so a decision
+sent again after a lost response is harmless.
 
 ## Usage
 
 `usage` answers what the session spent on model requests, its child sessions included. `total` and each entry of
-`models` hold `input`, `output`, `cacheRead`, `cacheWrite` and `cost`, and `models` is keyed `provider/modelId`. `cost`
-is in the providers' currency units. [Usage and budgets](/docs/core/usage-and-budgets) says which requests count.
+`models` hold `input`, `output`, `cacheRead`, `cacheWrite` and `cost`, and `models` is keyed `provider/modelId`.
+`cost` is in the providers' currency units. [Usage and budgets](/docs/core/usage-and-budgets) says which requests
+count.
 
 `contextTokens` answers how many tokens the session's next model request holds, as the runtime estimates them
 ([The next request](/docs/core/usage-and-budgets#the-next-request)).
@@ -120,15 +121,15 @@ without an answer, from where that run stopped. One example is a run at its turn
 the app holds the key again.
 
 Inputs the failed run left waiting join the new run, so its first `user` event is theirs. Otherwise the run shows
-`run:start` and the model's reply, with no `user` event. `continue` is refused with `session_busy` while a run is going.
-A context with nothing to answer ends its run at once, with `run:end` and `code: "nothing_to_answer"`. The `requestId`
-of `continue`, like `submit`'s, makes a retry return the first continue. It takes no `requiresApproval`, which only the
-app's server gives.
+`run:start` and the model's reply, with no `user` event. `continue` is refused with `session_busy` while a run is
+going. A context with nothing to answer ends its run at once, with `run:end` and `code: "nothing_to_answer"`. The
+`requestId` of `continue`, like `submit`'s, makes a retry return the first continue. It takes no `requiresApproval`,
+which only the app's server gives.
 
 ## Asks and replies
 
-`submit`'s `replyTo` makes the submission an ask. The asked instance delivers the answer of the run that the ask starts
-to that reply address, as a `reply` call to the asker. `replyAddressSchema` parses the address:
+`submit`'s `replyTo` makes the submission an ask. The asked instance delivers the answer of the run that the ask
+starts to that reply address, as a `reply` call to the asker. `replyAddressSchema` parses the address:
 
 ```ts
 { scope, sessionId, toolCallId, token }

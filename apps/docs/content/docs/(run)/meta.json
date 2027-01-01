@@ -1,0 +1,16 @@
+{
+  "title": "Run",
+  "description": "Runtimes, hosts, stores",
+  "icon": "Server",
+  "root": true,
+  "pages": [
+    "---Runtimes---",
+    "../pi",
+    "../durable",
+    "---Hosts and stores---",
+    "../node",
+    "../cloudflare",
+    "../store-postgres",
+    "../store-mysql"
+  ]
+}

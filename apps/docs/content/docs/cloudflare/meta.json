@@ -2,10 +2,10 @@
   "title": "Cloudflare",
   "pages": [
     "index",
-    "api",
     "serving-the-socket",
     "authorization",
     "asks-between-objects",
+    "api",
     "---The host---",
     "the-wake",
     "the-store"

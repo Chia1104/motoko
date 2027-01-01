@@ -100,7 +100,7 @@ MAX_SUBSCRIPTIONS                              // 8：一個連線最多可以 f
       type: "(call, api, context) => boolean | Promise<boolean>",
       description: <>和 <code>createPiRuntime</code> 接受的相同。在問操作者之前，先決定 session 的規則或 agent 的 policy 把關的呼叫。</>,
       default: "無：每個要把關的呼叫都由操作者決定",
-      typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",
+      typeDescriptionLink: "/docs/core/approvals#calls-the-app-decides",
     },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",

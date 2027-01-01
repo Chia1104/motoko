@@ -3,17 +3,24 @@ title: Choosing packages
 description: Which Motoko packages an app installs, by where its instances live and how its browser reaches them.
 ---
 
-Every app defines its agents with [`@chia1104/motoko-core`](/docs/core). Where the app keeps its instances decides the
-runtime, the host and the store. The browser takes [`@chia1104/motoko-client`](/docs/client) with any server.
+Where the app keeps its instances decides what it installs:
+
+| Instances live in                       | Runtime                                     | Host and store                                                                                                   |
+| --------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Electron, or one Node process           | [`@chia1104/motoko-pi`](/docs/pi)           | SQLite files, from [`@chia1104/motoko-node`](/docs/node)                                                         |
+| Node servers on Postgres or MySQL       | [`@chia1104/motoko-pi`](/docs/pi)           | [`@chia1104/motoko-store-postgres`](/docs/store-postgres) or [`@chia1104/motoko-store-mysql`](/docs/store-mysql) |
+| a Durable Object                        | [`@chia1104/motoko-pi`](/docs/pi), inside   | [`@chia1104/motoko-cloudflare`](/docs/cloudflare)                                                                |
+| stateless servers with a durable engine | [`@chia1104/motoko-durable`](/docs/durable) | the engine, with a `SessionStore` on Postgres or MySQL                                                           |
+
+Every app also installs [`@chia1104/motoko-core`](/docs/core) to define its agents. The browser takes
+[`@chia1104/motoko-client`](/docs/client) with any server.
 
 ## Which runtime
 
-Use [`@chia1104/motoko-pi`](/docs/pi) where one process owns an instance's state, as in Electron, a single Node process
-or a Durable Object. Use [`@chia1104/motoko-durable`](/docs/durable) on stateless servers that share a database and get
-their durability from an engine, such as Vercel Workflow, Temporal, Inngest or a job queue. Both runtimes implement
-[the session contract](/docs/core/the-session-contract) and pass its conformance suites
-([Writing a runtime](/docs/core/writing-a-runtime)). Code that drives sessions, such as `runCall` and the
-`motokoHandler` of `@chia1104/motoko-node/http`, works with either runtime.
+Use motoko-pi where one process owns an instance's state. Use motoko-durable where the servers share a database and
+get their durability from an engine, such as Vercel Workflow, Temporal, Inngest or a job queue. Both implement
+[the session contract](/docs/core/the-session-contract), so code that drives sessions, such as `motokoHandler`, works
+with either.
 
 ## Which packages
 
@@ -35,7 +42,7 @@ The [Quickstart](/docs/quickstart) builds this setup.
 
 Many instances share one database. [`@chia1104/motoko-store-postgres`](/docs/store-postgres) or
 [`@chia1104/motoko-store-mysql`](/docs/store-mysql) is the store, and the `processHost` of `@chia1104/motoko-pi` makes
-it a host. The `motokoHandler` of [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http)
+it a host. The `motokoHandler` of [`@chia1104/motoko-node/http`](/docs/node/serving-over-http)
 answers the browser in any framework that speaks `Request` and `Response`.
 
 ```npm
@@ -45,7 +52,7 @@ npm i -E @earendil-works/pi-durable@1.12.0 @earendil-works/pi-ai@1.12.0 @earendi
 
 On MySQL 8.0.24 or later, install `@chia1104/motoko-store-mysql` and `mysql2` in place of the Postgres store and `pg`.
 When several servers share one database, each server forwards a call to the instance's home, as
-[Forwarding (experimental)](/docs/node/forwarding-experimental) describes.
+[Forwarding (experimental)](/docs/node/forwarding) describes.
 
 </Tab>
 <Tab value="A Durable Object">
@@ -73,7 +80,7 @@ npm i -E @earendil-works/pi-ai@1.12.0
 
 On MySQL, install `@chia1104/motoko-store-mysql` and `mysql2` in place of the Postgres store and `pg`. To answer the
 browser over HTTP, mount the `motokoHandler` of
-[`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http). It takes any runtime that implements the
+[`@chia1104/motoko-node/http`](/docs/node/serving-over-http). It takes any runtime that implements the
 session contract. `@chia1104/motoko-node` takes pi-durable, chord and pi-schema as peers, so the app installs them
 beside it:
 
@@ -99,15 +106,15 @@ browser's code stays the same whichever host serves it. React `^19` is an option
 Every Motoko package is published under npm's `beta` tag, so each install command takes it as `@beta`. All packages
 share one version and depend on each other at exactly that version, so install and upgrade them together.
 
-Any beta can break the one before it, in its API, the wire protocol or what a store keeps. A plain install saves a range
-such as `^0.1.0-beta.0`, which admits every later beta of `0.1.0`. Commit the app's lockfile, or save Motoko with `-E`
-too, and read the [release notes](https://github.com/Chia1104/motoko/releases) before you upgrade.
+Any beta can break the one before it, in its API, the wire protocol or what a store keeps. A plain install saves a
+range such as `^0.1.0-beta.0`, which admits every later beta of `0.1.0`. Commit the app's lockfile, or save Motoko
+with `-E` too, and read the [release notes](https://github.com/Chia1104/motoko/releases) before you upgrade.
 
 ## The pi version
 
 Each Motoko package takes every `@earendil-works/*` package it uses as a peer, at exactly the version Motoko is tested
-on. For this release that version is `1.12.0`, as the install commands above name it. pi changes its API even in a patch
-release, so a version range would admit pi versions Motoko never ran on. A plain install saves a range such as
+on. For this release that version is `1.12.0`, as the install commands above name it. pi changes its API even in a
+patch release, so a version range would admit pi versions Motoko never ran on. A plain install saves a range such as
 `^1.12.0`. The install commands therefore save pi with `-E`, which writes the exact version into the app's
 `package.json`. To upgrade, install a Motoko release and the pi version it names together.
 

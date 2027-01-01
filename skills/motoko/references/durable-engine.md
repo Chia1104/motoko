@@ -17,7 +17,7 @@ Each page is at `https://motoko.chia1104.dev<path>.md`.
 2. `/docs/durable`: the entries and an in-process example.
 3. `/docs/durable/the-runtime`: `createDurableRuntime`'s options and its reports.
 4. `/docs/durable/advance-and-the-driver`: the step the engine calls, and what a driver promises.
-5. `/docs/durable/what-it-runs`: runs and their time limit, deferred tools, delegates, asks and compaction.
+5. `/docs/durable/how-a-session-runs`: runs and their time limit, deferred tools, delegates, asks and compaction.
 6. `/docs/store-postgres/durable-sessions` or `/docs/store-mysql/durable-sessions`.
 7. `/docs/durable/the-session-store`, for the store and its live channel.
 

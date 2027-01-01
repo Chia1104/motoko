@@ -5,15 +5,6 @@ description: "pi runtime 套件匯出什麼、如何和 pi 一起安裝，以及
 
 `@chia1104/motoko-pi` 是 Motoko 在 pi-durable 上的 runtime。app 用 [`@chia1104/motoko-core`](/docs/core) 定義 agent，`createPiRuntime` 執行這些 agent 的具名 instance。每個 instance 都實作 core 的 [session 契約](/docs/core/the-session-contract)，pi-durable 的生命週期再加上開啟、關閉和復原。
 
-這個套件有下列 entry：
-
-- `@chia1104/motoko-pi` 提供 [`createPiRuntime`](/docs/pi/the-runtime) 和 [`processHost(store)`](/docs/pi/the-host-contract#a-long-lived-process)。`processHost` 是 app 在長時間執行的行程裡傳給 runtime 的 host。它接受任何 store，例如 `@chia1104/motoko-node` 的 SQLite 檔案或 `@chia1104/motoko-store-postgres` 的資料庫。
-- `@chia1104/motoko-pi/tools` 提供 [`definePiTool`](/docs/pi/tools-for-pi)，用 pi-durable 自己的選項定義 app 的工具。
-- `@chia1104/motoko-pi/testing` 提供 [host conformance suite](/docs/pi/the-host-contract#checking-a-host) 和 `crashablePi`，給 host 的作者使用。
-- `@chia1104/motoko-pi/store` 提供[共用資料庫 store](/docs/pi/the-host-contract#shared-database-stores) 的基礎，`@chia1104/motoko-store-postgres` 和 `@chia1104/motoko-store-mysql` 都建立在它上面。
-- `@chia1104/motoko-pi/store/testing` 提供[共用資料庫 store 要執行的 suite](/docs/pi/the-host-contract#checking-a-store)。
-- `@chia1104/motoko-pi/sqlite` 提供 [`eraseConversations`](/docs/core/deleting-a-session)，也就是從 pi-durable 的 SQLite schema 抹除已刪除 session 的 SQL 陳述式。
-
 這個套件不使用任何 Node 內建模組。它可以在 Node 行程、Electron 或 Durable Object 裡執行。
 
 pi 是 peer dependency。請在 runtime 旁邊安裝 `1.12.0` 版的 `@earendil-works/pi-durable`、`pi-ai`、`chord` 和 `pi-schema`。app 從它們匯入模型、provider 和 storage。
@@ -26,6 +17,17 @@ npm i -E @earendil-works/pi-durable@1.12.0 @earendil-works/pi-ai@1.12.0 @earendi
 ## 用法 [#usage]
 
 <include meta='title="examples/notes-agent.ts"'>../../../../../packages/pi/examples/notes-agent.ts</include>
+
+## Entry [#entries]
+
+| Entry                               | 內容                                                                                                                                                                       |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@chia1104/motoko-pi`               | [`createPiRuntime`](/docs/pi/the-runtime)，以及 [`processHost(store)`](/docs/pi/the-host-contract#a-long-lived-process)，也就是長時間執行的行程用的 host，可搭配任何 store |
+| `@chia1104/motoko-pi/tools`         | [`definePiTool`](/docs/pi/tools-for-pi)，用 pi-durable 自己的選項定義 app 的工具                                                                                           |
+| `@chia1104/motoko-pi/testing`       | 給 host 作者：[host conformance suite](/docs/pi/the-host-contract#checking-a-host) 和 `crashablePi`                                                                        |
+| `@chia1104/motoko-pi/store`         | 給 store 作者：Postgres 和 MySQL store 的[基礎](/docs/pi/the-host-contract#shared-database-stores)                                                                         |
+| `@chia1104/motoko-pi/store/testing` | 給 store 作者：[共用資料庫 store 要執行的 suite](/docs/pi/the-host-contract#checking-a-store)                                                                              |
+| `@chia1104/motoko-pi/sqlite`        | 給 store 作者：[`eraseConversations`](/docs/core/deleting-a-session)，從 pi-durable 的 SQLite schema 抹除已刪除的 session                                                  |
 
 ## app 從 pi 匯入什麼 [#what-the-app-imports-from-pi]
 

@@ -1,5 +1,5 @@
 ---
-title: "client 和它的 transport"
+title: "Transport"
 description: "client 負責什麼、transport 負責什麼、MotokoTransport 介面，以及 WebSocket 和 HTTP transport 如何送出呼叫、follow session 和重新連線。"
 ---
 
@@ -59,7 +59,7 @@ app 可以用自己的路由和 controller 提供 Motoko，而不使用 `motokoH
 
 路徑函式是 app 的程式碼。它拋出的錯誤會原樣讓呼叫 reject，或從 `follow` 拋出。不以 `/` 開頭的路徑也會這樣，只是錯誤是 `TypeError`。不論哪種情況都沒有送出任何東西，所以這個錯誤不是可以重試的 `connection_closed`。
 
-請求和回答維持 handler 的格式。呼叫送出 JSON `{ method, params }`，得到 `{ result }` 或 `{ error }` 的回答，以及對應的狀態碼。follow 讀取一個 event stream。Node 的 `sessionEventStream` 和 `statusOf` 為 app 的路由提供這兩者，如 node 的 [app 自己的路由](/docs/node/calls-and-session-events-over-http#the-apps-own-routes)所述：
+請求和回答維持 handler 的格式。呼叫送出 JSON `{ method, params }`，得到 `{ result }` 或 `{ error }` 的回答，以及對應的狀態碼。follow 讀取一個 event stream。Node 的 `sessionEventStream` 和 `statusOf` 為 app 的路由提供這兩者，如 node 的 [app 自己的路由](/docs/node/serving-over-http#the-apps-own-routes)所述：
 
 ```ts
 const transport = httpTransport({

@@ -1,0 +1,16 @@
+{
+  "title": "Extend",
+  "description": "Write your own parts",
+  "icon": "Puzzle",
+  "root": true,
+  "pages": [
+    "---Runtimes---",
+    "../core/writing-a-runtime",
+    "---Hosts and stores---",
+    "../pi/the-host-contract",
+    "../durable/writing-a-session-store",
+    "---Protocol and transports---",
+    "../core/serving-calls",
+    "../wire"
+  ]
+}

@@ -21,6 +21,8 @@ const SUMMARY =
   "inside a page, such as `/docs/core/definitions`, has its Markdown at the same path with `.md` added.";
 
 const docsLlms = llms(source, {
+  // The sidebar's categories share the URL `/docs`, so none has a file of its own for the index to link.
+  section: () => false,
   // Fumadocs' own names and descriptions, but for the tree's root, which names the site and says how to read it.
   renderName: (node, { lang }) => {
     if (node === source.getPageTree(lang)) return "Motoko";
@@ -30,6 +32,7 @@ const docsLlms = llms(source, {
   renderDescription: (node, { lang }) => {
     if (node === source.getPageTree(lang)) return SUMMARY;
     if ("type" in node && node.type === "page") return source.getNodePage(node, lang)?.data.description ?? "";
+    if ("type" in node && node.type === "folder") return source.getNodeMeta(node, lang)?.data.description ?? "";
 
     return "";
   },

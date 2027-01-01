@@ -1,5 +1,5 @@
 ---
-title: "The client and its transports"
+title: "Transports"
 description: "What the client owns and what a transport owns, the MotokoTransport interface, and how the WebSocket and HTTP transports send calls, follow sessions and reconnect."
 ---
 
@@ -104,7 +104,7 @@ does not start with `/` does the same as a `TypeError`. Either way nothing is se
 The requests and the answers stay the handler's. A call sends JSON `{ method, params }` and is answered `{ result }`
 or `{ error }` with its status. A follow reads an event stream. Node's `sessionEventStream` and `statusOf` give the
 app's routes both, as node's
-[The app's own routes](/docs/node/calls-and-session-events-over-http#the-apps-own-routes) describes:
+[The app's own routes](/docs/node/serving-over-http#the-apps-own-routes) describes:
 
 ```ts
 const transport = httpTransport({
