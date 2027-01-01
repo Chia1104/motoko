@@ -58,7 +58,7 @@ what their answers mean. The parts of it:
 - **Thinking and turns.** A child takes its task's `thinkingLevel`, `maxTurns`, `maxToolCalls` and `maxRunCost`,
   else the parent session's. What it spends counts against its parent's `maxRunCost` too. `"off"`
   turns thinking off whatever the parent's level is. The limits bound the child's run as they bound
-  [a session's](/docs/core/what-a-session-runs-with). Give `maxTurns` to a task for an agent with an
+  [a session's](/docs/core/session-settings). Give `maxTurns` to a task for an agent with an
   [`output`](/docs/core/structured-answers), since a parent without a `maxTurns` leaves no limit on how often the
   agent may give an answer its `output` refuses. A child that reaches the limit gives an error, such as
   `The sub-agent ended without an answer (turn_limit: 3 turns).`
@@ -124,6 +124,6 @@ So when it sleeps, it waits on its children, not at the gate.
 
 ## On the durable runtime
 
-[The durable runtime](/docs/durable/what-it-runs#delegates) keeps the same rules for the children, their answers,
+[The durable runtime](/docs/durable/how-a-session-runs#delegates) keeps the same rules for the children, their answers,
 ownership, abort and deletion. It makes the children and submits the tasks in two steps of `advance`. It deletes the
 children before the parent, rather than in one commit.

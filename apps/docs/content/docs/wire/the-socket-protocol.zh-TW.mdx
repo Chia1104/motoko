@@ -5,7 +5,7 @@ description: "在一條 WebSocket 上承載 Motoko 的呼叫和連線所 follow 
 
 用戶端可以在一條 WebSocket 上發出 Motoko [呼叫協定](/docs/wire/the-call-protocol)的每個呼叫，並在同一條 socket 上 follow 多個 session。socket 承載 `callSchemas` 定義的每個呼叫，連同它的 params、result 和錯誤碼，由 `@chia1104/motoko-core` 的 `runCall` 在 instance 上執行。socket 加上它自己的 framing。它還加上兩個呼叫和一個錯誤，這些是因為一條 socket 要 follow 多個 session 才存在的。
 
-`@chia1104/motoko-wire/socket` 用 zod 把每個 frame 定義一次。伺服器端的 [`@chia1104/motoko-cloudflare` 的 `MotokoCapability`](/docs/cloudflare/serving-the-socket) import 它。用戶端的 [`@chia1104/motoko-client` 的 `webSocketTransport`](/docs/client/the-client-and-its-transports#over-a-websocket) 也 import 它。
+`@chia1104/motoko-wire/socket` 用 zod 把每個 frame 定義一次。伺服器端的 [`@chia1104/motoko-cloudflare` 的 `MotokoCapability`](/docs/cloudflare/serving-the-socket) import 它。用戶端的 [`@chia1104/motoko-client` 的 `webSocketTransport`](/docs/client/transports#over-a-websocket) 也 import 它。
 
 ## Frame [#frames]
 
@@ -52,4 +52,4 @@ Motoko 的 frame 無法解析，而 frame 有字串 `id` 可以回應時，伺�
 
 `MotokoMethod`、`MotokoParams<M>`、`MotokoResult<M>`、`MotokoCall` 和 `MotokoErrorCode` 是它們的型別。`CallFrame`、`ServerFrame` 和 `MotokoErrorBody` 分別是呼叫 frame、伺服器 frame 和錯誤內容的型別。
 
-[提供 socket 服務](/docs/cloudflare/serving-the-socket) 說明伺服器如何在這些 frame 上執行 follow，並跨越重新連線和物件的 hibernation。[用戶端的頁面](/docs/client/the-client-and-its-transports#over-a-websocket)說明用戶端如何把呼叫排入佇列，並在每次 `open` 時重新 follow。
+[提供 socket 服務](/docs/cloudflare/serving-the-socket) 說明伺服器如何在這些 frame 上執行 follow，並跨越重新連線和物件的 hibernation。[用戶端的頁面](/docs/client/transports#over-a-websocket)說明用戶端如何把呼叫排入佇列，並在每次 `open` 時重新 follow。

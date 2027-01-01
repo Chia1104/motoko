@@ -8,13 +8,25 @@ Chia1104 design system's ruled sheet and hobby mode's ASCII glyphs, in the palet
 
 - The docs are the packages' spec. `content/docs/<package>` holds each package's pages, ordered by its `meta.json`;
   tests cite a page by its title. A change in a package's behaviour updates its pages in the same change.
-- The top of the tree is a reader's way in, and holds no spec of its own: the introduction, a quickstart and a page on
-  choosing packages, each pointing into the packages' pages. `content/docs/meta.json` groups the packages under
-  separators: the contract, the runtimes, hosts and stores, the browser.
+- The top of the tree is a reader's way in, and holds no spec of its own: the introduction, a quickstart, a page on
+  choosing packages, and "Common tasks", which names the call and the page for each thing an app wants to do. A new
+  feature of an app's adds its line there.
+- The sidebar has three categories, by what the reader is doing, and its switcher shows one at a time. Build defines
+  agents and uses them in an app, Run is the runtimes, hosts and stores, and Extend is for the author of a runtime, a
+  store or a transport. Each is a root folder, `content/docs/(build)`, `(run)` and `(extend)`, that holds only a
+  `meta.json` and its translation. It lists pages by path, such as `../core`, so a page stays in its package's folder and
+  its URL names no category. A new package or an author's page adds its line to one of them, and a page belongs to one
+  category alone. The switcher opens a category at the first page it lists outside a folder, else at its first
+  folder's index, and shows its `icon`, which `src/lib/source.ts` names, and its `description`, in about 24 letters.
+  `/llms.txt` lists the pages under them.
+- What holds on every runtime is in core's pages, and a runtime's pages say only how that runtime does it and what it
+  adds. core's "Approvals" says how an app decides a call, and pi's "Durable approval" how motoko-pi parks it. A
+  package's `meta.json` groups its pages by what the reader is doing, with its API page last.
 - The pages are written for the developer of an app that uses Motoko. A page leads with what the app calls and
-  does, then the behaviour behind it. What only the author of a runtime, a host or a store needs, such as a
-  conformance suite, goes on its own page after a separator in the package's `meta.json`, as core's "Writing a
-  runtime" and pi's "The host contract" do.
+  does, then the behaviour behind it. Settings or outcomes a reader compares go in a table, and a list of more than
+  about seven items gets headings. What only the author of a runtime, a host or a store needs, such as a
+  conformance suite, goes on its own page, which `(extend)/meta.json` lists and the package's `meta.json` leaves out, as core's
+  "Writing a runtime" and pi's "The host contract" do.
 - Prose keeps one idea to a sentence, names the actor, and calls one thing by one name. A colon comes only before a
   list or an example, never between two clauses, and nothing stands in for a dash.
 - A package's index page says what the package is, installs it, lists its entries and shows its usage. Every page has

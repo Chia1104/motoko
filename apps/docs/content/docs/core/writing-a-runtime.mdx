@@ -47,7 +47,7 @@ The `setup` holds what the runtime under test serves:
 - `defaultModel` is the model of a new session that names none, when its agent names none either.
 - `deliverReply` hands an ask's answer to `reply` in the same runtime.
 - `autoApprove` decides the calls the session's rule or the agent's policy gates. The runtime asks it as its
-  `autoApprove` option says ([Calls the app decides](/docs/core/what-a-session-runs-with#calls-the-app-decides)).
+  `autoApprove` option says ([Calls the app decides](/docs/core/approvals#calls-the-app-decides)).
 - `images` is given only in the cases of the image store. The runtime keeps images in that store, as its `images`
   option says ([An image store](/docs/core/images#an-image-store)).
 
@@ -58,9 +58,9 @@ and the test runner prints it. The cases are in [`packages/core/src/testing`](ht
 They check what these pages say of every runtime:
 
 - sessions, their streams and what they run with: [The session contract](/docs/core/the-session-contract),
-  [Creating a session again](/docs/core/creating-a-session-again),
+  [Retrying createSession](/docs/core/retrying-createsession),
   [Listing and naming sessions](/docs/core/listing-and-naming-sessions) and
-  [What a session runs with](/docs/core/what-a-session-runs-with);
+  [Session settings](/docs/core/session-settings);
 - tools, checks and approvals: [Definitions](/docs/core/definitions);
 - a session's state: [Session state](/docs/core/session-state);
 - sub-agents: [Delegates](/docs/core/delegates);

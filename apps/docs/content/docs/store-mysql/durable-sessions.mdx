@@ -7,7 +7,7 @@ description: "The /durable entry, which keeps the durable runtime's sessions in 
 [`SessionStore`](/docs/durable/the-session-store) of [`@chia1104/motoko-durable`](/docs/durable)'s runtime, in this
 package's tables. The store does not own the pool. The entry loads neither motoko-pi nor pi-durable. It takes a pool of
 its own created with `multipleStatements: true`, as the lease store does, and throws a `TypeError` for any other pool.
-[A pool of its own](/docs/store-mysql/a-pool-of-its-own) explains why.
+[The pool](/docs/store-mysql/the-pool) explains why.
 
 ```npm
 npm i @chia1104/motoko-core@beta @chia1104/motoko-durable@beta @chia1104/motoko-store-mysql@beta mysql2

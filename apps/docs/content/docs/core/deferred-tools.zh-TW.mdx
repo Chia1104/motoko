@@ -21,7 +21,7 @@ description: "deferred tool 的呼叫如何在別處開始工作並暫停到回�
 4. 它暫停，直到回覆送達或期限已過。stream 顯示帶有期限的 `reply:wait`。view 把呼叫顯示為 `awaiting_reply`，直到呼叫再次執行並結束。
 5. 被喚醒後，它把回覆的 `text` 當作結果回傳。回覆標示 `isError` 時，結果是錯誤結果。期限一過，結果就是 `No reply came in time.`，之後不會再有回覆落地。
 
-這些紀錄屬於 motoko-pi。[durable runtime](/docs/durable/what-it-runs#deferred-tools) 依相同順序把它們保存在 session 的 log 裡。已經通過關卡的呼叫不會再被把關，即使那時 session 的規則已經會把關它的 tier。
+這些紀錄屬於 motoko-pi。[durable runtime](/docs/durable/how-a-session-runs#deferred-tools) 依相同順序把它們保存在 session 的 log 裡。已經通過關卡的呼叫不會再被把關，即使那時 session 的規則已經會把關它的 tier。
 
 <Callout type="warn" title="start 可能再次執行">
   在暫停之前當機，會以同一個 `requestId` 和同一個回覆地址重新執行呼叫。所以 `start` 開始的工作必須依 `requestId` 保持冪等，和 `submit` 一樣。
@@ -71,8 +71,8 @@ runtime 的 `replyRetry` 選項決定信差如何重試：
 
 在延遲喚醒或重啟之後，如果某次嘗試會晚於第一次嘗試之後 `giveUpMs` 才執行，就不做這次嘗試。它最後一次回報的錯誤是 `REPLY_DEADLINE_PASSED`。省略的欄位都取 core 的 `REPLY_RETRY` 的值。超出範圍的值會在建立 runtime 時丟出 `TypeError`。
 
-[durable runtime](/docs/durable/what-it-runs#asks) 對回答、重試、放棄和刪除，維持相同的規則。它把待遞送的回答保存在 session 的文件裡，並在 `advance` 的一個步驟裡遞送。
+[durable runtime](/docs/durable/how-a-session-runs#asks) 對回答、重試、放棄和刪除，維持相同的規則。它把待遞送的回答保存在 session 的文件裡，並在 `advance` 的一個步驟裡遞送。
 
 ### 聯絡發問者 [#reaching-the-asker]
 
-`deliverReply` 是 app 聯絡發問者的 home 的方式。它可以呼叫同一個 runtime 的 `session.reply`、叢集的用戶端，或 Durable Object 的 stub。叢集的話，[轉送](/docs/node/forwarding-experimental) 會把呼叫送到 home。Durable Object 的話，請看 [object 之間的 ask](/docs/cloudflare/asks-between-objects)。
+`deliverReply` 是 app 聯絡發問者的 home 的方式。它可以呼叫同一個 runtime 的 `session.reply`、叢集的用戶端，或 Durable Object 的 stub。叢集的話，[轉送](/docs/node/forwarding) 會把呼叫送到 home。Durable Object 的話，請看 [object 之間的 ask](/docs/cloudflare/asks-between-objects)。

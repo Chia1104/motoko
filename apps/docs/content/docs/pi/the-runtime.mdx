@@ -1,6 +1,6 @@
 ---
 title: "The runtime"
-description: "How an app creates the pi runtime, what its options do, how an instance opens and closes, how a busy session takes inputs, and what the runtime reports."
+description: "How an app creates the pi runtime, what its options do, how an instance opens and closes, how it keeps waiting inputs, and what the runtime reports."
 ---
 
 An app calls `createPiRuntime` once, with its agents, a host, model access and ports. It then gets an instance per
@@ -137,7 +137,7 @@ the app's database, such as `@chia1104/motoko-node`'s SQLite files or `@chia1104
       type: "(call, api, context) => boolean | Promise<boolean>",
       description: "Decides a call the session's rule or the agent's policy gates, before an operator is asked.",
       default: "none: an operator decides every gated call",
-      typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",
+      typeDescriptionLink: "/docs/core/approvals#calls-the-app-decides",
     },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",
@@ -162,16 +162,14 @@ A `ports` object may itself be callable, and `models` may be pi's function.
 
 Without `deliverReply`, `submit` refuses an input with `replyTo`.
 
-`PiRuntime` and `PiInstance` are core's `MotokoRuntime` and `MotokoInstance` with pi-durable's lifecycle on top. The
-lifecycle adds `recover`, `inspect`, `state`, `open`, `resume`, `refreshModels`, `refreshExtensions` and `close`. The
-rest comes from [the session contract](/docs/core/the-session-contract). That is `runtime.get` and `runtime.close`, an
-instance's `createSession`, `listSessions`, `usage`, `export`, `import` and `session`, and every method of a session.
+`PiRuntime` and `PiInstance` are core's `MotokoRuntime` and `MotokoInstance` with pi-durable's lifecycle on top. Every
+other call is in [the session contract](/docs/core/the-session-contract).
 
 ## An instance's lifecycle
 
 `runtime.get(agent, name)` returns the instance `name` of `agent`. The runtime holds one instance per scope. While the
-app holds a handle, `runtime.get` returns that same handle. `runtime.get` throws a `TypeError` for an agent that is not
-one of the runtime's, and after `runtime.close()`.
+app holds a handle, `runtime.get` returns that same handle. `runtime.get` throws a `TypeError` for an agent that is
+not one of the runtime's, and after `runtime.close()`.
 
 An instance opens at its first call. Opening takes the scope's lease from the host, opens the storage and opens one
 pi-durable Harness. It then carries on the work the last writer left. Each open calls `modelsFor`, `extensionsFor`,
@@ -207,45 +205,36 @@ With `closeIdleAfterMs`, an instance closes once idle and reopens at its next ca
 ([Closing idle instances](/docs/pi/closing-idle-instances)). After a restart, `runtime.recover()` opens the instances
 the last process left with work ([Recovering after a restart](/docs/pi/recovering-after-a-restart)).
 
-## Inputs to a busy session
+## Waiting inputs
 
-A session is a pi-durable conversation. When the app submits an input to a busy session, `whenBusy` says what happens
-to it:
+[Sending messages](/docs/core/sending-messages#to-a-busy-session) says what `whenBusy`, `withdraw` and `abort` do on
+any runtime. A session is a pi-durable conversation, and `queue` is pi-durable's follow-up. This section says how
+motoko-pi stores the inputs that wait, and when their changes apply.
 
-- `queue` is the default and is pi-durable's follow-up. The input waits for the run's answer and then starts the next
-  run.
-- `steer` joins the run going on at the end of its current tool round. The model reads the input before its next
-  reply.
-- `reject` makes `submit` throw `SessionBusyError` instead.
-
-With no run going, an input of any of the three starts a run. The session's stream lists the inputs that wait as
-`queue` events, and it marks a steer's `user` event ([wire](/docs/wire/events#steering-and-the-queue)).
-
-`withdraw` takes back an input that is still waiting, by the `submissionId` that its `submit` returned. It rejects with
-`InvalidRequestError` for a submission the session does not hold, and for an ask's input. `abort` takes back
-every input that waits, as pi-durable's abort does, and resolves with those that are not asks. It takes them back at
-once, but resolves only when the session is idle, so a tool that ignores its `signal` holds the answer up. An `abort`
-that rejects meanwhile, such as when the instance closes, has taken the inputs already, and a later one does not list
-them.
+`abort` takes the waiting inputs back at once, but resolves only when the session is idle, so a tool that ignores its
+`signal` holds the answer up. An `abort` that rejects meanwhile, such as when the instance closes, has taken the
+inputs already, and a later one does not list them.
 
 The runtime stores a steer as a `motoko.steer` entry rather than `pi.user`, whichever run the steer lands in. The
 stream can then tell an input that joined a run from one that a failed run handed to the next. The runtime stores any
 other input that carries more than its text and images, such as `metadata`
 ([Input metadata](/docs/pi/app-extensions#input-metadata)) or a `context`
-([A message's context](/docs/core/what-a-session-runs-with#a-messages-context)), as `motoko.input`.
-pi-durable's `steeringMode` and `followUpMode` in `settings` say whether a boundary takes the first waiting steer or
-follow-up, or all of them.
+([A message's context](/docs/core/sending-messages#a-messages-context)), as `motoko.input`. pi-durable's
+`steeringMode` and `followUpMode` in `settings` say whether a boundary takes the first waiting steer or follow-up, or
+all of them.
 
-A waiting input's `configure` ([A message's change](/docs/core/what-a-session-runs-with#a-messages-change)) waits in a
+### When a waiting input's change applies
+
+A waiting input's `configure` ([A message's change](/docs/core/sending-messages#a-messages-change)) waits in a
 `runtime.input-changes` document. When a run answers while an input with a change waits, the agent's `onYield` hook
 asks for a `runtime.input-changes` task. The task's commit applies the changes of the inputs that pi-durable places
 next, before it places them, and `followUpMode` says which inputs those are. The stream shows the task as a wrap-up
-([`afterRun`](/docs/pi/app-extensions#afterrun)). When an app's `onYield` hook decides with tasks, the runtime adds its
-task to them. When the app's hook decides that the run continues, the runtime asks for its task in place of the
+([`afterRun`](/docs/pi/app-extensions#afterrun)). When an app's `onYield` hook decides with tasks, the runtime adds
+its task to them. When the app's hook decides that the run continues, the runtime asks for its task in place of the
 continue, and the task hands the continuation back. pi-durable takes the continuation in the commit after the task,
-unless a message waits then, which it places instead. A round of the agent's `answer`, which ends the run too, asks for
-the task from the `afterTools` hook, and the stream shows no wrap-up for it. A run that ends any other way leaves its
-inputs to the next `submit`, `continue` or ask, whose commit applies their changes as it places them.
+unless a message waits then, which it places instead. A round of the agent's `answer`, which ends the run too, asks
+for the task from the `afterTools` hook, and the stream shows no wrap-up for it. A run that ends any other way leaves
+its inputs to the next `submit`, `continue` or ask, whose commit applies their changes as it places them.
 
 pi-durable places some inputs with no commit of the runtime's before it:
 
@@ -291,8 +280,7 @@ type InstanceReport =
 A report with `source: "pi"` carries pi-durable's report exactly as pi-durable gave it, such as a tool task that
 faulted or a storage failure. The runtime's own kinds mean the following:
 
-- `listener_error`: the runtime could not turn a session's commit into events, or `onEvent` threw or
-  rejected.
+- `listener_error`: the runtime could not turn a session's commit into events, or `onEvent` threw or rejected.
 - `close_failed` and `lease_release_failed`: closing the Harness or releasing the lease failed.
 - `arm_failed`: an `alarm` host's `arm` failed.
 - `models_failed`: `modelsFor` failed for the instance
@@ -306,18 +294,18 @@ faulted or a storage failure. The runtime's own kinds mean the following:
   ([Durable approval](/docs/pi/durable-approval#calls-autoapprove-decides)).
 
 `request_failed` is a model request its provider failed, or a compaction that got no summary for another reason. Its
-`error` is the provider's own text, which [no client reads](/docs/wire/events#what-a-client-reads-of-an-error), so this
-is where an app logs it. `attempt` counts from 1, and `model` is there for a `reply` only. `gaveUp` is `false` while the
-run or the compaction goes on: the request is sent again, or a compaction follows an overflow. An abort before then ends
-the run with no further report. The runtime reads these from the session's commits as `onEvent` does, so it reports none
-that [`onEvent` would not hear](/docs/pi/events-from-committed-state#every-sessions-events).
+`error` is the provider's own text, which [no client reads](/docs/wire/events#what-a-client-reads-of-an-error), so
+this is where an app logs it. `attempt` counts from 1, and `model` is there for a `reply` only. `gaveUp` is `false`
+while the run or the compaction goes on: the request is sent again, or a compaction follows an overflow. An abort
+before then ends the run with no further report. The runtime reads these from the session's commits as `onEvent` does,
+so it reports none that [`onEvent` would not hear](/docs/pi/events-from-committed-state#every-sessions-events).
 
 `state_invalid` names a state by `state`, whose stored value its schema refuses, with the schema's `error`. It read as
 its `initial` ([Session state](/docs/core/session-state#changing-its-shape)).
 
-`image_missing` names an image the image store no longer holds. The model read it as text instead.
-`image_read_failed` names an image the store failed to give after the tries that its `retry` allows. The model read
-that image as text too ([An image store](/docs/core/images#an-image-store)).
+`image_missing` names an image the image store no longer holds. The model read it as text instead. `image_read_failed`
+names an image the store failed to give after the tries that its `retry` allows. The model read that image as text too
+([An image store](/docs/core/images#an-image-store)).
 
 `reply_failed` names an ask whose reply `deliverReply` failed to deliver. The runtime tries again unless `gaveUp` is
 true. The runtime also reports `reply_failed`, with `gaveUp` and `attempt: 0`, for an ask whose request was first

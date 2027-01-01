@@ -4,43 +4,88 @@ description: "The runtime, instance and session calls every Motoko runtime imple
 ---
 
 An app drives its agents through three objects. A runtime serves instances, an instance holds sessions, and a session
-takes the app's messages and runs:
+takes the app's messages and runs.
+
+## The runtime
 
 ```ts
 runtime.get(agent | kind, name): MotokoInstance  // the instance `name` of the agent
 runtime.close()                                 // lets go of what it holds; calls on its instances reject afterwards
+```
+
+`runtime.get` takes the agent's definition or its kind. It throws a `TypeError` for an agent that is not one of the
+runtime's, and for a definition that is not the one the runtime was given for that kind.
+
+## An instance
+
+```ts
 instance.scope · instance.agent                 // { kind, name }, and the agent's definition
 instance.createSession({ model?, thinkingLevel?, maxTurns?, maxToolCalls?, maxRunCost?, tools?, requiresApproval?, budget?, metadata?, requestId? })
 instance.listSessions() · session(id)          // [{ id, createdAt, updatedAt, title?, metadata?, status }], oldest first
 instance.usage()                                // { total, models }: what its sessions spent
 instance.export()                               // its sessions as a snapshot, once every one has settled
 instance.import(snapshot)                       // { sessionIds }: makes a snapshot's sessions in an instance that holds none; safe to run again
+```
+
+[Session settings](/docs/core/session-settings) explains `createSession`'s options, and
+[Retrying createSession](/docs/core/retrying-createsession) its `requestId`. See also
+[Listing and naming sessions](/docs/core/listing-and-naming-sessions),
+[Usage and budgets](/docs/core/usage-and-budgets) and [Moving an instance](/docs/core/moving-an-instance).
+
+## Messages and runs
+
+```ts
 session.submit({ text, context?, images?, requestId, whenBusy?, replyTo?, metadata?, details?, requiresApproval?, configure? })  // { submissionId, title? }; idempotent on requestId; replyTo makes an ask
 session.continue({ requestId, requiresApproval?, configure? })  // carries on a run that ended without an answer; idempotent
-session.withdraw(submissionId)                  // { outcome: "withdrawn", input } or { outcome: "already_placed" | "settled" }
 session.wait(submissionId, { signal? })         // { status: "answered", text, data? } or { status: "unanswered", reason, code?, error? }
-session.events({ from?, live?, signal? })       // AsyncIterable<{ cursor, event }>; live: false ends at the newest commit
+session.withdraw(submissionId)                  // { outcome: "withdrawn", input } or { outcome: "already_placed" | "settled" }
+session.abort()                                 // { withdrawn }, the inputs that waited
+```
+
+See [Sending messages](/docs/core/sending-messages), [Waiting for an answer](/docs/core/waiting-for-an-answer) and
+[Continuing a run](/docs/core/continuing-a-run).
+
+## Decisions and replies
+
+```ts
 session.approve([{ toolCallId, approved, comment? }])  // [{ toolCallId, outcome: "applied" | "already_decided" }]; all of the batch, or none
 session.reply({ toolCallId, token, text, isError? })  // { outcome: "applied" | "already_replied" }
-session.abort()                                 // { withdrawn }, the inputs that waited
-session.compact({ instructions? })              // resolves once admitted; the stream shows it go
-session.configure({ model?, thinkingLevel?, maxTurns?, maxToolCalls?, maxRunCost?, tools?, requiresApproval?, budget?, metadata? })  // one commit; null puts back the agent's
+```
+
+`approve` decides calls that wait for a person ([Approvals](/docs/core/approvals)). `reply` answers a deferred tool's
+call ([Deferred tools](/docs/core/deferred-tools)).
+
+## Reading a session
+
+```ts
+session.events({ from?, live?, signal? })       // AsyncIterable<{ cursor, event }>; live: false ends at the newest commit
 session.info()                                  // the session as listSessions lists it, a child session too
-session.settings()                              // { model, thinkingLevel, maxTurns?, maxToolCalls?, maxRunCost?, tools, requiresApproval?, budget?, metadata? }
 session.usage()                                 // { total, models }: what it and its child sessions spent
 session.contextTokens()                         // how many tokens its next model request holds
 session.image(ref)                              // base64 of an image it stored by reference, or undefined
-session.rename(title | null)                    // its title; null puts back its first message's
-session.delete()                                // with its child sessions
 ```
-
-`runtime.get` takes the agent's definition or its kind. It throws a `TypeError` for an agent that is not one of the
-runtime's, and for a definition that is not the one the runtime was given for that kind.
 
 `session.events()` follows the session on until the instance closes, `signal` aborts or the loop stops. With
 `live: false`, it ends once it reaches the session's newest commit, having sent what folds into the session's view as
 that commit left it. A reader that needs the session only as it stands takes it, such as a tool that reads another
 session's history. It also ends while a run is under way, and shows the run as far as it went.
+
+[Events](/docs/wire/events) lists every event.
+
+## Changing a session
+
+```ts
+session.configure({ model?, thinkingLevel?, maxTurns?, maxToolCalls?, maxRunCost?, tools?, requiresApproval?, budget?, metadata? })  // one commit; null puts back the agent's
+session.settings()                              // { model, thinkingLevel, maxTurns?, maxToolCalls?, maxRunCost?, tools, requiresApproval?, budget?, metadata? }
+session.rename(title | null)                    // its title; null puts back its first message's
+session.compact({ instructions? })              // resolves once admitted; the stream shows it go
+session.delete()                                // with its child sessions
+```
+
+See [Session settings](/docs/core/session-settings), [Compacting a session](/docs/core/compacting-a-session) and
+[Deleting a session](/docs/core/deleting-a-session).
+
+## Types
 
 The types are `MotokoRuntime`, `MotokoInstance` and `MotokoSession`, with their inputs and results. A runtime package
 implements them. [`@chia1104/motoko-pi`](/docs/pi/the-runtime) implements them on pi-durable, and

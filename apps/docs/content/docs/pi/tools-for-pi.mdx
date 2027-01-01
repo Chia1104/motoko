@@ -73,7 +73,7 @@ of pi at runtime, so a client may import an agent that has a pi tool. The tool's
     threw, and reports it to `onReport`. The call itself stands.
   - Only programs' calls have one, so a tool with a `subject` also names `"tools"` in its `callers`. `definePiTool`
     throws a `TypeError` for one that does not.
-- A pi tool is one of its agent's tools like any other. A session's [`tools`](/docs/core/what-a-session-runs-with)
+- A pi tool is one of its agent's tools like any other. A session's [`tools`](/docs/core/session-settings)
   choose it, and its `tier` goes through the agent's policy. The [gate](/docs/pi/durable-approval#nested-calls) asks
   before a script's call of it as it asks before the model's.
 - A session's settings list a pi tool while the session may use it, also while the model is not offered the tool. A

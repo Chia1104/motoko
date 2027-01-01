@@ -3,7 +3,7 @@ title: "Durable session"
 description: "/durable entry 把 durable runtime 的 session 存在 MySQL store 的資料表裡，這一頁說明它接受的連線池、它保留的兩個資料表，以及每次寫入的成本。"
 ---
 
-`@chia1104/motoko-store-mysql/durable` 的 `createMysqlSessionStore(pool)` 在這個套件的資料表裡，建立 [`@chia1104/motoko-durable`](/docs/durable) runtime 的 [`SessionStore`](/docs/durable/the-session-store)。store 不擁有這個連線池。這個 entry 既不載入 motoko-pi，也不載入 pi-durable。它和 lease store 一樣，接受一個以 `multipleStatements: true` 建立的專用連線池，其他連線池都會讓它拋出 `TypeError`。[專用的連線池](/docs/store-mysql/a-pool-of-its-own)說明原因。
+`@chia1104/motoko-store-mysql/durable` 的 `createMysqlSessionStore(pool)` 在這個套件的資料表裡，建立 [`@chia1104/motoko-durable`](/docs/durable) runtime 的 [`SessionStore`](/docs/durable/the-session-store)。store 不擁有這個連線池。這個 entry 既不載入 motoko-pi，也不載入 pi-durable。它和 lease store 一樣，接受一個以 `multipleStatements: true` 建立的專用連線池，其他連線池都會讓它拋出 `TypeError`。[連線池](/docs/store-mysql/the-pool)說明原因。
 
 ```npm
 npm i @chia1104/motoko-core@beta @chia1104/motoko-durable@beta @chia1104/motoko-store-mysql@beta mysql2

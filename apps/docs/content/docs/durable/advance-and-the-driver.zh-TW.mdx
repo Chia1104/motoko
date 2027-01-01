@@ -88,7 +88,7 @@ app 呼叫 `abort`，runtime 就在 store 裡標記這次 run。為這次 run �
 3. 每次 commit 在生效後丟出一次錯誤；
 4. 每次 start 同時執行兩次。
 
-每次執行都必須歸併成和正常執行相同的 view，時間和回覆的用量除外。再次執行的步驟會在 session 的 [provider session id](/docs/durable/what-it-runs#the-provider-session) 下重送請求，provider 會從快取讀取重送請求中更多的內容。
+每次執行都必須歸併成和正常執行相同的 view，時間和回覆的用量除外。再次執行的步驟會在 session 的 [provider session id](/docs/durable/how-a-session-runs#the-provider-session) 下重送請求，provider 會從快取讀取重送請求中更多的內容。
 
 另外兩個案例會中止 session。一個在重試要 sleep 一小時的時候中止，run 必須在 suite 的逾時內結束。另一個在回覆串流途中中止，run 必須保留已經串流的內容。
 

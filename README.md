@@ -8,6 +8,7 @@ The same agent definition runs in Electron, on Node.js, or in a Cloudflare Durab
 
 [Quickstart](https://motoko.chia1104.dev/docs/quickstart) ·
 [Choosing packages](https://motoko.chia1104.dev/docs/choosing-packages) ·
+[Common tasks](https://motoko.chia1104.dev/docs/common-tasks) ·
 [Documentation](https://motoko.chia1104.dev)
 
 > [!WARNING]
@@ -31,7 +32,7 @@ await session.submit({
 });
 ```
 
-While the agent looks up the ticket, Fuchikoma adds “Mention the refund.” Submit that message with
+While the agent looks up the ticket, Fuchikoma adds "Mention the refund." Submit that message with
 `whenBusy: "steer"` and the agent reads it as soon as the current tool round finishes.
 
 If sending the reply requires approval, Motoko saves the pending call. With persistent storage,
@@ -43,30 +44,21 @@ SQLite setup, and how to wait for an answer.
 
 ## Features
 
-- **One agent definition, multiple hosts.** Run locally on SQLite in Electron, on a Node server
-  with Postgres or MySQL, or in a Cloudflare Durable Object with its own SQLite database.
-- **Restarts and crashes lose no committed work.** pi-durable commits every message, tool call and
-  decision before anything is shown. Opening an instance carries on what the last process left, and
-  `runtime.recover()` reopens unfinished instances after a restart without waiting for a call.
-- **Approvals that outlive the process.** A call waiting for approval is parked in committed state,
-  so it can still be approved or declined after a restart. Each session can run with a subset of the
-  agent's tools and its own approval rule.
-- **Each caller gets their own instance.** A multi-user server resolves models and ports (the app's
-  capabilities that tools call) from the instance's scope, so a run resumed after a restart finds its
-  caller's credentials again and never anyone else's. Instances nobody uses close and release their
-  leases.
-- **Steer a run while it is going.** A message sent during a run either joins it once the current
-  tool round has its results, or waits as a follow-up that starts the next run. A queued message can
-  be withdrawn before the agent reads it.
-- **Agents that work together.** A delegate runs one sub-agent, or several at once, in child sessions
-  and makes the tool's result of their answers. A deferred tool starts work elsewhere, such as in
-  another instance, and its result is the reply. Neither holds a process while it waits.
-- **One client, resumable by cursor.** Each session's events come from committed state. The client
-  folds them into a view and resumes from its cursor after a dropped connection or a server restart,
-  over a WebSocket to a Durable Object or HTTP and SSE to a Node server. `/react` adds hooks for a
-  session and the session list.
-- **Several Node servers on one database (experimental).** An instance runs on whichever node holds
-  its lease. A node refused the lease forwards the call there in one hop, with no message queue.
+- **One agent definition, multiple hosts.** SQLite in Electron or Node, Postgres or MySQL behind Node servers, or a
+  Cloudflare Durable Object.
+- **Restarts and crashes lose no committed work.** pi-durable commits every message, tool call and decision before a
+  client sees it. `runtime.recover()` carries unfinished work on after a restart.
+- **Approvals outlive the process.** A call that waits for a person is stored, so the decision can come after a restart.
+- **Each caller gets their own instance.** Keys and ports come from the instance, never from a request, so a resumed run
+  uses its own caller's credentials.
+- **Users steer a run while it goes on.** A message can join the run or wait behind it, and a waiting one can be
+  withdrawn.
+- **Agents work together.** A delegate hands tasks to sub-agents. A deferred tool waits for work elsewhere. Neither holds
+  a process while it waits.
+- **The client resumes by cursor.** It works over a WebSocket to a Durable Object or HTTP and SSE to a Node server, with
+  React hooks.
+- **Several Node servers can share a database (experimental).** A server forwards each call to the one that holds the
+  instance's lease.
 
 ## Choosing a runtime
 

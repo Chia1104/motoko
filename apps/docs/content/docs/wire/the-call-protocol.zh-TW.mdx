@@ -45,7 +45,7 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 
 ## Input [#inputs]
 
-`submit` 把文字送到 session。它的 `images` 是模型和文字一起讀取的圖片，依序排列（[圖片](/docs/core/images)）。它不接受 `details`、`context` 和 `requiresApproval`，只有 app 的伺服器能給 input 這些（[訊息的 details](/docs/wire/events#a-messages-details)、[訊息的 context](/docs/core/what-a-session-runs-with#a-messages-context)、[Input 的核准規則](/docs/core/what-a-session-runs-with#an-inputs-approval-rule)）。它的 `whenBusy` 是預設值 `queue`、`steer` 或 `reject`（[Steer 和佇列](/docs/wire/events#steering-and-the-queue)）。只有在 run 或收尾進行中時，`whenBusy` 才有作用。其他時候，每個 input 都會開始一次 run。結果的 `submissionId` 是 `withdraw` 在 input 等待期間收回它時要用的值。結果的 `title` 是伺服器接受這個 input 當下 session 的標題，和 `listSessions` 那時列出的相同。ask 的結果沒有 `title`，還沒有標題的 session 也沒有。
+`submit` 把文字送到 session。它的 `images` 是模型和文字一起讀取的圖片，依序排列（[圖片](/docs/core/images)）。它不接受 `details`、`context` 和 `requiresApproval`，只有 app 的伺服器能給 input 這些（[訊息的 details](/docs/wire/events#a-messages-details)、[訊息的 context](/docs/core/sending-messages#a-messages-context)、[Input 的核准規則](/docs/core/approvals#an-inputs-approval-rule)）。它的 `whenBusy` 是預設值 `queue`、`steer` 或 `reject`（[Steer 和佇列](/docs/wire/events#steering-and-the-queue)）。只有在 run 或收尾進行中時，`whenBusy` 才有作用。其他時候，每個 input 都會開始一次 run。結果的 `submissionId` 是 `withdraw` 在 input 等待期間收回它時要用的值。結果的 `title` 是伺服器接受這個 input 當下 session 的標題，和 `listSessions` 那時列出的相同。ask 的結果沒有 `title`，還沒有標題的 session 也沒有。
 
 `withdraw` 收回仍在等待 run 的 input。它的 `outcome` 是以下三個值之一：
 
@@ -53,7 +53,7 @@ description: "用戶端對 instance 發出的每個呼叫，依 callSchemas 的�
 - `already_placed`：run 先取走了 input。
 - `settled`：input 已經回答、收回或丟棄。所以用戶端可以再送一次同樣的 `withdraw`，但只有第一次的回應帶有 `input`。
 
-`abort` 停止 run，也收回所有等待中的 input。run 目前為止產生的內容會保留，run 以 `aborted` 結束。結果的 `withdrawn` 依提交順序列出收回的 input，讓用戶端能把它們放回輸入框。每一項的欄位和 [`queue` 事件](/docs/wire/events#steering-and-the-queue)裡的相同，另外帶有 `images`，和 `user` 事件一樣是內嵌或以參照表示。以參照表示的圖片仍然可以用 `image` 呼叫讀取。ask 的 input 不會列出，因為提問的一方會收到回答。再送一次 `abort` 只會列出這段期間新加入等待的 input，所以呼叫途中斷線的用戶端無法再要一次這份清單。在 motoko-pi 上，run 停下之後才會回答這個呼叫，所以 proxy 的逾時也可能中斷它（[送給忙碌 session 的 input](/docs/pi/the-runtime#inputs-to-a-busy-session)）。
+`abort` 停止 run，也收回所有等待中的 input。run 目前為止產生的內容會保留，run 以 `aborted` 結束。結果的 `withdrawn` 依提交順序列出收回的 input，讓用戶端能把它們放回輸入框。每一項的欄位和 [`queue` 事件](/docs/wire/events#steering-and-the-queue)裡的相同，另外帶有 `images`，和 `user` 事件一樣是內嵌或以參照表示。以參照表示的圖片仍然可以用 `image` 呼叫讀取。ask 的 input 不會列出，因為提問的一方會收到回答。再送一次 `abort` 只會列出這段期間新加入等待的 input，所以呼叫途中斷線的用戶端無法再要一次這份清單。在 motoko-pi 上，run 停下之後才會回答這個呼叫，所以 proxy 的逾時也可能中斷它（[等待中的 input](/docs/pi/the-runtime#waiting-inputs)）。
 
 `compact` 要求一次 compaction，`instructions` 說明摘要應該保留什麼。伺服器接受這次 compaction 後就回應，stream 會顯示 compaction 的進行（[Compaction](/docs/wire/events#compactions)）。
 

@@ -36,14 +36,14 @@ registerRuntimeConformance({ describe, it }, name, async (use) => {
 - `models` 是 pi-ai 的模型存取，suite 在 pi-ai 的 faux provider 上編排它的回覆。所以 suite 可以離線執行。
 - `defaultModel` 是新 session 沒有指定模型、它的 agent 也沒有指定時使用的模型。
 - `deliverReply` 把 ask 的回答交給同一個 runtime 的 `reply`。
-- `autoApprove` 決定 session 的規則或 agent 的 policy 把關的呼叫。runtime 依它的 `autoApprove` 選項詢問它（[由 app 決定的呼叫](/docs/core/what-a-session-runs-with#calls-the-app-decides)）。
+- `autoApprove` 決定 session 的規則或 agent 的 policy 把關的呼叫。runtime 依它的 `autoApprove` 選項詢問它（[由 app 決定的呼叫](/docs/core/approvals#calls-the-app-decides)）。
 - `images` 只在 image store 的案例裡提供。runtime 依它的 `images` 選項，把圖片存在那個 store 裡（[圖片 store](/docs/core/images#an-image-store)）。
 
 每個案例處理的 instance，名稱都不和其他案例重複。所以案例之間從不共用資料，即使在共用的資料庫上也一樣。
 
 suite 註冊每個 runtime 都必須通過的案例，案例只透過契約操作 runtime。每個案例的名稱說明它檢查什麼，測試執行器會印出來。案例在 [`packages/core/src/testing`](https://github.com/Chia1104/motoko/tree/main/packages/core/src/testing)。它們檢查以下頁面對每個 runtime 的說明：
 
-- session、它們的 stream 和執行設定：[session 契約](/docs/core/the-session-contract)、[再次建立 session](/docs/core/creating-a-session-again)、[列出與命名 session](/docs/core/listing-and-naming-sessions)和 [session 的執行設定](/docs/core/what-a-session-runs-with)；
+- session、它們的 stream 和執行設定：[session 契約](/docs/core/the-session-contract)、[重試 createSession](/docs/core/retrying-createsession)、[列出與命名 session](/docs/core/listing-and-naming-sessions)和 [session 的執行設定](/docs/core/session-settings)；
 - 工具、檢查和核准：[定義](/docs/core/definitions)；
 - session 的狀態：[Session 狀態](/docs/core/session-state)；
 - sub-agent：[Delegate](/docs/core/delegates)；

@@ -1,4 +1,4 @@
-// Each test expects what the durable docs' "What it runs" says under "What the model is told": what a request tells the
+// Each test expects what the durable docs' "How a session runs" says under "What the model is told": what a request tells the
 // model of the agent's instructions and the session's tools, and the log's system entries it reads them from.
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import type { Message, Tool } from "@earendil-works/pi-ai";

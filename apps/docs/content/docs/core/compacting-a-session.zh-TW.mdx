@@ -33,4 +33,4 @@ compaction 和 run 一樣，在 scope 的 models 上執行。child session 會�
 
 [motoko-pi](/docs/pi) 依 pi-durable 的 `compaction` 設定壓縮，app 在 runtime 的 `settings` 裡設定它。它在 `compact` 之前會重新解析 scope 的 models，和在 `submit` 之前一樣。它的摘要請求執行時，session 會繼續工作。
 
-[motoko-durable](/docs/durable/what-it-runs#compaction) 依它的 `compaction` 選項，用相同的 prompt 和相同的切分點壓縮。session 的下一個步驟會等待摘要。
+[motoko-durable](/docs/durable/how-a-session-runs#compaction) 依它的 `compaction` 選項，用相同的 prompt 和相同的切分點壓縮。session 的下一個步驟會等待摘要。

@@ -1,4 +1,4 @@
-// Each test expects what the durable docs' "What it runs" says of a session's inputs, of the change a call builds
+// Each test expects what the durable docs' "How a session runs" says of a session's inputs, of the change a call builds
 // from a session's document alone, with no store and no driver.
 import { describe, expect, it } from "vite-plus/test";
 

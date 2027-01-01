@@ -1,0 +1,16 @@
+{
+  "title": "開發",
+  "description": "在 app 裡使用 agent",
+  "icon": "Bot",
+  "root": true,
+  "pages": [
+    "../index",
+    "../quickstart",
+    "../choosing-packages",
+    "../common-tasks",
+    "---Agent 與 session---",
+    "../core",
+    "---瀏覽器---",
+    "../client"
+  ]
+}

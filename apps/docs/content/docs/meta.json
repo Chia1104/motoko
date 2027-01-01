@@ -1,20 +1,3 @@
 {
-  "pages": [
-    "index",
-    "quickstart",
-    "choosing-packages",
-    "---Contract---",
-    "core",
-    "wire",
-    "---Runtimes---",
-    "pi",
-    "durable",
-    "---Hosts and stores---",
-    "node",
-    "cloudflare",
-    "store-postgres",
-    "store-mysql",
-    "---Browser---",
-    "client"
-  ]
+  "pages": ["(build)", "(run)", "(extend)"]
 }

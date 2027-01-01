@@ -10,7 +10,7 @@ two calls and one error, which exist because one socket follows several sessions
 
 `@chia1104/motoko-wire/socket` defines every frame once with zod. The server,
 [`MotokoCapability` of `@chia1104/motoko-cloudflare`](/docs/cloudflare/serving-the-socket), imports it. So does the
-client, [`webSocketTransport` of `@chia1104/motoko-client`](/docs/client/the-client-and-its-transports#over-a-websocket).
+client, [`webSocketTransport` of `@chia1104/motoko-client`](/docs/client/transports#over-a-websocket).
 
 ## Frames
 
@@ -69,5 +69,5 @@ server drops such a frame without one.
 `CallFrame`, `ServerFrame` and `MotokoErrorBody` are the types of a call frame, a server frame and an error's body.
 
 [Serving the socket](/docs/cloudflare/serving-the-socket) says how the server runs a follow over these frames, across
-reconnects and the object's hibernation. [The client's page](/docs/client/the-client-and-its-transports#over-a-websocket)
+reconnects and the object's hibernation. [The client's page](/docs/client/transports#over-a-websocket)
 says how the client queues calls and follows again on every `open`.

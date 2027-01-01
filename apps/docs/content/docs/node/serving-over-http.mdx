@@ -1,5 +1,5 @@
 ---
-title: "Calls and session events over HTTP"
+title: "Serving over HTTP"
 description: "How motokoHandler answers calls and session follows over HTTP, how the app decides who may do what, and how the app serves the same routes from its own code or from Node's http."
 ---
 
@@ -149,9 +149,9 @@ other request, and the home runs `resolve` again.
 
 The server also chooses what a session runs with, since a `createSession` call carries only its request ID. For each
 such call, `sessionOptions(target)` answers the
-[options of core's `createSession`](/docs/core/what-a-session-runs-with), without `requestId`. The app might pick a
+[options of core's `createSession`](/docs/core/session-settings), without `requestId`. The app might pick a
 model by the user's plan, or put the project that the request's route names into the metadata.
-[Running a call](/docs/core/calls#running-a-call) says what a retry gets. A throw in `sessionOptions` is answered
+[Running a call](/docs/core/serving-calls#running-a-call) says what a retry gets. A throw in `sessionOptions` is answered
 `internal` and goes to `onError`, and no session is made. Without `sessionOptions`, a session runs with the agent's and
 the runtime's defaults.
 
@@ -217,7 +217,7 @@ its code:
 <include meta='title="examples/own-routes.ts"'>../../../../../packages/node/examples/own-routes.ts</include>
 
 The client's `httpTransport` sends each call and each follow to the app's paths through its `paths` option
-([over HTTP](/docs/client/the-client-and-its-transports#over-http)). It reads the answers as it reads the handler's,
+([over HTTP](/docs/client/transports#over-http)). It reads the answers as it reads the handler's,
 a call's `{ result }` or `{ error }` and a follow's stream. On a framework built on Node's own `req` and `res`, such as
 Express, `nodeListener` writes the `Response`:
 

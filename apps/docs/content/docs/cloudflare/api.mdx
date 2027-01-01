@@ -100,7 +100,7 @@ MAX_SUBSCRIPTIONS                              // 8: the sessions one connection
       type: "(call, api, context) => boolean | Promise<boolean>",
       description: <>As <code>createPiRuntime</code> takes it. It decides a call the session's rule or the agent's policy gates, before an operator is asked.</>,
       default: "none: an operator decides every gated call",
-      typeDescriptionLink: "/docs/core/what-a-session-runs-with#calls-the-app-decides",
+      typeDescriptionLink: "/docs/core/approvals#calls-the-app-decides",
     },
     replyRetry: {
       type: "{ firstMs?, maxMs?, giveUpMs? }",

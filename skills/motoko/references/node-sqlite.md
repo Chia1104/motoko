@@ -14,7 +14,7 @@ Each page is at `https://motoko.chia1104.dev<path>.md`.
 2. `/docs/node`: the two entries, and which of them loads SQLite.
 3. `/docs/node/sqlite-storage`: `sqliteStore`'s options, the file per scope, and what recovers and erases.
 4. `/docs/pi/the-runtime`: `createPiRuntime`'s options, an instance's lifecycle and the reports.
-5. `/docs/node/calls-and-session-events-over-http`, when a browser or a renderer talks to the process.
+5. `/docs/node/serving-over-http`, when a browser or a renderer talks to the process.
 6. `/docs/pi/recovering-after-a-restart` and `/docs/pi/closing-idle-instances`.
 
 The pages above embed their examples, which are these files of `Chia1104/motoko`:

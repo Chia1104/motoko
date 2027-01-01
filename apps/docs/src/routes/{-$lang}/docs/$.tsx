@@ -71,8 +71,9 @@ function Page() {
   const { tree, ...page } = useFumadocsLoader(Route.useLoaderData());
   const locale = useLocale();
 
+  // The sidebar's category switcher already says where the reader is, so the header's link to the docs stays out.
   return (
-    <DocsLayout {...baseOptions(locale)} tree={tree}>
+    <DocsLayout {...baseOptions(locale)} links={[]} tree={tree}>
       <Suspense>
         <Content {...page} />
       </Suspense>

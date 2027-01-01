@@ -15,10 +15,10 @@ Each page is at `https://motoko.chia1104.dev<path>.md`.
 1. `/docs/choosing-packages`, the "Node servers on Postgres or MySQL" tab.
 2. `/docs/store-postgres` or `/docs/store-mysql`: the store, its options, the lease and a whole server.
 3. `/docs/store-postgres/migrations` or `/docs/store-mysql/migrations`.
-4. On MySQL, `/docs/store-mysql/a-pool-of-its-own` and `/docs/store-mysql/schema`.
+4. On MySQL, `/docs/store-mysql/the-pool` and `/docs/store-mysql/schema`.
 5. `/docs/pi/the-runtime` and `/docs/pi/models-and-ports-per-caller`, since such a server is multi-user.
-6. `/docs/node/calls-and-session-events-over-http`, to answer the browser from the app's framework.
-7. `/docs/node/forwarding-experimental`, when more than one process serves at once.
+6. `/docs/node/serving-over-http`, to answer the browser from the app's framework.
+7. `/docs/node/forwarding`, when more than one process serves at once.
 
 The pages above embed their examples, which are these files of `Chia1104/motoko`:
 

@@ -52,7 +52,7 @@ which fits them before they are stored.
 A message's images travel in its `submit` call as base64, which is a third larger than their bytes. Over HTTP,
 `motokoHandler` refuses a call whose body is larger than its `maxBodyBytes`, which is 1 MiB by default. An app that
 submits images of up to pi-durable's 4.5 MiB sets it to about 7 MiB ([Calls and session events over
-HTTP](/docs/node/calls-and-session-events-over-http)).
+HTTP](/docs/node/serving-over-http)).
 
 ## An image store
 

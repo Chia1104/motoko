@@ -7,10 +7,9 @@ This package runs Motoko in a long-lived process, such as an Electron backend or
 later, for `node:sqlite`. It keeps each instance in a SQLite file of its own. It answers a browser's calls over HTTP,
 and it sends each session's events as server-sent events.
 
-Pass the SQLite store to `processHost` of `@chia1104/motoko-pi` to make it a host. pi-durable's own timers then wake
-sleeping work. When the app opens an instance, the runtime resumes whatever the previous process left unfinished. It
-runs replay-safe tool calls again. It reports other interrupted tool calls to the model as interrupted. Calls parked
-for approval stay decidable.
+Pass the SQLite store to `processHost` of `@chia1104/motoko-pi` to make it a host. The host wakes sleeping work with
+pi-durable's own timers. Opening an instance carries on what the previous process left unfinished
+([Recovering after a restart](/docs/pi/recovering-after-a-restart)).
 
 ```npm
 npm i @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-node@beta
@@ -25,8 +24,8 @@ npm i -E @earendil-works/pi-durable@1.12.0 @earendil-works/pi-ai@1.12.0 @earendi
 | `@chia1104/motoko-node`      | `sqliteStore`, `nodeListener` for Node's `http`, and `nodeCluster` | Node ≥ 22.19      |
 
 The `/http` entry uses no Node API. A server on another store, such as `@chia1104/motoko-store-postgres`, can import
-it alone and run it in Node, Bun or Deno, behind the app's own framework. The root entry loads `node:sqlite` only
-when a SQLite file opens. A server that imports only `nodeListener` or `nodeCluster` from it never loads SQLite.
+it alone and run it in Node, Bun or Deno, behind the app's own framework. The root entry loads `node:sqlite` only when
+a SQLite file opens. A server that imports only `nodeListener` or `nodeCluster` from it never loads SQLite.
 
 ## Usage
 
@@ -39,10 +38,10 @@ To run it from this package against the workspace's sources, use
   <Card title="API" href="/docs/node/api">
     The signatures and options of the handler, the listener, the cluster and the SQLite store.
   </Card>
-  <Card title="Calls and session events over HTTP" href="/docs/node/calls-and-session-events-over-http">
+  <Card title="Serving over HTTP" href="/docs/node/serving-over-http">
     The two routes, their statuses, following a session, and who may do what.
   </Card>
-  <Card title="Forwarding (experimental)" href="/docs/node/forwarding-experimental">
+  <Card title="Forwarding (experimental)" href="/docs/node/forwarding">
     Several Node servers on one database, with each call taken to its instance's home.
   </Card>
   <Card title="SQLite storage" href="/docs/node/sqlite-storage">

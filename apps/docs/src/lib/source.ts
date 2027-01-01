@@ -2,6 +2,8 @@ import { createIsomorphicFn } from "@tanstack/react-start";
 import { loader } from "fumadocs-core/source";
 import type { SerializedPageTree } from "fumadocs-core/source/client";
 import { defineDocs } from "fumadocs-mdx/macro";
+import { Bot, Puzzle, Server } from "lucide-react";
+import { createElement } from "react";
 
 import { i18n } from "./i18n.ts";
 import { Locale } from "./locale.ts";
@@ -13,11 +15,21 @@ const docs = defineDocs({ dir: "content/docs", docs: { postprocess: { includePro
 /** The pages' compiled content, which is all the browser loads of them: their frontmatter stays on the server. */
 export const docsClient = docs.client();
 
+// The icons a `meta.json` may name, which the sidebar's categories show. Fumadocs' own plugin for them would bring every
+// Lucide icon into the browser's bundle.
+const icons = { Bot, Puzzle, Server };
+
 // A page translated into a locale is `name.<locale>.mdx` beside its English `name.mdx`.
 export const source = loader({
   i18n,
   source: docs.toFumadocsSource(),
   baseUrl: "/docs",
+  icon: (name) => {
+    if (name === undefined) return undefined;
+    if (!(name in icons)) throw new Error(`No icon named ${name} in source.ts`);
+
+    return createElement(icons[name as keyof typeof icons]);
+  },
 });
 
 /** What the docs route shows of a page besides its content: its path in the collection and its frontmatter. */

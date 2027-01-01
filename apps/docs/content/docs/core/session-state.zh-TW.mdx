@@ -21,7 +21,7 @@ defineState({ name, schema, initial })
 
 ## 讀取和變更 [#reading-and-changing-it]
 
-工具的 `execute` 和 [`check`](/docs/core/definitions#checking-a-call) 的 context 上有 `context.state`，[`autoApprove`](/docs/core/what-a-session-runs-with#calls-the-app-decides) 收到的呼叫上也有。
+工具的 `execute` 和 [`check`](/docs/core/definitions#checking-a-call) 的 context 上有 `context.state`，[`autoApprove`](/docs/core/approvals#calls-the-app-decides) 收到的呼叫上也有。
 
 - `get(state)` 會 resolve 經過 schema 驗證的值。呼叫端可以修改拿到的物件，這不會改變狀態。
 - `update(state, change)` 只有 `execute` 能用。`change` 收到目前的值，回傳完整的新值。

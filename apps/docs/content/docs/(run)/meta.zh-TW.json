@@ -1,0 +1,16 @@
+{
+  "title": "執行",
+  "description": "Runtime、host、store",
+  "icon": "Server",
+  "root": true,
+  "pages": [
+    "---Runtime---",
+    "../pi",
+    "../durable",
+    "---Host 與 store---",
+    "../node",
+    "../cloudflare",
+    "../store-postgres",
+    "../store-mysql"
+  ]
+}

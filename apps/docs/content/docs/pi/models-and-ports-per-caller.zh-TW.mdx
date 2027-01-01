@@ -11,7 +11,7 @@ runtime 無法用請求做這件事，因為 run 是持久的。重啟之後，�
   給每個呼叫者自己的 instance，例如 `runtime.get(agent, userId)`。app 從呼叫者推導出名稱，用戶端無法選擇其中任何部分。`modelsFor` 只從 `scope` 解析，`portsFor` 從 `scope` 和 `sessionId` 解析。絕對不要把一個呼叫者的請求轉給另一個呼叫者的 instance。給每個呼叫者的 `Models` 一個不暴露任何環境的 `authContext`。否則呼叫者沒有金鑰時，provider 會退回使用伺服器自己的金鑰。
 </Callout>
 
-instance 的每個 session 共用 instance 的模型。`portsFor` 可以依 session 縮小 ports。session 自己的工具選擇會把工具從這個 session 完全拿掉（[session 的執行設定](/docs/core/what-a-session-runs-with)）。
+instance 的每個 session 共用 instance 的模型。`portsFor` 可以依 session 縮小 ports。session 自己的工具選擇會把工具從這個 session 完全拿掉（[session 的執行設定](/docs/core/session-settings)）。
 
 <include meta='title="examples/per-caller.ts"'>../../../../../packages/pi/examples/per-caller.ts</include>
 

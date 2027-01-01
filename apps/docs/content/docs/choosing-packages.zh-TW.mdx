@@ -3,11 +3,20 @@ title: 選擇套件
 description: app 要安裝哪些 Motoko 套件，取決於它的 instance 放在哪裡，以及瀏覽器如何連到它們。
 ---
 
-每個 app 都用 [`@chia1104/motoko-core`](/docs/core) 定義 agent。app 把 instance 放在哪裡，決定了要用哪個 runtime、host 和 store。不論搭配哪種伺服器，瀏覽器都使用 [`@chia1104/motoko-client`](/docs/client)。
+app 把 instance 放在哪裡，決定了要安裝什麼：
+
+| instance 放在                         | Runtime                                     | Host 與 store                                                                                                    |
+| ------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Electron 或單一 Node 行程             | [`@chia1104/motoko-pi`](/docs/pi)           | [`@chia1104/motoko-node`](/docs/node) 的 SQLite 檔案                                                             |
+| 使用 Postgres 或 MySQL 的 Node 伺服器 | [`@chia1104/motoko-pi`](/docs/pi)           | [`@chia1104/motoko-store-postgres`](/docs/store-postgres) 或 [`@chia1104/motoko-store-mysql`](/docs/store-mysql) |
+| Durable Object                        | 內含的 [`@chia1104/motoko-pi`](/docs/pi)    | [`@chia1104/motoko-cloudflare`](/docs/cloudflare)                                                                |
+| 搭配 durable 引擎的無狀態伺服器       | [`@chia1104/motoko-durable`](/docs/durable) | 引擎本身，加上 Postgres 或 MySQL 上的 `SessionStore`                                                             |
+
+每個 app 還要安裝 [`@chia1104/motoko-core`](/docs/core) 來定義 agent。不論搭配哪種伺服器，瀏覽器都使用 [`@chia1104/motoko-client`](/docs/client)。
 
 ## 用哪個 runtime [#which-runtime]
 
-由一個行程擁有 instance 狀態的環境，例如 Electron、單一 Node 行程或 Durable Object，使用 [`@chia1104/motoko-pi`](/docs/pi)。無狀態伺服器共用一個資料庫、由 Vercel Workflow、Temporal、Inngest 或工作佇列這類引擎提供持久性時，使用 [`@chia1104/motoko-durable`](/docs/durable)。兩個 runtime 都實作 [session 契約](/docs/core/the-session-contract)，也都通過它的 conformance suite（[撰寫 runtime](/docs/core/writing-a-runtime)）。驅動 session 的程式碼，例如 `runCall` 和 `@chia1104/motoko-node/http` 的 `motokoHandler`，兩種 runtime 都能搭配。
+由一個行程擁有 instance 狀態時，使用 motoko-pi。多台伺服器共用一個資料庫、由 Vercel Workflow、Temporal、Inngest 或工作佇列這類引擎提供持久性時，使用 motoko-durable。兩者都實作 [session 契約](/docs/core/the-session-contract)，所以驅動 session 的程式碼，例如 `motokoHandler`，兩種都能搭配。
 
 ## 安裝哪些套件 [#which-packages]
 
@@ -26,14 +35,14 @@ npm i -E @earendil-works/pi-durable@1.12.0 @earendil-works/pi-ai@1.12.0 @earendi
 </Tab>
 <Tab value="使用 Postgres 或 MySQL 的 Node 伺服器">
 
-多個 instance 共用一個資料庫。[`@chia1104/motoko-store-postgres`](/docs/store-postgres) 或 [`@chia1104/motoko-store-mysql`](/docs/store-mysql) 擔任 store，`@chia1104/motoko-pi` 的 `processHost` 再把它變成 host。[`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) 的 `motokoHandler` 可以在任何使用 `Request` 和 `Response` 的框架裡回應瀏覽器。
+多個 instance 共用一個資料庫。[`@chia1104/motoko-store-postgres`](/docs/store-postgres) 或 [`@chia1104/motoko-store-mysql`](/docs/store-mysql) 擔任 store，`@chia1104/motoko-pi` 的 `processHost` 再把它變成 host。[`@chia1104/motoko-node/http`](/docs/node/serving-over-http) 的 `motokoHandler` 可以在任何使用 `Request` 和 `Response` 的框架裡回應瀏覽器。
 
 ```npm
 npm i @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-node@beta @chia1104/motoko-store-postgres@beta pg
 npm i -E @earendil-works/pi-durable@1.12.0 @earendil-works/pi-ai@1.12.0 @earendil-works/chord@1.12.0 @earendil-works/pi-schema@1.12.0
 ```
 
-使用 MySQL 8.0.24 或更新版本時，改裝 `@chia1104/motoko-store-mysql` 和 `mysql2`，取代 Postgres store 和 `pg`。多台伺服器共用一個資料庫時，每台伺服器都會把呼叫轉送到 instance 的 home，做法見[轉送（實驗性）](/docs/node/forwarding-experimental)。
+使用 MySQL 8.0.24 或更新版本時，改裝 `@chia1104/motoko-store-mysql` 和 `mysql2`，取代 Postgres store 和 `pg`。多台伺服器共用一個資料庫時，每台伺服器都會把呼叫轉送到 instance 的 home，做法見[轉送（實驗性）](/docs/node/forwarding)。
 
 </Tab>
 <Tab value="Durable Object">
@@ -55,7 +64,7 @@ npm i @chia1104/motoko-core@beta @chia1104/motoko-durable@beta @chia1104/motoko-
 npm i -E @earendil-works/pi-ai@1.12.0
 ```
 
-使用 MySQL 時，改裝 `@chia1104/motoko-store-mysql` 和 `mysql2`，取代 Postgres store 和 `pg`。要透過 HTTP 回應瀏覽器，請掛上 [`@chia1104/motoko-node/http`](/docs/node/calls-and-session-events-over-http) 的 `motokoHandler`。它接受任何實作 session 契約的 runtime。`@chia1104/motoko-node` 把 pi-durable、chord 和 pi-schema 列為 peer，所以 app 要在它旁邊一起安裝：
+使用 MySQL 時，改裝 `@chia1104/motoko-store-mysql` 和 `mysql2`，取代 Postgres store 和 `pg`。要透過 HTTP 回應瀏覽器，請掛上 [`@chia1104/motoko-node/http`](/docs/node/serving-over-http) 的 `motokoHandler`。它接受任何實作 session 契約的 runtime。`@chia1104/motoko-node` 把 pi-durable、chord 和 pi-schema 列為 peer，所以 app 要在它旁邊一起安裝：
 
 ```npm
 npm i @chia1104/motoko-node@beta

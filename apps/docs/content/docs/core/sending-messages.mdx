@@ -1,0 +1,114 @@
+---
+title: "Sending messages"
+description: "What session.submit takes, what a message does to a session that is already running, and how the app takes a waiting message back or stops the run."
+---
+
+An app gives a session a message with `submit`. On an idle session, the message starts a run:
+
+```ts
+const { submissionId } = await session.submit({ text: "Reply to the latest ticket", requestId });
+```
+
+`submit` resolves once the runtime stored the message, before the model answers. To get the answer, call
+[`session.wait(submissionId)`](/docs/core/waiting-for-an-answer) or follow
+[`session.events()`](/docs/core/the-session-contract#reading-a-session).
+
+`submit` is idempotent on `requestId`. Make one ID when the user acts, and send the same ID on every retry. A new ID
+sends the message twice.
+
+| Option             | What it does                                                                                              |
+| ------------------ | --------------------------------------------------------------------------------------------------------- |
+| `text`             | What the user wrote.                                                                                      |
+| `images`           | Images the model reads with the text ([Images](/docs/core/images)).                                       |
+| `whenBusy`         | What the message does [while a run goes on](#to-a-busy-session).                                          |
+| `configure`        | Changes the session's settings [from this message on](#a-messages-change).                                |
+| `context`          | Tells the model something [that no client is shown](#a-messages-context).                                 |
+| `details`          | Tells clients something [that the model never reads](/docs/wire/events#a-messages-details).               |
+| `requiresApproval` | Makes more calls wait for approval [in this message's run](/docs/core/approvals#an-inputs-approval-rule). |
+| `metadata`         | JSON for the app's hooks on motoko-pi ([Input metadata](/docs/pi/app-extensions#input-metadata)).         |
+| `replyTo`          | Makes the message an ask from another instance ([Asks](/docs/core/deferred-tools#asks)).                  |
+
+A browser's `submit` carries only `text`, `images`, `requestId`, `whenBusy` and `replyTo`. The app's server decides
+the rest.
+
+## To a busy session
+
+`whenBusy` says what a message does while a run goes on:
+
+| `whenBusy`        | What happens                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------- |
+| `queue` (default) | The message waits for the run's answer, then starts the next run.                                 |
+| `steer`           | The message joins the run after its current tool round. The model reads it before its next reply. |
+| `reject`          | `submit` rejects with `SessionBusyError`.                                                         |
+
+With no run going, a message of any of the three starts a run. While a run's [wrap-up](/docs/wire/events#wrap-ups)
+goes on, `reject` still refuses, and the other two wait. A steer that comes after the run's last tool round waits for
+the answer like a queued message. The session's stream lists the messages that wait
+([Steering and the queue](/docs/wire/events#steering-and-the-queue)).
+
+- `session.withdraw(submissionId)` takes back a message that still waits. It rejects with `InvalidRequestError` for a
+  submission the session does not hold, and for an ask.
+- `session.abort()` stops the run and takes back every message that waits. It resolves with those that are not asks.
+
+## A message's change
+
+An app passes `configure` to `submit` to change what the session runs with from the run that takes the message, such
+as a model the user picked before sending it. It takes the `model`, `thinkingLevel`, `maxTurns`, `maxToolCalls`,
+`maxRunCost` and `tools` of `configure`, as `configure` takes them. A field left out keeps its value, and `null` puts
+back the default.
+
+```ts
+// The user picked a stronger model while a run goes on: that run keeps its model, and the message's run takes it.
+await session.submit({
+  text,
+  requestId,
+  configure: { model: { provider: "anthropic", modelId: "claude-opus-5" }, thinkingLevel: "high" },
+});
+```
+
+- The change applies in the commit where a run takes the message. That is at once for a message that starts a run, and
+  once the run going on ends for a message that waits. `configure()` applies from the run's next model request
+  instead, so a `configure()` sent before a waiting message changes the run going on.
+- The change stays the session's after the message's run, so a later message runs with it too. `settings()` reads it
+  once a run took the message.
+- The messages one run takes apply theirs in the order submitted, a later message's field over an earlier one's. A
+  message withdrawn or dropped before a run took it changes nothing.
+- `continue` takes `configure` too. It applies in the commit that starts the continue's run, after the changes of the
+  messages a failed run left waiting.
+- On motoko-pi, a run that answers with a reply while a message with a change waits takes one more commit before
+  pi-durable places the message, which applies the change. The stream shows that commit as the run's `wrapup:start`
+  and `wrapup:end`. A run that its `answer` call ends applies the change in that round's commit, with no wrap-up. A
+  few messages take their change only at the next round or the answer of the run that takes them, and a message
+  withdrawn or dropped in the moment before a run takes it can leave its change applied
+  ([Waiting inputs](/docs/pi/the-runtime#waiting-inputs)).
+
+`submit` and `continue` refuse a change that `configure` refuses, with the same errors, and admit nothing. A retry
+with a `requestId` they took returns what they returned the first time, and refuses no change, even one that
+`configure` refuses by then. A steer joins the run going on, so it takes no `configure`, and neither does an ask.
+`submit` rejects with `InvalidRequestError` for either, and admits nothing. The wire's `submit` takes none either,
+because the app's server chooses what a session runs with.
+
+## A message's context
+
+An app passes `context` to `submit` to tell the model something with a message that no client is shown. Examples are
+the time, the page the user is on, and what a command the user typed stands for. `text` stays what the user wrote.
+
+```ts
+await session.submit({
+  text: "/summarize",
+  context: "The user is reading /posts/42.\nThe command asks for a summary of that page in three points.",
+  requestId,
+});
+```
+
+- The model reads the context as a text block of its own, after the message's text, in its run and in every later one.
+  It never changes, so the provider's prefix cache holds. Compaction summarizes it with its message.
+- The `user` event, the queue and the session's title leave the context out, and so do the inputs that `abort` hands
+  back. An app that submits such an input again gives it a context again.
+- A steer takes one too. An ask takes none. A blank context adds nothing. `submit` refuses one that is not a string
+  with `InvalidRequestError`, and admits nothing.
+- The wire's `submit` takes no `context`, because what the model is told beside the user's words is the app server's
+  to decide. What a client should show of the message goes in its [`details`](/docs/wire/events#a-messages-details),
+  which the model never reads.
+- An instance [moved](/docs/core/moving-an-instance) to another runtime carries each message's context.
+- On motoko-pi, the contexts of [`defineContext`](/docs/pi/context) come after it.

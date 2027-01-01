@@ -17,7 +17,7 @@ Motoko 從 `connections` 讀取這個標記。在 `Agent` 上，它呼叫 `isCon
 
 ## session 執行時使用的選項 [#what-a-session-runs-with]
 
-`createSession` 呼叫只帶著它的請求 ID，所以 session 用什麼選項執行，由 object 決定。對 socket 上每個這樣的呼叫，app 的 `sessionOptions(connection)` 回傳 [core 的 `createSession` 接受的選項](/docs/core/what-a-session-runs-with)，但不含 `requestId`。依使用者的方案設定回合上限就是一個例子。app 把方案存在連線的 state 裡，或存在自己的儲存空間。[執行呼叫](/docs/core/calls#running-a-call)說明重試會得到什麼。
+`createSession` 呼叫只帶著它的請求 ID，所以 session 用什麼選項執行，由 object 決定。對 socket 上每個這樣的呼叫，app 的 `sessionOptions(connection)` 回傳 [core 的 `createSession` 接受的選項](/docs/core/session-settings)，但不含 `requestId`。依使用者的方案設定回合上限就是一個例子。app 把方案存在連線的 state 裡，或存在自己的儲存空間。[執行呼叫](/docs/core/serving-calls#running-a-call)說明重試會得到什麼。
 
 `sessionOptions` 拋出例外時，capability 會回報錯誤，以 `internal` 回答呼叫，而且不建立 session。沒有 `sessionOptions` 時，session 使用 agent 和 runtime 的預設值執行。app 自己的 RPC 方法呼叫 `instance.createSession` 時，要自己傳入選項。
 

@@ -42,8 +42,8 @@ provider 從 `OPENAI_API_KEY` 讀取金鑰。要在 Motoko repository 的 clone 
 <include meta='title="packages/node/examples/server.ts"'>../../../../packages/node/examples/server.ts</include>
 
 - [`defineTool` 和 `defineAgent`](/docs/core/definitions) 不含任何 ports 或憑證，所以 client 也可以匯入這份定義。
-- 建在 `processHost(sqliteStore(...))` 上的 [`createPiRuntime`](/docs/pi/the-runtime) 會把每個 instance 存在 `./data` 底下各自的檔案裡（[SQLite 儲存](/docs/node/sqlite-storage)）。`runtime.recover()` 會接續上一個行程沒做完的工作。
-- `resolve` 為每個請求挑出 instance，每個使用者一個。`authorize` 決定每個呼叫是否允許（[誰可以做什麼](/docs/node/calls-and-session-events-over-http#who-may-do-what)）。
+- `runtime.recover()` 會接續上一個行程沒做完的工作（[重啟後的復原](/docs/pi/recovering-after-a-restart)）。
+- `resolve` 為每個請求挑出 instance，每個使用者一個。`authorize` 決定每個呼叫是否允許（[誰可以做什麼](/docs/node/serving-over-http#who-may-do-what)）。
 
 照執行腳本的方式執行它，只要把 `examples/script.ts` 換成 `examples/server.ts`。伺服器會在 `http://localhost:3000/motoko` 回應。
 
@@ -79,16 +79,16 @@ npm i @chia1104/motoko-client@beta
 ## 下一步 [#next]
 
 <Cards>
-  <Card title="session 契約" href="/docs/core/the-session-contract">
-    runtime、instance 和 session 的每個呼叫。
+  <Card title="常見任務" href="/docs/common-tasks">
+    接下來想做的事，以及說明它的頁面。
   </Card>
   <Card title="每個呼叫者的模型與 ports" href="/docs/pi/models-and-ports-per-caller">
     讓每個使用者的金鑰和能力只留在他自己的 instance 裡。
   </Card>
-  <Card title="持久核准" href="/docs/pi/durable-approval">
-    等待操作者決定的呼叫，重啟後依然有效。
+  <Card title="核准" href="/docs/core/approvals">
+    等待人決定的呼叫，重啟後依然有效。
   </Card>
-  <Card title="client 和它的 transport" href="/docs/client/the-client-and-its-transports">
-    client 保存什麼，以及 HTTP 和 WebSocket 各自多提供什麼。
+  <Card title="session 契約" href="/docs/core/the-session-contract">
+    runtime、instance 和 session 的每個呼叫。
   </Card>
 </Cards>
