@@ -1,8 +1,10 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vite-plus/test";
 
 import { defineAgent } from "@chia1104/motoko-core";
 
+import { COMPACTION_POLICY } from "../src/compaction.ts";
 import { memorySessionStore } from "../src/index.ts";
 
 import {
@@ -22,29 +24,24 @@ import {
 } from "./helpers.ts";
 
 describe("the durable runtime's compaction", () => {
-  it("asks for a summary of 1 token or more, even with a reserveTokens of 0", async () => {
-    const maxTokens: (number | undefined)[] = [];
-    const summary = fauxAssistantMessage("SUMMARY: a note.");
-    await withNotes(
-      [
-        noted,
-        noted,
-        (_context, options) => {
-          maxTokens.push(options?.maxTokens);
-          return summary;
-        },
-      ],
-      { compaction: { reserveTokens: 0 } },
-      async ({ session }) => {
-        const reading = read(session, (events) => events.at(-1)?.type === "compaction:end");
-        await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
-        await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
-        await read(session, runEnds(2)).done;
-        await session.compact();
-        await reading.done;
-        expect(maxTokens).toEqual([1]);
-      },
-    );
+  it("lands a summary whose thinking alone takes more than reserveTokens", async () => {
+    // What a provider answers a request whose limit the thinking uses up.
+    const thinking = COMPACTION_POLICY.reserveTokens + 1;
+    const summary: FauxResponseStep = (_context, options) =>
+      (options?.maxTokens ?? Infinity) > thinking
+        ? fauxAssistantMessage("SUMMARY: the first note.")
+        : fauxAssistantMessage("", { stopReason: "length" });
+    await withNotes([noted, summary, noted], { contextWindow: 50_000 }, async ({ session }) => {
+      const reading = read(session, runEnds(2));
+      await session.submit({ text: long("FIRST-NOTE"), requestId: "m1" });
+      await read(session, runEnds(1)).done;
+      await session.submit({ text: long("SECOND-NOTE"), requestId: "m2" });
+      await reading.done;
+      expect(compactionOf(reading.events)).toContainEqual(
+        expect.objectContaining({ type: "session:compacted", summary: "SUMMARY: the first note." }),
+      );
+      expect(reading.events.at(-1)).toEqual({ type: "run:end", reason: "done" });
+    });
   });
 
   it("runs a compaction asked for while a retry sleeps, without waiting the sleep out", async () => {
