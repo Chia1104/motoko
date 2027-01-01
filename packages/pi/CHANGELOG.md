@@ -1,5 +1,36 @@
 # @chia1104/motoko-pi
 
+## 0.1.0-beta.4
+
+### Minor Changes
+
+- 3813f6e: Motoko moves to pi 1.12.0, and `@chia1104/motoko-cloudflare` to the Agents SDK 0.39.
+  
+  What an app must do:
+  
+  - Install every `@earendil-works/*` package it has at exactly `1.12.0`, with `-E`.
+  - On Cloudflare, install `agents@~0.39.0`. It removes import paths such as `agents/schedule`, now `agents/schedules/parser`. Its release notes list them all.
+  
+  On motoko-pi, a compaction no longer fails because a high thinking level used up the summary's token limit: pi now sets no such limit.
+
+### Patch Changes
+
+- 176f128: A session takes `maxRunCost`, how much one run may cost, wherever it takes `maxToolCalls`: `createSession`, `configure`, a message's or a `continue`'s `configure`, and a delegate's task. Once the run's replies and its sub-agents cost that much, further calls do not run and ask no operator. The model reads that the limit is reached and that it should answer with what it has, so the run still ends with an answer. A session's `budget` only refuses the next input, which bounds nothing in a session with one message, such as a scheduled task's.
+  
+  On motoko-pi, what the run's tools report to pi-durable as their usage counts too.
+  
+  It is no hard cap: the reply that reaches it and the answer after it are paid for too, and `maxTurns` is what ends a run that calls on all the same. A model without prices in pi-ai's `Models` costs nothing, so its runs never reach it.
+- 6fc0b93: An app reads one session without listing them all: `session.info()` on the server, the wire's `getSession` call, and `client.getSession(sessionId)`. Each answers the session as `listSessions` lists it now. They answer a child session too, which the list leaves out, titled by the start of its task.
+  
+  A missing answer says why in fields an app can branch on or store. The answers a delegate's `finish` gets, and the reply `deliverReply` gets for an ask, now carry `reason` with `isError`, and the `code` of the run's end when it has one, such as `model_error` or `turn_limit`. `text` stays as it was. Core exports the types `RunAnswer` and `UnansweredReason`.
+- 6fc0b93: `withdraw` hands back the input it took: with the outcome `withdrawn`, its result has the `input`, with its text, `details` and images, as `abort` lists one. An app puts it back in its message box without reading the session's queue first.
+- Updated dependencies [176f128]
+- Updated dependencies [3813f6e]
+- Updated dependencies [6fc0b93]
+- Updated dependencies [6fc0b93]
+  - @chia1104/motoko-wire@0.1.0-beta.4
+  - @chia1104/motoko-core@0.1.0-beta.4
+
 ## 0.1.0-beta.3
 
 ### Minor Changes
