@@ -7,8 +7,8 @@ Its `/durable` entry is the `SessionStore` of `@chia1104/motoko-durable`'s runti
 
 ```bash
 pnpm add @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-store-mysql@beta mysql2
-pnpm add -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 \
-  @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
+pnpm add -E @earendil-works/pi-durable@1.12.0 @earendil-works/pi-ai@1.12.0 \
+  @earendil-works/chord@1.12.0 @earendil-works/pi-schema@1.12.0
 ```
 
 Read the [store-mysql docs](https://motoko.chia1104.dev/docs/store-mysql) for usage, the pool it needs, the schema and migrations.
