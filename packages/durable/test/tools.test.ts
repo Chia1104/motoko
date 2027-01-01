@@ -1,4 +1,5 @@
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
@@ -10,10 +11,12 @@ import {
   defineTool,
   InstanceClosedError,
   modelCallId,
+  noUsage,
 } from "@chia1104/motoko-core";
 
 import { memoryLiveChannel, memorySessionStore } from "../src/index.ts";
 import type { DurableReport, LiveChannel, SessionRef, SessionStore } from "../src/index.ts";
+import type { DeferEntry } from "../src/log.ts";
 
 import { advanceAll, drivenRuntime, fauxRuntime, onFirst, read, runEnds, withAsker, pollUntil } from "./helpers.ts";
 import type { FauxOptions } from "./helpers.ts";
@@ -338,6 +341,93 @@ describe("the durable runtime's tool calls", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     const entries = await store.entries(instance.scope, id, 0);
     expect(entries.map(({ entry }) => entry.type)).toEqual(["user", "system", "assistant", "claim"]);
+  });
+});
+
+describe("a run's maxRunCost on motoko-durable, after a call whose child sessions still spend", () => {
+  const look = defineTool({
+    name: "look",
+    description: "Look a note up",
+    tier: "read",
+    parameters: z.object({}),
+    execute: async () => ({ text: "apples" }),
+  });
+  const ask = defineDeferredTool({
+    name: "ask",
+    description: "Ask someone; the answer comes later",
+    tier: "read",
+    parameters: z.object({}),
+    start: async () => undefined,
+  });
+  const agent = defineAgent({ kind: "answers", instructions: "You answer.", tools: [research, look, ask] });
+  const calls = (...named: [name: string, id: string][]) =>
+    fauxAssistantMessage(
+      named.map(([name, id]) => fauxToolCall(name, {}, { id })),
+      { stopReason: "toolUse" },
+    );
+
+  /** Runs the session to the request after its delegate's call, and gives what has the call's child spend 2 more. */
+  async function delegated(replies: readonly FauxResponseStep[], maxRunCost?: number) {
+    const { runtime, store } = drivenRuntime(agent, [delegates, fauxAssistantMessage("Apples."), ...replies]);
+    const instance = runtime.get(agent, "a");
+    const created = await instance.createSession(maxRunCost === undefined ? {} : { maxRunCost });
+    const session = instance.session(created.id);
+    const ref = { scope: instance.scope, sessionId: session.id };
+    await session.submit({ text: "Look into it", requestId: "m1" });
+    await advanceAll(runtime, ref);
+    const child = (await store.list(ref.scope)).find(({ doc }) => doc.parent !== undefined)!;
+    await advanceAll(runtime, { scope: ref.scope, sessionId: child.id });
+    const spend = async () => {
+      const { doc, version } = (await store.read(ref.scope, child.id))!;
+      const spent = { total: { ...noUsage(), cost: 2 }, models: {} };
+      expect(await store.commit(ref.scope, child.id, { version, doc: { ...doc, spent }, entries: [] })).toBe(true);
+    };
+    const ends = async () =>
+      (await store.entries(ref.scope, ref.sessionId, 0)).flatMap(({ entry }) =>
+        entry.type === "result" ? [[modelCallId(entry.toolCallId), entry.status]] : [],
+      );
+    return { runtime, store, session, ref, spend, ends };
+  }
+
+  it("lets a call that waits take its reply, lists the scope once for its round, and holds the next reply", async () => {
+    const replies = [calls(["look", "l-1"], ["ask", "q-1"]), calls(["look", "l-2"]), fauxAssistantMessage("Done.")];
+    const { runtime, store, session, ref, spend, ends } = await delegated(replies, 1);
+    try {
+      const list = vi.spyOn(store, "list");
+      expect(await advanceAll(runtime, ref)).toMatchObject({ kind: "sleep" });
+      expect(list).toHaveBeenCalledTimes(1);
+      await spend();
+      const defer = (await store.entries(ref.scope, ref.sessionId, 0)).find(({ entry }) => entry.type === "defer");
+      const { toolCallId, token } = defer!.entry as DeferEntry;
+      expect(await session.reply({ toolCallId, token, text: "Because." })).toEqual({ outcome: "applied" });
+      await advanceAll(runtime, ref);
+      expect(await ends()).toEqual([
+        ["d-1", "ok"],
+        ["l-1", "ok"],
+        ["q-1", "ok"],
+        ["l-2", "error"],
+      ]);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("holds a reply to a maxRunCost that a configure set while the model wrote it", async () => {
+    const configured: FauxResponseStep = async () => {
+      await held.session.configure({ maxRunCost: 1 });
+      return calls(["look", "l-1"]);
+    };
+    const held = await delegated([configured, fauxAssistantMessage("Done.")]);
+    try {
+      await held.spend();
+      await advanceAll(held.runtime, held.ref);
+      expect(await held.ends()).toEqual([
+        ["d-1", "ok"],
+        ["l-1", "error"],
+      ]);
+    } finally {
+      await held.runtime.close();
+    }
   });
 });
 

@@ -6,6 +6,7 @@ import {
   endsAnswered,
   holdsImageRefs,
   instructionsOf,
+  repliesCost,
   REPLY_DEADLINE_PASSED,
   SUMMARY_SYSTEM_PROMPT,
   sumSpent,
@@ -15,17 +16,7 @@ import type { MotokoEvent } from "@chia1104/motoko-wire";
 
 import { contextTokens, planCompaction, summaryOf, summaryPrompt } from "../compaction.ts";
 import type { AdvanceResult, SessionRef } from "../driver.ts";
-import {
-  callsAt,
-  callsOf,
-  callsPast,
-  clip,
-  earlierChildren,
-  endOf,
-  messagesOf,
-  nextStep,
-  systemChange,
-} from "../log.ts";
+import { callsAt, callsOf, callsPast, clip, endOf, messagesOf, nextStep, runSoFar, systemChange } from "../log.ts";
 import type { AssistantEntry, Entry, LoggedEntry, Step } from "../log.ts";
 import type { CompactionState, PendingReply, SessionDoc } from "../store.ts";
 
@@ -111,11 +102,9 @@ async function takeStep(
     case "idle":
       return { next: delivery === undefined ? await idle(engine, ref, doc) : DONE, delivery };
     case "model":
-      return { next: await ask(engine, ref, agent, doc, await context(), step), delivery };
+      return { next: await ask(engine, ref, agent, doc, state, await context(), step), delivery };
     case "tools": {
-      const children = step.limits.maxRunCost === undefined ? [] : earlierChildren(state, step.run);
-      const delegated = children.length === 0 ? 0 : await costOf(engine, ref, children);
-      const past = callsPast(state, step.run, step.limits, delegated, agent.answer?.name);
+      const past = callsPast(state, step.run, step.limits, agent.answer?.name);
       return { next: await callTools(engine, ref, agent, doc, step, past), delivery };
     }
   }
@@ -184,10 +173,25 @@ async function idle(engine: Engine, ref: SessionRef, doc: SessionDoc): Promise<A
   return parked ? DONE : CONTINUE;
 }
 
-/** What `children`, child sessions of the session, spent with their own child sessions, as a cost. */
-async function costOf(engine: Engine, ref: SessionRef, children: readonly string[]): Promise<number> {
+/**
+ * Whether run `run` of the session cost `limit`, its `maxRunCost`, by its replies in `log`, its `newest` one, and what
+ * the child sessions of its earlier calls spent with their own. It lists the scope's sessions only for a run that has
+ * such children and whose replies alone are under the limit.
+ */
+async function reachedCost(
+  engine: Engine,
+  ref: SessionRef,
+  log: readonly LoggedEntry[],
+  run: number,
+  newest: AssistantMessage,
+  limit: number | undefined,
+): Promise<boolean> {
+  if (limit === undefined) return false;
+  const { replies, children } = runSoFar(log, run);
+  const cost = repliesCost([...replies.map(({ message }) => message), newest]);
+  if (cost >= limit || children.length === 0) return cost >= limit;
   const sessions = await engine.store.list(ref.scope);
-  return sumSpent(children.map((id) => familySpent(sessions, id))).total.cost;
+  return cost + sumSpent(children.map((id) => familySpent(sessions, id))).total.cost >= limit;
 }
 
 const turns = (count: number) => `${count} turn${count === 1 ? "" : "s"}`;
@@ -195,13 +199,14 @@ const turns = (count: number) => `${count} turn${count === 1 ? "" : "s"}`;
 /**
  * The step of a run whose next move is the model's: it ends the run at a limit or, before its first request, at a spent
  * budget, takes a steer that waits, starts a compaction for a context that is too long, or asks the model once and
- * commits its message.
+ * commits its message. `state` holds the run's entries, and `log` those the model reads.
  */
 async function ask(
   engine: Engine,
   ref: SessionRef,
   agent: AgentDefinition,
   doc: SessionDoc,
+  state: readonly LoggedEntry[],
   log: readonly LoggedEntry[],
   step: Extract<Step, { kind: "model" }>,
 ): Promise<AdvanceResult> {
@@ -348,7 +353,7 @@ async function ask(
   const { stopReason, errorMessage, provider, model: modelId } = message;
   // Commits what comes of the response, then reports a request its provider failed, unless another step's commit came
   // first. With `goesOn`, the run sends another request, which an abort that came meanwhile stops.
-  const commit = async (goesOn: boolean, build: (fresh: SessionDoc) => Change) => {
+  const commit = async (goesOn: boolean, build: (fresh: SessionDoc) => Change | Promise<Change>) => {
     let stopped = false;
     const stored = await engine.commitAt(ref, doc.head, (fresh) => {
       stopped = fresh.abort !== undefined;
@@ -390,7 +395,7 @@ async function ask(
   const sequential = callsOf(message).some(
     (call) => offered.find((tool) => tool.name === call.name)?.executionMode === "sequential",
   );
-  await commit(false, (fresh) =>
+  await commit(false, async (fresh) =>
     ending === undefined
       ? {
           doc: spend(fresh, spent, message),
@@ -399,7 +404,7 @@ async function ask(
             message,
             ...(sequential && { sequential }),
             ...(fresh.maxToolCalls !== undefined && { maxToolCalls: fresh.maxToolCalls }),
-            ...(fresh.maxRunCost !== undefined && { maxRunCost: fresh.maxRunCost }),
+            ...((await reachedCost(engine, ref, state, step.run, message, fresh.maxRunCost)) && { overCost: true }),
           }),
         }
       : ended(spend(fresh, 0, message), ending, sent({ type: "assistant", message })),

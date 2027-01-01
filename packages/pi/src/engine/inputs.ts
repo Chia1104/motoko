@@ -4,7 +4,7 @@ import type { AssistantMessage, Message, UserMessage } from "@earendil-works/pi-
 import { AssistantEntry, defineEntry, LiveDoc, UserEntry } from "@earendil-works/pi-durable";
 import type { Cursor, EntryRecord, HookApi, InputEntry, JsonObject, Page } from "@earendil-works/pi-durable";
 
-import { userContent } from "@chia1104/motoko-core";
+import { totalsOf, userContent } from "@chia1104/motoko-core";
 import type { InputApprovalRule, JsonObject as MetadataObject, StoredImage } from "@chia1104/motoko-core";
 
 import { shownDetails } from "./calls.ts";
@@ -286,6 +286,8 @@ export interface RunSoFar {
   readonly replies: readonly AssistantMessage[];
   /** The child sessions that the calls of the replies before the newest made. */
   readonly children: readonly string[];
+  /** What the tools of those calls reported as their own usage's cost. */
+  readonly toolsCost: number;
 }
 
 /**
@@ -311,16 +313,19 @@ export async function runUpTo(
     .map(({ content }) => content.filter((part) => part.type === "toolCall" && part.name !== answer));
   const newest = rounds.pop() ?? [];
   const index = newest.findIndex((part) => part.type === "toolCall" && part.id === callId);
-  const children = messages
+  const results = messages
     .slice(
       0,
       messages.findLastIndex(({ role }) => role === "assistant"),
     )
-    .flatMap((message) => (message.role === "toolResult" ? (shownDetails(message.details).children ?? []) : []));
+    .filter((message) => message.role === "toolResult");
   return {
     calls: rounds.reduce((total, calls) => total + calls.length, index + 1),
     replies,
-    children: children.map(({ sessionId }) => sessionId),
+    children: results.flatMap(({ details }) =>
+      (shownDetails(details).children ?? []).map(({ sessionId }) => sessionId),
+    ),
+    toolsCost: results.reduce((cost, { usage }) => (usage === undefined ? cost : cost + totalsOf(usage).cost), 0),
   };
 }
 

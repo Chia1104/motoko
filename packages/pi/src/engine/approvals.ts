@@ -194,14 +194,14 @@ async function pastLimit(
   if (maxToolCalls === undefined && maxRunCost === undefined) return undefined;
   if ((await api.memo<JsonObject>(GATE_ARGS, context)) !== undefined) return undefined;
   if ((await api.readSignal(ApprovalSignal, call.id, context)) !== undefined) return undefined;
-  const { calls, replies, children } = await runUpTo(api, context, call.id, agent.answer?.name);
+  const { calls, replies, children, toolsCost } = await runUpTo(api, context, call.id, agent.answer?.name);
   if (maxToolCalls !== undefined && calls > maxToolCalls) return toolCallLimitText(maxToolCalls);
   if (maxRunCost === undefined) return undefined;
   const delegated = await sessionsSpent(
     api,
     children.flatMap((id) => withChildren(sessions, id)),
   );
-  return repliesCost(replies) + delegated.total.cost >= maxRunCost ? RUN_COST_LIMIT_TEXT : undefined;
+  return repliesCost(replies) + toolsCost + delegated.total.cost >= maxRunCost ? RUN_COST_LIMIT_TEXT : undefined;
 }
 
 export function approvalGate(

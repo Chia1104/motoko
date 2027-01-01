@@ -55,7 +55,8 @@ export function sumSpent(all: readonly Spent[]): Spent {
 }
 
 /**
- * What a run's `replies` cost, which its `maxRunCost` holds the run to, with what its sub-agents spent. A reply whose
+ * What a run's `replies` cost, which its `maxRunCost` holds the run to, with what its sub-agents spent and what its
+ * tools reported, if the runtime records that. A reply whose
  * request failed does not count, since a runtime may keep none of a request it sent again.
  */
 export const repliesCost = (replies: readonly AssistantMessage[]): number =>

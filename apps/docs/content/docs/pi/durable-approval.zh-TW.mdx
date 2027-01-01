@@ -7,7 +7,7 @@ agent 的 policy 把關某個呼叫的 tier 時，核准關卡會暫停這個呼
 
 input 把它的規則存在自己的 entry 裡。關卡從 `pi.live` 的 `run.first` 開始，從 run 的 input entry 讀出它們的規則，和 `runInputs` 一樣，所以 `continue` 會讀到它接續的那個 run 的規則。`continue` 自己的規則，以及它延續的、不在任何 pi-durable input 裡的 tier（例如匯入的歷史紀錄的），存在 sessions 紀錄裡，記在那個 continue 的 submission 底下。關卡會把它們加進 `pi.live` 的 input 列有那個 submission 的 run。只有收過帶規則 input 的 session 才會讀，sessions 紀錄會標記這件事。
 
-關卡也會用 session 的 [`maxToolCalls` 和 `maxRunCost`](/docs/core/what-a-session-runs-with#each-setting) 限制 run，這些上限存在 sessions 紀錄裡。對模型發出的呼叫，關卡從開始這次 run 的 `continue` 或訊息起，讀取 run 的 entry，計算它的呼叫次數和回覆的花費，再加上先前回合的結果所列 child session 的花費。超過上限的呼叫，在工具的 `check` 和任何詢問之前就被擋下。關卡在判斷呼叫時才讀取上限，所以在依呼叫順序執行的回合裡，修改也會影響這個回合還沒輪到的呼叫。input 沒有帶規則、也沒有這兩個上限的 session，在關卡不讀任何 entry。
+關卡也會用 session 的 [`maxToolCalls` 和 `maxRunCost`](/docs/core/what-a-session-runs-with#each-setting) 限制 run，這些上限存在 sessions 紀錄裡。對模型發出的呼叫，關卡從開始這次 run 的 `continue` 或訊息起，讀取 run 的 entry，計算它的呼叫次數和回覆的花費，再加上先前回合的結果所列 child session 的花費，以及那些結果回報的用量。超過上限的呼叫，在工具的 `check` 和任何詢問之前就被擋下。關卡在判斷呼叫時才讀取上限，所以在依呼叫順序執行的回合裡，修改也會影響這個回合還沒輪到的呼叫。input 沒有帶規則、也沒有這兩個上限的 session，在關卡不讀任何 entry。
 
 有些呼叫會因為自己的原因休眠。delegate 的呼叫開始之後就會休眠，等它的 child 工作。deferred 呼叫在等待回覆時休眠。app 工具的呼叫可能為了自己的工作而暫停。runtime 把這些暫停逐一記在 `runtime.calls`，所以它們都不會提出問題。
 

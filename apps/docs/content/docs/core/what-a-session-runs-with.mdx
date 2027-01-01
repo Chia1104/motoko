@@ -103,8 +103,10 @@ its cost limit, so this call did not run. Answer now with what you have, and say
   sub-agents that work at once spend what they spend. The run goes on, so set `maxTurns` as well, for a model that calls
   on all the same.
 - `maxRunCost` counts by the prices of pi-ai's `Models`, so a model without prices costs nothing and never reaches it.
-  It leaves out a compaction's summary and a request that failed, though [`usage`](/docs/core/usage-and-budgets) counts
-  both. A restart or a wait for approval does not start the count over, and a new run or a `continue` does. The `answer`
+  It leaves out the run's own compaction summaries and failed requests, though
+  [`usage`](/docs/core/usage-and-budgets) counts both. A sub-agent counts with all its session spent, those included. On
+  motoko-pi, the usage that the tools of the run's earlier calls reported to pi-durable counts too, but not what a
+  nested call reported. A restart or a wait for approval does not start the count over, and a new run or a `continue` does. The `answer`
   of an agent with an `output` is taken past the limit. A change holds as one of `maxToolCalls` does. The limit is a
   finite number above 0. Any other value rejects with a `RangeError`.
 - `tools` is either a list of the agent's tool names, which selects exactly those, or `{ remove }`, which selects every

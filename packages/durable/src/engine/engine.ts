@@ -327,7 +327,11 @@ export class Engine {
   }
 
   /** Commits what `build` makes of the session, if the session is still at `head`. Resolves whether it committed. */
-  commitAt(ref: SessionRef, head: number, build: (doc: SessionDoc) => Change | undefined): Promise<boolean> {
+  commitAt(
+    ref: SessionRef,
+    head: number,
+    build: (doc: SessionDoc) => Change | undefined | Promise<Change>,
+  ): Promise<boolean> {
     return this.commitWith(ref, (doc) => (doc.head === head ? build(doc) : undefined));
   }
 
@@ -335,11 +339,14 @@ export class Engine {
    * Commits what `build` makes of the session as it is now, building again when another commit came first. Resolves
    * false when `build` makes nothing or the session is gone.
    */
-  async commitWith(ref: SessionRef, build: (doc: SessionDoc) => Change | undefined): Promise<boolean> {
+  async commitWith(
+    ref: SessionRef,
+    build: (doc: SessionDoc) => Change | undefined | Promise<Change>,
+  ): Promise<boolean> {
     for (;;) {
       const stored = await this.store.read(ref.scope, ref.sessionId);
       if (stored === undefined) return false;
-      const change = build(stored.doc);
+      const change = await build(stored.doc);
       if (change === undefined) return false;
       if (await this.#commit(ref, stored, change)) return true;
     }
