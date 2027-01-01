@@ -100,8 +100,8 @@ Your app imports models, providers, and storage directly from pi. Every Motoko p
 
 ```bash
 pnpm add @chia1104/motoko-core@beta @chia1104/motoko-pi@beta @chia1104/motoko-node@beta
-pnpm add -E @earendil-works/pi-durable@1.11.0 @earendil-works/pi-ai@1.11.0 \
-  @earendil-works/chord@1.11.0 @earendil-works/pi-schema@1.11.0
+pnpm add -E @earendil-works/pi-durable@1.12.0 @earendil-works/pi-ai@1.12.0 \
+  @earendil-works/chord@1.12.0 @earendil-works/pi-schema@1.12.0
 ```
 
 ## License

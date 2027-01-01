@@ -63,8 +63,8 @@ Motoko is in beta, so take every `@chia1104/motoko-*` package from npm's `beta` 
 them all at one version ([The beta](https://motoko.chia1104.dev/docs/choosing-packages.md#the-beta)).
 
 pi (`@earendil-works/*`) is the app's own dependency. Every Motoko package takes it as a peer at exactly the version
-Motoko was tested on, `1.11.0` today, because pi changes its API even in patch releases. A plain install saves a range
-such as `^1.11.0`, which a later update moves past. So install the pi packages as the docs' commands do, with `-E`
+Motoko was tested on, `1.12.0` today, because pi changes its API even in patch releases. A plain install saves a range
+such as `^1.12.0`, which a later update moves past. So install the pi packages as the docs' commands do, with `-E`
 (`--save-exact`), and never move a database back to an older pi.
 
 ## How an app fits together
