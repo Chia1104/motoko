@@ -9,7 +9,7 @@ import { modelCallId } from "../history.ts";
 import type { JsonValue } from "../json.ts";
 import { validated } from "../schema.ts";
 import type { MotokoSession } from "../session.ts";
-import { toolCallLimitText } from "../settings.ts";
+import { RUN_COST_LIMIT_TEXT, toolCallLimitText } from "../settings.ts";
 import { defineTool } from "../tool.ts";
 import type { ToolSpec } from "../tool.ts";
 
@@ -1031,6 +1031,88 @@ export const toolsCases: Record<string, RuntimeCase> = {
     assertEqual(items.filter(({ event }) => event.type === "approval:request").length, 1, "the questions");
     await session.wait((await session.submit({ text: "And e?", requestId: "m2" })).submissionId);
     assertEqual(ran, ["remove a", "lookup b", "lookup e"], "what the tools ran with the next run");
+  },
+
+  async "ends the calls of a reply that brings its run to maxRunCost unasked, and lets the next run call again"({
+    instance,
+    script,
+    ran,
+    requests,
+  }) {
+    const round = [
+      fauxToolCall("lookup", { key: "b" }, { id: "look-1" }),
+      fauxToolCall("remove", { key: "c" }, { id: "remove-2" }),
+    ];
+    // Each reply costs 1.
+    script([
+      callTool("remove", { key: "a" }, "remove-1"),
+      fauxAssistantMessage(round, { stopReason: "toolUse" }),
+      callTool("lookup", {}, "look-2"),
+      fauxAssistantMessage("I could not finish."),
+      callTool("lookup", { key: "d" }, "look-3"),
+      fauxAssistantMessage("Apples."),
+    ]);
+    const session = instance.session((await instance.createSession({ maxRunCost: 2 })).id);
+    const { submissionId } = await session.submit({ text: "Tidy up", requestId: "m1" });
+    await readUntil(session, asksAbout("remove-1"));
+    await session.approve([{ toolCallId: await callId(session, "remove-1"), approved: true }]);
+    assertEqual(await session.wait(submissionId), { status: "answered", text: "I could not finish." }, "the outcome");
+    assertEqual(ran, ["remove a"], "what the tools ran");
+    assertEqual(
+      resultRead(requests),
+      { isError: true, content: [{ type: "text", text: RUN_COST_LIMIT_TEXT }] },
+      "what the model read of a call past it whose arguments the tool refuses",
+    );
+    const items = await readToNow(session);
+    const reached = "The run reached its cost limit.";
+    assertEqual(shownErrors(items), [reached, reached, reached], "what a client reads of the calls' errors");
+    assertEqual(items.filter(({ event }) => event.type === "approval:request").length, 1, "the questions");
+    await session.wait((await session.submit({ text: "And d?", requestId: "m2" })).submissionId);
+    assertEqual(ran, ["remove a", "lookup d"], "what the tools ran with the next run");
+  },
+
+  async "counts what a run's sub-agents spent against its maxRunCost, from the reply after their call"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([
+      callTool("research", { task: "Look into a" }, "d-1"),
+      fauxAssistantMessage("A is apples."),
+      callTool("lookup", { key: "b" }, "look-1"),
+      fauxAssistantMessage("Apples."),
+    ]);
+    const session = instance.session((await instance.createSession({ maxRunCost: 3 })).id);
+    const { submissionId } = await session.submit({ text: "What is a?", requestId: "m1" });
+    assertEqual(await session.wait(submissionId), { status: "answered", text: "Apples." }, "the outcome");
+    assertEqual(ran, [], "what the tools ran");
+    const ends = (await readToNow(session)).flatMap(({ event }) =>
+      event.type === "tool:end" ? [`${modelCallId(event.toolCallId)} ${event.status}`] : [],
+    );
+    assertEqual(ends, ["d-1 ok", "look-1 error"], "the calls' ends");
+  },
+
+  async "counts the cost of a continue anew, and lets a call that waits go on when a configure lowers maxRunCost"({
+    instance,
+    script,
+    ran,
+  }) {
+    script([
+      callTool("lookup", { key: "a" }, "look-1"),
+      callTool("remove", { key: "b" }, "remove-1"),
+      callTool("lookup", { key: "c" }, "look-2"),
+      fauxAssistantMessage("Done."),
+    ]);
+    const session = instance.session((await instance.createSession({ maxTurns: 1, maxRunCost: 2 })).id);
+    await session.submit({ text: "Tidy up", requestId: "m1" });
+    await readUntil(session, runEnds(1));
+    await session.configure({ maxTurns: null });
+    const { submissionId } = await session.continue({ requestId: "c1" });
+    await readUntil(session, asksAbout("remove-1"));
+    await session.configure({ maxRunCost: 1 });
+    await session.approve([{ toolCallId: await callId(session, "remove-1"), approved: true }]);
+    assertEqual(await session.wait(submissionId), { status: "answered", text: "Done." }, "the outcome");
+    assertEqual(ran, ["lookup a", "remove b"], "what the tools ran");
   },
 
   async "counts a continue's calls anew against maxToolCalls"({ instance, script, ran }) {

@@ -28,15 +28,24 @@ import type {
   StateRefused,
   StorageScope,
 } from "@chia1104/motoko-core";
-import { ApprovalNotPendingError, declinedText, gateOf, modelCallId, toolCallLimitText } from "@chia1104/motoko-core";
+import {
+  ApprovalNotPendingError,
+  declinedText,
+  gateOf,
+  modelCallId,
+  repliesCost,
+  RUN_COST_LIMIT_TEXT,
+  toolCallLimitText,
+} from "@chia1104/motoko-core";
 
 import { callIdIn, callsOf, withUniqueCalls } from "./calls.ts";
 import type { EpochMs } from "./calls.ts";
 import { checkedCall, MODEL_ARGS } from "./extensions.ts";
 import type { CallApi, Checked, GatedTool } from "./extensions.ts";
-import { callsUpTo, isObject, runRules } from "./inputs.ts";
-import { SessionsDoc } from "./sessions.ts";
+import { isObject, runRules, runUpTo } from "./inputs.ts";
+import { SessionsDoc, withChildren } from "./sessions.ts";
 import { sessionState } from "./state.ts";
+import { sessionsSpent } from "./usage.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -91,7 +100,7 @@ const GATE_AUTO = "motoko.gate.auto";
 
 /**
  * Why the call was refused before an operator was asked: its tool's `check` threw, its parameters refuse the arguments,
- * or it is past its run's `maxToolCalls`. The model reads it as it is, and a check that threw runs no more.
+ * or it is past a limit of its run. The model reads it as it is, and a check that threw runs no more.
  */
 const GATE_REFUSED = "motoko.gate.refused";
 
@@ -170,8 +179,8 @@ const blockedResult = (call: ToolHookCall, code: string, message: string): ToolE
 });
 
 /**
- * What the model reads for a call it made that is past its run's `maxToolCalls`, or `undefined` for a call within it. A
- * call that an operator was asked about or decided goes on.
+ * What the model reads for a call it made that is past its run's `maxToolCalls` or `maxRunCost`, or `undefined` for a
+ * call within them. A call that an operator was asked about or decided goes on.
  */
 async function pastLimit(
   agent: AgentDefinition,
@@ -180,12 +189,19 @@ async function pastLimit(
   context: Context,
 ): Promise<string | undefined> {
   if (call.parent !== undefined || call.name === agent.answer?.name) return undefined;
-  const limit = (await api.snapshot(SessionsDoc, context))?.sessions[String(api.conversationId)]?.maxToolCalls;
-  if (limit === undefined) return undefined;
+  const sessions = (await api.snapshot(SessionsDoc, context))?.sessions ?? {};
+  const { maxToolCalls, maxRunCost } = sessions[String(api.conversationId)] ?? {};
+  if (maxToolCalls === undefined && maxRunCost === undefined) return undefined;
   if ((await api.memo<JsonObject>(GATE_ARGS, context)) !== undefined) return undefined;
   if ((await api.readSignal(ApprovalSignal, call.id, context)) !== undefined) return undefined;
-  const made = await callsUpTo(api, context, call.id, agent.answer?.name);
-  return made > limit ? toolCallLimitText(limit) : undefined;
+  const { calls, replies, children, toolsCost } = await runUpTo(api, context, call.id, agent.answer?.name);
+  if (maxToolCalls !== undefined && calls > maxToolCalls) return toolCallLimitText(maxToolCalls);
+  if (maxRunCost === undefined) return undefined;
+  const delegated = await sessionsSpent(
+    api,
+    children.flatMap((id) => withChildren(sessions, id)),
+  );
+  return repliesCost(replies) + toolsCost + delegated.total.cost >= maxRunCost ? RUN_COST_LIMIT_TEXT : undefined;
 }
 
 export function approvalGate(

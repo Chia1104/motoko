@@ -40,6 +40,7 @@ type KeptChange = {
   thinkingLevel?: ModelThinkingLevel | null;
   maxTurns?: number | null;
   maxToolCalls?: number | null;
+  maxRunCost?: number | null;
   tools?: StoredToolSelection | null;
 };
 
@@ -76,9 +77,8 @@ export function toolsChangeOf(
 export type ApplyChange = (tx: Tx, conversationId: ConversationId, change: StoredInputChange) => Promise<void>;
 
 /**
- * Applies a change as `configure` applies it: to pi-durable's agent, and the tools selection and the limit of tool calls
- * to the session's record.
- * `tools` are the agent's own registrations.
+ * Applies a change as `configure` applies it: to pi-durable's agent, and the tools selection and the limits of a run
+ * that Motoko's gate holds it to to the session's record. `tools` are the agent's own registrations.
  */
 export function applyChangeOf(agent: AgentDefinition, tools: () => ReadonlyMap<string, ToolRegistration>): ApplyChange {
   return async (tx, conversationId, change) => {
@@ -89,12 +89,15 @@ export function applyChangeOf(agent: AgentDefinition, tools: () => ReadonlyMap<s
       ...(change.tools !== undefined && toolsChangeOf(tools(), agent, change.tools)),
     };
     if (Object.keys(agentChange).length > 0) await configure(tx, conversationId, agentChange);
-    if (change.tools === undefined && change.maxToolCalls === undefined) return;
+    if (change.tools === undefined && change.maxToolCalls === undefined && change.maxRunCost === undefined) return;
     const doc = await tx.doc(SessionsDoc);
     const record = doc.sessions[String(conversationId)];
     if (record === undefined) return;
-    if (change.maxToolCalls === null) delete record.maxToolCalls;
-    else if (change.maxToolCalls !== undefined) record.maxToolCalls = change.maxToolCalls;
+    for (const name of ["maxToolCalls", "maxRunCost"] as const) {
+      const limit = change[name];
+      if (limit === null) delete record[name];
+      else if (limit !== undefined) record[name] = limit;
+    }
     if (change.tools === undefined) return;
     if (change.tools === null) delete record.tools;
     else record.tools = change.tools;

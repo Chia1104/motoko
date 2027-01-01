@@ -400,6 +400,7 @@ async function sessionOf(
         ...(state.thinkingLevel !== undefined && { thinkingLevel: state.thinkingLevel }),
         ...(state.maxTurns !== undefined && { maxTurns: state.maxTurns }),
         ...(record.maxToolCalls !== undefined && { maxToolCalls: record.maxToolCalls }),
+        ...(record.maxRunCost !== undefined && { maxRunCost: record.maxRunCost }),
         ...(record.tools !== undefined && { tools: record.tools }),
         ...(record.requiresApproval !== undefined && { requiresApproval: record.requiresApproval }),
         ...(record.budget !== undefined && { budget: record.budget }),
@@ -546,7 +547,7 @@ export async function importSessions(
         });
       }
       if (session.state !== undefined) await importState(tx, conversationId, session.state);
-      const { tools, requiresApproval: rule, budget, maxToolCalls } = session.settings;
+      const { tools, requiresApproval: rule, budget, maxToolCalls, maxRunCost } = session.settings;
       const parent = session.parent === undefined ? undefined : ids.get(session.parent.sessionId);
       const carried = carriedRules(session.history).at(-1);
       doc.sessions[id] = {
@@ -559,6 +560,7 @@ export async function importSessions(
         ...(carried !== undefined && { inputRules: true, continued: { add: [...carried.add] } }),
         ...(tools !== undefined && { tools }),
         ...(maxToolCalls !== undefined && { maxToolCalls }),
+        ...(maxRunCost !== undefined && { maxRunCost }),
         ...(budget !== undefined && { budget }),
         ...(session.requestId !== undefined && { requestId: session.requestId }),
         ...(session.agent !== undefined && { agent: session.agent }),

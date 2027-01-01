@@ -50,6 +50,9 @@ describe("publicEvent", () => {
     expect(shown("This run has used its limit of 1 tool call, so this call did not run. Answer now.")).toBe(
       "The run used up its tool calls.",
     );
+    expect(shown("This run has reached its cost limit, so this call did not run. Answer now.")).toBe(
+      "The run reached its cost limit.",
+    );
     for (const gone of [
       "Tool `look` is not available in this session",
       "<harness>\n[error] Tool look is not available\n</harness>",

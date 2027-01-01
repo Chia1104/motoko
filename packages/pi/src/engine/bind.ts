@@ -408,12 +408,14 @@ function toDelegate(
           });
           const createdAt = Date.now();
           const maxToolCalls = task.maxToolCalls ?? sessions.sessions[sessionId]?.maxToolCalls;
+          const maxRunCost = task.maxRunCost ?? sessions.sessions[sessionId]?.maxRunCost;
           const firstMessage = titleOf(task.task);
           sessions.sessions[String(id)] = {
             createdAt,
             updatedAt: createdAt,
             ...(firstMessage !== undefined && { firstMessage }),
             ...(maxToolCalls !== undefined && { maxToolCalls }),
+            ...(maxRunCost !== undefined && { maxRunCost }),
             agent: agent.kind,
             parent: { sessionId, key: task.key },
           };

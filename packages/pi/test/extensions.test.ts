@@ -345,6 +345,35 @@ describe("app extensions", () => {
     expect(offered(requests[1]!)).toEqual(child);
   });
 
+  it("counts what an app tool reports as its usage against the run's maxRunCost, from the next reply", async () => {
+    let painted = 0;
+    const cost = { input: 0, output: 2, cacheRead: 0, cacheWrite: 0, total: 2 };
+    const paint = definePiDurableTool({
+      name: "paint",
+      description: "Paint a picture with a paid model",
+      parameters: { type: "object", properties: {} },
+      async execute() {
+        painted += 1;
+        const usage = { input: 0, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 1, cost };
+        return { output: text("painted"), usage };
+      },
+    });
+    const { faux, instance } = start({
+      extensions: [{ extension: defineExtension({ name: "paints", tools: [paint] }), tier: () => "read" }],
+    });
+    faux.setResponses([
+      call("paint", {}, "p-1"),
+      call("paint", {}, "p-2"),
+      call("paint", {}, "p-3"),
+      fauxAssistantMessage("Two pictures."),
+    ]);
+    const session = instance.session((await instance.createSession({ maxRunCost: 4 })).id);
+    const { submissionId } = await session.submit({ text: "Paint", requestId: "1" });
+    expect(await session.wait(submissionId)).toEqual({ status: "answered", text: "Two pictures." });
+    expect(painted).toBe(2);
+    expect((await session.usage()).total.cost).toBe(4);
+  });
+
   it("asks nothing of an app tool's call that parked on its own work, and takes no decision for it", async () => {
     const { promise: isParked, resolve: parked } = Promise.withResolvers<void>();
     const nap = definePiDurableTool({

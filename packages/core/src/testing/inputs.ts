@@ -446,6 +446,7 @@ export const inputsCases: Record<string, RuntimeCase> = {
       thinkingLevel: "high",
       maxTurns: 4,
       maxToolCalls: 6,
+      maxRunCost: 0.25,
       tools: ["lookup"],
     } as const;
     const first = await session.submit({ text: "Think", requestId: "m1", configure });
@@ -466,7 +467,14 @@ export const inputsCases: Record<string, RuntimeCase> = {
       ],
       "the model requests",
     );
-    const defaults = { model: null, thinkingLevel: null, maxTurns: null, maxToolCalls: null, tools: null };
+    const defaults = {
+      model: null,
+      thinkingLevel: null,
+      maxTurns: null,
+      maxToolCalls: null,
+      maxRunCost: null,
+      tools: null,
+    };
     await session.submit({ text: "Plain", requestId: "m3", configure: defaults });
     await readUntil(session, runEnds(3));
     assertEqual(

@@ -35,6 +35,7 @@ export type SessionRecord = {
   tools?: StoredToolSelection;
   /** pi-durable has no such limit, so the runtime's gate counts a run's calls. */
   maxToolCalls?: number;
+  maxRunCost?: number;
   budget?: { maxCost?: number; maxTokens?: number };
   requestId?: string;
   agent?: string;

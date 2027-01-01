@@ -248,6 +248,10 @@ Every runtime reads an agent's answer the same way:
 - `addSpent(spent, usage, model?)` and `sumSpent(all)` add usage up into a `Spent`. `nothingSpent()` and `noUsage()`
   are the zero values.
 - `tokensOf(usage)` counts every token the provider counted: input, output and the cache's reads and writes.
+- `repliesCost(replies)` is what a run's replies cost. A runtime adds what the child sessions of the run's earlier calls
+  spent, and what their tools reported as usage if it records any, and holds the newest reply's calls to `maxRunCost`.
+  What those child sessions spent may still grow, so a call that started or waits is not judged again. Past it, `RUN_COST_LIMIT_TEXT` is a call's result, as
+  `toolCallLimitText(limit)` is past `maxToolCalls`.
 - `overBudget(budget, spent)` says why a session with that budget takes no more input, or gives `undefined` while it
   has budget left. Its reason goes into `BudgetExceededError`.
 

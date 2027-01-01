@@ -63,7 +63,17 @@ export type {
   StoredImage,
   UsageTotals,
 } from "@chia1104/motoko-wire";
-export { addSpent, nothingSpent, noUsage, overBudget, storedBudget, sumSpent, tokensOf, totalsOf } from "./usage.ts";
+export {
+  addSpent,
+  nothingSpent,
+  noUsage,
+  overBudget,
+  repliesCost,
+  storedBudget,
+  sumSpent,
+  tokensOf,
+  totalsOf,
+} from "./usage.ts";
 export type {
   MotokoInstance,
   MotokoRuntime,
@@ -113,6 +123,7 @@ export {
 export type { ReplyRetry } from "./replies.ts";
 export {
   declinedText,
+  RUN_COST_LIMIT_TEXT,
   toolCallLimitText,
   enabledTools,
   gateOf,

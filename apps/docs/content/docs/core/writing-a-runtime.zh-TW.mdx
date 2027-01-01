@@ -175,6 +175,7 @@ runtime 用 core 匯出的檢查，拒絕和其他每個 runtime 相同的設定
 - `totalsOf(usage)` 把用量回報（pi-ai 的或 wire 的）轉成總計。
 - `addSpent(spent, usage, model?)` 和 `sumSpent(all)` 把用量加總成 `Spent`。`nothingSpent()` 和 `noUsage()` 是零值。
 - `tokensOf(usage)` 計算 provider 計算的每個 token：input、output，以及快取的讀取和寫入。
+- `repliesCost(replies)` 是一次 run 的回覆花了多少。runtime 加上這次 run 先前呼叫的 child session 的花費，有記錄工具用量時也加上那些呼叫的工具回報的用量，再用 `maxRunCost` 限制最新一則回覆的呼叫。那些 child session 的花費之後還可能增加，所以已經開始或正在等待的呼叫不會再判斷一次。超過時，呼叫的結果是 `RUN_COST_LIMIT_TEXT`，就像超過 `maxToolCalls` 時是 `toolCallLimitText(limit)`。
 - `overBudget(budget, spent)` 說明有這個 budget 的 session 為什麼不再接受 input，還有 budget 剩下時則給出 `undefined`。它的原因會放進 `BudgetExceededError`。
 
 ### 呼叫的 ID [#call-ids]

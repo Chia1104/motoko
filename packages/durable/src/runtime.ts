@@ -213,6 +213,7 @@ function sessionOf(engine: Engine, ref: SessionRef, agent: AgentDefinition): Mot
         thinkingLevel: engine.thinkingLevel(doc),
         ...(doc.maxTurns !== undefined && { maxTurns: doc.maxTurns }),
         ...(doc.maxToolCalls !== undefined && { maxToolCalls: doc.maxToolCalls }),
+        ...(doc.maxRunCost !== undefined && { maxRunCost: doc.maxRunCost }),
         tools: engine.toolsOf(engine.agentOf(ref.scope, doc), doc).map((tool) => tool.name),
         ...(doc.requiresApproval !== undefined && { requiresApproval: doc.requiresApproval }),
         ...(doc.budget !== undefined && { budget: doc.budget }),
